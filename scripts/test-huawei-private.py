@@ -21,7 +21,7 @@ def valid_compiled_config():
                 'target': 50000012,
                 'compatible': 40000010,
             },
-            'version': {'name': '0.1.4', 'code': 5},
+            'version': {'name': '0.1.6', 'code': 7},
         },
         'module': {
             'deviceType': ['liteWearable'],

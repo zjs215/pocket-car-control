@@ -98,6 +98,9 @@ final class HuaweiWearEngineLink implements WearTransport {
     private boolean canAuthorize;
     private boolean authorizing;
     private boolean receiverRegistered;
+    private int registration;
+    private String registeredPeer = "";
+    private int probeSequence;
     private boolean fileTransferInFlight;
     private String activeDeviceUuid = "";
     private String activeDeviceLabel = "";
@@ -325,7 +328,7 @@ final class HuaweiWearEngineLink implements WearTransport {
         }));
 
         String watchPkg = HuaweiWearConfig.watchPackageName();
-        String watchCert = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
+        String watchCert = HuaweiWearConfig.peerIdentity(prefs);
         if (watchCert.isEmpty()) {
             receiverRegistered = false;
             updateStatus("手表已连接 · " + activeDeviceLabel + "（待配置表端证书指纹）", false, "");
@@ -338,7 +341,7 @@ final class HuaweiWearEngineLink implements WearTransport {
             return;
         }
 
-        if (!receiverRegistered || switchedDevice) {
+        if (!receiverRegistered || switchedDevice || !watchCert.equals(registeredPeer)) {
             registerReceiverAndPing(chosen, watchPkg, watchCert);
         } else {
             pingConnectedWatch(chosen, watchPkg);
@@ -365,49 +368,78 @@ final class HuaweiWearEngineLink implements WearTransport {
     }
 
     private void registerReceiverAndPing(DeviceInfo device, String watchPkg, String watchCert) {
+        int generation = ++registration;
+        receiverRegistered = false;
+        assembler.clear();
+        String mode = watchCert.startsWith(watchPkg + "_") ? "公钥" : "SHA-256";
         sdk.registerP2pReceiver(
                 device.uuid(),
                 watchPkg,
                 watchCert,
-                packet -> {
+                packet -> mainExecutor.execute(() -> {
+                    if (!running || generation != registration || !device.uuid().equals(activeDeviceUuid)) return;
                     byte[] complete = assembler.accept(packet, clock.getAsLong());
                     if (complete != null) {
-                        mainExecutor.execute(() -> {
-                            if (!running || activeNode.isEmpty()) return;
-                            if (!"已收到手表消息".equals(statusText)) {
-                                statusText = "已收到手表消息";
-                                changed.run();
-                            }
-                            inboundReceiver.onMessage(activeNode, complete);
-                        });
+                        if (!"已收到手表消息".equals(statusText)) {
+                            statusText = "已收到手表消息";
+                            logEvent("华为穿戴通道", mode + " · 收到首条完整消息", false);
+                            changed.run();
+                        }
+                        inboundReceiver.onMessage(activeNode, complete);
                     }
-                },
+                }),
                 () -> mainExecutor.execute(() -> {
-                    if (!running) return;
+                    if (!running || generation != registration || !device.uuid().equals(activeDeviceUuid)) return;
+                    registeredPeer = watchCert;
                     receiverRegistered = true;
+                    logEvent("华为穿戴通道", mode + " · 监听注册成功，等待手表消息", false);
                     updateStatus("手表已连接 · " + device.displayName() + "（等待打开腕上车控）", false, "");
                     pingConnectedWatch(device, watchPkg);
                 }),
                 err -> mainExecutor.execute(() -> {
-                    if (!running) return;
+                    if (!running || generation != registration || !device.uuid().equals(activeDeviceUuid)) return;
                     receiverRegistered = false;
                     handleWearEngineError("注册华为手表消息监听失败", err);
                 }));
     }
 
+    void probePhoneToWatch(Consumer<String> result) {
+        if (!running || !receiverRegistered || activeDeviceUuid.isEmpty()
+                || !registeredPeer.equals(HuaweiWearConfig.peerIdentity(prefs))) {
+            result.accept("请先重新连接华为手表并等待监听注册");
+            return;
+        }
+        int sequence = ++probeSequence;
+        int generation = registration;
+        Consumer<String> finish = message -> {
+            if (sequence != probeSequence) return;
+            probeSequence++;
+            if (generation != registration || !receiverRegistered) message = "连接已变化，请重试";
+            logEvent("手机发往手表", message, false);
+            result.accept(message);
+        };
+        delayedScheduler.accept(() -> finish.accept("测试发送超时"), 8000L);
+        byte[] packet = "{\"v\":1,\"type\":\"probe\",\"id\":\"phone_probe\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        sdk.sendDataPacket(activeDeviceUuid, HuaweiWearConfig.watchPackageName(), registeredPeer, packet,
+                code -> mainExecutor.execute(() -> finish.accept(code != null && code == WearEngineErrorCode.ERROR_CODE_COMM_SUCCESS
+                        ? "手机发送成功，请在手表点同步验证回程" : "测试发送失败，返回码 " + code)),
+                error -> mainExecutor.execute(() -> finish.accept("测试发送异常，错误码 " + extractErrorCode(error))));
+    }
+
     private void pingConnectedWatch(DeviceInfo device, String watchPkg) {
+        int generation = registration;
         sdk.pingWatchApp(
                 device.uuid(),
                 watchPkg,
                 code -> mainExecutor.execute(() -> {
-                    if (!running || code == null) return;
+                    if (!running || generation != registration || code == null) return;
                     lastPingCode = code;
                     if (code == WearEngineErrorCode.ERROR_CODE_P2P_WATCH_APP_NOT_EXIT) {
                         updateStatus("手表已连接 · " + device.displayName() + "（表端尚未安装腕上车控）",
                                 true, device.displayName() + " 返回 200：手表尚未安装腕上车控 .hap");
                     } else if (code == WearEngineErrorCode.ERROR_CODE_P2P_WATCH_APP_RUNNING
                             && !"已收到手表消息".equals(statusText)) {
-                        updateStatus("手表已连接 · " + device.displayName(), false, "");
+                        updateStatus("手表应用已运行 · 等待同步消息", false, "");
                     }
                 }),
                 ignored -> {});
@@ -420,7 +452,7 @@ final class HuaweiWearEngineLink implements WearTransport {
             fail.accept("not_connected");
             return;
         }
-        String watchCert = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
+        String watchCert = HuaweiWearConfig.peerIdentity(prefs);
         if (watchCert.isEmpty()) {
             fail.accept("missing_watch_cert_fingerprint");
             return;
@@ -485,7 +517,7 @@ final class HuaweiWearEngineLink implements WearTransport {
             done.accept(false);
             return false;
         }
-        String watchCert = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
+        String watchCert = HuaweiWearConfig.peerIdentity(prefs);
         if (watchCert.isEmpty()) {
             done.accept(false);
             return false;
@@ -525,7 +557,7 @@ final class HuaweiWearEngineLink implements WearTransport {
             drainNextFile();
             return;
         }
-        String watchCert = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
+        String watchCert = HuaweiWearConfig.peerIdentity(prefs);
         if (watchCert.isEmpty()) {
             safeDelete(next.file());
             next.callback().accept(false);
@@ -570,6 +602,7 @@ final class HuaweiWearEngineLink implements WearTransport {
                 pending.callback().accept(false);
             }
         }
+        registration++;
         String prevNode = activeNode;
         activeNode = "";
         activeDeviceUuid = "";
@@ -621,6 +654,7 @@ final class HuaweiWearEngineLink implements WearTransport {
     }
 
     private void handleTransportDrop(String nextStatus) {
+        registration++;
         String prevNode = activeNode;
         activeNode = "";
         activeDeviceUuid = "";

@@ -252,7 +252,7 @@ final class DemoVehicleSimulator {
                 "",
                 windowVented ? ControlDirection.CLOSE : ControlDirection.OPEN,
                 windowVented ? "on" : "off",
-                windowVented ? "关窗" : "窗微开");
+                windowVented ? "关窗" : "车窗微开");
         putStandardControl(map, active, CarAction.TRUNK, "demo_trunk",
                 "",
                 trunkOpen ? ControlDirection.CLOSE : ControlDirection.OPEN,

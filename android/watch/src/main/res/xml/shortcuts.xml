@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_controls"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_message"
+        android:shortcutId="watch_open_controls"
+        android:shortcutLongLabel="@string/shortcut_controls_long"
+        android:shortcutShortLabel="@string/shortcut_controls_short">
+        <intent
+            android:action="com.otrong.carcontrol.watch.action.OPEN_CONTROLS"
+            android:targetClass="com.otrong.carcontrol.watch.ShortcutActionActivity"
+            android:targetPackage="com.otrong.carcontrol.watch" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_lock"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_message"
+        android:shortcutId="watch_lock"
+        android:shortcutLongLabel="@string/shortcut_lock_long"
+        android:shortcutShortLabel="@string/shortcut_lock_short">
+        <intent
+            android:action="com.otrong.carcontrol.watch.action.LOCK"
+            android:targetClass="com.otrong.carcontrol.watch.ShortcutActionActivity"
+            android:targetPackage="com.otrong.carcontrol.watch" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_find"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_message"
+        android:shortcutId="watch_find"
+        android:shortcutLongLabel="@string/shortcut_find_long"
+        android:shortcutShortLabel="@string/shortcut_find_short">
+        <intent
+            android:action="com.otrong.carcontrol.watch.action.FIND"
+            android:targetClass="com.otrong.carcontrol.watch.ShortcutActionActivity"
+            android:targetPackage="com.otrong.carcontrol.watch" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_climate"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_message"
+        android:shortcutId="watch_climate"
+        android:shortcutLongLabel="@string/shortcut_climate_long"
+        android:shortcutShortLabel="@string/shortcut_climate_short">
+        <intent
+            android:action="com.otrong.carcontrol.watch.action.CLIMATE"
+            android:targetClass="com.otrong.carcontrol.watch.ShortcutActionActivity"
+            android:targetPackage="com.otrong.carcontrol.watch" />
+    </shortcut>
+</shortcuts>

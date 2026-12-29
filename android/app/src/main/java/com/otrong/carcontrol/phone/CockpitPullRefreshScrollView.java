@@ -47,6 +47,7 @@ final class CockpitPullRefreshScrollView extends ScrollView {
     private final Runnable onTriggerLiveRefresh;
     private final Runnable onTriggerDemoRefresh;
     private final Runnable onVisualOffsetChanged;
+    private Runnable onPullTakeoverExistingRefresh = () -> {};
 
     private final Paint pillFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -132,6 +133,18 @@ final class CockpitPullRefreshScrollView extends ScrollView {
         this.contentView = content;
     }
 
+    void setOnPullTakeoverExistingRefresh(Runnable listener) {
+        this.onPullTakeoverExistingRefresh = listener == null ? () -> {} : listener;
+    }
+
+    boolean isPullRefreshCycleActive() {
+        return !ghostKeepAlive
+                && visualOffsetPx > 0.5f
+                && (isPullDragging
+                        || phase == CockpitPullRefreshPolicy.Phase.ARMED
+                        || phase == CockpitPullRefreshPolicy.Phase.REFRESHING);
+    }
+
     void setGhostKeepAlive(boolean ghost) {
         if (this.ghostKeepAlive == ghost) return;
         this.ghostKeepAlive = ghost;
@@ -178,6 +191,9 @@ final class CockpitPullRefreshScrollView extends ScrollView {
         removeCallbacks(delayedCollapseTask);
         CockpitPullRefreshPolicy.Phase mapped = CockpitPullRefreshPolicy.mapTerminalRefreshState(state);
         if (mapped == CockpitPullRefreshPolicy.Phase.SETTLING_UPDATED
+                || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_SAME_TIME_PENDING
+                || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_NO_REPLY
+                || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_PENDING_CONFIRM
                 || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_UNCHANGED) {
             phase = mapped;
             syncSpinAnimator();
@@ -401,6 +417,10 @@ final class CockpitPullRefreshScrollView extends ScrollView {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         }
         this.phase = nextPhase;
+        if (activeAvailability == CockpitPullRefreshPolicy.Availability.ALREADY_REFRESHING
+                && damped >= triggerOffsetPx * 0.35f) {
+            onPullTakeoverExistingRefresh.run();
+        }
         this.activeCycleIsDemo = activeAvailability == CockpitPullRefreshPolicy.Availability.READY_DEMO_COCKPIT;
         syncSpinAnimator();
         applyVisualOffset(damped);
@@ -439,6 +459,7 @@ final class CockpitPullRefreshScrollView extends ScrollView {
             case HOLD_EXISTING_REFRESH: {
                 activeCycleIsDemo = false;
                 phase = CockpitPullRefreshPolicy.Phase.REFRESHING;
+                onPullTakeoverExistingRefresh.run();
                 syncSpinAnimator();
                 animateOffsetTo(holdOffsetPx, SETTLE_TO_HOLD_DURATION_MS, null);
                 break;

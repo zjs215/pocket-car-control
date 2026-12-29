@@ -1,4 +1,6 @@
 // Invoked synchronously after LegacyCompileLiteJS, before LegacyGenerateLiteCode packs entry-default-unsigned.bin.
+import { lowerGtScript, assertGtScript } from './lib/gt-no-regexp.mjs'
+import { finishGtViewModel } from './lib/gt-view-model.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -11,6 +13,7 @@ import {
 const loader = path.join(process.env.DEVECO_SDK_HOME, 'default/openharmony/js/build-tools/ace-loader')
 const loaderReq = createRequire(path.join(loader, 'package.json'))
 const { minify } = loaderReq('terser')
+const acorn = createRequire(loaderReq.resolve('webpack/package.json'))('acorn')
 const img2bin = loaderReq('./lib/lite/lite-image2bin')
 const build = path.join(process.env.RUNNER_TEMP, 'gt-stage/entry/build')
 const marker = 'loader_out_lite/default/js/MainAbility/'
@@ -26,6 +29,12 @@ for (const rel of files) {
   const code = fs.readFileSync(file, 'utf8')
   const result = await minify(code, { ecma: 5, compress: { passes: 3 }, format: { comments: false } })
   if (!result.code || !result.code.includes('ViewModel')) throw new Error('Invalid Lite bundle: ' + label)
+  const lowered = lowerGtScript(result.code, acorn)
+  if (lowered !== result.code) {
+    result.code = (await minify(lowered, { ecma: 5, compress: false, mangle: false })).code
+  }
+  result.code = finishGtViewModel(result.code, label)
+  assertGtScript(result.code, acorn)
   const outBytes = Buffer.byteLength(result.code)
   if (outBytes > GT_COMPILED_JS_BUDGET_BYTES || outBytes >= GT_FIRMWARE_INPUTJS_LIMIT_BYTES) {
     throw new Error(`Lite bundle ${label} (${outBytes} B) exceeds ${GT_COMPILED_JS_BUDGET_BYTES} B GT6 Error-34 gate`)

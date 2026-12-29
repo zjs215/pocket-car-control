@@ -417,6 +417,12 @@ final class WearLink {
         return huawei != null && huawei.isPermissionGranted();
     }
 
+    void probeHuaweiWatch(java.util.function.Consumer<String> result) {
+        HuaweiWearEngineLink link = huawei();
+        if (link == null) result.accept("请先选择华为运动手表");
+        else link.probePhoneToWatch(result);
+    }
+
     void reconnectHuaweiWatch() {
         HuaweiWearEngineLink huawei = huawei();
         if (huawei != null) {
@@ -757,25 +763,45 @@ final class WearLink {
     }
 
     void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession) {
+        broadcastConfigBySession(payloadBySession, null);
+    }
+
+    void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession,
+                                  Consumer<WearTransport.Session> onDelivered) {
         if (payloadBySession == null) return;
         for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
             if (!supportsConfigBroadcast(session.transport())) continue;
             String payload = payloadBySession.apply(session);
             if (payload != null && !payload.isEmpty()) {
-                send(session, payload, ignored -> {});
+                send(session, payload,
+                        onDelivered == null ? null : () -> onDelivered.accept(session),
+                        ignored -> {});
             }
         }
     }
 
     void send(WearTransport.Session session, String text, Consumer<String> onFailure) {
+        send(session, text, null, onFailure);
+    }
+
+    void send(WearTransport.Session session, String text, Runnable onComplete, Consumer<String> onFailure) {
         WearTransport transport = active.get(session.transport());
         if (transport == null || !isCurrent(session)) {
             onFailure.accept("not_connected");
             return;
         }
-        transport.send(session.node(), text, reason -> {
-            if (isCurrent(session)) onFailure.accept(reason);
-        });
+        transport.send(session.node(), text,
+                () -> {
+                    if (isCurrent(session) && onComplete != null) onComplete.run();
+                },
+                reason -> {
+                    if (isCurrent(session)) onFailure.accept(reason);
+                });
+    }
+
+    boolean isBlueOsDynamicMtuActive() {
+        BlueOsWatchLink blueOs = blueOs();
+        return blueOs != null && blueOs.isDynamicMtuConfirmed();
     }
 
     boolean isCurrent(WearTransport.Session session) {

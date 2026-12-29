@@ -72,6 +72,20 @@ final class HuaweiWearConfig {
         return normalizeSha256(BuildConfig.HUAWEI_WATCH_CERT_SHA256);
     }
 
+    static final String PREF_PEER_MODE = "huaweiWear.peerMode";
+
+    static boolean hasLiteIdentity(SharedPreferences prefs) {
+        return !BuildConfig.HUAWEI_LITE_PEER_ID.isEmpty()
+                && resolveWatchCertFingerprint(prefs).equals(BuildConfig.HUAWEI_WATCH_CERT_SHA256);
+    }
+
+    static String peerIdentity(SharedPreferences prefs) {
+        if (hasLiteIdentity(prefs) && (prefs == null || !"sha".equals(prefs.getString(PREF_PEER_MODE, "")))) {
+            return BuildConfig.HUAWEI_LITE_PEER_ID;
+        }
+        return resolveWatchCertFingerprint(prefs);
+    }
+
     static boolean saveWatchCertFingerprintOverride(SharedPreferences prefs, String raw) {
         if (prefs == null) return false;
         if (raw == null || raw.isBlank()) {

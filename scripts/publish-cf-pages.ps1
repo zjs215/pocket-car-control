@@ -7,6 +7,9 @@
     [string[]]$ArchiveTags = @(),
     [string]$VivoTag,
     [string]$ZeppTag,
+    [string[]]$PreviewTags = @(),
+    [string]$InstallerPreviewTag = '',
+    [bool]$PreviewActive = $true,
     [int64]$MaxAssetBytes = 25690112 # 24.5 MiB (safety margin under Cloudflare Pages 25 MiB limit)
 )
 
@@ -464,4 +467,145 @@ $indexHtml = @"
 </html>
 "@
 [IO.File]::WriteAllText((Join-Path $OutputDir 'index.html'), $indexHtml, (New-Object System.Text.UTF8Encoding($false)))
-Write-Output "Prepared Cloudflare Pages bundle at $OutputDir (companion $tag, installer $InstallerTag)"
+
+# --- Isolated Preview Channel Manifests (updates/preview.json & installer/preview.json) ---
+$previewTagRegex = '^(phone|wear)-v(\d{1,6}\.\d{1,6}\.\d{1,6})-rc\.([1-9]\d{0,3})$'
+$installerPreviewRegex = '^installer-v(\d{1,6}\.\d{1,6}\.\d{1,6})-rc\.([1-9]\d{0,3})$'
+$nowIso = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-ddTHH:mm:sszzz')
+$previewReleaseEntries = @()
+
+if ($PreviewActive -and $PreviewTags) {
+    foreach ($pTag in @($PreviewTags | Where-Object { $_ } | Select-Object -Unique)) {
+        if ($pTag -notmatch $previewTagRegex) {
+            throw "Invalid preview release tag '$pTag': expected <phone|wear>-v<X.Y.Z>-rc.<N>."
+        }
+        $pChannel = $Matches[1]
+        $pTargetVer = $Matches[2]
+        $pSeq = [int]$Matches[3]
+        $pRequired = if ($pChannel -eq 'phone') { @($companionNames[0]) } else { $companionNames[1..3] }
+        $pVerified = @(Copy-VerifiedRelease $pTag $pRequired)
+        $pFiltered = @($pVerified | Where-Object { $_.name -in $pRequired })
+        if ($pFiltered.Count -eq 0) {
+            throw "Preview release $pTag contains no eligible channel assets."
+        }
+
+        $pArtDir = Join-Path $ArtifactsDir $pTag
+        $pMetaPath = Join-Path $pArtDir 'PREVIEW-META.json'
+        $pMeta = if (Test-Path -LiteralPath $pMetaPath -PathType Leaf) {
+            Get-Content -LiteralPath $pMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        } else { $null }
+        $pNotesPath = Join-Path $pArtDir 'RELEASE-NOTES.md'
+        $pNotes = if (Test-Path -LiteralPath $pNotesPath -PathType Leaf) {
+            (Get-Content -LiteralPath $pNotesPath -Raw -Encoding UTF8).Trim()
+        } elseif ($pMeta -and $pMeta.cleanBody) {
+            ([string]$pMeta.cleanBody).Trim()
+        } else { '' }
+        $pCode = if ($pMeta -and $pMeta.versionCode) { [int]$pMeta.versionCode } else { 0 }
+        $pBadge = if ($pMeta -and $pMeta.previewBadge) { [string]$pMeta.previewBadge } else { "RC$pSeq" }
+        $pMinInst = if ($pMeta -and $pMeta.minInstallerCode) { [int]$pMeta.minInstallerCode } else { 102 }
+        $pRisks = if ($pMeta -and $pMeta.knownRisks) { [string]$pMeta.knownRisks } else { '' }
+        $pTitle = if ($pChannel -eq 'phone') { "口袋车控 $pTargetVer 预览版 $pBadge" } else { "腕上车控 $pTargetVer 预览版 $pBadge" }
+        if ($pCode -gt 0) { $pTitle += "（构建号 #$pCode）" }
+
+        $previewReleaseEntries += [ordered]@{
+            tag_name = $pTag
+            target_version = $pTargetVer
+            version_code = $pCode
+            preview_seq = $pSeq
+            preview_badge = $pBadge
+            name = $pTitle
+            draft = $false
+            prerelease = $true
+            min_installer_code = $pMinInst
+            known_risks = $pRisks
+            body = $pNotes
+            assets = $pFiltered
+        }
+    }
+}
+
+$updatesPreviewPayload = [ordered]@{
+    schema = 1
+    channel = 'preview'
+    active = [bool]($PreviewActive -and $previewReleaseEntries.Count -gt 0)
+    updated_at = $nowIso
+    fallback_stable_note = '预览通道暂无高于正式版的测试包，当前为您提供最新稳定版。'
+    releases = $previewReleaseEntries
+}
+[IO.File]::WriteAllText((Join-Path $updateDir 'preview.json'),
+    ($updatesPreviewPayload | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
+
+$installerPreviewEntries = @()
+if ($PreviewActive -and $InstallerPreviewTag) {
+    if ($InstallerPreviewTag -notmatch $installerPreviewRegex) {
+        throw "Invalid installer preview tag '$InstallerPreviewTag': expected installer-v<X.Y.Z>-rc.<N>."
+    }
+    $ipTargetVer = $Matches[1]
+    $ipSeq = [int]$Matches[2]
+    $ipVerified = @(Copy-VerifiedRelease $InstallerPreviewTag @($installerName) | Where-Object { $_.name -eq $installerName })
+    $ipArtDir = Join-Path $ArtifactsDir $InstallerPreviewTag
+    $ipMetaPath = Join-Path $ipArtDir 'PREVIEW-META.json'
+    $ipMeta = if (Test-Path -LiteralPath $ipMetaPath -PathType Leaf) {
+        Get-Content -LiteralPath $ipMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } else { $null }
+    $ipNotesPath = Join-Path $ipArtDir 'RELEASE-NOTES.md'
+    $ipNotes = if (Test-Path -LiteralPath $ipNotesPath -PathType Leaf) {
+        (Get-Content -LiteralPath $ipNotesPath -Raw -Encoding UTF8).Trim()
+    } elseif ($ipMeta -and $ipMeta.cleanBody) {
+        ([string]$ipMeta.cleanBody).Trim()
+    } else { '' }
+    $ipCode = if ($ipMeta -and $ipMeta.versionCode) { [int]$ipMeta.versionCode } else { 0 }
+    $ipBadge = if ($ipMeta -and $ipMeta.previewBadge) { [string]$ipMeta.previewBadge } else { "RC$ipSeq" }
+    $ipMinInst = if ($ipMeta -and $ipMeta.minInstallerCode) { [int]$ipMeta.minInstallerCode } else { 102 }
+
+    $installerPreviewEntries += [ordered]@{
+        tag_name = $InstallerPreviewTag
+        target_version = $ipTargetVer
+        version_code = $ipCode
+        preview_seq = $ipSeq
+        preview_badge = $ipBadge
+        name = "车控安装助手 $ipTargetVer 预览版 $ipBadge"
+        draft = $false
+        prerelease = $true
+        min_installer_code = $ipMinInst
+        body = $ipNotes
+        assets = $ipVerified
+    }
+}
+
+$installerPreviewPayload = [ordered]@{
+    schema = 1
+    channel = 'preview'
+    active = [bool]($PreviewActive -and $installerPreviewEntries.Count -gt 0)
+    updated_at = $nowIso
+    releases = $installerPreviewEntries
+}
+[IO.File]::WriteAllText((Join-Path $installerManifestDir 'preview.json'),
+    ($installerPreviewPayload | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
+
+$cfHeaders = @"
+/latest.json
+  Cache-Control: no-cache, must-revalidate
+/updates/latest.json
+  Cache-Control: no-cache, must-revalidate
+/updates/preview.json
+  Cache-Control: no-cache, must-revalidate
+/installer/latest.json
+  Cache-Control: no-cache, must-revalidate
+/installer/preview.json
+  Cache-Control: no-cache, must-revalidate
+"@
+[IO.File]::WriteAllText((Join-Path $OutputDir '_headers'), $cfHeaders.Trim() + "`n", (New-Object System.Text.UTF8Encoding($false)))
+
+# Hard zero-leakage post-check on all stable surfaces
+foreach ($stableSurface in @('latest.json', 'updates/latest.json', 'installer/latest.json', 'index.html')) {
+    $surfaceContent = Get-Content -LiteralPath (Join-Path $OutputDir $stableSurface) -Raw -Encoding UTF8
+    if ($surfaceContent -match '-rc\.\d+') {
+        throw "Preview RC tag leaked into stable surface: $stableSurface"
+    }
+    if ($stableSurface.EndsWith('.json') -and ($surfaceContent -match '"prerelease"\s*:\s*true')) {
+        throw "Prerelease flag leaked into stable JSON manifest: $stableSurface"
+    }
+}
+
+Write-Output "Prepared Cloudflare Pages bundle at $OutputDir (companion $tag, installer $InstallerTag, activePreviews=$($previewReleaseEntries.Count))" 

@@ -404,6 +404,7 @@ export function executePipeline(argv = process.argv.slice(2), env = process.env,
     'test/p2p-transport.test.mjs',
     'test/garage-controller.test.mjs',
     'test/protocol-contract.test.mjs',
+    'test/gt-view-model.test.mjs',
     'test/build-pipeline.test.mjs'
   ].filter((rel) => fs.existsSync(path.join(projectDir, rel)))
 

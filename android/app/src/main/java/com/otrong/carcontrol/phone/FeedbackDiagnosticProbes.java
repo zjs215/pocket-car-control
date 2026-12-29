@@ -169,8 +169,48 @@ final class FeedbackDiagnosticProbes {
             String antiCrossoverVerdict,
             String wearDialCarMode,
             int wearDialOrderedSlots,
-            int wearDialHiddenSlots
-    ) {}
+            int wearDialHiddenSlots,
+            String wearDialRingStyle,
+            String installChannel
+    ) {
+        ActiveConfigDigest(
+                String brandId,
+                String brandName,
+                boolean externalPack,
+                int packVersion,
+                String packShaPrefix,
+                boolean readOnly,
+                boolean twoWheel,
+                boolean armed,
+                boolean deferredAuth,
+                boolean packDeclaresForegroundLaunch,
+                boolean userForegroundLaunchEnabled,
+                boolean strictRefreshEnabled,
+                boolean switchStateCheckEnabled,
+                String highRiskLockscreenMode,
+                boolean miHomeVoiceEnabled,
+                boolean oppoVoiceEnabled,
+                int fleetCount,
+                String protectionBadge,
+                String antiCrossoverVerdict,
+                String wearDialCarMode,
+                int wearDialOrderedSlots,
+                int wearDialHiddenSlots) {
+            this(brandId, brandName, externalPack, packVersion, packShaPrefix, readOnly, twoWheel,
+                    armed, deferredAuth, packDeclaresForegroundLaunch, userForegroundLaunchEnabled,
+                    strictRefreshEnabled, switchStateCheckEnabled, highRiskLockscreenMode,
+                    miHomeVoiceEnabled, oppoVoiceEnabled, fleetCount, protectionBadge,
+                    antiCrossoverVerdict, wearDialCarMode, wearDialOrderedSlots, wearDialHiddenSlots,
+                    WearDialConfig.RingStyle.NONE.id, WearInstallerLink.CHANNEL_STABLE);
+        }
+
+        ActiveConfigDigest {
+            wearDialRingStyle = (wearDialRingStyle == null || wearDialRingStyle.trim().isEmpty())
+                    ? WearDialConfig.RingStyle.NONE.id : wearDialRingStyle.trim();
+            installChannel = (installChannel == null || installChannel.trim().isEmpty())
+                    ? WearInstallerLink.CHANNEL_STABLE : installChannel.trim();
+        }
+    }
 
     enum ControlTraceOutcome {
         IN_FLIGHT("观测中"),
@@ -456,7 +496,10 @@ final class FeedbackDiagnosticProbes {
                 .append(" | 语音(米家/小布)=").append(d.miHomeVoiceEnabled()).append('/').append(d.oppoVoiceEnabled())
                 .append(" | 表盘车图=").append(d.wearDialCarMode())
                 .append("(排序").append(d.wearDialOrderedSlots()).append("/隐藏")
-                .append(d.wearDialHiddenSlots()).append(")\n");
+                .append(d.wearDialHiddenSlots()).append(')')
+                .append(" | 表盘外圈=").append(sanitizeDiagnosticText(d.wearDialRingStyle()))
+                .append(" | installChannel=").append(sanitizeDiagnosticText(d.installChannel()))
+                .append('\n');
         return out.toString();
     }
 
@@ -1595,7 +1638,9 @@ final class FeedbackDiagnosticProbes {
                 verdict,
                 dialProfile.carMode().name(),
                 dialProfile.slotOrder().size(),
-                dialProfile.hiddenActions().size());
+                dialProfile.hiddenActions().size(),
+                dialProfile.diagnosticGaugeSummary(),
+                WearInstallerLink.queryInstallerDiagnosticChannelSummary(app));
         return formatActiveConfigDigestSection(digest);
     }
 

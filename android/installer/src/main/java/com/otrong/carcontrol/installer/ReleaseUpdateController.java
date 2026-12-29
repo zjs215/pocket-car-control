@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -23,8 +24,9 @@ import java.io.IOException;
 import java.util.List;
 
 /**
- * Coordinates online release update checking, release notes display, self-update,
- * and Android PackageInstaller sessions for the companion phone APK.
+ * Coordinates online release update checking (across {@code STABLE} and opt-in {@code PREVIEW}
+ * tracks), channel switching with 28dp HyperOS informed-consent bottom sheet, release notes
+ * display, self-update, and Android PackageInstaller sessions for the companion phone APK.
  */
 final class ReleaseUpdateController {
     private static final long UPDATE_INTERVAL_MS = 300_000;
@@ -48,10 +50,12 @@ final class ReleaseUpdateController {
         int secondaryColor();
         default void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {}
         default void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {}
+        default void onPhoneInstalled(UpdateChannel.Channel channel, String releaseTag) {}
+        default InstallerUiKit uiKit() { return null; }
         default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
-    private record PreparedPhone(int id, String source) {}
+    private record PreparedPhone(int id, String source, String releaseTag, boolean preview) {}
 
     private final Activity activity;
     private final Handler main;
@@ -79,9 +83,12 @@ final class ReleaseUpdateController {
     private GitHubRelease.Release inlineNotes;
     private GitHubRelease.Asset latestInstaller;
     private boolean checkingRelease;
+    private long checkGeneration;
     private long lastReleaseCheck = -UPDATE_INTERVAL_MS;
     private int phoneSession = -1;
     private String phoneSource = "";
+    private String phoneReleaseTag = "";
+    private boolean phonePreviewSession;
 
     private final BroadcastReceiver phoneInstallResults = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -128,6 +135,10 @@ final class ReleaseUpdateController {
         return updates;
     }
 
+    UpdateChannel.Channel activeChannel() {
+        return UpdateChannel.load(host.deviceSettings());
+    }
+
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     void registerPhoneResults() {
         IntentFilter filter = new IntentFilter(PhoneInstall.resultAction(activity));
@@ -167,7 +178,11 @@ final class ReleaseUpdateController {
                         + "，Android 会阻止低构建号覆盖。");
             }
             operation.report("正在提交给安卓安装程序", -1);
-            return new PreparedPhone(PhoneInstall.prepare(activity, selected.bytes()), selected.label());
+            return new PreparedPhone(
+                    PhoneInstall.prepare(activity, selected.bytes()),
+                    selected.label(),
+                    selected.releaseTag(),
+                    selected.preview());
         }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()));
     }
 
@@ -175,18 +190,20 @@ final class ReleaseUpdateController {
         if (runner.isBusy() || phoneSession >= 0) return;
         GitHubRelease.Asset asset = latestInstaller;
         AppUpdate.Installed installed = PhoneInstall.selfVersion(activity);
-        if (installed == null || AppUpdate.availableInstallerVersion(asset, installed.version()) == null) return;
+        if (installed == null || AppUpdate.availableInstallerVersion(asset, installed) == null) return;
         host.focusPhoneFeedback();
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
             openInstallPermission(selfPermissionRequestCode);
             return;
         }
         runner.runOperation("正在下载安装助手新版", "安装助手更新失败。请检查网络或重试。", 90, false, operation -> {
-            operation.report("正在下载安装助手 v" + asset.version(), -1);
+            operation.report("正在下载安装助手 v" + asset.displayVersion(), -1);
             GitHubRelease.Download download = GitHubRelease.download(asset);
             operation.report("正在提交给安卓安装程序", -1);
             return new PreparedPhone(PhoneInstall.prepareSelf(activity, download.bytes()),
-                    download.source() + " · v" + asset.version());
+                    download.source() + " · v" + asset.displayVersion(),
+                    asset.tag(),
+                    asset.isPreview());
         }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()));
     }
 
@@ -212,6 +229,8 @@ final class ReleaseUpdateController {
         }
         phoneSession = prepared.id();
         phoneSource = prepared.source();
+        phoneReleaseTag = prepared.releaseTag() == null ? "" : prepared.releaseTag();
+        phonePreviewSession = prepared.preview();
         refreshPhoneVersion();
         try {
             PhoneInstall.commit(activity, phoneSession);
@@ -219,6 +238,8 @@ final class ReleaseUpdateController {
         } catch (IOException | SecurityException | IllegalStateException failed) {
             PhoneInstall.abandon(activity, phoneSession);
             phoneSession = -1;
+            phoneReleaseTag = "";
+            phonePreviewSession = false;
             refreshPhoneVersion();
             host.setStatus("安卓安装程序无法打开，请检查安装权限后重试。");
         }
@@ -240,11 +261,18 @@ final class ReleaseUpdateController {
             }
             PhoneInstall.abandon(activity, phoneSession);
         }
+        String finishedTag = phoneReleaseTag;
+        boolean finishedPreview = phonePreviewSession;
         phoneSession = -1;
+        phoneReleaseTag = "";
+        phonePreviewSession = false;
         host.focusPhoneFeedback();
         refreshPhoneVersion();
         if (state == PackageInstaller.STATUS_SUCCESS) {
             host.deviceSettings().edit().putString("target", InstallTarget.PHONE.name()).apply();
+            host.onPhoneInstalled(
+                    finishedPreview ? UpdateChannel.Channel.PREVIEW : UpdateChannel.Channel.STABLE,
+                    finishedTag);
             host.setStatus(phoneSource + "\n口袋车控已安装，可直接打开。");
             AppUpdate.Installed installed = PhoneInstall.installedVersion(activity);
             String installedVer = installed == null ? "" : installed.version();
@@ -263,27 +291,44 @@ final class ReleaseUpdateController {
     }
 
     void checkForUpdates() {
+        checkForUpdates(false);
+    }
+
+    void checkForUpdates(boolean force) {
         long now = SystemClock.elapsedRealtime();
         long interval = updates.isEmpty() ? 30_000 : UPDATE_INTERVAL_MS;
-        if (host.packages() == null || checkingRelease || now - lastReleaseCheck < interval) return;
+        if (host.packages() == null) return;
+        if (!force && (checkingRelease || now - lastReleaseCheck < interval)) return;
+
         checkingRelease = true;
         lastReleaseCheck = now;
+        final long generation = ++checkGeneration;
+        final UpdateChannel.Channel requestedChannel = activeChannel();
+        final int selfCode = selfInstallerCode();
         refreshUpdates();
+
         runner.versionWorker().execute(() -> {
-            GitHubRelease.Updates result = GitHubRelease.latestUpdates();
+            GitHubRelease.Updates result = GitHubRelease.latestUpdates(requestedChannel, selfCode);
             main.post(() -> {
-                if (activity.isDestroyed()) return;
+                if (activity.isDestroyed() || generation != checkGeneration) return;
                 updates = result;
                 checkingRelease = false;
                 refreshUpdates();
             });
-            GitHubRelease.Asset installer = GitHubRelease.latestInstaller(result.companion());
+            GitHubRelease.Asset installer = GitHubRelease.latestInstaller(
+                    result.companion(), requestedChannel, selfCode);
             main.post(() -> {
-                if (activity.isDestroyed() || lastReleaseCheck != now) return;
+                if (activity.isDestroyed() || generation != checkGeneration) return;
                 latestInstaller = installer;
                 refreshSelfUpdate();
             });
         });
+    }
+
+    private int selfInstallerCode() {
+        AppUpdate.Installed self = PhoneInstall.selfVersion(activity);
+        if (self == null || self.code() <= 0) return 0;
+        return (int) Math.min(Integer.MAX_VALUE, self.code());
     }
 
     void refreshUpdates() {
@@ -298,6 +343,8 @@ final class ReleaseUpdateController {
             return;
         }
 
+        UpdateChannel.Channel channel = activeChannel();
+        boolean previewMode = channel.isPreview();
         GitHubRelease.Release phoneOnlineRelease = updates.forTarget(InstallTarget.PHONE);
         GitHubRelease.Release wearOnlineRelease = updates.forTarget(activeWearableTarget());
         String summaryTag = formatOnlineReleaseSummaryTag(
@@ -305,17 +352,27 @@ final class ReleaseUpdateController {
                 wearOnlineRelease == null ? "" : wearOnlineRelease.tag());
         boolean hasAnyNotes = (phoneOnlineRelease != null && !phoneOnlineRelease.body().isEmpty())
                 || (wearOnlineRelease != null && !wearOnlineRelease.body().isEmpty());
+
         if (checkingRelease) {
-            updateSourceView.setText(R.string.update_checking);
-            updateSourceView.setTextColor(host.secondaryColor());
+            updateSourceView.setText(previewMode ? R.string.update_checking_preview : R.string.update_checking);
+            updateSourceView.setTextColor(previewMode ? host.palette().warning() : host.secondaryColor());
         } else if (!summaryTag.isEmpty()) {
-            updateSourceView.setText(activity.getString(
-                    hasAnyNotes ? R.string.update_checked_notes : R.string.update_checked,
-                    summaryTag));
-            updateSourceView.setTextColor(hasAnyNotes ? host.accentColor() : host.secondaryColor());
+            if (previewMode) {
+                updateSourceView.setText(activity.getString(
+                        updates.hasAnyPreviewRelease()
+                                ? R.string.update_preview_active
+                                : R.string.update_preview_fallback_stable,
+                        summaryTag));
+                updateSourceView.setTextColor(host.palette().warning());
+            } else {
+                updateSourceView.setText(activity.getString(
+                        hasAnyNotes ? R.string.update_checked_notes : R.string.update_checked,
+                        summaryTag));
+                updateSourceView.setTextColor(hasAnyNotes ? host.accentColor() : host.secondaryColor());
+            }
         } else if (lastReleaseCheck >= 0) {
-            updateSourceView.setText(R.string.update_unavailable);
-            updateSourceView.setTextColor(host.secondaryColor());
+            updateSourceView.setText(previewMode ? R.string.update_preview_unavailable : R.string.update_unavailable);
+            updateSourceView.setTextColor(previewMode ? host.palette().warning() : host.secondaryColor());
         }
 
         WearableProfile selectedWearable = host.selectedWearable();
@@ -333,6 +390,7 @@ final class ReleaseUpdateController {
         AppUpdate.Installed watch = matchesWatch && watchController.isWatchRead() ? watchController.watchedVersion() : null;
 
         AppUpdate phoneResult = showUpdate(packages, InstallTarget.PHONE, phone, phoneUpdateView, "", null);
+        syncPhoneInstallButtonLabel(phoneOnlineRelease, phoneResult);
         host.onPhoneReadinessUpdated(phone, phoneResult);
         boolean phoneHasUpdate = phoneResult.comparison() == AppUpdate.Comparison.UPDATE;
         InstallPackages.LocalPackage bandPackage = host.bandLocalPackage();
@@ -353,23 +411,42 @@ final class ReleaseUpdateController {
         boolean watchHasUpdate = watchPackage == null && watchResult.comparison() == AppUpdate.Comparison.UPDATE;
         resetWatchPackageButton.setVisibility(watchPackage == null ? View.GONE : View.VISIBLE);
 
-        applySectionBadge(phoneSectionBadge, R.string.target_phone, phoneHasUpdate);
+        applySectionBadge(phoneSectionBadge, R.string.target_phone, phoneHasUpdate, phoneResult.preview());
         boolean wearHasUpdate = selectedWearable == null
                 ? (bandHasUpdate || watchHasUpdate)
                 : (selectedWearable.isAndroidWatchApk() ? watchHasUpdate : bandHasUpdate);
+        boolean wearPreview = selectedWearable == null
+                ? (bandResult.preview() || watchResult.preview())
+                : (selectedWearable.isAndroidWatchApk() ? watchResult.preview() : bandResult.preview());
         for (TextView wearBadge : wearSectionBadges) {
-            applySectionBadge(wearBadge, R.string.target_wearable, wearHasUpdate);
+            applySectionBadge(wearBadge, R.string.target_wearable, wearHasUpdate, wearPreview);
         }
         host.onTabUpdateBadgesChanged(phoneHasUpdate, wearHasUpdate);
         refreshSelfUpdate();
         refreshReleaseNotes(phoneResult, bandResult, watchResult);
     }
 
-    private void applySectionBadge(TextView badge, int titleRes, boolean hasUpdate) {
+    private void syncPhoneInstallButtonLabel(GitHubRelease.Release phoneRelease, AppUpdate phoneResult) {
+        if (installPhoneButton == null) return;
+        if (phoneRelease != null && phoneRelease.isPreview()
+                && phoneResult != null
+                && (phoneResult.comparison() == AppUpdate.Comparison.UPDATE
+                    || phoneResult.comparison() == AppUpdate.Comparison.UNKNOWN)) {
+            installPhoneButton.setText(activity.getString(
+                    R.string.install_preview_version,
+                    phoneRelease.version(),
+                    phoneRelease.badgeOrDefault()));
+        } else {
+            installPhoneButton.setText(R.string.install_or_update);
+        }
+    }
+
+    private void applySectionBadge(TextView badge, int titleRes, boolean hasUpdate, boolean isPreview) {
         if (badge == null) return;
         String base = activity.getString(titleRes);
         badge.setText(hasUpdate ? activity.getString(R.string.update_tab, base) : base);
-        badge.setTextColor(hasUpdate ? host.accentColor() : host.secondaryColor());
+        int activeColor = isPreview ? host.palette().warning() : host.accentColor();
+        badge.setTextColor(hasUpdate ? activeColor : host.secondaryColor());
     }
 
     static String formatOnlineReleaseSummaryTag(String phoneTag, String wearTag) {
@@ -383,12 +460,15 @@ final class ReleaseUpdateController {
     private void refreshSelfUpdate() {
         if (selfUpdatePanel == null || selfUpdateText == null) return;
         AppUpdate.Installed self = PhoneInstall.selfVersion(activity);
-        String next = AppUpdate.availableInstallerVersion(latestInstaller, self == null ? "" : self.version());
+        String next = AppUpdate.availableInstallerVersion(latestInstaller, self);
         if (next == null || self == null) {
             selfUpdatePanel.setVisibility(View.GONE);
             return;
         }
-        selfUpdateText.setText("发现安装助手新版 v" + next + "（当前 " + self.label() + "）· 点此更新");
+        String prefix = (latestInstaller != null && latestInstaller.isPreview())
+                ? "发现安装助手预览版 v"
+                : "发现安装助手新版 v";
+        selfUpdateText.setText(prefix + next + "（当前 " + self.label() + "）· 点此更新");
         selfUpdatePanel.setVisibility(View.VISIBLE);
     }
 
@@ -407,13 +487,24 @@ final class ReleaseUpdateController {
         };
         GitHubRelease.Release release = updates.forTarget(target);
         inlineNotes = hasOnlineUpdate(update) ? release : null;
-        if (inlineNotes == null || inlineNotes.body().isEmpty()) {
+        if (inlineNotes == null || (inlineNotes.body().isEmpty() && inlineNotes.knownRisks().isEmpty())) {
             releaseNotesPanel.setVisibility(View.GONE);
             return;
         }
         releaseNotesTitle.setText(releaseNotesHeading(inlineNotes));
-        releaseNotesBody.setText(inlineNotes.body());
+        releaseNotesTitle.setTextColor(inlineNotes.isPreview() ? host.palette().warning() : host.accentColor());
+        releaseNotesBody.setText(composeReleaseNotesBody(inlineNotes));
         releaseNotesPanel.setVisibility(View.VISIBLE);
+    }
+
+    private String composeReleaseNotesBody(GitHubRelease.Release release) {
+        if (release == null) return "";
+        if (release.isPreview() && !release.knownRisks().isEmpty()) {
+            String riskHeader = activity.getString(R.string.preview_known_risks_prefix, release.knownRisks());
+            if (release.body().isEmpty()) return riskHeader;
+            return riskHeader + "\n\n" + release.body();
+        }
+        return release.body();
     }
 
     static InstallTarget selectStackedReleaseNotesTarget(WearableProfile selectedWearable,
@@ -443,7 +534,9 @@ final class ReleaseUpdateController {
     }
 
     static boolean hasOnlineUpdate(AppUpdate update) {
-        return update != null && update.online() && update.comparison() != AppUpdate.Comparison.CURRENT;
+        return update != null && update.online()
+                && update.comparison() != AppUpdate.Comparison.CURRENT
+                && update.comparison() != AppUpdate.Comparison.AHEAD_PREVIEW;
     }
 
     private String releaseNotesHeading(GitHubRelease.Release release) {
@@ -466,41 +559,125 @@ final class ReleaseUpdateController {
         showReleaseNotesDialog(true);
     }
 
-    private void showReleaseNotesDialog(boolean includeAllChannels) {
+    private void showReleaseNotesDialog(boolean includeChannelSwitcher) {
         GitHubRelease.Release phoneRel = updates.forTarget(InstallTarget.PHONE);
         GitHubRelease.Release wearRel = updates.forTarget(activeWearableTarget());
         String dialogTitle;
         String dialogBody;
-        if (!includeAllChannels && inlineNotes != null && !inlineNotes.body().isEmpty()) {
+        if (!includeChannelSwitcher && inlineNotes != null
+                && (!inlineNotes.body().isEmpty() || !inlineNotes.knownRisks().isEmpty())) {
             dialogTitle = releaseNotesHeading(inlineNotes);
-            dialogBody = inlineNotes.body();
-        } else if (phoneRel != null && !phoneRel.body().isEmpty()
-                && wearRel != null && !wearRel.body().isEmpty()
+            dialogBody = composeReleaseNotesBody(inlineNotes);
+        } else if (phoneRel != null && !composeReleaseNotesBody(phoneRel).isEmpty()
+                && wearRel != null && !composeReleaseNotesBody(wearRel).isEmpty()
                 && !phoneRel.tag().equalsIgnoreCase(wearRel.tag())) {
-            dialogTitle = activity.getString(R.string.release_notes_title,
-                    formatOnlineReleaseSummaryTag(phoneRel.tag(), wearRel.tag()));
-            dialogBody = "【" + releaseNotesHeading(phoneRel) + "】\n" + phoneRel.body()
-                    + "\n\n【" + releaseNotesHeading(wearRel) + "】\n" + wearRel.body();
+            dialogTitle = includeChannelSwitcher
+                    ? activity.getString(R.string.channel_dialog_title)
+                    : activity.getString(R.string.release_notes_title,
+                            formatOnlineReleaseSummaryTag(phoneRel.tag(), wearRel.tag()));
+            dialogBody = "【" + releaseNotesHeading(phoneRel) + "】\n" + composeReleaseNotesBody(phoneRel)
+                    + "\n\n【" + releaseNotesHeading(wearRel) + "】\n" + composeReleaseNotesBody(wearRel);
         } else {
-            GitHubRelease.Release single = (inlineNotes != null && !inlineNotes.body().isEmpty())
+            GitHubRelease.Release single = (!includeChannelSwitcher && inlineNotes != null
+                    && !composeReleaseNotesBody(inlineNotes).isEmpty())
                     ? inlineNotes
-                    : (phoneRel != null && !phoneRel.body().isEmpty() ? phoneRel : wearRel);
-            if (single == null || single.body().isEmpty()) return;
-            dialogTitle = releaseNotesHeading(single);
-            dialogBody = single.body();
+                    : (phoneRel != null && !composeReleaseNotesBody(phoneRel).isEmpty() ? phoneRel : wearRel);
+            if (single == null || composeReleaseNotesBody(single).isEmpty()) {
+                if (!includeChannelSwitcher) return;
+                dialogTitle = activity.getString(R.string.channel_dialog_title);
+                dialogBody = activity.getString(R.string.channel_notes_empty);
+            } else {
+                dialogTitle = includeChannelSwitcher
+                        ? activity.getString(R.string.channel_dialog_title)
+                        : releaseNotesHeading(single);
+                dialogBody = "【" + releaseNotesHeading(single) + "】\n" + composeReleaseNotesBody(single);
+            }
         }
-        InstallerBottomSheet.create(activity, host.palette())
+
+        InstallerUiKit kit = host.uiKit();
+        if (!includeChannelSwitcher || kit == null) {
+            InstallerBottomSheet.create(activity, host.palette())
+                    .title(dialogTitle)
+                    .message(dialogBody)
+                    .selectableMessage(true)
+                    .primaryAction(android.R.string.ok, null)
+                    .show();
+            return;
+        }
+
+        InstallerBottomSheet.Handle[] sheetRef = new InstallerBottomSheet.Handle[1];
+        LinearLayout custom = kit.column();
+        UpdateChannel.Channel current = activeChannel();
+
+        InstallerUiKit.SegmentedCapsuleBar channelBar = kit.new SegmentedCapsuleBar(
+                activity,
+                new CharSequence[]{
+                        activity.getString(R.string.channel_tab_stable),
+                        activity.getString(R.string.channel_tab_preview)
+                },
+                false);
+        channelBar.select(current.isPreview() ? 1 : 0, false);
+        kit.add(custom, channelBar, 0);
+
+        TextView channelHint = kit.mutedText(
+                activity.getString(current.isPreview() ? R.string.channel_hint_preview : R.string.channel_hint_stable),
+                12.5f);
+        kit.add(custom, channelHint, 8);
+
+        if (!TextUtils.isEmpty(dialogBody)) {
+            LinearLayout notesBox = kit.insetTile();
+            TextView notesText = kit.mutedText(dialogBody, 13.5f);
+            notesText.setTextIsSelectable(true);
+            kit.add(notesBox, notesText, 0);
+            kit.add(custom, notesBox, 12);
+        }
+
+        channelBar.setOnTabSelectedListener(index -> {
+            UpdateChannel.Channel target = index == 1
+                    ? UpdateChannel.Channel.PREVIEW
+                    : UpdateChannel.Channel.STABLE;
+            if (target == activeChannel()) return;
+            if (target == UpdateChannel.Channel.PREVIEW) {
+                if (sheetRef[0] != null) sheetRef[0].dismiss();
+                showPreviewConsentSheet();
+            } else {
+                applyChannelSelection(UpdateChannel.Channel.STABLE);
+                if (sheetRef[0] != null) sheetRef[0].dismiss();
+            }
+        });
+
+        sheetRef[0] = InstallerBottomSheet.create(activity, host.palette())
                 .title(dialogTitle)
-                .message(dialogBody)
-                .selectableMessage(true)
+                .customView(custom, true)
                 .primaryAction(android.R.string.ok, null)
                 .show();
+    }
+
+    private void showPreviewConsentSheet() {
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.channel_consent_title)
+                .message(R.string.channel_consent_body)
+                .primaryAction(R.string.channel_consent_confirm,
+                        () -> applyChannelSelection(UpdateChannel.Channel.PREVIEW))
+                .secondaryAction(R.string.channel_consent_cancel, null)
+                .show();
+    }
+
+    private void applyChannelSelection(UpdateChannel.Channel next) {
+        UpdateChannel.save(host.deviceSettings(), next, System.currentTimeMillis());
+        host.setStatus(activity.getString(next.isPreview()
+                ? R.string.channel_switched_preview
+                : R.string.channel_switched_stable));
+        checkForUpdates(true);
     }
 
     private AppUpdate showUpdate(BundledPackages packages, InstallTarget target, AppUpdate.Installed installed,
                                  TextView label, String installedLabel, InstallPackages.LocalPackage local) {
         BundledPackages.Package bundled = target.bundled(packages);
-        AppUpdate update = AppUpdate.compare(bundled, updates.forTarget(target), target, installed);
+        UpdateChannel.Channel channel = activeChannel();
+        boolean hasHistory = UpdateChannel.hasPreviewHistory(host.deviceSettings());
+        AppUpdate update = AppUpdate.compare(
+                bundled, updates.forTarget(target), target, installed, channel, hasHistory);
         if (local != null) {
             String detail = activity.getString(R.string.local_package_selected, installedLabel,
                     local.selected().label(), local.name());
@@ -514,17 +691,28 @@ final class ReleaseUpdateController {
             label.setText(installedLabel.isEmpty() ? detail : installedLabel + "\n" + detail);
             return update;
         }
-        String available = activity.getString(update.online() ? R.string.update_online_version : R.string.update_local_version,
-                update.available());
+        int onlineFormatRes = update.preview()
+                ? R.string.update_online_preview_version
+                : R.string.update_online_version;
+        String available = activity.getString(
+                update.online() ? onlineFormatRes : R.string.update_local_version,
+                update.displayVersion());
         boolean newer = update.comparison() == AppUpdate.Comparison.UPDATE;
         String detail = switch (update.comparison()) {
             case UPDATE -> activity.getString(R.string.update_available, available);
             case CURRENT -> activity.getString(R.string.update_current, available);
             case UNKNOWN -> activity.getString(R.string.update_package, available);
             case CODE_CONFLICT -> activity.getString(R.string.update_code_conflict, available,
-                    installed.code(), bundled == null ? 0 : bundled.versionCode());
+                    installed.code(), update.availableCode() > 0
+                            ? update.availableCode()
+                            : (bundled == null ? 0 : bundled.versionCode()));
+            case AHEAD_PREVIEW -> activity.getString(R.string.update_ahead_preview,
+                    installed == null ? "" : installed.label(),
+                    installed == null ? 0L : installed.code(),
+                    available);
         };
-        label.setTextColor(newer ? host.accentColor() : host.secondaryColor());
+        int highlightColor = update.preview() ? host.palette().warning() : host.accentColor();
+        label.setTextColor(newer ? highlightColor : host.secondaryColor());
         label.setText(installedLabel.isEmpty() ? detail : installedLabel + "\n" + detail);
         return update;
     }

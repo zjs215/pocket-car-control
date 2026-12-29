@@ -433,8 +433,12 @@ final class WearDiagnostics {
             if (canonical != null && canonical != action) {
                 out.append('(').append(canonical.id).append(')');
             }
-            if (control != null && !control.slotLabel().isEmpty()) {
-                out.append(" | label=").append(sanitizeText(control.slotLabel()));
+            String diagLabel = control != null ? control.slotLabel() : "";
+            if (diagLabel.isEmpty() && brand != null && brand.isTwoWheel()) {
+                diagLabel = brand.defaultActionLabel(action);
+            }
+            if (!diagLabel.isEmpty()) {
+                out.append(" | label=").append(sanitizeText(diagLabel));
             }
             if (target == null) {
                 out.append(" | target=null");

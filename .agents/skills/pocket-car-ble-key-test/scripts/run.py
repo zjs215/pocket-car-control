@@ -154,6 +154,8 @@ def main():
     sources = android / "app/src/test/java" / PACKAGE.replace(".", "/")
     suites = list(SUITES)
     production = android / "app/src/main/java" / PACKAGE.replace(".", "/")
+    if (production / "ConnectedRssiSchedule.java").exists():
+        suites.append("LockedApproachCadenceTest")
     if any((production / name).exists() for name in ("DepartureWalkDetector.java", "PowerOffDepartureGuard.java")):
         suites.append("BlePowerOffDepartureGuardTest")
     missing = [s for s in suites if not (sources / (s + ".java")).is_file()]

@@ -32,6 +32,17 @@ interface WearTransport {
     Availability probe();
     void connect();
     void send(String node, String text, Consumer<String> onFailure);
+
+    default void send(String node, String text, Runnable onComplete, Consumer<String> onFailure) {
+        boolean[] failed = {false};
+        send(node, text, reason -> {
+            failed[0] = true;
+            if (onFailure != null) onFailure.accept(reason);
+        });
+        if (!failed[0] && onComplete != null) {
+            onComplete.run();
+        }
+    }
     void close();
     String status();
     List<String> connectedDevices();

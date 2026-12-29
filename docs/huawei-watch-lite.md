@@ -17,6 +17,19 @@
 | 表端 `.hap` 证书 SHA-256 | 编译期 `-PhuaweiWatchCertSha256=<64位HEX>` 或 `.local/huawei-wear.properties` `watchCertSha256=`；亦可在手机端「穿戴设备 → 华为运动手表 → 配置表端 .hap 证书 SHA-256 指纹」运行时填入并立即重连 | AGC 生成表端调试/发布 `.cer` 后提取公钥证书 SHA-256 填入 |
 
 ## 3. 表端编译、签名与 GitHub Actions 流水线
+
+### GT 真机联调
+
+定向调试包使用 `huawei/watch-lite/gt-device/index.js` 中的单页实现。主题背景和单屏内容均占满 454 × 454 画布。双页模式在左右各留 38 像素，右侧放分页指示。四键布局的两行按钮尺寸相同。
+
+- 在仓库根执行 `node huawei/watch-lite/gt-device/verify.cjs`，用模拟消息验证握手、状态回读、切车、取消和超时。已安装 Playwright 和 Chromium 的环境还可以执行 `node huawei/watch-lite/gt-device/preview.cjs <仓库外的预览图.png>` 检查布局。
+- 安装 `band` 锁定依赖后执行 `node huawei/watch-lite/gt-device/stage.mjs <仓库外的空目录>`，将六个脚本交给私有打包流程。签名后提取脚本核对内容，在无正则运行时复查启动和交互。不要提交签名材料、设备清单或调试 HAP。
+- 配套手机构建使用 `huaweiWatchCertSha256` 和 `huaweiWatchCertFile` 指定同一表端证书，生成 Lite 通信所需的对端标识。设备已连接、已收到状态和车辆已执行分别核对。
+
+### 常规 Lite 工程与构建校验
+
+下列命令和手动工作流使用 `entry` 工程。单页真机包需另行执行上面的暂存与签名步骤。
+
 - **API 版本锁定**：`huawei/watch-lite/entry/src/main/config.json`、`hvigor/hvigor-config.json5` 与 `build-profile.json5` 严格锁定 `apiType: "faMode"`、`compatibleSdkVersion: "4.0.0(10)"`、`targetSdkVersion: "5.0.0(12)"`（纯净 FA 工程无 `AppScope/`、`.MainAbility` 标准入口、`114×114` + `41×41` 双图标，并在打包前将高版本 CLI 的 `compileSdkVersion` 归一至 `5.0.0.71`），通配 HarmonyOS 4.0–6.0 各代轻鸿蒙固件并规避 `Error 40（配置文件格式错误）`。
 - **单页体积红线**：拆分为 `pages/index/index`（座舱 + 4/5 槽车控 + 确认/锁屏待续发弹层）与 `pages/settings/settings`（腕上车库多车切换 + 操控/主题/签名切换），单页源码严格控制在 `<= 24 KB`（远低于 Lite Wearable `48 KB` 页面内存上限）。
 - **本地校验和未签名试编译**

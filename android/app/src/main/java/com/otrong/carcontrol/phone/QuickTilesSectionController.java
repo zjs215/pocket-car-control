@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -21,7 +22,6 @@ import android.widget.Toast;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -53,13 +53,27 @@ final class QuickTilesSectionController {
     }
 
     static String cardSubtitle(boolean enabled, int mappedActionCount) {
+        return cardSubtitle(enabled, mappedActionCount, true);
+    }
+
+    static String cardSubtitle(boolean enabled, int mappedActionCount, boolean armed) {
         if (!enabled) {
             return "下拉系统控制中心点按控车";
         }
         if (mappedActionCount <= 0) {
             return "请先在座舱绑定并刷新支持的官方小组件";
         }
+        if (!armed) {
+            return "点按添加到控制中心 · 控车前需在座舱开启允许车控";
+        }
         return "点按功能直接添加到系统控制中心";
+    }
+
+    static boolean shouldRetryTileAddWithResourceIcon(int resultCode, boolean usedBitmapIcon) {
+        return usedBitmapIcon
+                && resultCode != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
+                && resultCode != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+                && resultCode != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED;
     }
 
     LinearLayout buildPanel() {
@@ -86,6 +100,7 @@ final class QuickTilesSectionController {
             app.setQuickTilesEnabled(checked);
             if (checked) {
                 QuickTileIcons.syncActiveVehicleTileIcons(app);
+                QuickTiles.syncComponentsEnabled(app);
             }
             lastRenderedSignature = "";
             refreshTilesPanel();
@@ -109,7 +124,7 @@ final class QuickTilesSectionController {
             return;
         }
         if (!enabled) {
-            subtitleView.setText(cardSubtitle(false, 0));
+            subtitleView.setText(cardSubtitle(false, 0, false));
             chipsContainer.setVisibility(View.GONE);
             chipsContainer.removeAllViews();
             lastRenderedSignature = "disabled";
@@ -117,12 +132,13 @@ final class QuickTilesSectionController {
         }
 
         QuickTileIcons.syncActiveVehicleTileIcons(app);
+        QuickTiles.syncComponentsEnabled(app);
         Map<CarAction, BrandAdapter.Control> raw = app.widgets == null
                 ? Collections.<CarAction, BrandAdapter.Control>emptyMap()
                 : app.widgets.resolve();
         Map<CarAction, QuickTiles.ResolvedTile> resolvedMap = QuickTiles.resolveTiles(app.brand, raw);
-        List<CarAction> actions = collectAddableActions(resolvedMap);
-        subtitleView.setText(cardSubtitle(true, actions.size()));
+        List<CarAction> actions = QuickTiles.collectAddableActions(resolvedMap);
+        subtitleView.setText(cardSubtitle(true, actions.size(), app.isArmed()));
 
         if (actions.isEmpty()) {
             chipsContainer.setVisibility(View.GONE);
@@ -244,20 +260,6 @@ final class QuickTilesSectionController {
         iconView.setImageTintList(ColorStateList.valueOf(tint));
     }
 
-    private static List<CarAction> collectAddableActions(Map<CarAction, QuickTiles.ResolvedTile> resolvedMap) {
-        if (resolvedMap == null || resolvedMap.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<CarAction> actions = new ArrayList<>();
-        for (CarAction action : QuickTiles.supportedActions()) {
-            QuickTiles.ResolvedTile resolved = resolvedMap.get(action);
-            if (resolved != null && resolved.control() != null && resolved.control().target() != null) {
-                actions.add(action);
-            }
-        }
-        return actions;
-    }
-
     private String buildRenderSignature(
             List<CarAction> actions,
             Map<CarAction, QuickTiles.ResolvedTile> resolvedMap,
@@ -286,11 +288,12 @@ final class QuickTilesSectionController {
             return;
         }
         QuickTileIcons.syncActiveVehicleTileIcons(app);
+        QuickTiles.syncComponentsEnabled(app);
         Map<CarAction, BrandAdapter.Control> raw = app.widgets == null
                 ? Collections.<CarAction, BrandAdapter.Control>emptyMap()
                 : app.widgets.resolve();
         Map<CarAction, QuickTiles.ResolvedTile> resolvedMap = QuickTiles.resolveTiles(app.brand, raw);
-        List<CarAction> actions = collectAddableActions(resolvedMap);
+        List<CarAction> actions = QuickTiles.collectAddableActions(resolvedMap);
         if (actions.isEmpty()) {
             Toast.makeText(activity, "当前没有可添加的功能，请先绑定并刷新支持的官方小组件", Toast.LENGTH_LONG).show();
             return;
@@ -338,33 +341,74 @@ final class QuickTilesSectionController {
             Toast.makeText(activity, "卡片映射已变化，请重新选择功能", Toast.LENGTH_SHORT).show();
             return;
         }
+        QuickTiles.syncComponentsEnabled(app);
         String tileLabel = QuickTiles.pickerLabel(app.brand, action, current);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             StatusBarManager statusBar = activity.getSystemService(StatusBarManager.class);
             if (statusBar != null) {
+                Icon preferredIcon = QuickTiles.displayIcon(app, action, current);
+                boolean bitmapIcon = preferredIcon.getType() != Icon.TYPE_RESOURCE;
                 try {
                     statusBar.requestAddTileService(
                             component,
                             tileLabel,
-                            QuickTiles.displayIcon(app, action, current),
+                            preferredIcon,
                             activity.getMainExecutor(),
                             resultCode -> {
-                                String message = switch (resultCode) {
-                                    case StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                                            "已将「" + tileLabel + "」添加到控制中心";
-                                    case StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                                            "控制中心已存在「" + tileLabel + "」";
-                                    default -> "请下拉控制中心点「编辑」添加「" + tileLabel + "」";
-                                };
-                                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+                                if (shouldRetryTileAddWithResourceIcon(resultCode, bitmapIcon)) {
+                                    Icon resIcon = Icon.createWithResource(
+                                            app, QuickTiles.fallbackResourceFor(app.brand, action, current));
+                                    try {
+                                        statusBar.requestAddTileService(
+                                                component,
+                                                tileLabel,
+                                                resIcon,
+                                                activity.getMainExecutor(),
+                                                retryCode -> handleTileAddResult(tileLabel, retryCode));
+                                        return;
+                                    } catch (RuntimeException ignored) {
+                                        showManualTileEditGuide(tileLabel);
+                                        return;
+                                    }
+                                }
+                                handleTileAddResult(tileLabel, resultCode);
                             });
                     return;
                 } catch (RuntimeException ignored) {
                 }
             }
         }
-        dialogs.builder().setTitle("添加「" + tileLabel + "」")
-                .setMessage("请下拉系统控制中心，点击「编辑」后将「" + tileLabel + "」拖入快捷开关栏。")
+        showManualTileEditGuide(tileLabel);
+    }
+
+    private void handleTileAddResult(String tileLabel, int resultCode) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+            String armedSuffix = app.isArmed() ? "" : "（控车前请在座舱开启允许车控）";
+            Toast.makeText(activity, "已将「" + tileLabel + "」添加到控制中心" + armedSuffix, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+            Toast.makeText(activity, "控制中心已存在「" + tileLabel + "」", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED) {
+            return;
+        }
+        showManualTileEditGuide(tileLabel);
+    }
+
+    private void showManualTileEditGuide(String tileLabel) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        String disarmHint = app.isArmed()
+                ? ""
+                : "\n\n提示：添加后请记得在口袋车控「座舱」页开启「允许车控」，否则点按开关会被安全拦截。";
+        dialogs.builder()
+                .setTitle("添加「" + tileLabel + "」")
+                .setMessage("当前系统需从控制中心编辑页手动拖入：\n\n"
+                        + "1. 从屏幕右上角下拉打开「系统控制中心」\n"
+                        + "2. 点击「编辑」，在底部找到口袋车控的「" + tileLabel + "」添加到上方即可（已自动隐藏当前车辆未配置的其他开关，不会拖错）。"
+                        + disarmHint)
                 .setPositiveButton("知道了", null)
                 .show();
     }

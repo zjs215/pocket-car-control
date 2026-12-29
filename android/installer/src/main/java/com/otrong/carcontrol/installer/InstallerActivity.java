@@ -28,6 +28,7 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -85,6 +86,7 @@ public final class InstallerActivity extends Activity {
     private TextView headerReadinessPill;
     private TextView headerThemeButton;
     private InstallerBottomNavBar bottomNavBar;
+    private InstallerBottomNavScrollHideTracker navScrollHideTracker;
     private InstallerMiuixPrimitives.AnchoredGlassBarHost bottomDockHost;
     private InstallerMiuixPrimitives.BackdropBlurView bottomBlurView;
 
@@ -351,6 +353,15 @@ public final class InstallerActivity extends Activity {
                     bottomNavBar.setTabBadge(1, wearHasUpdate);
                 }
             }
+            @Override public void onPhoneInstalled(UpdateChannel.Channel channel, String releaseTag) {
+                WearInstallStatusStore.recordPhoneInstall(
+                        WearInstallStatusStore.prefsStore(
+                                getSharedPreferences(WearInstallStatusStore.PREFS_NAME, MODE_PRIVATE)),
+                        channel,
+                        releaseTag,
+                        System.currentTimeMillis());
+            }
+            @Override public InstallerUiKit uiKit() { return uiKit; }
             @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
         });
 
@@ -838,6 +849,9 @@ public final class InstallerActivity extends Activity {
                 this::onNavBarScrubPositionChanged,
                 this::onNavBarScrubSettled);
         bottomNavBar.setBackdropBlurSource(sceneLayer);
+        bottomNavBar.setOnHideFractionChangedListener(fraction -> syncBottomDockScrollOffset());
+        navScrollHideTracker = InstallerBottomNavScrollHideTracker.forDensity(
+                getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(58), Gravity.BOTTOM);
         navLp.leftMargin = dp(18);
@@ -847,15 +861,90 @@ public final class InstallerActivity extends Activity {
     }
 
     private void attachCollapsingHeaderScroll() {
-        View.OnScrollChangeListener listener = (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            syncCollapsingHeaderAndGlass();
-        };
         if (phoneScroll != null) {
-            phoneScroll.setOnScrollChangeListener(listener);
+            phoneScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                onWorkspaceVerticalScroll(WorkspaceTab.PHONE, phoneScroll, scrollY);
+                syncCollapsingHeaderAndGlass();
+            });
         }
         if (wearScroll != null) {
-            wearScroll.setOnScrollChangeListener(listener);
+            wearScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                onWorkspaceVerticalScroll(WorkspaceTab.WEARABLE, wearScroll, scrollY);
+                syncCollapsingHeaderAndGlass();
+            });
         }
+    }
+
+    private ScrollView activeWorkspaceScroller() {
+        return activeTab == WorkspaceTab.WEARABLE ? wearScroll : phoneScroll;
+    }
+
+    private int resolveBottomNavHideTranslationPx() {
+        if (bottomNavBar == null) return 0;
+        int bottomMargin = dp(10);
+        if (bottomNavBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+            bottomMargin = Math.max(0, mlp.bottomMargin);
+        }
+        return InstallerBottomNavScrollHideTracker.computeFullHideTranslationPx(
+                bottomNavBar.getHeight(), dp(58), bottomMargin, dp(16));
+    }
+
+    private boolean isTouchExplorationActive() {
+        AccessibilityManager am = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        return am != null && am.isEnabled() && am.isTouchExplorationEnabled();
+    }
+
+    private boolean isImeOpen() {
+        return imeBottom > insetBottom + dp(44);
+    }
+
+    private void syncBottomDockScrollOffset() {
+        if (bottomDockHost == null) return;
+        if (isImeOpen() || bottomNavBar == null || bottomNavBar.getVisibility() != View.VISIBLE) {
+            bottomDockHost.setTranslationY(0f);
+            return;
+        }
+        float hideFraction = bottomNavBar.hideFraction();
+        bottomDockHost.setTranslationY(hideFraction * dp(66));
+        if (bottomBlurView != null
+                && bottomDockHost.getVisibility() == View.VISIBLE
+                && bottomBlurView.isLiveBlurActive()) {
+            bottomBlurView.invalidate();
+        }
+    }
+
+    private void onWorkspaceVerticalScroll(
+            WorkspaceTab sourceTab, ScrollView scroller, int scrollY) {
+        if (navScrollHideTracker == null || bottomNavBar == null) return;
+        if (sourceTab != activeTab) return;
+        boolean deckSwiping = tabDeck != null
+                && Math.abs(tabDeck.currentPosition() - InstallerTwoTabDeck.tabIndex(activeTab)) > 0.02f;
+        boolean suppress = isImeOpen()
+                || deckSwiping
+                || bottomNavBar.isUserInteracting()
+                || isTouchExplorationActive();
+        int maxRange = InstallerBottomNavScrollHideTracker.computeMaxScrollRangePx(scroller);
+        boolean shouldHide = navScrollHideTracker.onScroll(scrollY, maxRange, suppress);
+        bottomNavBar.setScrollHidden(shouldHide, true, resolveBottomNavHideTranslationPx());
+    }
+
+    private void revealBottomNavBar(boolean animate) {
+        if (navScrollHideTracker != null) {
+            navScrollHideTracker.reveal();
+            ScrollView activeScroller = activeWorkspaceScroller();
+            if (activeScroller != null) {
+                navScrollHideTracker.reanchor(
+                        activeScroller.getScrollY(),
+                        InstallerBottomNavScrollHideTracker.computeMaxScrollRangePx(activeScroller));
+            }
+        }
+        if (bottomNavBar != null) {
+            bottomNavBar.setScrollHidden(
+                    false,
+                    animate && !isImeOpen(),
+                    resolveBottomNavHideTranslationPx());
+        }
+        syncBottomDockScrollOffset();
     }
 
     private void syncCollapsingHeaderAndGlass() {
@@ -889,6 +978,10 @@ public final class InstallerActivity extends Activity {
     private void onTabDeckPositionChanged(float position) {
         if (bottomNavBar != null) {
             bottomNavBar.setScrollPosition(position);
+            if (bottomNavBar.isScrollHidden()
+                    && Math.abs(position - InstallerTwoTabDeck.tabIndex(activeTab)) > 0.04f) {
+                revealBottomNavBar(true);
+            }
         }
         syncCollapsingHeaderAndGlass();
     }
@@ -935,6 +1028,7 @@ public final class InstallerActivity extends Activity {
         if (bottomNavBar != null) {
             bottomNavBar.setSelectedTab(target);
         }
+        revealBottomNavBar(true);
         syncActiveWorkspaceSideEffects();
         syncCollapsingHeaderAndGlass();
     }
@@ -978,9 +1072,11 @@ public final class InstallerActivity extends Activity {
         if (bottomNavBar != null) {
             bottomNavBar.setSelectedTab(activeTab);
         }
+        boolean shouldAnimate = animate && screenInitializationComplete && visible;
         if (tabDeck != null) {
-            tabDeck.setTab(activeTab, animate && screenInitializationComplete && visible);
+            tabDeck.setTab(activeTab, shouldAnimate);
         }
+        revealBottomNavBar(shouldAnimate);
         syncCollapsingHeaderAndGlass();
     }
 
@@ -1262,6 +1358,11 @@ public final class InstallerActivity extends Activity {
         }));
         uiKit.add(bandSettings, diagRow, 6);
 
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.channel_switch_entry, () -> {
+            dismissBandAdvancedToolsSheet();
+            releaseController.showAllReleaseNotesDialog();
+        }), 6);
+
         bandController.bindViews(bandTitle, bandProduct, bandDevice, bandOnboarding,
                 wizardStepper, wizardKeyBox, wizardCompleteBox, astroBoxPanel, astroGuide, copyTroubleshooting,
                 connectBandButton, installBandButton, bandActions, bandSettings,
@@ -1428,6 +1529,10 @@ public final class InstallerActivity extends Activity {
                 () -> watchController.rescan());
         uiKit.addEqualButton(watchActions, topRescanButton);
         uiKit.add(connectStagePanel, watchActions, 8);
+        Button grantSelfUpdateButton = uiKit.secondaryButton(
+                R.string.watch_grant_self_update_action,
+                () -> watchController.grantSelfUpdatePermission());
+        uiKit.add(connectStagePanel, grantSelfUpdateButton, 8);
         uiKit.add(wirelessWorkspace, connectStagePanel, 0);
 
         watchManualSection = uiKit.column();
@@ -1901,19 +2006,43 @@ public final class InstallerActivity extends Activity {
         return null;
     }
 
+    private GitHubRelease.Release matchedOnlineWearRelease(InstallTarget installedTarget, String cleanVersion) {
+        if (installedTarget == null || installedTarget == InstallTarget.PHONE || cleanVersion.isEmpty()) {
+            return null;
+        }
+        boolean localOverride = installedTarget == InstallTarget.WATCH
+                ? (watchPackage != null)
+                : (bandPackage != null);
+        if (localOverride || releaseController == null) {
+            return null;
+        }
+        GitHubRelease.Release rel = releaseController.updates().forTarget(installedTarget);
+        if (rel != null && cleanVersion.equals(rel.version())) {
+            return rel;
+        }
+        return null;
+    }
+
     private void persistWearableInstallStatus(InstallTarget installedTarget, String installedVersion) {
         lastInstalledWearVersion = installedVersion == null ? "" : installedVersion.trim();
         long nowMs = System.currentTimeMillis();
         String deviceLabel = selectedWearable != null
                 ? getString(selectedWearable.label)
                 : getString(R.string.wearable_product);
+        GitHubRelease.Release matched = matchedOnlineWearRelease(installedTarget, lastInstalledWearVersion);
+        UpdateChannel.Channel installChannel = (matched != null && matched.isPreview())
+                ? UpdateChannel.Channel.PREVIEW
+                : UpdateChannel.Channel.STABLE;
+        String releaseTag = matched == null ? "" : matched.tag();
         if (WearInstallStatusStore.recordInstall(
                 WearInstallStatusStore.prefsStore(
                         getSharedPreferences(WearInstallStatusStore.PREFS_NAME, MODE_PRIVATE)),
                 installedTarget,
                 lastInstalledWearVersion,
                 deviceLabel,
-                nowMs)) {
+                nowMs,
+                installChannel,
+                releaseTag)) {
             lastInstalledWearAtMs = nowMs;
         }
     }
@@ -1922,13 +2051,21 @@ public final class InstallerActivity extends Activity {
         String deviceLabel = selectedWearable != null
                 ? getString(selectedWearable.label)
                 : getString(R.string.wearable_product);
+        String cleanVersion = installedVersion == null ? "" : installedVersion.trim();
+        GitHubRelease.Release matched = matchedOnlineWearRelease(installedTarget, cleanVersion);
+        UpdateChannel.Channel installChannel = (matched != null && matched.isPreview())
+                ? UpdateChannel.Channel.PREVIEW
+                : UpdateChannel.Channel.STABLE;
+        String releaseTag = matched == null ? "" : matched.tag();
         Intent verify = CompanionBridge.buildVerifyWearableIntent(
                 getPackageManager(),
                 InstallTarget.PHONE.packageName,
                 installedTarget,
                 installedVersion,
                 deviceLabel,
-                lastInstalledWearAtMs);
+                lastInstalledWearAtMs,
+                installChannel,
+                releaseTag);
         if (verify != null) {
             try {
                 startActivity(verify);
@@ -2170,6 +2307,11 @@ public final class InstallerActivity extends Activity {
                     navLp.bottomMargin = navBot;
                     bottomNavBar.setLayoutParams(navLp);
                 }
+                if (imeOpen) {
+                    revealBottomNavBar(false);
+                } else {
+                    bottomNavBar.refreshHideTranslationPx(resolveBottomNavHideTranslationPx());
+                }
             }
             if (bottomDockHost != null) {
                 FrameLayout.LayoutParams dockLp = (FrameLayout.LayoutParams) bottomDockHost.getLayoutParams();
@@ -2177,6 +2319,7 @@ public final class InstallerActivity extends Activity {
                 dockLp.rightMargin = dp(16) + insetRight;
                 dockLp.bottomMargin = imeOpen ? (dp(10) + imeBottom) : (dp(76) + insetBottom);
                 bottomDockHost.setLayoutParams(dockLp);
+                syncBottomDockScrollOffset();
             }
             updateScrollViewportPadding();
             return insets;

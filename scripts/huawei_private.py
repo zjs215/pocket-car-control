@@ -216,7 +216,7 @@ def check_archive(src, build):
     print('Lite build metadata:', config.get('app', {}).get('apiVersion'),
           config.get('app', {}).get('version'), config.get('module', {}).get('deviceType'))
     verify_config(config)
-    check(config['app'].get('version') == {'name': '0.1.4', 'code': 5}, 'Unexpected watch version')
+    check(config['app'].get('version') == {'name': '0.1.6', 'code': 7}, 'Unexpected watch version')
     js_root = configs[0].parent / 'assets/js/MainAbility'
     scripts = [p for p in js_root.rglob('*.js') if p.is_file()]
     check(scripts and all(0 < p.stat().st_size < INPUTJS_LIMIT for p in scripts),

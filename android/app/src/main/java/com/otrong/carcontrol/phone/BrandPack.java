@@ -25,7 +25,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                  OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
                  String changeNotes, String payloadSha256, VehicleType vehicleType,
-                 boolean contentDescriptionFallback) {
+                 boolean contentDescriptionFallback, boolean periodicRedrawNoise) {
     static final String VEHICLE_IMAGE_NONE = "none";
     static final String TIME_POLICY_WIDGET = "widget";
     static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
@@ -86,7 +86,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
                 motion, time, times, hostObservedTime, owner, controls, ownerButtons,
-                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR, false);
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR, false, false);
     }
 
     BrandPack(String id, String name, int version, String packageName, String provider,
@@ -103,7 +103,26 @@ record BrandPack(String id, String name, int version, String packageName, String
                 login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
                 motion, time, times, hostObservedTime, owner, controls, ownerButtons,
-                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, vehicleType, false);
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, vehicleType, false, false);
+    }
+
+    BrandPack(String id, String name, int version, String packageName, String provider,
+              long officialVersion, String certificate, String layout, String vehicleName, List<String> vehicleImages,
+              String login, String noCar, List<String> noCars, String total, String totalUnit, String totalLabel,
+              String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
+              String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
+              String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
+              String motion, String time, List<String> times, boolean hostObservedTime,
+              OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+              int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
+              String changeNotes, String payloadSha256, VehicleType vehicleType,
+              boolean contentDescriptionFallback) {
+        this(id, name, version, packageName, provider, officialVersion, certificate, layout, vehicleName, vehicleImages,
+                login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
+                fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
+                motion, time, times, hostObservedTime, owner, controls, ownerButtons,
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256,
+                vehicleType, contentDescriptionFallback, false);
     }
 
     boolean isTwoWheel() {
@@ -148,6 +167,31 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     boolean disablesVehicleImage() {
         return vehicleImages != null && vehicleImages.size() == 1 && VEHICLE_IMAGE_NONE.equals(vehicleImages.get(0));
+    }
+
+    boolean isPureFuelTwoWheel() {
+        return isTwoWheel()
+                && electrics.isEmpty()
+                && batteries.isEmpty()
+                && electricBars.isEmpty()
+                && deputyFuel.isEmpty()
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelBars.isEmpty());
+    }
+
+    static JSONObject adaptTwoWheelWireVehicleJson(BrandConfig wireBrand, VehicleStatus reading) throws JSONException {
+        if (reading == null) return new JSONObject();
+        JSONObject json = reading.json();
+        if (wireBrand == null || !wireBrand.isPureFuelTwoWheel() || json == null) {
+            return json;
+        }
+        JSONObject adapted = new JSONObject(json.toString());
+        if (!adapted.has("electricPercent") && reading.fuelPercent() != null) {
+            adapted.put("electricPercent", reading.fuelPercent());
+        }
+        if (!adapted.has("electricKm") && reading.fuelKm() != null) {
+            adapted.put("electricKm", reading.fuelKm());
+        }
+        return adapted;
     }
 
     static boolean reservedId(String id) {
@@ -266,7 +310,10 @@ record BrandPack(String id, String name, int version, String packageName, String
         String deputyFuel = optionalField(fields, "deputyFuel");
         List<String> electricBars = fields.has("electricBars") ? resources(fields, "electricBars") : List.of();
         List<String> fuelBars = fields.has("fuelBars") ? resources(fields, "fuelBars") : List.of();
-        if (vehicleType == VehicleType.TWO_WHEEL && (!fuels.isEmpty() || !fuelPercentFields.isEmpty()
+        boolean pureFuelTwoWheel = vehicleType == VehicleType.TWO_WHEEL
+                && electrics.isEmpty() && batteries.isEmpty() && electricBars.isEmpty() && deputyFuel.isEmpty()
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelBars.isEmpty());
+        if (vehicleType == VehicleType.TWO_WHEEL && !pureFuelTwoWheel && (!fuels.isEmpty() || !fuelPercentFields.isEmpty()
                 || !deputyFuel.isEmpty() || !fuelBars.isEmpty())) {
             throw new JSONException("两轮电动车适配包不支持燃油字段");
         }
@@ -292,6 +339,21 @@ record BrandPack(String id, String name, int version, String packageName, String
             }
             contentDescriptionFallback = flag;
         }
+        boolean periodicRedrawNoise = controls != null && controls.periodicRedrawNoise();
+        if (fields.has("periodicRedrawNoise")) {
+            Object rawPeriodic = fields.get("periodicRedrawNoise");
+            if (!(rawPeriodic instanceof Boolean flag)) {
+                throw new JSONException("无效字段 periodicRedrawNoise");
+            }
+            periodicRedrawNoise = periodicRedrawNoise || flag;
+        }
+        if (value.has("periodicRedrawNoise")) {
+            Object rawTopPeriodic = value.get("periodicRedrawNoise");
+            if (!(rawTopPeriodic instanceof Boolean flag)) {
+                throw new JSONException("无效字段 periodicRedrawNoise");
+            }
+            periodicRedrawNoise = periodicRedrawNoise || flag;
+        }
         return new BrandPack(id, field(value, "name", "[^\\p{C}]{1,24}"), version, packageName,
                 field(value, "provider", "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+"),
                 value.getLong("officialVersion"), field(value, "certificate", "[a-f0-9]{64}"), resource(value, "layout"),
@@ -301,7 +363,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
                 resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
                 minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest,
-                vehicleType, contentDescriptionFallback);
+                vehicleType, contentDescriptionFallback, periodicRedrawNoise);
     }
 
     private static void validateTwoWheelActionRestrictions(
@@ -557,7 +619,8 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible)
                 || isVwAnhuiControlOnlyPanel(visible)
-                || isTrumpchiControlOnlyPanel(text, visible);
+                || isTrumpchiControlOnlyPanel(text, visible)
+                || isQuickControlControlOnlyPanel(text, visible);
         String distance = firstText(text, electrics);
         String percent = firstText(text, batteries);
         if (owner == null && percent.isEmpty() && units(distance, "").percent() != null) {
@@ -638,30 +701,37 @@ record BrandPack(String id, String name, int version, String packageName, String
             electricPercent = new WidgetReadings.Distance(
                     text.apply("tvWidgetChargePercent"), text.apply("tvWidgetChargePercentUnit")).percent();
         }
+        boolean batteryPlaceholder = isDashPlaceholder(percent);
+        boolean electricPlaceholder = isDashPlaceholder(distance);
+        boolean totalPlaceholder = !total.isEmpty() && isDashPlaceholder(text.apply(total));
         if (owner != null && electricPercent == null) {
             Integer bar = progressPercent.apply(owner.batteryBars());
-            if (bar != null && (electricDistance.kilometers() != null || !charging.isEmpty()
-                    || (bar > 0 && !distance.contains("--") && !percent.contains("--")))) {
+            boolean hasDashText = batteryPlaceholder || electricPlaceholder || totalPlaceholder;
+            if (bar != null && (!hasDashText || !isPlaceholderProgressBarValue(bar))
+                    && (electricDistance.kilometers() != null || !charging.isEmpty()
+                    || (bar > 0 && !hasDashText))) {
                 electricPercent = bar;
             }
         }
-        boolean totalPlaceholder = !total.isEmpty() && isDashPlaceholder(text.apply(total));
         if (electricPercent == null && !electricBars.isEmpty()) {
             Integer bar = progressPercent.apply(electricBars);
-            // Two-wheel safety redline: never adopt a default ProgressBar layout value (e.g. fake 50%)
-            // when all text battery/range fields are empty or dashed placeholders.
-            boolean twoWheelHasRealTextEvidence = !isTwoWheel()
-                    || (!percent.trim().isEmpty() && !isPlaceholderTelemetryText(percent))
+            // Never adopt an uninitialized XML ProgressBar layout placeholder (progress=0 or progress=50)
+            // when associated battery/range text is "--" or when all electric/total/charging texts are empty/placeholders.
+            boolean hasRealTextEvidence = (!percent.trim().isEmpty() && !isPlaceholderTelemetryText(percent))
                     || (!distance.trim().isEmpty() && !isPlaceholderTelemetryText(distance))
+                    || (totalDistance.kilometers() != null && !totalPlaceholder)
                     || !charging.trim().isEmpty();
-            if (bar != null && twoWheelHasRealTextEvidence
-                    && (bar > 0 || (!isDashPlaceholder(percent) && !isDashPlaceholder(distance) && !totalPlaceholder))) {
+            boolean blockedPlaceholderBar = isPlaceholderProgressBarValue(bar)
+                    && (batteryPlaceholder || electricPlaceholder || totalPlaceholder || !hasRealTextEvidence);
+            boolean twoWheelHasRealTextEvidence = !isTwoWheel() || hasRealTextEvidence;
+            if (bar != null && twoWheelHasRealTextEvidence && !blockedPlaceholderBar) {
                 electricPercent = bar;
             }
         }
         Integer fuelPercent = fuelDistance.percent();
+        String rawFuelPercent = firstText(text, fuelPercentFields);
         if (fuelPercent == null && !fuelPercentFields.isEmpty()) {
-            fuelPercent = firstPercent(text, fuelPercentFields, "");
+            fuelPercent = firstPercent(text, fuelPercentFields, rawFuelPercent);
         }
         if ("WULING".equals(id) && electricPercent != null && fuelPercent == null
                 && (text.apply("tv_battery_label").contains("油")
@@ -669,9 +739,19 @@ record BrandPack(String id, String name, int version, String packageName, String
             fuelPercent = electricPercent;
             electricPercent = null;
         }
+        boolean fuelPercentPlaceholder = isDashPlaceholder(rawFuelPercent);
+        boolean fuelPlaceholder = isDashPlaceholder(rawFuel);
         if (fuelPercent == null && !fuelBars.isEmpty()) {
             Integer bar = progressPercent.apply(fuelBars);
-            if (bar != null && (bar > 0 || (!isDashPlaceholder(rawFuel) && !totalPlaceholder))) {
+            boolean hasRealFuelContext = (!rawFuelPercent.trim().isEmpty() && !isPlaceholderTelemetryText(rawFuelPercent))
+                    || (!rawFuel.trim().isEmpty() && !isPlaceholderTelemetryText(rawFuel))
+                    || fuelDistance.kilometers() != null
+                    || (totalDistance.kilometers() != null && !totalPlaceholder)
+                    || (!totalLabel.isEmpty() && text.apply(totalLabel).contains("总里程"));
+            boolean blockedPlaceholderBar = isPlaceholderProgressBarValue(bar)
+                    && (fuelPercentPlaceholder || fuelPlaceholder || totalPlaceholder || !hasRealFuelContext);
+            boolean twoWheelHasRealFuelContext = !isTwoWheel() || hasRealFuelContext;
+            if (bar != null && twoWheelHasRealFuelContext && !blockedPlaceholderBar) {
                 fuelPercent = bar;
             }
         }
@@ -681,7 +761,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                 electricPercent = units(left, "%").percent();
                 if (electricPercent == null) {
                     Integer bar = progressPercent.apply(List.of("pb_power_left", "pb_power_left_min"));
-                    if (bar != null && (!left.contains("--") || bar > 0)) {
+                    if (bar != null && (!isDashPlaceholder(left) || !isPlaceholderProgressBarValue(bar))
+                            && (bar > 0 || !isDashPlaceholder(left))) {
                         electricPercent = bar;
                     }
                 }
@@ -691,33 +772,46 @@ record BrandPack(String id, String name, int version, String packageName, String
                 fuelPercent = units(right, "%").percent();
                 if (fuelPercent == null) {
                     Integer bar = progressPercent.apply(List.of("pb_power_right", "pb_power_right_min"));
-                    if (bar != null && (!right.contains("--") || bar > 0)) {
+                    if (bar != null && (!isDashPlaceholder(right) || !isPlaceholderProgressBarValue(bar))
+                            && (bar > 0 || !isDashPlaceholder(right))) {
                         fuelPercent = bar;
                     }
                 }
             }
             if (!visible.test("left_ll") && electricPercent == null) {
                 Integer bar = progressPercent.apply(List.of("pb_power_max", "pb_power_middle", "pb_power_min"));
-                if (bar != null && bar > 0 && !distance.contains("--") && !percent.contains("--")) {
+                if (bar != null && bar > 0 && !electricPlaceholder && !batteryPlaceholder) {
                     electricPercent = bar;
                 }
             }
         }
         if (tradCar) {
-            if (visible.test("layout_distance2")) {
+            boolean dualRangeVisible = visible.test("layout_distance2");
+            if (dualRangeVisible) {
                 var subElectric = units(text.apply("tv_remaining_power"), "km");
                 if (subElectric.kilometers() != null) {
                     totalDistance = electricDistance;
                     electricDistance = subElectric;
                 }
             }
-            if (electricPercent == null && visible.test("pb_power_percent")) {
+            boolean hasSingleRangeKm = electricDistance.kilometers() != null;
+            if (electricPercent == null
+                    && !dualRangeVisible
+                    && !batteryPlaceholder
+                    && !electricPlaceholder
+                    && (hasSingleRangeKm || !charging.trim().isEmpty())
+                    && visible.test("pb_power_percent")) {
                 electricPercent = progressPercent.apply(List.of("pb_power_percent"));
             }
-            if (fuelPercent == null && visible.test("pb_fuel_percent")) {
+            if (fuelPercent == null
+                    && !dualRangeVisible
+                    && !fuelPlaceholder
+                    && !electricPlaceholder
+                    && hasSingleRangeKm
+                    && visible.test("pb_fuel_percent")) {
                 fuelPercent = progressPercent.apply(List.of("pb_fuel_percent"));
             }
-            if (visible.test("pb_fuel_percent") && fuelDistance.kilometers() == null
+            if (visible.test("pb_fuel_percent") && !dualRangeVisible && fuelDistance.kilometers() == null
                     && electricPercent == null && !visible.test("pb_power_percent")) {
                 totalDistance = electricDistance;
                 electricDistance = units("", "");
@@ -731,7 +825,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && hasNegativeNumberToken(rawFuel)) {
             totalDistance = electricDistance;
         }
-        if (isTwoWheel()) {
+        if (isTwoWheel() && !isPureFuelTwoWheel()) {
             fuelDistance = units("", "");
             fuelPercent = null;
         }
@@ -747,7 +841,11 @@ record BrandPack(String id, String name, int version, String packageName, String
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
             if (updated > now) updated = now;
             String ingeekDetail = detail.isEmpty()
-                    ? ("VWANHUI".equals(id) ? "大众安徽车控" : ("TRUMPCHI".equals(id) ? "广汽传祺车控" : "数字钥匙车控"))
+                    ? ("VWANHUI".equals(id) ? "大众安徽车控"
+                            : ("TRUMPCHI".equals(id) ? "广汽传祺车控"
+                            : ("quickcontrol_app_middle_widget".equals(layout)
+                                    ? ((name == null || name.isEmpty() ? "数字钥匙" : name) + "车控")
+                                    : "数字钥匙车控")))
                     : detail;
             return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
         }
@@ -766,6 +864,30 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
+    }
+
+    private boolean isQuickControlControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
+        if (!"quickcontrol_app_middle_widget".equals(layout)) return false;
+        if (visible.test("llMiddleDefault") || !visible.test("llMiddleBindCar")) return false;
+        boolean hasControlSlot = visible.test("llButton1")
+                || visible.test("llButton2")
+                || visible.test("llButton3")
+                || visible.test("llButton4");
+        if (!hasControlSlot) return false;
+        String rawTime = firstText(text, times);
+        if (isPlaceholderTelemetryText(rawTime)) return false;
+        String trimmedTime = rawTime.trim();
+        if ("05-12 12:45".equals(trimmedTime) || "03-15 12:00".equals(trimmedTime)
+                || WidgetTree.isTimeLoadingText(trimmedTime)) {
+            return false;
+        }
+        if (!vehicleName.isEmpty()) {
+            String rawName = text.apply(vehicleName);
+            if (isPlaceholderTelemetryText(rawName) || LiAuto.isExplicitUnboundName(rawName.trim())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean isTrumpchiControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
@@ -971,11 +1093,15 @@ record BrandPack(String id, String name, int version, String packageName, String
         return firstText(text, unitKeys);
     }
 
-    private static boolean isDashPlaceholder(String raw) {
+    static boolean isDashPlaceholder(String raw) {
         if (raw == null) return false;
         String trimmed = raw.trim();
         return trimmed.contains("--") || trimmed.equals("—")
                 || trimmed.matches("[-—]+([\\s\\u00a0\\u2000-\\u200a]+[-—]+)+");
+    }
+
+    static boolean isPlaceholderProgressBarValue(Integer bar) {
+        return bar != null && (bar == 0 || bar == 50);
     }
 
     private static boolean hasNegativeNumberToken(String raw) {

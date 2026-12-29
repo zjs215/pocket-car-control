@@ -44,6 +44,7 @@ final class AppUpdater {
     static final String OFFICIAL_SITE_URL = "https://otrong.com/";
     static final String VIVO_DOWNLOAD_URL = "https://otrong.com/?tab=download&device=vivo";
     static final String INSTALLER_PACKAGE = "com.otrong.carcontrol.installer";
+    static final String WATCH_PACKAGE = "com.otrong.carcontrol.watch";
     static final String APK_PROVIDER_AUTHORITY = "com.otrong.carcontrol.phone.updates";
     static final String PHONE_ASSET_NAME = "pocket-car-control.apk";
     static final String INSTALLER_ASSET_NAME = "wrist-car-control-installer.apk";
@@ -961,6 +962,37 @@ final class AppUpdater {
             }
         } catch (PackageManager.NameNotFoundException freshInstall) {
             // Fresh installation: SHA-256 against official SHA256SUMS.txt was already verified.
+        }
+        return null;
+    }
+
+    /**
+     * Verifies a pre-cached {@code wrist-car-control-watch.apk} before relaying it over
+     * Bluetooth SPP: enforces {@link #WATCH_PACKAGE} package identity, positive versionCode,
+     * and signing certificate lineage compatibility with the installed phone companion app.
+     */
+    static String verifyWatchApkPackageAndCompanionSignature(Context context, File apkFile) {
+        PackageManager pm = context.getPackageManager();
+        PackageInfo archive = pm.getPackageArchiveInfo(
+                apkFile.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        if (archive == null) return "无法解析下载的手表 APK";
+        if (!WATCH_PACKAGE.equals(archive.packageName)) {
+            return "手表安装包名不匹配（预期 " + WATCH_PACKAGE + "）";
+        }
+        if (archive.getLongVersionCode() <= 0L) {
+            return "手表安装包构建号无效";
+        }
+        Set<String> archiveCerts = extractSigningCertSha256s(archive.signingInfo);
+        if (archiveCerts.isEmpty()) return "下载的手表安装包缺少有效签名";
+        try {
+            PackageInfo companion = pm.getPackageInfo(
+                    context.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+            Set<String> companionCerts = extractSigningCertSha256s(companion.signingInfo);
+            if (!verifySigningCompatibility(companionCerts, archiveCerts)) {
+                return "手表安装包签名与当前手机伴侣端不匹配，已拦截异常包";
+            }
+        } catch (PackageManager.NameNotFoundException missing) {
+            return "未能读取手机端签名信息";
         }
         return null;
     }

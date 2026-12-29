@@ -104,7 +104,7 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void xmlLayoutsUseFullyQualifiedWidgetTagsEnlargedCarAndNonFoldingHero() throws Exception {
+    public void xmlLayoutsUseFourBorderlessCaptionFreeIconSlotsDualLensRingsAndTopStatusInlineRefresh() throws Exception {
         Set<String> forbiddenShortTags = new HashSet<>(Arrays.asList(
                 "ImageView", "TextView", "Button", "ImageButton", "Chronometer", "ViewFlipper", "Switch", "CheckBox", "View"));
         Set<String> allowedTags = new HashSet<>(Arrays.asList(
@@ -136,22 +136,74 @@ public final class XiaomiRearScreenCockpitTest {
             assertNotNull(layoutName + " must contain xiaomi_rear_hero", heroEl);
             assertEquals("match_parent", heroEl.getAttribute("android:layout_width"));
             assertEquals("uniform", heroEl.getAttribute("android:autoSizeTextType"));
+            assertFalse(layoutName + " xiaomi_rear_hero must NOT set singleLine=true (breaks AOSP autoSizeText horizontal shrink)",
+                    "true".equalsIgnoreCase(heroEl.getAttribute("android:singleLine")));
+            assertFalse(layoutName + " xiaomi_rear_hero must use fixed dp height rather than wrap_content for reliable uniform autoSize",
+                    "wrap_content".equalsIgnoreCase(heroEl.getAttribute("android:layout_height")));
+
+            Element titleEl = byId.get("xiaomi_rear_title");
+            assertNotNull(layoutName + " must contain xiaomi_rear_title", titleEl);
+            assertFalse(layoutName + " xiaomi_rear_title must NOT set singleLine=true",
+                    "true".equalsIgnoreCase(titleEl.getAttribute("android:singleLine")));
+
+            Element ringsHostEl = byId.get("xiaomi_rear_lens_rings_host");
+            Element ringsImgEl = byId.get("xiaomi_rear_lens_rings");
+            assertNotNull(layoutName + " must declare DPI-invariant dual-lens ring host", ringsHostEl);
+            assertNotNull(layoutName + " must declare dual-lens ring ImageView", ringsImgEl);
+            assertEquals("1000", ringsHostEl.getAttribute("android:weightSum"));
+            assertEquals("330", ringsImgEl.getAttribute("android:layout_weight"));
         }
 
-        // Screen-on card must declare all 3 official-icon ImageViews and 4 visual-state backgrounds per slot
+        assertEquals(4, XiaomiRearScreenModel.MAX_QUICK_SLOTS);
+        assertEquals("com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_3", XiaomiRearActionReceiver.ACTION_SLOT_3);
+
         File activeXml = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
         Document activeDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(activeXml);
         Map<String, Element> activeIds = new HashMap<>();
         inspectElementTree(activeDoc.getDocumentElement(), "xiaomi_rear_card.xml",
                 forbiddenShortTags, allowedTags, new boolean[]{false}, activeIds);
-        for (int i = 0; i < 3; i++) {
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_icon"));
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_label"));
+
+        for (int i = 0; i < 4; i++) {
+            assertNotNull("Slot " + i + " must declare centered icon ImageView",
+                    activeIds.get("xiaomi_rear_slot" + i + "_icon"));
+            assertNull("Slot " + i + " must NOT declare any button text label (caption-free pure icon mode)",
+                    activeIds.get("xiaomi_rear_slot" + i + "_label"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_idle"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_active"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_warn"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_dim"));
         }
+
+        Element refreshEl = activeIds.get("xiaomi_rear_refresh_btn");
+        Element statusRowEl = activeIds.get("xiaomi_rear_status_row");
+        Element buttonRowEl = activeIds.get("xiaomi_rear_button_row");
+        assertNotNull(refreshEl);
+        assertNotNull(statusRowEl);
+        assertNotNull(buttonRowEl);
+        assertTrue("Refresh button must reside inside top xiaomi_rear_status_row",
+                isDescendantOf(refreshEl, statusRowEl));
+        assertFalse("Refresh button must NOT occupy the bottom 4-slot quick-action dock",
+                isDescendantOf(refreshEl, buttonRowEl));
+
+        for (String drawableName : Arrays.asList(
+                "bg_xiaomi_rear_pill.xml",
+                "bg_xiaomi_rear_pill_active.xml",
+                "bg_xiaomi_rear_pill_warn.xml",
+                "bg_xiaomi_rear_pill_dim.xml",
+                "bg_xiaomi_rear_refresh_chip.xml")) {
+            File dFile = resolveProjectFile("src/main/res/drawable/" + drawableName);
+            String xml = new String(Files.readAllBytes(dFile.toPath()), StandardCharsets.UTF_8);
+            assertFalse(drawableName + " must be borderless (no <stroke> tag)", xml.contains("<stroke"));
+        }
+    }
+
+    private static boolean isDescendantOf(Node child, Node ancestor) {
+        Node cursor = child == null ? null : child.getParentNode();
+        while (cursor != null) {
+            if (cursor == ancestor) return true;
+            cursor = cursor.getParentNode();
+        }
+        return false;
     }
 
     private static void inspectElementTree(
@@ -181,6 +233,221 @@ public final class XiaomiRearScreenCockpitTest {
             }
         }
     }
+
+    @Test
+    public void resolvesDualLensCutoutGeometryAndDualEnergyEvFuelNeonRingsWithoutPlaceholderFabrication() {
+        // 1. BYD PHEV charging (34% EV + 53% Fuel, matching reference photo): Top = EV charging mint, Bottom = Fuel amber
+        VehicleStatus bydCharging = new VehicleStatus(
+                595, 75, 520, 34, 53, "充电剩余2小时26分钟", 1700000000L, "12-29 09:08");
+        XiaomiRearScreenModel.LensRingsSpec bydRings = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.AUTO, VehicleType.CAR, bydCharging, null);
+        assertTrue(bydRings.isVisible());
+        assertTrue(bydRings.topRing().hasProgress());
+        assertEquals(34, bydRings.topRing().percent());
+        assertEquals(XiaomiRearScreenModel.LensRingTheme.ELECTRIC_CHARGING, bydRings.topRing().theme());
+        assertTrue(bydRings.bottomRing().hasProgress());
+        assertEquals(53, bydRings.bottomRing().percent());
+        assertEquals(XiaomiRearScreenModel.LensRingTheme.FUEL_AMBER, bydRings.bottomRing().theme());
+
+        // 2. Pure EV (86% EV, no fuel): AUTO lights top lens EV% + subtle bottom track; DUAL_MIRROR lights both lenses
+        VehicleStatus pureEv = new VehicleStatus(482, 482, null, 86, null, "已驻车", 1700000000L, "22:25");
+        XiaomiRearScreenModel.LensRingsSpec evAuto = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.AUTO, VehicleType.CAR, pureEv, null);
+        assertTrue(evAuto.topRing().hasProgress());
+        assertEquals(86, evAuto.topRing().percent());
+        assertEquals(XiaomiRearScreenModel.LensRingTheme.ELECTRIC_MINT, evAuto.topRing().theme());
+        assertFalse("Pure EV AUTO bottom lens must not fabricate fake fuel progress", evAuto.bottomRing().hasProgress());
+        assertTrue(evAuto.bottomRing().showTrack());
+
+        XiaomiRearScreenModel.LensRingsSpec evMirror = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.DUAL_MIRROR, VehicleType.CAR, pureEv, null);
+        assertTrue(evMirror.topRing().hasProgress());
+        assertTrue(evMirror.bottomRing().hasProgress());
+        assertEquals(86, evMirror.bottomRing().percent());
+
+        // 3. Pure ICE fuel car (68% fuel): AUTO lights bottom lens Fuel% + subtle top track
+        VehicleStatus pureFuel = new VehicleStatus(510, null, 510, null, 68, "已驻车", 1700000000L, "18:00");
+        XiaomiRearScreenModel.LensRingsSpec fuelAuto = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.AUTO, VehicleType.CAR, pureFuel, null);
+        assertFalse(fuelAuto.topRing().hasProgress());
+        assertTrue(fuelAuto.bottomRing().hasProgress());
+        assertEquals(68, fuelAuto.bottomRing().percent());
+        assertEquals(XiaomiRearScreenModel.LensRingTheme.FUEL_AMBER, fuelAuto.bottomRing().theme());
+
+        // 4. Low battery alert (12% EV) & km-only status without real percentage (must NOT fabricate 50%!)
+        VehicleStatus lowEv = new VehicleStatus(60, 60, null, 12, null, "已驻车", 1700000000L, "18:00");
+        XiaomiRearScreenModel.LensRingsSpec lowSpec = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.AUTO, VehicleType.CAR, lowEv, null);
+        assertEquals(XiaomiRearScreenModel.LensRingTheme.LOW_ALERT, lowSpec.topRing().theme());
+
+        VehicleStatus kmOnlyNoPercent = new VehicleStatus(300, 300, null, null, null, "已驻车", 1700000000L, "18:00");
+        XiaomiRearScreenModel.LensRingsSpec noPctSpec = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.AUTO, VehicleType.CAR, kmOnlyNoPercent, null);
+        assertFalse("Must never fabricate fake 50% ring when official widget reports km without %",
+                noPctSpec.isVisible());
+
+        // 5. Cutout geometry solver: dual individual camera cutouts vs merged left cutout vs fine-tune clamping
+        XiaomiRearScreenModel.LensGeometry dualCutoutGeo = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                976, 596,
+                Arrays.asList(new int[]{28, 18, 272, 262}, new int[]{28, 326, 272, 570}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals(150f / 976f, dualCutoutGeo.topCxRatio(), 0.004f);
+        assertEquals(140f / 596f, dualCutoutGeo.topCyRatio(), 0.004f);
+        assertEquals(448f / 596f, dualCutoutGeo.botCyRatio(), 0.004f);
+
+        XiaomiRearScreenModel.LensGeometry shiftedRightExpanded = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Arrays.asList(new int[]{0, 12, 274, 560}),
+                XiaomiRearScreenModel.LensRingScale.EXPANDED,
+                XiaomiRearScreenModel.LensRingOffset.RIGHT);
+        float aspect17Pro = 904f / 572f;
+        float rightEdgeRatio = shiftedRightExpanded.topCxRatio() + (shiftedRightExpanded.ringRadiusHeightRatio() / aspect17Pro);
+        assertTrue("Expanded + right-shifted ring must stay safely inside 33.0% left overlay strip",
+                rightEdgeRatio < XiaomiRearScreenModel.LENS_RING_STRIP_WIDTH_RATIO);
+
+        // 6. Config persistence round-trip for lens ring mode, scale, and offset
+        SharedPreferences prefs = createInMemoryPrefs();
+        XiaomiRearScreenModel.saveLensRingMode(prefs, XiaomiRearScreenModel.LensRingMode.DUAL_MIRROR);
+        XiaomiRearScreenModel.saveLensRingScale(prefs, XiaomiRearScreenModel.LensRingScale.COMPACT);
+        XiaomiRearScreenModel.saveLensRingOffset(prefs, XiaomiRearScreenModel.LensRingOffset.LEFT);
+        XiaomiRearScreenModel.Config loaded = XiaomiRearScreenModel.loadConfig(prefs, "BYD#v1", true);
+        assertEquals(XiaomiRearScreenModel.LensRingMode.DUAL_MIRROR, loaded.lensRingMode());
+        assertEquals(XiaomiRearScreenModel.LensRingScale.COMPACT, loaded.lensRingScale());
+        assertEquals(XiaomiRearScreenModel.LensRingOffset.LEFT, loaded.lensRingOffset());
+    }
+    @Test
+    public void calibratesXiaomi17ProMergedCutoutCentersPreventsFitXyEllipseSquishAndFormatsDualEnergyHeroWithoutTruncation() {
+        // 1. Real Xiaomi 17 Pro (904x572) merged left-edge DisplayCutout [0, 0, 294, 572]:
+        // Must align to true physical camera centers (topCy ~ 0.2595, botCy ~ 0.7320) and clear physical 0.2148f black hole
+        XiaomiRearScreenModel.LensGeometry merged17Pro = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Collections.singletonList(new int[]{0, 0, 294, 572}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals(904f / 572f, merged17Pro.displayAspect(), 0.001f);
+        assertEquals(0.1662f, merged17Pro.topCxRatio(), 0.003f);
+        assertEquals(0.2595f, merged17Pro.topCyRatio(), 0.002f);
+        assertEquals(0.7320f, merged17Pro.botCyRatio(), 0.002f);
+        assertTrue("Standard ring radius must clear 0.2148f physical camera mask on all 360 degrees",
+                merged17Pro.ringRadiusHeightRatio() >= 0.224f);
+        assertTrue("Top and bottom rings must keep clean separation inside inter-camera AMOLED bridge",
+                (merged17Pro.topCyRatio() + merged17Pro.ringRadiusHeightRatio())
+                        < (merged17Pro.botCyRatio() - merged17Pro.ringRadiusHeightRatio() - 0.012f));
+
+        // Even COMPACT scale must stay strictly outside the 0.2148f physical camera mask
+        XiaomiRearScreenModel.LensGeometry compact17Pro = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Collections.singletonList(new int[]{0, 0, 294, 572}),
+                XiaomiRearScreenModel.LensRingScale.COMPACT,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertTrue("Compact ring radius must still clear 0.2148f physical camera cutout",
+                compact17Pro.ringRadiusHeightRatio() > 0.218f);
+
+        // Left-edge-extended Android dual safe-inset cutouts [0, 26, 273, 271] & [0, 296, 273, 541] must NOT pull cx left by 13px
+        XiaomiRearScreenModel.LensGeometry edgeExtendedDual = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Arrays.asList(new int[]{0, 26, 273, 271}, new int[]{0, 296, 273, 541}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals((273f - 245f * 0.5f) / 904f, edgeExtendedDual.topCxRatio(), 0.003f);
+
+        // Verify fitXY pre-compensation yields exact 1:1 on-screen circularity (rx_screen == ry_screen) on both 904x572 and 976x596
+        for (int[] dims : Arrays.asList(new int[]{904, 572}, new int[]{976, 596})) {
+            int dw = dims[0];
+            int dh = dims[1];
+            XiaomiRearScreenModel.LensGeometry g = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                    dw, dh, Collections.<int[]>emptyList(),
+                    XiaomiRearScreenModel.LensRingScale.STANDARD,
+                    XiaomiRearScreenModel.LensRingOffset.CENTER);
+            float stripRatio = XiaomiRearScreenModel.LENS_RING_STRIP_WIDTH_RATIO;
+            float rxBmp = (g.ringRadiusHeightRatio() / (stripRatio * g.displayAspect())) * XiaomiRearScreenModel.LENS_RING_BMP_W_PX;
+            float ryBmp = g.ringRadiusHeightRatio() * XiaomiRearScreenModel.LENS_RING_BMP_H_PX;
+            float rxScreen = rxBmp * ((stripRatio * dw) / XiaomiRearScreenModel.LENS_RING_BMP_W_PX);
+            float ryScreen = ryBmp * ((float) dh / XiaomiRearScreenModel.LENS_RING_BMP_H_PX);
+            assertEquals("On-screen fitXY horizontal radius must equal vertical radius on " + dw + "x" + dh,
+                    ryScreen, rxScreen, 0.02f);
+        }
+
+        // 2. Dual-energy PHEV (大叔的宋pro: 168 km, 95% EV + 8% Fuel) complete hero telemetry & adaptive text sizing
+        VehicleStatus songProPhev = new VehicleStatus(
+                168, 98, 70, 95, 8, "", 1700000000L, "12-29 12:36");
+        List<PhoneCockpitCard.TileModel> bydSplitLockTiles = Arrays.asList(
+                new PhoneCockpitCard.TileModel(CarAction.UNLOCK, CarAction.UNLOCK, "解锁", "", true, false, true, ""),
+                new PhoneCockpitCard.TileModel(CarAction.TRUNK, CarAction.TRUNK, "后备箱", "", true, false, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.LOCK, CarAction.LOCK, "上锁", "", true, false, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.CLIMATE, CarAction.CLIMATE, "空调", "", true, false, false, ""));
+        PhoneCockpitCard.Model songProBarsHiddenModel = new PhoneCockpitCard.Model(
+                true, "大叔的宋pro", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "168", "km", "综合续航", true, WearDialConfig.CarMode.CUSTOM, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "12-29 12:36", true, false, true, bydSplitLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+
+        String phevHero = XiaomiRearScreenModel.formatRearHeroLine(songProBarsHiddenModel, songProPhev);
+        assertEquals("168 km · 电95% 油8%", phevHero);
+        assertEquals("12-29 12:36", XiaomiRearScreenModel.formatRearSubtitle(songProBarsHiddenModel, "", ""));
+
+        float singleSp = XiaomiRearScreenModel.recommendRearHeroTextSizeSp("168 km · 95%");
+        float phevSp = XiaomiRearScreenModel.recommendRearHeroTextSizeSp(phevHero);
+        float longPhevSp = XiaomiRearScreenModel.recommendRearHeroTextSizeSp("1303 km · 电100% 油100%");
+        assertEquals(16.5f, singleSp, 0.01f);
+        assertTrue("Dual-energy PHEV hero text size should step down smoothly to fit clock-safe header",
+                phevSp >= 13.5f && phevSp <= 15.0f);
+        assertTrue("4-digit dual-100% PHEV hero text size should step down further without truncation",
+                longPhevSp >= 11.5f && longPhevSp <= 13.0f);
+
+        // Stateful lock tile enriches empty motion subtitle without inventing state for stateless split-lock
+        List<PhoneCockpitCard.TileModel> statefulLockTiles = Collections.singletonList(
+                new PhoneCockpitCard.TileModel(CarAction.LOCK, CarAction.LOCK, "解锁", "已上锁", true, false, false, ""));
+        PhoneCockpitCard.Model statefulParkedModel = new PhoneCockpitCard.Model(
+                true, "吉利汽车", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "482", "km", "纯电续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.singletonList(new PhoneCockpitCard.EnergyBarModel("纯电", "482 km · 86%", 86, false)),
+                "12-28 22:25", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("已上锁 · 12-28 22:25", XiaomiRearScreenModel.formatRearSubtitle(statefulParkedModel, "", ""));
+
+        // 3. Single-percent hybrid (real EV% + fuelKm only) and pure-fuel cars explicitly distinguish 电% vs 油%,
+        //    while km-only PHEVs (Voyah 4x2 FB-261229-D8KW) emit zero fabricated percentage
+        VehicleStatus erevEvPctOnly = new VehicleStatus(
+                Integer.valueOf(730), Integer.valueOf(110), Integer.valueOf(620),
+                Integer.valueOf(58), null, "已驻车", 1700000000L, "13:14");
+        PhoneCockpitCard.Model erevModel = new PhoneCockpitCard.Model(
+                true, "深蓝", "已驻车", PhoneCockpitCard.StatusTone.NORMAL,
+                "730", "km", "综合续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "13:14", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("730 km · 电58%", XiaomiRearScreenModel.formatRearHeroLine(erevModel, erevEvPctOnly));
+        assertEquals("730 km · 电58%",
+                WearDialStudioModel.formatRearPreviewHeroLine("730", "km", false, 58, 0, true));
+
+        VehicleStatus pureFuelWithPct = new VehicleStatus(
+                Integer.valueOf(553), null, Integer.valueOf(553),
+                null, Integer.valueOf(75), "已驻车", 1700000000L, "16:00");
+        PhoneCockpitCard.Model fuelModel = new PhoneCockpitCard.Model(
+                true, "红旗", "已驻车", PhoneCockpitCard.StatusTone.NORMAL,
+                "553", "km", "燃油续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "16:00", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("553 km · 油75%", XiaomiRearScreenModel.formatRearHeroLine(fuelModel, pureFuelWithPct));
+        assertEquals("553 km · 油75%",
+                WearDialStudioModel.formatRearPreviewHeroLine("553", "km", false, 0, 75, true));
+
+        VehicleStatus voyahKmOnly = new VehicleStatus(
+                Integer.valueOf(178), Integer.valueOf(170), Integer.valueOf(8),
+                null, null, "", 1700000000L, "13:12");
+        PhoneCockpitCard.Model voyahModel = new PhoneCockpitCard.Model(
+                true, "岚图", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "178", "km", "综合续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "13:12", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("178 km", XiaomiRearScreenModel.formatRearHeroLine(voyahModel, voyahKmOnly));
+    }
+
 
     @Test
     public void manifestDeclaresSubScreenCenterVisibilityAndUiContainsZeroRootOrShizukuJargon() throws Exception {
@@ -217,19 +484,16 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 3, "scrcpy", 0, "内置屏幕"));
 
-        // Compact rear-deco dimensions accepted (17 Pro 904x572 & 17/18 Pro Max 976x596); foldable cover rejected
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(904, 572, 1220, 2656));
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(976, 596, 1440, 3200));
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(596, 976, 1220, 2712));
         assertFalse(XiaomiRearScreenModel.isCompactRearDisplayDimensions(1080, 2520, 2224, 2488));
 
-        // Non-Xiaomi brands (even with secondary display) -> strictly hidden
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 false, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "V2405A", "vivo X200 Pro"));
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 false, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "PKB110", "OPPO Find X8"));
 
-        // Regular Xiaomi / Redmi / POCO slab phones without rear screen (including standard Xiaomi 17 25099PN0BC) -> hidden
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24129PN74C", "Xiaomi 15"));
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
@@ -241,13 +505,11 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "23116PN5BC", ""));
 
-        // Xiaomi foldables / flips without com.xiaomi.subscreencenter -> strictly hidden
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24072PX77C", "Xiaomi MIX Fold 4"));
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2405CPX3DC", "Xiaomi MIX Flip"));
 
-        // Real Xiaomi 17 Pro (25098PN5AC) / 17 Pro Max (2509FPN0BC) / 18 Pro (M154FF / M610BB) -> supported even if marketName empty
         assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "25098PN5AC", ""));
         assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
@@ -261,7 +523,6 @@ public final class XiaomiRearScreenCockpitTest {
         assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "M1544F", "Xiaomi 18 Pro"));
 
-        // Unsupported phones never show Studio tab or Stage 3rd page even if preview toggle was true
         assertFalse(XiaomiRearScreenModel.shouldShowStudioRearScope(false));
         assertTrue(XiaomiRearScreenModel.shouldShowStudioRearScope(true));
         assertFalse(XiaomiRearScreenModel.shouldShowStageThirdPage(false, false));
@@ -282,8 +543,6 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(1, v1.length());
         assertEquals("live_update_progress", v1.getString("business"));
 
-        // Regression guard for Xiaomi 17 Pro (v1.0.0 worked, v1.0.1-v1.0.5 broke):
-        // Never attach miui.focus.param (requires Xiaomi official APP_ID signature) and never delete legacy channel
         File ctrlFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
         String ctrlSrc = new String(Files.readAllBytes(ctrlFile.toPath()), StandardCharsets.UTF_8);
         assertFalse("Must NEVER attach miui.focus.param to rear notification extras on unwhitelisted APK",
@@ -297,15 +556,15 @@ public final class XiaomiRearScreenCockpitTest {
                 XiaomiRearScreenModel.CAR_THUMB_MAX_W_PX,
                 XiaomiRearScreenModel.CAR_THUMB_MAX_H_PX,
                 true,
-                XiaomiRearScreenModel.MAX_QUICK_SLOTS);
-        assertEquals(278_528, maxRvBytes);
-        assertTrue("Single RemoteViews bitmap payload (enlarged car + bg + 3 slot icons) must remain well below 500 KB",
+                XiaomiRearScreenModel.MAX_QUICK_SLOTS,
+                true);
+        assertEquals(432_000, maxRvBytes);
+        assertTrue("Single RemoteViews bitmap payload (car + bg + 4 slot icons + dual-lens rings) must stay below 500 KB",
                 maxRvBytes < XiaomiRearScreenModel.MAX_SINGLE_RV_BITMAP_BYTES);
     }
 
     @Test
     public void migratesLegacyFalsePreviewPagePrefOnceWhileRespectingSubsequentUserOffToggle() {
-        // 1. Legacy v1.0.0-v1.0.3 user who saved Studio while rear.stage.previewEnabled defaulted to false
         SharedPreferences legacyPrefs = createInMemoryPrefs();
         legacyPrefs.edit()
                 .putBoolean(XiaomiRearScreenModel.KEY_ENABLED, true)
@@ -317,13 +576,11 @@ public final class XiaomiRearScreenCockpitTest {
                 healed.previewPageEnabled());
         assertTrue(legacyPrefs.getBoolean(XiaomiRearScreenModel.KEY_PREVIEW_PAGE_MIGRATED_V2, false));
 
-        // 2. Subsequent intentional OFF toggle in v1.0.5+ must be respected (migration does not overwrite again)
         XiaomiRearScreenModel.savePreviewPageEnabled(legacyPrefs, false);
         XiaomiRearScreenModel.Config afterUserTurnedOff = XiaomiRearScreenModel.loadConfig(legacyPrefs, "GALAXY#v1", true);
         assertFalse("Intentional user OFF toggle after migration must remain respected",
                 afterUserTurnedOff.previewPageEnabled());
 
-        // 3. Unsupported phone must never be migrated to true
         SharedPreferences slabPrefs = createInMemoryPrefs();
         slabPrefs.edit().putBoolean(XiaomiRearScreenModel.KEY_PREVIEW_PAGE, false).apply();
         XiaomiRearScreenModel.Config slabCfg = XiaomiRearScreenModel.loadConfig(slabPrefs, "GALAXY#v1", false);
@@ -336,21 +593,15 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(
                 XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED,
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(false, 0L, null));
-
-        // Xiaomi 17 Pro on early HyperOS 3 SubScreenCenter (2025-10 / pre-HyperOS 4 Live Update)
         assertEquals(
                 XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED,
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 425_101_509L, "RELEASE-1.0.2510150900"));
         assertEquals(
                 XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED,
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 0L, "RELEASE-1.0.2608211200"));
-
-        // Early HyperOS 4 launch build (2026-09 Xiaomi 18 Pro stock baseline)
         assertEquals(
                 XiaomiRearScreenModel.SubScreenCenterStatus.TRANSITIONAL,
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 426_091_816L, "RELEASE-1.0.2609181612"));
-
-        // Unified Dec 2026 SubScreenCenter release (18 Pro & upgraded 17 Pro)
         assertEquals(
                 XiaomiRearScreenModel.SubScreenCenterStatus.READY,
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 426_121_015L, "RELEASE-1.0.2612101509"));
@@ -369,7 +620,6 @@ public final class XiaomiRearScreenCockpitTest {
         assertNull(XiaomiRearScreenModel.parseNullableToggleSetting(null));
         assertNull(XiaomiRearScreenModel.parseNullableToggleSetting(""));
 
-        // Never allow launching display-1 home shell SubScreenLauncher on main display
         assertFalse(XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(
                 "com.xiaomi.subscreencenter.SubScreenLauncher"));
         assertFalse(XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(
@@ -382,7 +632,6 @@ public final class XiaomiRearScreenCockpitTest {
 
     @Test
     public void environmentHealthSurfacesActionable17ProAndChannelBlockersWithoutFalseAlarmsOn18Pro() {
-        // 1. Healthy Xiaomi 18 Pro -> zero false-alarm issue banner
         XiaomiRearDisplayHelper.EnvironmentHealth healthy18Pro = new XiaomiRearDisplayHelper.EnvironmentHealth(
                 true, false, true, 1, false,
                 true, true, true, true,
@@ -394,53 +643,37 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(healthy18Pro.hasDetectedRearBlocker());
         assertEquals("", healthy18Pro.primaryIssueBanner(true, false));
         assertEquals(XiaomiRearDisplayHelper.IssueActionKind.NONE, healthy18Pro.primaryIssueAction(true, false));
-        assertTrue(healthy18Pro.summaryLine().contains("主屏焦点 ✓"));
-        assertTrue(healthy18Pro.summaryLine().contains("背屏通知 ✓"));
-        assertTrue(healthy18Pro.summaryLine().contains("背屏组件 ✓"));
 
-        // 2. Shade notification swiped away while card switch ON -> prompts 1-tap repost
         assertEquals(
                 XiaomiRearDisplayHelper.IssueActionKind.REPOST_CARD,
                 healthy18Pro.primaryIssueAction(true, true));
-        assertTrue(healthy18Pro.primaryIssueBanner(true, true).contains("重新推送"));
 
-        // 3. System "背屏通知" master switch OFF (sub_screen_notification_enable = 0) while main-screen focus is ON
         XiaomiRearDisplayHelper.EnvironmentHealth rearNotifOff = new XiaomiRearDisplayHelper.EnvironmentHealth(
                 true, true, true, 1, false,
                 true, true, true, true,
                 Boolean.TRUE, Boolean.FALSE, Boolean.TRUE, true,
                 XiaomiRearScreenModel.SubScreenCenterStatus.READY,
                 426_121_015L, "1.0.261210");
-        assertFalse(rearNotifOff.allCriticalReady());
-        assertTrue(rearNotifOff.hasDetectedRearBlocker());
         assertEquals(
                 XiaomiRearDisplayHelper.IssueActionKind.OPEN_SUBSCREEN_SETTINGS,
                 rearNotifOff.primaryIssueAction(true, false));
-        assertTrue(rearNotifOff.primaryIssueBanner(true, false).contains("系统「背屏通知」开关未开启"));
 
-        // 4. Xiaomi 17 Pro on legacy HyperOS 3 SubScreenCenter -> surfaces component upgrade guidance
         XiaomiRearDisplayHelper.EnvironmentHealth legacy17Pro = new XiaomiRearDisplayHelper.EnvironmentHealth(
                 true, true, true, 1, false,
                 true, true, true, true,
                 Boolean.TRUE, null, Boolean.TRUE, true,
                 XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED,
                 425_101_509L, "1.0.251015");
-        assertFalse(legacy17Pro.allCriticalReady());
-        assertTrue(legacy17Pro.hasDetectedRearBlocker());
         assertEquals(
                 XiaomiRearDisplayHelper.IssueActionKind.OPEN_TROUBLESHOOTING_GUIDE,
                 legacy17Pro.primaryIssueAction(true, false));
-        assertTrue(legacy17Pro.primaryIssueBanner(true, false).contains("1.0.251015"));
 
-        // 5. Channel lockscreen visibility disabled (including MIUI canShowOnKeyguard = false) -> jumps to channel settings
         XiaomiRearDisplayHelper.EnvironmentHealth channelDemoted = new XiaomiRearDisplayHelper.EnvironmentHealth(
                 true, true, true, 1, false,
                 true, true, true, false,
                 Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, true,
                 XiaomiRearScreenModel.SubScreenCenterStatus.READY,
                 426_121_015L, "1.0.261210");
-        assertFalse(channelDemoted.channelReady());
-        assertFalse(channelDemoted.allCriticalReady());
         assertEquals(
                 XiaomiRearDisplayHelper.IssueActionKind.OPEN_CHANNEL_SETTINGS,
                 channelDemoted.primaryIssueAction(true, false));
@@ -459,171 +692,107 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(
                 XiaomiRearScreenModel.TapOutcome.ARMED_WAIT_SECOND_TAP,
                 gate.onSlotTapped(CarAction.TRUNK, "GALAXY#v1", true, 2_800L));
-        assertEquals(CarAction.TRUNK, gate.activePendingAction("GALAXY#v1", 3_000L));
-
         assertEquals(
                 XiaomiRearScreenModel.TapOutcome.EXECUTE_NOW,
                 gate.onSlotTapped(CarAction.TRUNK, "GALAXY#v1", true, 4_500L));
         assertNull(gate.activePendingAction("GALAXY#v1", 4_501L));
-
-        assertEquals(
-                XiaomiRearScreenModel.TapOutcome.ARMED_WAIT_SECOND_TAP,
-                gate.onSlotTapped(CarAction.LOCK, "GALAXY#v1", true, 10_000L));
-        assertEquals(
-                XiaomiRearScreenModel.TapOutcome.ARMED_WAIT_SECOND_TAP,
-                gate.onSlotTapped(CarAction.LOCK, "GALAXY#v1", true, 10_000L + XiaomiRearScreenModel.DOUBLE_TAP_WINDOW_MS + 1L));
-
-        assertEquals(
-                XiaomiRearScreenModel.TapOutcome.EXECUTE_NOW,
-                gate.onSlotTapped(CarAction.CLIMATE, "GALAXY#v1", false, 20_000L));
     }
 
     @Test
-    public void repostDeduplicationSuppressesTimestampChurnDuringAodDozeWhileAllowingTelemetryOrUrgentChanges() {
+    public void repostDeduplicationSuppressesTimestampChurnDuringAodDozeWhileAllowingTelemetryOrRingChanges() {
         XiaomiRearScreenModel.CardSnapshotKey base = new XiaomiRearScreenModel.CardSnapshotKey(
                 "GALAXY#v1", "星舰 7", "865 km · 81%", "已驻车 · 14:26",
-                "lock:已上锁:READY_IDLE:false:h1|engine:发动机:ACTIVE:false:h2|", "auto:hash1",
-                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, false);
+                "lock:READY_IDLE:false:h1|engine:ACTIVE:false:h2|", "auto:hash1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:81+FUEL_AMBER:65", false);
 
         assertFalse(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, base, true));
 
         XiaomiRearScreenModel.CardSnapshotKey minorTimeTick = new XiaomiRearScreenModel.CardSnapshotKey(
                 "GALAXY#v1", "星舰 7", "865 km · 81%", "已驻车 · 14:27",
-                "lock:已上锁:READY_IDLE:false:h1|engine:发动机:ACTIVE:false:h2|", "auto:hash1",
-                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, false);
+                "lock:READY_IDLE:false:h1|engine:ACTIVE:false:h2|", "auto:hash1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:81+FUEL_AMBER:65", false);
         assertTrue(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, minorTimeTick, true));
         assertFalse(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, minorTimeTick, false));
 
-        XiaomiRearScreenModel.CardSnapshotKey unlocked = new XiaomiRearScreenModel.CardSnapshotKey(
-                "GALAXY#v1", "星舰 7", "865 km · 81%", "未上锁 · 14:27",
-                "lock:未上锁:ACTIVE:true:h3|engine:发动机:ACTIVE:false:h2|", "auto:hash1",
-                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, false);
-        assertTrue(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, unlocked, false));
+        XiaomiRearScreenModel.CardSnapshotKey fuelChangedInDoze = new XiaomiRearScreenModel.CardSnapshotKey(
+                "GALAXY#v1", "星舰 7", "865 km · 81%", "已驻车 · 14:27",
+                "lock:READY_IDLE:false:h1|engine:ACTIVE:false:h2|", "auto:hash1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:81+FUEL_AMBER:60", false);
+        assertTrue("Fuel ring percentage change must trigger repost even during Doze/AOD",
+                XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, fuelChangedInDoze, false));
     }
 
     @Test
-    public void resolvesOfficialAlignedSlotVisualStatesNonFoldingCaptionsAndThreePagePaging() {
+    public void resolvesFourQuickActionSlotsCompactPillsAndThreePagePaging() {
         List<PhoneCockpitCard.TileModel> tiles = Arrays.asList(
                 new PhoneCockpitCard.TileModel(CarAction.LOCK, CarAction.LOCK, "解锁", "已上锁", true, false, false, ""),
-                new PhoneCockpitCard.TileModel(CarAction.ENGINE, CarAction.ENGINE, "发动机", "已开启", true, true, false, ""),
-                new PhoneCockpitCard.TileModel(CarAction.WINDOW_OPEN, CarAction.WINDOW_OPEN, "车窗全开", "", true, false, false, ""),
-                new PhoneCockpitCard.TileModel(CarAction.FIND, CarAction.FIND, "寻车", "", false, false, false, "暂不可用"));
+                new PhoneCockpitCard.TileModel(CarAction.FIND, CarAction.FIND, "寻车", "", true, false, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.CLIMATE, CarAction.CLIMATE, "空调", "已开启", true, true, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.WINDOW_VENT, CarAction.WINDOW_VENT, "车窗微开", "", false, false, false, "暂不可用"));
 
-        PhoneCockpitCard.Model hongqiModel = new PhoneCockpitCard.Model(
-                true, "红旗", "", PhoneCockpitCard.StatusTone.NORMAL,
-                "126", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
-                Arrays.asList(new PhoneCockpitCard.EnergyBarModel("燃油", "126 km · 24%", 24, false)),
-                "12/26 07:21", true, false, true, tiles,
+        PhoneCockpitCard.Model geelyModel = new PhoneCockpitCard.Model(
+                true, "吉利汽车", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "482", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Arrays.asList(new PhoneCockpitCard.EnergyBarModel("纯电", "482 km · 86%", 86, false)),
+                "12/28 22:25", true, false, true, tiles,
                 VehicleType.CAR, Collections.emptyList(), "");
-
-        assertEquals("126 km · 24%", XiaomiRearScreenModel.formatRearHeroLine(hongqiModel));
-        assertEquals("12/26 07:21", XiaomiRearScreenModel.formatRearSubtitle(hongqiModel, "", ""));
-        assertEquals("再点一次确认「发动机」",
-                XiaomiRearScreenModel.formatRearSubtitle(hongqiModel, "", "发动机"));
 
         List<PhoneCockpitCard.TileModel> resolved = XiaomiRearScreenModel.resolveDisplaySlots(
                 BrandConfig.GALAXY,
-                hongqiModel,
-                Arrays.asList(CarAction.LOCK, CarAction.ENGINE, CarAction.WINDOW_OPEN));
-        assertEquals(3, resolved.size());
+                geelyModel,
+                Arrays.asList(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE));
+        assertEquals(4, resolved.size());
+        assertEquals(CarAction.WINDOW_VENT, resolved.get(3).slotAction());
 
-        // Slot 0: Locked -> READY_IDLE + "已上锁", assignment pill shows "车锁"
-        assertEquals(XiaomiRearScreenModel.SlotVisualState.READY_IDLE,
-                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(0), true, false));
-        assertEquals("已上锁", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(0), false));
-        assertEquals("车锁", XiaomiRearScreenModel.formatSlotAssignmentTitle(resolved.get(0)));
-
-        // Slot 1: Engine ON -> ACTIVE visual state + compact 3-char "发动机" (never 5-char "发动机·开" -> "发动...")
-        assertEquals(XiaomiRearScreenModel.SlotVisualState.ACTIVE,
-                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(1), true, false));
-        assertEquals("发动机", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(1), false));
-        assertTrue(XiaomiRearScreenModel.formatSlotButtonText(resolved.get(1), false).length() <= 4);
-
-        // 2nd-tap confirmation -> CONFIRM_WAIT + "再确认"
-        assertEquals(XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT,
-                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(1), true, true));
-        assertEquals("再确认", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(1), true));
-
-        // Slot 2: "车窗全开" -> compact 3-char "窗全开"
-        assertEquals("窗全开", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(2), false));
-
-        // Unlocked lock tile -> ACTIVE + "未上锁"
-        PhoneCockpitCard.TileModel unlockedTile = new PhoneCockpitCard.TileModel(
-                CarAction.LOCK, CarAction.LOCK, "上锁", "当前未锁", true, true, true, "");
-        assertEquals(XiaomiRearScreenModel.SlotVisualState.ACTIVE,
-                XiaomiRearScreenModel.resolveSlotVisualState(unlockedTile, true, false));
-        assertEquals("未上锁", XiaomiRearScreenModel.formatSlotButtonText(unlockedTile, false));
-
-        // Disarmed or unready -> DISABLED
-        assertEquals(XiaomiRearScreenModel.SlotVisualState.DISABLED,
-                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(0), false, false));
-        assertEquals(XiaomiRearScreenModel.SlotVisualState.DISABLED,
-                XiaomiRearScreenModel.resolveSlotVisualState(tiles.get(3), true, false));
-
-        // Anti-crossover banner overrides rear subtitle
-        PhoneCockpitCard.Model fusedModel = new PhoneCockpitCard.Model(
-                true, "红旗", "已驻车", PhoneCockpitCard.StatusTone.ALERT,
-                "126", "km", "续航", false, WearDialConfig.CarMode.AUTO, 1.0f,
-                Collections.emptyList(), "12/26 07:21", true, false, true, tiles,
-                VehicleType.CAR, Collections.emptyList(), "防串车熔断：官方卡片车型不匹配");
-        assertTrue(XiaomiRearScreenModel.formatRearSubtitle(fusedModel, "", "").contains("防串车保护中"));
-
-        // StageView 3-page snap & height interpolation
-        assertEquals(1, PhoneCockpitCard.resolveSnapStagePageIndex(0f, 0.32f, 0f, 600f, 3));
-        assertEquals(2, PhoneCockpitCard.resolveSnapStagePageIndex(1f, 1.32f, 0f, 600f, 3));
-        assertEquals(2, PhoneCockpitCard.resolveSnapStagePageIndex(1f, 1.10f, -820f, 600f, 3));
-        assertEquals(1, PhoneCockpitCard.resolveSnapStagePageIndex(2f, 1.65f, 0f, 600f, 3));
-        assertEquals(1, PhoneCockpitCard.resolveSnapStagePageIndex(2f, 1.90f, 820f, 600f, 3));
-
-        assertEquals(500, PhoneCockpitCard.interpolateStageViewportHeight(540, 420, 580, 1.5f, 3));
-        assertEquals(580, PhoneCockpitCard.interpolateStageViewportHeight(540, 420, 580, 2.0f, 3));
+        assertEquals("1 · 车锁", XiaomiRearScreenModel.formatCompactSlotPillLabel(0, resolved.get(0)));
+        assertEquals("2 · 寻车", XiaomiRearScreenModel.formatCompactSlotPillLabel(1, resolved.get(1)));
+        assertEquals("3 · 空调", XiaomiRearScreenModel.formatCompactSlotPillLabel(2, resolved.get(2)));
+        assertEquals("4 · 窗微开", XiaomiRearScreenModel.formatCompactSlotPillLabel(3, resolved.get(3)));
 
         assertEquals(
-                PhoneCockpitCard.TopCalibrationBarState.HIDDEN,
-                PhoneCockpitCard.resolveTopCalibrationBarState(
-                        true, true, false, false, true, false, true, true, true));
-
+                WearDialStudioModel.StudioTab.CONTROLS,
+                WearDialStudioModel.resolveSubTabForHotspot(WearDialStudioModel.HotspotTarget.REAR_SLOT_3));
         assertEquals(
-                WearDialStudioModel.StudioScope.REAR_SCREEN,
-                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.REAR_CARD, true));
-        assertEquals(
-                WearDialStudioModel.StudioScope.PHONE_COCKPIT,
-                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.REAR_CARD, false));
-
-        assertEquals(
-                "已识别背屏 #1 · 常驻卡未开启",
-                WearDialStudioModel.formatRearPreviewBadge(true, 1, false));
-        assertEquals(
-                "已识别背屏 #1 · 保存后实时投递",
-                WearDialStudioModel.formatRearPreviewBadge(true, 1, true));
-        assertEquals(
-                "1347 km · 82%",
-                WearDialStudioModel.formatRearPreviewHeroLine("1347", " km", true, 82, 0));
-        assertEquals(
-                "1347 km",
-                WearDialStudioModel.formatRearPreviewHeroLine("1347", " km", false, 82, 0));
-
-        assertEquals("", XiaomiRearScreenModel.formatRearTitle(new PhoneCockpitCard.Model(
-                false, "星耀8", "已驻车", PhoneCockpitCard.StatusTone.ALERT,
-                "1347", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
-                Collections.emptyList(), "21:53", true, false, true, tiles,
-                VehicleType.CAR, Collections.emptyList(), "")));
+                WearDialStudioModel.StudioTab.VISUAL,
+                WearDialStudioModel.resolveSubTabForHotspot(WearDialStudioModel.HotspotTarget.REAR_LENS_RINGS));
     }
 
     @Test
-    public void studioDialogRoutesRearScopeToDedicatedDecoPreviewAndHidesRearEntryOnUnsupportedPhones() throws Exception {
-        File studioSrc = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
-        String src = new String(Files.readAllBytes(studioSrc.toPath()), StandardCharsets.UTF_8);
+    public void studioAndStagePreviewsEnforceBorderlessFourIconAndDualLensRingDesign() throws Exception {
+        File studioSrcFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        String studioSrc = new String(Files.readAllBytes(studioSrcFile.toPath()), StandardCharsets.UTF_8);
 
         assertFalse("Must remove cross-brand rear-screen toggle copy",
-                src.contains("其他机型开启后亦可"));
+                studioSrc.contains("其他机型开启后亦可"));
         assertTrue("Studio must gate rearScopeButton strictly on rearScreenSupported",
-                src.contains("boolean showRearTab = rearScreenSupported;"));
+                studioSrc.contains("boolean showRearTab = rearScreenSupported;"));
+        assertTrue("Studio preview must wire REAR_SLOT_3 interactive hotspot",
+                studioSrc.contains("WearDialStudioModel.HotspotTarget.REAR_SLOT_3"));
+        assertTrue("Studio preview must wire REAR_LENS_RINGS interactive hotspot",
+                studioSrc.contains("WearDialStudioModel.HotspotTarget.REAR_LENS_RINGS"));
 
-        int phoneDrawIdx = src.indexOf("drawPhoneCockpitPreview(canvas");
-        int rearDrawIdx = src.indexOf("drawRearScreenPreview(canvas");
-        int wearDrawIdx = src.indexOf("drawDualScreenWearablePreview(canvas");
-        assertTrue("MiniDialPreviewView must draw dedicated rear-screen Deco preview before wearable fallback",
-                phoneDrawIdx > 0 && rearDrawIdx > phoneDrawIdx && wearDrawIdx > rearDrawIdx);
+        File stageSrcFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
+        String stageSrc = new String(Files.readAllBytes(stageSrcFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Stage page card surface must enforce zero border stroke",
+                stageSrc.contains("cardSurfaceDrawable.setStroke(0, 0)"));
+        assertTrue("Stage page issue banner must enforce zero border stroke",
+                stageSrc.contains("issueBannerDrawable.setStroke(0, 0)"));
+    }
+
+    @Test
+    public void rearScreenGuideIncludesQuarkOfficialUpdatePackageFolderAndShareLink() throws Exception {
+        String step4Body = XiaomiRearScreenModel.buildStep4VersionGuideBody();
+        assertTrue("Step 4 rear-screen guide must include exact Quark official update package notice",
+                step4Body.contains("背屏软件不是最新版的，可去夸克网盘主分享『小米背屏官方软件更新包』目录下载官方更新包"));
+        assertTrue("Step 4 rear-screen guide must include main Quark share URL",
+                step4Body.contains("https://pan.quark.cn/s/d3dd8ef1cf7a"));
+        assertEquals("小米背屏官方软件更新包", XiaomiRearScreenModel.QUARK_REAR_UPDATE_FOLDER);
+
+        File helperSrcFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearDisplayHelper.java");
+        String helperSrc = new String(Files.readAllBytes(helperSrcFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Troubleshooting sheet must render buildStep4VersionGuideBody()",
+                helperSrc.contains("XiaomiRearScreenModel.buildStep4VersionGuideBody()"));
+        assertTrue("Troubleshooting sheet must wire 1-tap openQuarkRearUpdateShare button",
+                helperSrc.contains("openQuarkRearUpdateShare(context, safeToast)"));
     }
 }

@@ -33,11 +33,110 @@ public final class ScreenOffRangingReplayTest {
         }
 
         long interval() {
+            return interval(false);
+        }
+
+        long interval(boolean prioritize) {
             boolean dwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(false, true,
                     engine.nextProposal(now) != null, false, engine.hasUnlockApproachTrend(now),
                     1_000L, CONNECTED, now);
+            if (prioritize && dwell) {
+                long next = engine.lockedReturnIntervalMs(now);
+                if (next > 0L) return next;
+            }
             return GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(dwell, engine.guardWeakReturn(now));
         }
+    }
+
+    @Test public void lockedReturnCatchesTwoSecondVisitsWithoutMovingDepartureBeforeExit() {
+        for (var tuning : TUNINGS) {
+            for (int rest : new int[]{-82, -80}) {
+                for (int offset = 0; offset < 2_000; offset += 100) {
+                    Replay r = new Replay(tuning);
+                    long approach = CONNECTED + 123_000L + offset;
+                    long depart = approach + 2_000L;
+                    int unlocks = 0, locks = 0;
+                    while (r.now < depart + 25_000L) {
+                        var proposal = r.receive(r.now < approach ? rest : r.now < depart ? -65 : -95);
+                        if (r.now > CONNECTED + 60_000L && r.now < approach) {
+                            assertEquals(500L, r.interval(true));
+                            assertEquals(1_000L, r.interval(false));
+                        }
+                        if (proposal != null) {
+                            r.engine.consumeProposal(proposal);
+                            if (proposal.direction() == ControlDirection.UNLOCK) {
+                                assertTrue(r.now >= approach && r.now < depart);
+                                r.engine.markUnlocked();
+                                unlocks++;
+                            } else {
+                                assertEquals(ControlDirection.LOCK, proposal.direction());
+                                assertEquals(1, unlocks);
+                                assertTrue(r.now >= depart + 6_000 && r.now <= depart + 7_900);
+                                r.engine.onLocalLockTriggered();
+                                locks++;
+                            }
+                        }
+                        r.now += r.interval(true);
+                    }
+                    assertEquals(1, unlocks);
+                    assertEquals(1, locks);
+                }
+            }
+        }
+    }
+
+    @Test public void priorityNeverAuthorizesStationarySignalsOrAcceleratesFarAndSuppressedVisits() {
+        for (var tuning : TUNINGS) {
+            for (int dbm : new int[]{-90, -82, -79}) {
+                Replay r = new Replay(tuning);
+                while (r.now < CONNECTED + 240_000L) {
+                    assertNull(r.receive(dbm));
+                    if (r.now > CONNECTED + 180_000L) {
+                        assertEquals(dbm == -90 ? 2_000L : dbm == -82 ? 500L : 1_000L, r.interval(true));
+                    }
+                    r.now += r.interval(true);
+                }
+                r.engine.suppressPocketVisit(r.now);
+                assertEquals(0L, r.engine.lockedReturnIntervalMs(r.now));
+                r.engine.observeBoundLink(GalaxyKeyAcl.GattState.ABSENT, r.now);
+                assertEquals(0L, r.engine.lockedReturnIntervalMs(r.now));
+            }
+        }
+    }
+
+    @Test public void shortWeakPulseAfterFreshAndLongConnectionsIsNotSkipped() {
+        for (var tuning : TUNINGS) {
+            for (int delay : new int[]{16_000, 27_000, 123_000}) {
+                for (int offset = 0; offset <= 2_500; offset += 250) {
+                    Replay r = new Replay(tuning);
+                    long weak = CONNECTED + delay + offset;
+                    long approach = CONNECTED + delay + 4_000;
+                    boolean unlocked = false;
+                    while (r.now <= approach + 4_000L) {
+                        var proposal = r.receive(r.now >= approach ? -63
+                                : r.now >= weak && r.now < weak + 1_500L ? -84 : -78);
+                        if (proposal != null) {
+                            assertEquals(ControlDirection.UNLOCK, proposal.direction());
+                            assertTrue(r.now >= approach);
+                            assertFalse(unlocked);
+                            r.engine.consumeProposal(proposal);
+                            r.engine.markUnlocked();
+                            unlocked = true;
+                        }
+                        r.now += r.interval(true);
+                    }
+                    assertTrue("delay=" + delay + " offset=" + offset, unlocked);
+                }
+            }
+        }
+    }
+
+    @Test public void weakConnectionBridgeIsLimitedToTwoSlowPolls() {
+        assertFalse(GalaxyKeyPowerSavePolicy.bridgeFreshConnection(-1, CONNECTED));
+        assertFalse(GalaxyKeyPowerSavePolicy.bridgeFreshConnection(CONNECTED, CONNECTED + 14_999));
+        assertTrue(GalaxyKeyPowerSavePolicy.bridgeFreshConnection(CONNECTED, CONNECTED + 15_000));
+        assertTrue(GalaxyKeyPowerSavePolicy.bridgeFreshConnection(CONNECTED, CONNECTED + 18_999));
+        assertFalse(GalaxyKeyPowerSavePolicy.bridgeFreshConnection(CONNECTED, CONNECTED + 19_000));
     }
 
     @Test public void stationaryWeakSeedCannotExtendFastPollingOrAuthorizeUnlock() {

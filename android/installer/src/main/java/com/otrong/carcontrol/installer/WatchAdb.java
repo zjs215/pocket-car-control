@@ -87,6 +87,15 @@ final class WatchAdb extends AbsAdbConnectionManager {
             "monkey -p " + WATCH_PACKAGE + " -c android.intent.category.LAUNCHER 1";
     private static final String LIST_APP = "pm list packages --show-versioncode " + WATCH_PACKAGE;
     private static final String DUMPSYS_APP = "dumpsys package " + WATCH_PACKAGE;
+    static final String SELF_UPDATE_PERMISSION = "android.permission.REQUEST_INSTALL_PACKAGES";
+    static final String GRANT_SELF_UPDATE_APPOPS_COMMAND =
+            "appops set " + WATCH_PACKAGE + " REQUEST_INSTALL_PACKAGES allow";
+    static final String QUERY_SELF_UPDATE_APPOPS_COMMAND =
+            "appops get " + WATCH_PACKAGE + " REQUEST_INSTALL_PACKAGES";
+    private static final Pattern APPOPS_ALLOW_LINE = Pattern.compile(
+            "(?im)^\\s*(?:REQUEST_INSTALL_PACKAGES|Uid\\s+mode)\\s*:\\s*allow(?:\\b|[;\\s]|$)");
+    private static final Pattern APPOPS_NON_ALLOW_LINE = Pattern.compile(
+            "(?im)^\\s*(?:REQUEST_INSTALL_PACKAGES|Uid\\s+mode)\\s*:\\s*(?:ignore|deny|default|foreground|errored)(?:\\b|[;\\s]|$)");
     private static final Pattern APP_LINE = Pattern.compile("^package:"
             + Pattern.quote(WATCH_PACKAGE) + "\\s+versionCode:(\\d+)\\s*$", Pattern.MULTILINE);
     private static final Pattern DUMPSYS_VERSION_CODE = Pattern.compile(
@@ -106,9 +115,33 @@ final class WatchAdb extends AbsAdbConnectionManager {
     private final WatchIdentity identity;
     private volatile WatchDadbTransport activeDadb;
 
-    record Result(String model, boolean versionChecked) {}
+    record Result(String model, boolean versionChecked, boolean selfUpdatePermissionGranted) {
+        Result(String model, boolean versionChecked) {
+            this(model, versionChecked, false);
+        }
+    }
 
-    record UsbResult(String model, boolean versionChecked, boolean tcpip5555Enabled, String watchWifiIp) {}
+    record UsbResult(String model, boolean versionChecked, boolean tcpip5555Enabled,
+                     String watchWifiIp, boolean selfUpdatePermissionGranted) {
+        UsbResult(String model, boolean versionChecked, boolean tcpip5555Enabled, String watchWifiIp) {
+            this(model, versionChecked, tcpip5555Enabled, watchWifiIp, false);
+        }
+    }
+
+    enum SelfUpdateGrantStatus {
+        GRANTED,
+        OLD_WATCH_APK_MISSING_PERMISSION,
+        APP_NOT_INSTALLED,
+        ROM_RESTRICTED
+    }
+
+    record SelfUpdateGrantResult(String model, AppUpdate.Installed installed, SelfUpdateGrantStatus status) {
+        boolean granted() {
+            return status == SelfUpdateGrantStatus.GRANTED;
+        }
+    }
+
+    private record PushOutcome(boolean versionChecked, boolean selfUpdatePermissionGranted) {}
 
     WatchAdb(Context context) throws Exception {
         identity = WatchIdentity.load(context);
@@ -175,8 +208,8 @@ final class WatchAdb extends AbsAdbConnectionManager {
             progress.report("正在直连手表的无线调试端口", -1);
         }
         String model = connectWatch(ip, port, legacyPrompt);
-        boolean verified = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
-        return new Result(model, verified);
+        PushOutcome outcome = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
+        return new Result(model, outcome.versionChecked(), outcome.selfUpdatePermissionGranted());
     }
 
     UsbResult installViaUsb(Context context, UsbDevice device, boolean uninstallExistingFirst,
@@ -186,7 +219,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
         setTimeout(35, TimeUnit.SECONDS);
         progress.report("正在通过 USB 底座直连手表（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
         String model = connectUsbWatch(context, device);
-        boolean verified = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
+        PushOutcome outcome = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
 
         String wifiIp = "";
         try {
@@ -199,11 +232,75 @@ final class WatchAdb extends AbsAdbConnectionManager {
             tcpipEnabled = reply.toLowerCase(Locale.ROOT).contains("restarting") || reply.trim().isEmpty();
         } catch (Exception ignored) {
         }
-        return new UsbResult(model, verified, tcpipEnabled, wifiIp);
+        return new UsbResult(model, outcome.versionChecked(), tcpipEnabled, wifiIp,
+                outcome.selfUpdatePermissionGranted());
     }
 
-    private boolean pushInstallAndLaunch(byte[] apk, int versionCode, boolean uninstallExistingFirst,
-                                         BandProtocol.Progress progress) throws Exception {
+    SelfUpdateGrantResult grantSelfUpdatePermission(String ip, int port, boolean allowScreenAuthorization,
+                                                    BandProtocol.Progress progress) throws Exception {
+        boolean legacyPrompt = allowScreenAuthorization || port == LEGACY_ADB_PORT;
+        if (legacyPrompt) {
+            setThrowOnUnauthorised(false);
+            setTimeout(35, TimeUnit.SECONDS);
+            progress.report("正在直连手表调试端口（首次请在手表勾选「始终允许」并点确定）", -1);
+        } else {
+            setThrowOnUnauthorised(true);
+            setTimeout(15, TimeUnit.SECONDS);
+            progress.report("正在连接手表无线调试端口…", -1);
+        }
+        String model = connectWatch(ip, port, legacyPrompt);
+        return grantConnectedSelfUpdatePermission(model, progress);
+    }
+
+    SelfUpdateGrantResult grantSelfUpdatePermissionViaUsb(Context context, UsbDevice device,
+                                                          BandProtocol.Progress progress) throws Exception {
+        closeDadbOnly();
+        setThrowOnUnauthorised(false);
+        setTimeout(35, TimeUnit.SECONDS);
+        progress.report("正在通过 USB 底座直连手表…", -1);
+        String model = connectUsbWatch(context, device);
+        return grantConnectedSelfUpdatePermission(model, progress);
+    }
+
+    private SelfUpdateGrantResult grantConnectedSelfUpdatePermission(String model,
+                                                                     BandProtocol.Progress progress) throws Exception {
+        progress.report("正在核对手表已装版本与自更新权限…", -1);
+        String dumpsys = "";
+        try {
+            dumpsys = command(DUMPSYS_APP);
+        } catch (Exception ignored) {
+        }
+        AppUpdate.Installed installed = parseDumpsysInstalled(dumpsys);
+        if (installed == null) {
+            installed = readConnectedInstalled();
+        }
+        if (installed == null) {
+            return new SelfUpdateGrantResult(model, null, SelfUpdateGrantStatus.APP_NOT_INSTALLED);
+        }
+        if (!dumpsys.isEmpty() && !dumpsysDeclaresSelfUpdatePermission(dumpsys)) {
+            return new SelfUpdateGrantResult(model, installed, SelfUpdateGrantStatus.OLD_WATCH_APK_MISSING_PERMISSION);
+        }
+        progress.report("正在为手表腕上车控写入应用内自更新授权…", -1);
+        boolean granted = grantSelfUpdatePermissionBestEffort();
+        return new SelfUpdateGrantResult(model, installed,
+                granted ? SelfUpdateGrantStatus.GRANTED : SelfUpdateGrantStatus.ROM_RESTRICTED);
+    }
+
+    private boolean grantSelfUpdatePermissionBestEffort() {
+        try {
+            String setReply = command(GRANT_SELF_UPDATE_APPOPS_COMMAND);
+            if (setReply != null && (setReply.contains("Error:") || setReply.contains("Unknown operation"))) {
+                return false;
+            }
+            String verify = command(QUERY_SELF_UPDATE_APPOPS_COMMAND);
+            return isSelfUpdateAppOpsAllowed(verify);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private PushOutcome pushInstallAndLaunch(byte[] apk, int versionCode, boolean uninstallExistingFirst,
+                                             BandProtocol.Progress progress) throws Exception {
         if (uninstallExistingFirst) {
             progress.report("正在卸载手表旧签名版本…", -1);
             try {
@@ -216,9 +313,10 @@ final class WatchAdb extends AbsAdbConnectionManager {
         if (!containsInstallSuccess(response)) {
             throw toInstallFailure(response);
         }
+        boolean selfUpdateGranted = grantSelfUpdatePermissionBestEffort();
         launchWatchAppBestEffort();
-        if (versionCode == 0) return false;
-        return verifyInstalledVersionCode(versionCode);
+        boolean verified = versionCode != 0 && verifyInstalledVersionCode(versionCode);
+        return new PushOutcome(verified, selfUpdateGranted);
     }
 
     private String streamInstallWithSyncFallback(byte[] apk, BandProtocol.Progress progress) throws Exception {
@@ -515,6 +613,32 @@ final class WatchAdb extends AbsAdbConnectionManager {
             }
         }
         return new AppUpdate.Installed(version, code);
+    }
+
+    static boolean dumpsysDeclaresSelfUpdatePermission(String dumpsysOutput) {
+        if (dumpsysOutput == null || dumpsysOutput.isEmpty()) return false;
+        String activeSection = dumpsysOutput;
+        int hiddenIdx = activeSection.indexOf("Hidden system packages:");
+        if (hiddenIdx >= 0) {
+            activeSection = activeSection.substring(0, hiddenIdx);
+        }
+        if (!activeSection.contains("Package [" + WATCH_PACKAGE + "]")) {
+            return false;
+        }
+        return activeSection.contains(SELF_UPDATE_PERMISSION);
+    }
+
+    static boolean isSelfUpdateAppOpsAllowed(String appOpsOutput) {
+        if (appOpsOutput == null || appOpsOutput.trim().isEmpty()) return false;
+        String lower = appOpsOutput.toLowerCase(Locale.ROOT);
+        if (lower.contains("error:") || lower.contains("unknown") || lower.contains("no operations")
+                || lower.contains("not found")) {
+            return false;
+        }
+        if (APPOPS_NON_ALLOW_LINE.matcher(appOpsOutput).find()) {
+            return false;
+        }
+        return APPOPS_ALLOW_LINE.matcher(appOpsOutput).find();
     }
 
     static String extractWlanIpv4(String ipAddrOutput) {

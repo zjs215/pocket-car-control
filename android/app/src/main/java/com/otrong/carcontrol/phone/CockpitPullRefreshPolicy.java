@@ -19,7 +19,12 @@ final class CockpitPullRefreshPolicy {
     static final float PULL_DAMPING_GAIN = 0.54f;
     static final float PULL_ASYMPTOTE_CURVATURE = 0.82f;
     static final float VERTICAL_DOMINANCE_RATIO = 1.18f;
-    static final long RESULT_HOLD_MS = 680L;
+    static final long RESULT_HOLD_MS = 520L;
+
+    enum TriggerSource {
+        INLINE_CAPSULE,
+        PULL_GESTURE
+    }
 
     enum Availability {
         READY_LIVE_WIDGET,
@@ -37,6 +42,9 @@ final class CockpitPullRefreshPolicy {
         ARMED,
         REFRESHING,
         SETTLING_UPDATED,
+        SETTLING_PENDING_CONFIRM,
+        SETTLING_SAME_TIME_PENDING,
+        SETTLING_NO_REPLY,
         SETTLING_UNCHANGED,
         COLLAPSING
     }
@@ -243,9 +251,74 @@ final class CockpitPullRefreshPolicy {
         return ReleaseAction.COLLAPSE_TO_ZERO;
     }
 
+    /**
+     * Enforces single-focus refresh feedback: whenever a refresh cycle was initiated (or taken over)
+     * by the top pull-to-refresh capsule, the card's top-right capsule stays in quiet {@code IDLE}
+     * timestamp mode instead of duplicating "刷新中…" / "已更新" / "暂未更新" right below the pull pill.
+     */
+    static PhoneCockpitCard.RefreshState resolveInlineCapsuleDisplayState(
+            PhoneCockpitCard.RefreshState actualState, boolean suppressedByPull) {
+        if (actualState == null || suppressedByPull) {
+            return PhoneCockpitCard.RefreshState.IDLE;
+        }
+        return actualState;
+    }
+
+    static boolean shouldHideInlineGlyphDuringPull(
+            PhoneCockpitCard.RefreshState actualState, boolean suppressedByPull) {
+        return suppressedByPull && actualState == PhoneCockpitCard.RefreshState.REFRESHING;
+    }
+
+    static boolean shouldHidePlaceholderInlineCapsuleDuringPull(
+            PhoneCockpitCard.RefreshState actualState,
+            boolean suppressedByPull,
+            String compactIdleLabel) {
+        return suppressedByPull
+                && actualState != null
+                && actualState != PhoneCockpitCard.RefreshState.IDLE
+                && "刷新车况".equals(compactIdleLabel);
+    }
+
+    static boolean shouldSuppressUnchangedToast(
+            PhoneCockpitCard.RefreshState outcome,
+            boolean suppressedByPull,
+            boolean officialBlockedOrConfirm) {
+        return !officialBlockedOrConfirm
+                && suppressedByPull
+                && (outcome == PhoneCockpitCard.RefreshState.UNCHANGED
+                        || outcome == PhoneCockpitCard.RefreshState.NO_REPLY);
+    }
+
+    static boolean shouldSuppressPendingConfirmToast(
+            PhoneCockpitCard.RefreshState outcome,
+            boolean suppressedByPull,
+            boolean officialBlockedOrConfirm) {
+        return !officialBlockedOrConfirm
+                && suppressedByPull
+                && (outcome == PhoneCockpitCard.RefreshState.PENDING_CONFIRM
+                        || outcome == PhoneCockpitCard.RefreshState.SAME_TIME_PENDING);
+    }
+
+    static String feedbackToast(PhoneCockpitCard.RefreshState outcome, boolean suppressedByPull) {
+        if (shouldSuppressPendingConfirmToast(outcome, suppressedByPull, false)
+                || shouldSuppressUnchangedToast(outcome, suppressedByPull, false)) return "";
+        return switch (outcome) {
+            case PENDING_CONFIRM -> PhoneCockpitCard.REFRESH_PENDING_CONFIRM_HINT;
+            case SAME_TIME_PENDING -> PhoneCockpitCard.SAME_TIME_HINT;
+            case NO_REPLY -> PhoneCockpitCard.NO_REPLY_HINT;
+            case UNCHANGED -> PhoneCockpitCard.REFRESH_UNCHANGED_TIMEOUT_HINT;
+            default -> "";
+        };
+    }
+
     static Phase mapTerminalRefreshState(PhoneCockpitCard.RefreshState state) {
         if (state == PhoneCockpitCard.RefreshState.UPDATED) {
             return Phase.SETTLING_UPDATED;
+        }
+        if (state == PhoneCockpitCard.RefreshState.SAME_TIME_PENDING) return Phase.SETTLING_SAME_TIME_PENDING;
+        if (state == PhoneCockpitCard.RefreshState.NO_REPLY) return Phase.SETTLING_NO_REPLY;
+        if (state == PhoneCockpitCard.RefreshState.PENDING_CONFIRM) {
+            return Phase.SETTLING_PENDING_CONFIRM;
         }
         if (state == PhoneCockpitCard.RefreshState.UNCHANGED) {
             return Phase.SETTLING_UNCHANGED;
@@ -270,6 +343,20 @@ final class CockpitPullRefreshPolicy {
                     0f,
                     false,
                     true);
+        }
+        if (safePhase == Phase.SETTLING_SAME_TIME_PENDING) {
+            return new IndicatorSpec("已回传，时间未变，状态待确认", GlyphMode.REFRESH_STATIC, 0f, true, false);
+        }
+        if (safePhase == Phase.SETTLING_NO_REPLY) {
+            return new IndicatorSpec(PhoneCockpitCard.NO_REPLY_HINT, GlyphMode.REFRESH_STATIC, 0f, false, false);
+        }
+        if (safePhase == Phase.SETTLING_PENDING_CONFIRM) {
+            return new IndicatorSpec(
+                    WidgetReadBackJudge.PENDING_CONFIRM_PROMPT,
+                    GlyphMode.REFRESH_STATIC,
+                    0f,
+                    true,
+                    false);
         }
         if (safePhase == Phase.SETTLING_UNCHANGED) {
             return new IndicatorSpec(

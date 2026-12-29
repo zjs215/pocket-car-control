@@ -53,6 +53,9 @@ class GalaxyWidgets implements BrandAdapter {
     static final int CONFIGURE_REQUEST = 72;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
     private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
+    // A setup broadcast or a delayed Lynk button may start a fresh timeout after the initial wait.
+    static final long MAX_REFRESH_WAIT_MS = REFRESH_TIMEOUT_MS + Math.max(
+            LYNK_REFRESH_BUTTON_WAIT_MS, WidgetConfigurationPolicy.SETUP_BROADCAST_REFRESH_TIMEOUT_MS);
     private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
     static final long EXTERNAL_CONTROL_MAX_AGE_MS = 10 * 60_000L;
     static final String WAITING_FOR_WIDGET_REASON = "等待官方卡片更新";
@@ -71,6 +74,33 @@ class GalaxyWidgets implements BrandAdapter {
 
     interface RefreshResult {
         void accept(String state, String note);
+    }
+
+    // Phone presentation only. Keep the original state/note contract for control and wearable callers.
+    enum RefreshEvidence {
+        OTHER, SAME_TIME, NO_REPLY, INCONCLUSIVE;
+
+        static boolean isSettledSameTimeReply(boolean providerReading, boolean loading, long before, long after,
+                                              WidgetReadBackJudge.Verdict verdict) {
+            return providerReading && !loading && before > 0L && before == after
+                    && verdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM;
+        }
+
+        static RefreshEvidence timeout(boolean waitingForButton, boolean redrawn,
+                                       boolean settledSameTimeReply, boolean pendingConfirm) {
+            if (waitingForButton) return OTHER;
+            if (!redrawn) return NO_REPLY;
+            if (settledSameTimeReply) return SAME_TIME;
+            return pendingConfirm ? OTHER : INCONCLUSIVE;
+        }
+    }
+
+    interface DetailedRefreshResult {
+        void accept(String state, String note, RefreshEvidence evidence);
+
+        default void accept(String state, String note) {
+            accept(state, note, RefreshEvidence.OTHER);
+        }
     }
 
     record StatusPush(long receivedAt, long officialAt) {}
@@ -137,6 +167,8 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
         private CarImage.Packaged liteCarImage;
+        CarImage.Packaged headlightCropCarImage;
+        String headlightCropSourceHash = "";
         private String canonicalCarKeyHash = "";
         private Set<String> compatibleCarKeyHashes = Set.of();
         private final CarImage.Cache carImageCache = new CarImage.Cache(8);
@@ -185,8 +217,14 @@ class GalaxyWidgets implements BrandAdapter {
         final Card card;
         final long revision;
         final long previousTime;
-        final List<RefreshResult> waiters = new ArrayList<>();
+        final String previousLabel;
+        final String previousMotion;
+        final String previousCoreSignature;
+        final String previousControlsSignature;
+        final List<DetailedRefreshResult> waiters = new ArrayList<>();
         boolean receivedSameTime;
+        boolean settledSameTimeReply;
+        boolean receivedRedrawnOldState;
         boolean sawLoading;
         boolean waitingForButton;
         boolean setupBroadcastFallback;
@@ -194,10 +232,14 @@ class GalaxyWidgets implements BrandAdapter {
         boolean wearRetryScheduled;
         PowerManager.WakeLock wearWake;
 
-        Refresh(Card card) {
+        Refresh(Card card, String previousControlsSignature) {
             this.card = card;
             this.revision = card.view.revision;
             this.previousTime = card.latest.updatedAt();
+            this.previousLabel = PhoneCockpitCard.compactCapsuleTimeText(card.latest.updatedLabel());
+            this.previousMotion = card.latest.motion() == null ? "" : card.latest.motion();
+            this.previousCoreSignature = WidgetReadBackJudge.buildSettledCoreSignature(card.latest, "");
+            this.previousControlsSignature = previousControlsSignature == null ? "" : previousControlsSignature;
         }
     }
 
@@ -394,7 +436,7 @@ class GalaxyWidgets implements BrandAdapter {
                     card.dirtyReceivedAt = receivedAt;
                     return;
                 }
-                var push = recordReading(card, receivedAt);
+                var push = recordReading(card, receivedAt, views != null);
                 if (push != null && statusPushListener != null) statusPushListener.accept(push);
                 // The visible host may need a layout pass before its new buttons have bounds.
                 main.post(() -> onChange.accept(card.id));
@@ -1037,6 +1079,8 @@ class GalaxyWidgets implements BrandAdapter {
             if (result.packaged() != null) {
                 card.carImage = result.packaged();
                 card.liteCarImage = result.litePackaged();
+                card.headlightCropCarImage = null;
+                card.headlightCropSourceHash = "";
                 card.canonicalCarKeyHash = result.canonicalKeyHash() == null || result.canonicalKeyHash().isEmpty()
                         ? result.packaged().hash() : result.canonicalKeyHash();
                 card.compatibleCarKeyHashes = result.compatibleKeyHashes() == null || result.compatibleKeyHashes().isEmpty()
@@ -1050,6 +1094,8 @@ class GalaxyWidgets implements BrandAdapter {
             } else if (result.rejectedBackdrop()) {
                 card.carImage = null;
                 card.liteCarImage = null;
+                card.headlightCropCarImage = null;
+                card.headlightCropSourceHash = "";
                 card.canonicalCarKeyHash = "";
                 card.compatibleCarKeyHashes = Set.of();
                 card.carImageRejected = true;
@@ -1064,6 +1110,20 @@ class GalaxyWidgets implements BrandAdapter {
         if (!velaLiteSession) return standard;
         Card card = primary();
         return CarImage.resolveWearCarImage(standard, card == null ? null : card.liteCarImage, true);
+    }
+
+    CarImage.Packaged headlightCropForWear() {
+        CarImage.Packaged standard = carImage();
+        Card card = primary();
+        if (standard == null || card == null) return null;
+        if (!standard.hash().equals(card.headlightCropSourceHash)) {
+            card.headlightCropCarImage = CarImage.packageCapsuleHeadlightFromPackaged(standard);
+            card.headlightCropSourceHash = standard.hash();
+            if (card.headlightCropCarImage != null) {
+                card.carImageCache.remember(card.headlightCropCarImage);
+            }
+        }
+        return card.headlightCropCarImage;
     }
 
     CarImage.Packaged retainedDisplayCarImage() {
@@ -1254,7 +1314,7 @@ class GalaxyWidgets implements BrandAdapter {
                                                    Set<String> visibleSlots,
                                                    Map<CarAction, Control> controls) {
         if (config == null) return List.of();
-        if (!config.hasCollectionSlots()) return config.slots;
+        if (!config.hasCollectionSlots() && !config.externalControl()) return config.slots;
         Set<String> active = new HashSet<>();
         if (visibleSlots != null) active.addAll(visibleSlots);
         if (controls != null) {
@@ -1264,9 +1324,10 @@ class GalaxyWidgets implements BrandAdapter {
                 }
             }
         }
+        if (active.isEmpty()) return config.slots;
         List<String> resolved = new ArrayList<>(config.slotModels.size());
         for (BrandConfig.Slot model : config.slotModels) {
-            if (!model.isCollectionItem() || active.contains(model.slotKey())) {
+            if ((!model.isCollectionItem() && !config.externalControl()) || active.contains(model.slotKey())) {
                 resolved.add(model.slotKey());
             }
         }
@@ -1274,7 +1335,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     List<String> displayControlSlots(Map<CarAction, Control> controls) {
-        if (!config.hasCollectionSlots()) return config.slots;
+        if (!config.hasCollectionSlots() && !config.externalControl()) return config.slots;
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
             return config.slots;
@@ -1284,6 +1345,10 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private StatusPush recordReading(Card card, long receivedAt) {
+        return recordReading(card, receivedAt, false);
+    }
+
+    private StatusPush recordReading(Card card, long receivedAt, boolean providerFrame) {
         card.readingDirty = false;
         card.dirtyReceivedAt = 0L;
         if (showsUnavailable(card) || showsSetup(card)) {
@@ -1369,6 +1434,8 @@ class GalaxyWidgets implements BrandAdapter {
         VehicleStatus update = stalledLoadingUpdate.updatedAt() > 0L
                 ? stalledLoadingUpdate
                 : (normal ? tree.read(card.view, readingAt, ZoneId.systemDefault()) : VehicleStatus.EMPTY);
+        // Capture this before a transient banner can substitute card.latest for a missing reading.
+        boolean providerReading = providerFrame && update.updatedAt() > 0L && !rawHeaderLoading;
         boolean usesHostObservedStamp = (config.pack != null && config.pack.hostObservedTime())
                 || (update.updatedLabel() != null && update.updatedLabel().startsWith("同步于 "));
         if (dismissedConfirmOverlay && usesHostObservedStamp
@@ -1421,6 +1488,7 @@ class GalaxyWidgets implements BrandAdapter {
         card.lockReadingSignature = lockSignature;
         card.latest = update;
         card.refreshTimedOut = false;
+        Map<CarAction, Control> resolvedCurrent = null;
         if (card == primary() && !tree.confirmationVisible(card.view)) {
             // Icon decoding and mapping failures must never discard a valid vehicle reading.
             Map<CarAction, Control> current;
@@ -1429,6 +1497,7 @@ class GalaxyWidgets implements BrandAdapter {
             } catch (RuntimeException unavailable) {
                 current = Map.of();
             }
+            resolvedCurrent = current;
             boolean allowCache = antiCrossoverCacheWriteGate == null
                     || antiCrossoverCacheWriteGate.test(card, update);
             if (allowCache) {
@@ -1460,21 +1529,45 @@ class GalaxyWidgets implements BrandAdapter {
                     ? receivedAt : 0L);
             return new StatusPush(receivedAt, update.updatedAt());
         }
-        if (config.controls != null) {
-            boolean coarseTimePrecision = config.controls.minutePrecision()
-                    || BrandPack.hasRelativeTimestampPrecision(update.updatedLabel());
-            boolean sameTimeRefresh = ((coarseTimePrecision && refresh.sawLoading)
-                    || hostObservedRefresh
-                    || lockStateFlipped)
-                    && update.updatedAt() == refresh.previousTime;
-            if (update.updatedAt() < refresh.previousTime) return null;
-            if (update.updatedAt() == refresh.previousTime && !sameTimeRefresh) {
-                refresh.receivedSameTime = true;
-                return null;
-            }
-        }
-        if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(),
-                refresh.sawLoading || lockStateFlipped || hostObservedRefresh)) {
+        if (update.updatedAt() < refresh.previousTime) return null;
+        boolean anySlotLoading = normal && tree.anyControlSlotLoading(card.view);
+        String currentLabel = PhoneCockpitCard.compactCapsuleTimeText(update.updatedLabel());
+        String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(update, refresh.previousMotion);
+        String rawControlsSig = resolvedCurrent != null
+                ? WidgetReadBackJudge.buildSettledControlsSignature(resolvedCurrent)
+                : refresh.previousControlsSignature;
+        String currentControlsSig = lockStateFlipped
+                ? (rawControlsSig + "#lock_flip")
+                : (anySlotLoading ? refresh.previousControlsSignature : rawControlsSig);
+        WidgetReadBackJudge.Verdict refreshVerdict = WidgetReadBackJudge.evaluateRefresh(
+                "",
+                "",
+                refresh.revision,
+                card.view.revision,
+                refresh.previousTime,
+                update.updatedAt(),
+                card.validReading,
+                refresh.previousLabel,
+                currentLabel,
+                refresh.previousCoreSignature,
+                currentCoreSig,
+                refresh.previousControlsSignature,
+                currentControlsSig,
+                anySlotLoading,
+                false,
+                false,
+                config.hasPeriodicRedrawNoise(),
+                refresh.sawLoading);
+        boolean coarseOrBuiltinSameTime = config.controls == null
+                || config.controls.minutePrecision()
+                || BrandPack.hasRelativeTimestampPrecision(update.updatedLabel());
+        boolean sawSpinnerSettledOldState = refreshVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
+                && !anySlotLoading
+                && ((refresh.sawLoading && coarseOrBuiltinSameTime) || hostObservedRefresh);
+        refresh.settledSameTimeReply |= RefreshEvidence.isSettledSameTimeReply(
+                providerReading, anySlotLoading || refresh.waitingForButton,
+                refresh.previousTime, update.updatedAt(), refreshVerdict);
+        if (refreshVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED || sawSpinnerSettledOldState) {
             boolean passive = refresh.observedPassively;
             boolean liveEvent = confirmedLiveLockEvent(
                     refresh.previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh);
@@ -1493,11 +1586,22 @@ class GalaxyWidgets implements BrandAdapter {
             } else if (liveEvent) {
                 card.confirmReadingAt(receivedAt);
             }
-            finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
-                    ? "已收到更新的车况" : "官方车况刷新已完成");
+            String finishNote;
+            if (update.updatedAt() > refresh.previousTime) {
+                finishNote = "已收到更新的车况";
+            } else if (refreshVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                finishNote = WidgetReadBackJudge.CONTENT_REFRESHED_NOTE;
+            } else {
+                finishNote = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
+            }
+            finishRefresh("refreshed", finishNote, sawSpinnerSettledOldState && refresh.settledSameTimeReply
+                    ? RefreshEvidence.SAME_TIME : RefreshEvidence.OTHER);
             return canLogPush && passive && newPassiveReading ? new StatusPush(receivedAt, update.updatedAt()) : null;
         } else {
-            refresh.receivedSameTime = true;
+            refresh.receivedSameTime = update.updatedAt() == refresh.previousTime;
+            if (refreshVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
+                refresh.receivedRedrawnOldState = true;
+            }
             retryLynkRefreshButton(card);
         }
         return null;
@@ -1750,7 +1854,13 @@ class GalaxyWidgets implements BrandAdapter {
                     }
                 }
             }
-            live.put(action, new Control(target, blockedReason, unknown ? "unknown" : "", slotLabel, display, statelessTap));
+            String slotState = unknown ? "unknown" : "";
+            if (!unknown && blockedReason.isEmpty() && "DEEPAL".equals(config.id)
+                    && baseAction == CarAction.WINDOW_TOGGLE && action == baseAction
+                    && ("on".equals(variantLabel) || "off".equals(variantLabel))) {
+                slotState = variantLabel;
+            }
+            live.put(action, new Control(target, blockedReason, slotState, slotLabel, display, statelessTap));
             liveSlots.put(button.slot(), action);
         }
         if (!duplicateOwnerActions.isEmpty()) {
@@ -2888,6 +2998,10 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     void refresh(RefreshResult result) {
+        refreshWithEvidence((state, note, evidence) -> result.accept(state, note));
+    }
+
+    void refreshWithEvidence(DetailedRefreshResult result) {
         if (config.readOnly()) {
             result.accept("cached", "请在官方 App 刷新车况");
             return;
@@ -3066,8 +3180,19 @@ class GalaxyWidgets implements BrandAdapter {
         }
     }
 
+    private String currentSettledControlsSignature(Card card) {
+        if (card == null || card != primary() || !hasNormalLayout(card) || tree.confirmationVisible(card.view)) {
+            return "";
+        }
+        try {
+            return WidgetReadBackJudge.buildSettledControlsSignature(resolve());
+        } catch (RuntimeException unavailable) {
+            return "";
+        }
+    }
+
     private Refresh startRefresh(Card card, long timeoutMs) {
-        refresh = new Refresh(card);
+        refresh = new Refresh(card, currentSettledControlsSignature(card));
         main.postDelayed(refreshTimeout, timeoutMs);
         return refresh;
     }
@@ -3100,10 +3225,15 @@ class GalaxyWidgets implements BrandAdapter {
             finishRefresh(stillSetup ? "blocked" : "cached", note);
             return;
         }
-        refresh.card.refreshTimedOut = true;
+        boolean redrawnPendingConfirm = !refresh.waitingForButton
+                && refresh.receivedRedrawnOldState
+                && !config.hasPeriodicRedrawNoise();
+        refresh.card.refreshTimedOut = !redrawnPendingConfirm;
         String note = "刷新超时，尚未取得真实车况";
         if (refresh.waitingForButton) {
             note = "领克右上角刷新控件未提供可点击动作";
+        } else if (redrawnPendingConfirm) {
+            note = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
         } else if (refresh.receivedSameTime) {
             note = "卡片已回传，车况时间仍为 " + refresh.card.latest.updatedLabel();
         } else if (refresh.card.latest.updatedAt() != 0) {
@@ -3113,16 +3243,22 @@ class GalaxyWidgets implements BrandAdapter {
                 context.getApplicationContext() instanceof GarageApp app ? app.networkSuppressionMinDbm()
                         : NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM);
         if (!weakWifi.isEmpty()) note = note + " · " + weakWifi;
-        finishRefresh("cached", note);
+        RefreshEvidence evidence = RefreshEvidence.timeout(refresh.waitingForButton,
+                refresh.card.view.revision > refresh.revision, refresh.settledSameTimeReply, redrawnPendingConfirm);
+        finishRefresh("cached", note, evidence);
     }
 
     private void finishRefresh(String status, String note) {
+        finishRefresh(status, note, RefreshEvidence.OTHER);
+    }
+
+    private void finishRefresh(String status, String note, RefreshEvidence evidence) {
         if (refresh == null) return;
         Refresh finished = refresh;
         refresh = null;
         main.removeCallbacks(refreshTimeout);
         try {
-            for (RefreshResult result : finished.waiters) result.accept(status, note);
+            for (DetailedRefreshResult result : finished.waiters) result.accept(status, note, evidence);
         } finally {
             if (finished.wearWake != null && finished.wearWake.isHeld()) finished.wearWake.release();
         }

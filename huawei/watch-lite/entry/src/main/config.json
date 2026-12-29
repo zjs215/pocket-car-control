@@ -3,8 +3,8 @@
     "bundleName": "com.otrong.carcontrol.huawei",
     "vendor": "otrong",
     "version": {
-      "code": 5,
-      "name": "0.1.4"
+      "code": 7,
+      "name": "0.1.6"
     },
     "apiVersion": {
       "compatible": 10,

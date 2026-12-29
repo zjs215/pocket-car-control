@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { buildPhoneCursorFrame, buildPhoneResetFrame, createChunkAssembler, CURSOR_DONE, packetizeMessage, TYPE_PHONE_CHUNK, TYPE_WATCH_CHUNK } from '../src/lib/frames.mjs'
 import { createBleMailboxServer, RESUME_STALE_SESSION_MS } from '../src/lib/ble-server-core.mjs'
 import {
+  BLUEOS_HELLO_RETRY_GRACE_MS,
+  BLUEOS_HELLO_TIMEOUT_MS,
   HOLD_STEPS,
   HOLD_STEP_MS,
   PREFS_STORAGE_KEY,
@@ -1815,4 +1817,129 @@ test('BlueOS touch-based home gesture recognizer preserves right-swipe exit, gua
   h.controller.holdCancel()
   assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 4, clientX: 150, clientY: 242 }] }), false)
   assert.equal(h.getRender().vehiclePickerOpen, false)
+})
+
+test('BlueOS 12s hello timeout, late same-session hello-reply acceptance, and compact 20B hello-reply + status hydration prevent 6s loop', () => {
+  assert.equal(BLUEOS_HELLO_TIMEOUT_MS, 12000)
+  assert.equal(BLUEOS_HELLO_RETRY_GRACE_MS, 2500)
+
+  const h = createHarness({ appVersion: '1.1.0', deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  assert.equal(h.outbound.length, 1)
+  const firstHelloId = h.outbound[0].id
+  assert.equal(h.outbound[0].type, 'hello')
+  assert.equal(h.getRender().connectionText, '握手中')
+
+  // Even after 12s helloTimeoutMs fires while BLE chunks are still streaming (notifyRequestTimeout === false),
+  // a late hello-reply carrying firstHelloId within the grace window completes handshake immediately!
+  h.advance(12100)
+  assert.equal(h.outbound.length, 1, 'must wait grace window before re-sending hello over active BLE stream')
+
+  // User or grace timer triggers a second hello_2, then phone finishes delivering hello-reply for firstHelloId
+  h.advance(2500)
+  assert.equal(h.outbound.length, 2)
+  assert.equal(h.outbound[1].type, 'hello')
+  assert.notEqual(h.outbound[1].id, firstHelloId)
+
+  // Compact 20B hello-reply carrying firstHelloId (omitting dial/theme/bandDisplay) MUST still be accepted!
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: firstHelloId,
+    type: 'hello-reply',
+    phoneApp: '1.1.1',
+    protocol: 1,
+    brand: 'LYNKCO',
+    brandName: '领克',
+    vehicleId: 'veh_lynk_1',
+    features: ['confirm', 'cancel', 'refresh', 'theme', 'band_display', 'compact_execute_ack', 'open_phone', 'waiting_unlock', 'cancel_ack', 'switch_vehicle']
+  })
+  assert.equal(h.getRender().connectionOnline, true)
+  assert.equal(h.getRender().connectionText, '已连接')
+  assert.equal(h.outbound.length, 3)
+  assert.equal(h.outbound[2].type, 'status')
+
+  // Follow-up status reply delivers deferred theme, dial, bandDisplay, haptics, and trigger cleanly
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[2].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'LYNKCO',
+    brandName: '领克',
+    vehicleId: 'veh_lynk_1',
+    vehicleName: '领克 08',
+    haptics: true,
+    trigger: 'long_press',
+    theme: { themeId: 'sky', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080 },
+    bandDisplay: { twoPage: true, revision: 4 },
+    dial: { v: 1, rev: 3, car: 'auto', title: true, settings: true, scale: 'L', hero: 'range', slots: ['lynk_kjck', 'lynk_window'] },
+    mapped: ['lynk_kjck', 'lynk_window'],
+    available: ['lynk_kjck', 'lynk_window'],
+    controlLabels: { lynk_kjck: '解锁', lynk_window: '寻车' },
+    controlDirections: { lynk_kjck: 'unlock' },
+    vehicle: { totalKm: 620, electricPercent: 85, updatedAt: 1700009000000, updatedLabel: '刚刚' }
+  })
+  assert.equal(h.getRender().useTwoPage, true)
+  assert.equal(h.getRender().textScale, 'L')
+  assert.equal(h.getRender().longPressEnabled, true)
+  assert.equal(h.getRender().activeThemeId, 'sky')
+
+  // Across an explicit BLE session reset (0xB4 ResetFrame), stale hello IDs from the previous session are rejected
+  h.controller.onSessionReset()
+  const postResetHelloId = h.outbound.at(-1).id
+  assert.notEqual(postResetHelloId, firstHelloId)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: firstHelloId,
+    type: 'hello-reply',
+    phoneApp: '1.1.1',
+    protocol: 1,
+    brand: 'LYNKCO',
+    brandName: '领克'
+  })
+  assert.equal(h.getRender().connectionOnline, false, 'stale hello-reply from prior reset session must stay rejected')
+})
+
+
+test('BlueOS renders estimated fuel progress bar for Deepal km-only fuel reading without fabricating % text', () => {
+  const h = createHarness({ deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '1.1.3',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车'
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝L07',
+    vehicle: {
+      electricKm: 125,
+      electricPercent: 53,
+      fuelKm: 225,
+      motion: '站岗中',
+      updatedAt: 1766950000000,
+      updatedLabel: '15:20'
+    }
+  })
+  const view = h.getRender()
+  assert.equal(view.heroValue, '350')
+  assert.equal(view.energyItems.length, 2)
+  assert.equal(view.energyItems[0].percent, 53)
+  assert.equal(view.energyItems[0].hasBar, true)
+  assert.equal(view.energyItems[1].id, 'fuel')
+  assert.equal(view.energyItems[1].compactValue, '225 km')
+  assert.equal(view.energyItems[1].text, '油 225 km')
+  assert.equal(view.energyItems[1].hasBar, true)
+  assert.equal(view.energyItems[1].percent, 28)
 })

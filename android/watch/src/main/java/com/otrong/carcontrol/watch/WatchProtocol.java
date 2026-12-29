@@ -466,6 +466,31 @@ final class WatchProtocol {
         return clean.isEmpty() ? "锁屏待续发已过期或已结束" : clean;
     }
 
+    static final String WATCH_APK_RELAY_FEATURE = "watch_apk_relay";
+    static final String WATCH_UPDATE_OFFER_TYPE = "watch_update_offer";
+    static final String WATCH_UPDATE_REQUEST_TYPE = "watch_update_request";
+    static final String WATCH_UPDATE_PROGRESS_TYPE = "watch_update_progress";
+    static final String PLATFORM_ANDROID_WATCH = "android_watch";
+
+    static boolean isWatchUpdateOffer(JSONObject message) {
+        return message != null
+                && message.optInt("v") == PROTOCOL
+                && WATCH_UPDATE_OFFER_TYPE.equals(message.optString("type"));
+    }
+
+    static JSONObject buildHelloRequest(String id, String watchVersion, int watchCode, boolean canInstallPackages)
+            throws JSONException {
+        JSONObject req = buildRequest(id, "hello", null, null, null, watchVersion);
+        if (watchCode > 0) {
+            req.put("bandCode", watchCode);
+        }
+        req.put("platform", PLATFORM_ANDROID_WATCH);
+        req.put("selfUpdate", new JSONObject()
+                .put("v", 1)
+                .put("canInstall", canInstallPackages));
+        return req;
+    }
+
     static JSONObject buildRequest(String id, String type, String action, String token,
                                    String controlDirection, String watchVersion) throws JSONException {
         JSONObject request = new JSONObject()
@@ -552,6 +577,10 @@ final class WatchProtocol {
                 Integer.parseInt(matcher.group(2)),
                 Integer.parseInt(matcher.group(3))
         };
+    }
+
+    static boolean isKnownActionId(String action) {
+        return action != null && ACTION_LABELS.containsKey(action);
     }
 
     static List<String> knownActions(JSONArray ids) {
@@ -848,6 +877,35 @@ final class WatchProtocol {
         if (vehicle == null || !vehicle.has(key) || vehicle.isNull(key)) return -1;
         int value = vehicle.optInt(key, -1);
         return value >= 0 && value <= 100 ? value : -1;
+    }
+
+    static int estimateRangeGaugePercent(int km, float referenceSpanKm) {
+        if (km < 0) return -1;
+        if (km == 0) return 0;
+        float span = Math.max((float) km, referenceSpanKm);
+        return Math.max(1, Math.min(100, Math.round(km * 100f / span)));
+    }
+
+    static int resolveElectricBarPercent(JSONObject vehicle, JSONObject dial, boolean twoWheel) {
+        int pct = validPercent(vehicle, "electricPercent");
+        if (pct >= 0) return pct;
+        int km = (vehicle != null && vehicle.has("electricKm") && !vehicle.isNull("electricKm"))
+                ? vehicle.optInt("electricKm", -1)
+                : -1;
+        if (km < 0 && dial != null && dial.has("evKm") && !dial.isNull("evKm")) {
+            km = dial.optInt("evKm", -1);
+        }
+        return estimateRangeGaugePercent(km, twoWheel ? 100f : 500f);
+    }
+
+    static int resolveFuelBarPercent(JSONObject vehicle, boolean twoWheel) {
+        if (twoWheel) return -1;
+        int pct = validPercent(vehicle, "fuelPercent");
+        if (pct >= 0) return pct;
+        int km = (vehicle != null && vehicle.has("fuelKm") && !vehicle.isNull("fuelKm"))
+                ? vehicle.optInt("fuelKm", -1)
+                : -1;
+        return estimateRangeGaugePercent(km, 800f);
     }
 
     private static final String MISSING_ENERGY = "— km";

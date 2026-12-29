@@ -1,5 +1,83 @@
 <template>
   <stack class="page">
+    <stack
+      class="bezel-ring-underlay"
+      show="{{outerRingEnabled && !needsSetupCard && !vehiclePickerOpen && (!useTwoPage || watchPage === 0)}}"
+    >
+      <progress
+        class="bezel-ring-arc ring-arc-270"
+        show="{{outerRingRenderStyle === 'arc_270'}}"
+        type="arc"
+        percent="{{outerRingPrimaryPct}}"
+        style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <progress
+        class="bezel-ring-arc ring-arc-dual-left"
+        show="{{outerRingRenderStyle === 'dual_split'}}"
+        type="arc"
+        percent="{{outerRingPrimaryPct}}"
+        style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <progress
+        class="bezel-ring-arc ring-arc-dual-right"
+        show="{{outerRingRenderStyle === 'dual_split'}}"
+        type="arc"
+        percent="{{outerRingSecondaryPct}}"
+        style="color: {{outerRingSecondaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <progress
+        class="bezel-ring-arc ring-arc-360"
+        show="{{outerRingRenderStyle === 'arc_360_lite'}}"
+        type="arc"
+        percent="{{outerRingPrimaryPct}}"
+        style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <div class="bezel-ring-notch" show="{{!!outerRingBadgeText && !useTwoPage}}">
+        <text class="bezel-ring-badge" style="color: {{outerRingBadgeColor}};">{{outerRingBadgeText}}</text>
+      </div>
+    </stack>
+    <stack
+      class="sq-perim-underlay"
+      show="{{!isRound && squareHaloEnabled && !needsSetupCard && !vehiclePickerOpen && useTwoPage && watchPage === 0}}"
+    >
+      <div class="sq-perim-corners-col">
+        <div class="sq-perim-corners-row">
+          <progress class="{{'sq-parc ' + squarePerim.tlArcClass}}" type="arc" percent="{{squarePerim.cornerTlPct}}" style="color: {{squarePerim.leftColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+          <progress class="{{'sq-parc ' + squarePerim.trArcClass}}" type="arc" percent="{{squarePerim.cornerTrPct}}" style="color: {{squarePerim.rightColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+        </div>
+        <div class="sq-perim-corners-row">
+          <progress class="{{'sq-parc ' + squarePerim.blArcClass}}" type="arc" percent="{{squarePerim.cornerBlPct}}" style="color: {{squarePerim.leftColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+          <progress class="{{'sq-parc ' + squarePerim.brArcClass}}" type="arc" percent="{{squarePerim.cornerBrPct}}" style="color: {{squarePerim.rightColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+        </div>
+      </div>
+      <div class="sq-perim-hbars-col">
+        <div class="sq-perim-hbar-row">
+          <div class="{{'sq-perim-htrack sq-perim-hbar-start ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.leftFillClass}}" style="width: {{squarePerim.topLeftPct}}%;"></div>
+          </div>
+          <div class="{{'sq-perim-htrack ' + squarePerim.topRightDirClass + ' ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.rightFillClass}}" style="width: {{squarePerim.topRightPct}}%;"></div>
+          </div>
+        </div>
+        <div class="sq-perim-hbar-row">
+          <div class="{{'sq-perim-htrack sq-perim-hbar-end ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.leftFillClass}}" style="width: {{squarePerim.bottomLeftPct}}%;"></div>
+          </div>
+          <div class="{{'sq-perim-htrack ' + squarePerim.bottomRightDirClass + ' ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.rightFillClass}}" style="width: {{squarePerim.bottomRightPct}}%;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="sq-perim-vbars-row">
+        <div class="{{'sq-perim-vtrack sq-perim-vbar-up'}}">
+          <div class="{{'sq-perim-vfill ' + squarePerim.leftFillClass}}" style="height: {{squarePerim.leftEdgePct}}%;"></div>
+        </div>
+        <div class="{{'sq-perim-vtrack ' + squarePerim.rightEdgeDirClass}}">
+          <div class="{{'sq-perim-vfill ' + squarePerim.rightFillClass}}" style="height: {{squarePerim.rightEdgePct}}%;"></div>
+        </div>
+      </div>
+    </stack>
+
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
     <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <div class="square-header">
@@ -20,6 +98,16 @@
             <text class="square-motion-text">{{motion}}</text>
           </div>
         </div>
+      </div>
+
+      <div class="sq-rail-strip" show="{{useTwoPage && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
+        <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
+          <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
+        </div>
+        <div class="sq-rail-half" if="{{squareDualRail}}">
+          <div class="{{'sq-rail-fill ' + squareSecondaryFillClass}}" style="width: {{squareSecondaryPct}}%;"></div>
+        </div>
+        <text class="{{'sq-rail-badge ' + squareBadgeToneClass}}" if="{{squareBadgeText && !squareDualRail}}">{{squareBadgeText}}</text>
       </div>
 
       <div class="square-summary" if="{{!needsSetupCard}}">
@@ -93,7 +181,7 @@
     </div>
 
     <!-- 2. Round Watch Single-Screen Lite Shell (vivo WATCH 3 / 5 / 6 / iQOO WATCH) -->
-    <div class="round-shell" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="{{outerRingEnabled ? 'round-shell bezel-ring-inset-lite' : 'round-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}" onclick="onBackdropAbsorb" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
 
       <div class="round-summary" if="{{!needsSetupCard}}">
@@ -130,7 +218,7 @@
         </div>
       </div>
 
-      <div class="round-grid" if="{{slotRows.length > 0}}">
+      <div class="round-grid" if="{{!isOrbitalRoundDock && slotRows.length > 0}}">
         <div
           class="{{row.isLower ? 'round-row round-row-lower' : 'round-row'}}"
           for="{{row in slotRows}}"
@@ -155,6 +243,26 @@
         </div>
       </div>
 
+      <div class="round-orbital-dock" if="{{isOrbitalRoundDock && orbitalSlots.length > 0}}">
+        <div
+          for="{{orb in orbitalSlots}}"
+          class="{{'round-orbital-orb' + orb.posClass + (orb.active ? ' tile-key' : ' tile-surface') + (holdingAction === orb.id ? ' tile-holding' : '')}}"
+          onclick="onTapSlot(orb.id)"
+          ontouchstart="onHoldStart(orb.id)"
+          ontouchend="onHoldEnd"
+          ontouchcancel="onHoldEnd"
+        >
+          <image class="{{orb.ready ? 'round-orbital-icon' : 'round-orbital-icon icon-muted'}}" src="{{orb.icon}}"></image>
+          <text
+            class="{{'round-orbital-label' + (textScale === 'S' ? ' scale-rd-tile-s' : (textScale === 'L' ? ' scale-rd-tile-l' : '')) + (orb.ready ? '' : ' label-muted')}}"
+            if="{{holdingAction !== orb.id}}"
+          >{{orb.label}}</text>
+          <div class="hold-track-orb" if="{{holdingAction === orb.id}}">
+            <div class="hold-fill" style="width: {{holdProgress}}%;"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="round-setup-card" if="{{needsSetupCard}}" onclick="onTapEmptySetup">
         <text class="round-setup-title">{{setupTitle}}</text>
         <text class="round-setup-hint">{{setupHint}}</text>
@@ -169,7 +277,7 @@
     </div>
 
     <!-- 3. Two-Page Vertical Swiper Lite Shell (synced from phone "双屏显示") -->
-    <div class="twopage-shell" if="{{!vehiclePickerOpen && useTwoPage}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="{{((outerRingEnabled || squareHaloEnabled) && watchPage === 0) ? ('twopage-shell' + squareHaloClass) : 'twopage-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && useTwoPage}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <swiper
         class="watch-swiper"
         vertical="true"
@@ -178,13 +286,23 @@
         index="{{watchPage}}"
         onchange="onWatchPageChange"
       >
-        <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}">
+        <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}" onclick="onBackdropAbsorb">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
             <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{(showTitle || canSwitchVehicles) && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
               <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
               <text class="tp-conn-text">{{connectionText}}</text>
             </div>
+          </div>
+
+          <div class="sq-rail-strip" show="{{!isRound && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
+            <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
+              <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
+            </div>
+            <div class="sq-rail-half" if="{{squareDualRail}}">
+              <div class="{{'sq-rail-fill ' + squareSecondaryFillClass}}" style="width: {{squareSecondaryPct}}%;"></div>
+            </div>
+            <text class="{{'sq-rail-badge ' + squareBadgeToneClass}}" if="{{squareBadgeText && !squareDualRail}}">{{squareBadgeText}}</text>
           </div>
 
           <div class="tp-hero-header">
@@ -313,6 +431,56 @@ export default {
     watchPage: 0,
     showTitle: true,
     textScale: 'M',
+    outerRingEnabled: false,
+    outerRingRenderStyle: 'none',
+    outerRingPrimaryPct: 0,
+    outerRingSecondaryPct: 0,
+    outerRingPrimaryColor: '#34d399',
+    outerRingSecondaryColor: '#60a5fa',
+    outerRingTrackColor: '#223349',
+    outerRingBadgeText: '',
+    outerRingBadgeColor: '#34d399',
+    isOrbitalRoundDock: false,
+    orbitalSlots: [],
+    squareDialEnabled: false,
+    squareHaloEnabled: false,
+    squareDualRail: false,
+    squareHaloClass: '',
+    squarePrimaryPct: 0,
+    squareSecondaryPct: 0,
+    squarePrimaryFillClass: 'sq-fill-ev',
+    squareSecondaryFillClass: 'sq-fill-ev',
+    squareBadgeText: '',
+    squareBadgeToneClass: 'sq-badge-ev',
+    squarePerim: {
+      isDual: false,
+      halfBarWidthClass: 'sq-perim-half-full',
+      topRightDirClass: 'sq-perim-hbar-start',
+      bottomRightDirClass: 'sq-perim-hbar-end',
+      rightEdgeDirClass: 'sq-perim-vbar-down',
+      tlArcClass: 'sq-parc-tl',
+      trArcClass: 'sq-parc-tr-cw',
+      brArcClass: 'sq-parc-br-cw',
+      blArcClass: 'sq-parc-bl',
+      topLeftPct: 0,
+      topRightPct: 0,
+      cornerTlPct: 0,
+      cornerTrPct: 0,
+      cornerBrPct: 0,
+      cornerBlPct: 0,
+      leftEdgePct: 0,
+      rightEdgePct: 0,
+      bottomLeftPct: 0,
+      bottomRightPct: 0,
+      leftColor: '#34d399',
+      rightColor: '#34d399',
+      trackColor: '#223349',
+      leftFillClass: 'sq-fill-ev',
+      rightFillClass: 'sq-fill-ev'
+    },
+    isSquareBentoLayout: false,
+    isSquareHudLayout: false,
+    squareHudSlots: [],
     vehicles: [],
     canSwitchVehicles: false,
     vehicleName: '我的座驾',
@@ -376,6 +544,31 @@ export default {
         if (page.watchPage !== state.watchPage) page.watchPage = state.watchPage
         if (page.showTitle !== state.showTitle) page.showTitle = state.showTitle
         if (page.textScale !== state.textScale) page.textScale = state.textScale
+        if (page.outerRingEnabled !== state.outerRingEnabled) page.outerRingEnabled = state.outerRingEnabled
+        if (page.outerRingRenderStyle !== state.outerRingRenderStyle) page.outerRingRenderStyle = state.outerRingRenderStyle
+        if (page.outerRingPrimaryPct !== state.outerRingPrimaryPct) page.outerRingPrimaryPct = state.outerRingPrimaryPct
+        if (page.outerRingSecondaryPct !== state.outerRingSecondaryPct) page.outerRingSecondaryPct = state.outerRingSecondaryPct
+        if (page.outerRingPrimaryColor !== state.outerRingPrimaryColor) page.outerRingPrimaryColor = state.outerRingPrimaryColor
+        if (page.outerRingSecondaryColor !== state.outerRingSecondaryColor) page.outerRingSecondaryColor = state.outerRingSecondaryColor
+        if (page.outerRingTrackColor !== state.outerRingTrackColor) page.outerRingTrackColor = state.outerRingTrackColor
+        if (page.outerRingBadgeText !== state.outerRingBadgeText) page.outerRingBadgeText = state.outerRingBadgeText
+        if (page.outerRingBadgeColor !== state.outerRingBadgeColor) page.outerRingBadgeColor = state.outerRingBadgeColor
+        if (page.isOrbitalRoundDock !== state.isOrbitalRoundDock) page.isOrbitalRoundDock = state.isOrbitalRoundDock
+        syncArray('orbitalSlots', state.orbitalSlots)
+        if (page.squareDialEnabled !== state.squareDialEnabled) page.squareDialEnabled = state.squareDialEnabled
+        if (page.squareHaloEnabled !== state.squareHaloEnabled) page.squareHaloEnabled = state.squareHaloEnabled
+        if (page.squareDualRail !== state.squareDualRail) page.squareDualRail = state.squareDualRail
+        if (page.squareHaloClass !== state.squareHaloClass) page.squareHaloClass = state.squareHaloClass
+        if (page.squarePrimaryPct !== state.squarePrimaryPct) page.squarePrimaryPct = state.squarePrimaryPct
+        if (page.squareSecondaryPct !== state.squareSecondaryPct) page.squareSecondaryPct = state.squareSecondaryPct
+        if (page.squarePrimaryFillClass !== state.squarePrimaryFillClass) page.squarePrimaryFillClass = state.squarePrimaryFillClass
+        if (page.squareSecondaryFillClass !== state.squareSecondaryFillClass) page.squareSecondaryFillClass = state.squareSecondaryFillClass
+        if (page.squareBadgeText !== state.squareBadgeText) page.squareBadgeText = state.squareBadgeText
+        if (page.squareBadgeToneClass !== state.squareBadgeToneClass) page.squareBadgeToneClass = state.squareBadgeToneClass
+        syncArray('squarePerim', state.squarePerim)
+        if (page.isSquareBentoLayout !== state.isSquareBentoLayout) page.isSquareBentoLayout = state.isSquareBentoLayout
+        if (page.isSquareHudLayout !== state.isSquareHudLayout) page.isSquareHudLayout = state.isSquareHudLayout
+        syncArray('squareHudSlots', state.squareHudSlots)
         syncArray('vehicles', state.vehicles)
         if (page.canSwitchVehicles !== state.canSwitchVehicles) page.canSwitchVehicles = state.canSwitchVehicles
         if (page.vehicleName !== state.vehicleName) page.vehicleName = state.vehicleName
@@ -437,6 +630,8 @@ export default {
       this._session = null
     }
   },
+
+  onBackdropAbsorb() {},
 
   onTapRefresh() {
     if (this._session) this._session.tapRefresh()
@@ -573,7 +768,6 @@ export default {
   width: 100%;
   height: 100%;
   padding: 18px 21px 18px;
-  background-color: #0b141e;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
@@ -1025,7 +1219,6 @@ export default {
   width: 100%;
   height: 100%;
   padding: 32px 0 38px;
-  background-color: #0b141e;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
@@ -1251,7 +1444,6 @@ export default {
 .twopage-shell {
   width: 100%;
   height: 100%;
-  background-color: #0b141e;
 }
 
 .watch-swiper {
@@ -1762,5 +1954,389 @@ export default {
   padding-bottom: 6px;
   padding-left: 8px;
   padding-right: 8px;
+}
+
+.bezel-solid-bg {
+  background-color: #0b141e;
+}
+
+.bezel-ring-inset-lite {
+  padding-top: 38px;
+  padding-bottom: 42px;
+}
+
+.bezel-bg-layer {
+  width: 100%;
+  height: 100%;
+}
+
+.bezel-ring-underlay {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+}
+
+.bezel-ring-ticks-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+.bezel-ring-arc {
+  width: 100%;
+  height: 100%;
+  stroke-width: 12px;
+}
+
+.bezel-ring-tick {
+  width: 100%;
+  height: 100%;
+  stroke-width: 11px;
+}
+
+.ring-arc-270 {
+  start-angle: 225deg;
+  total-angle: 270deg;
+}
+
+.ring-arc-dual-left {
+  start-angle: 204deg;
+  total-angle: 132deg;
+}
+
+.ring-arc-dual-right {
+  start-angle: 156deg;
+  total-angle: -132deg;
+}
+
+.ring-arc-360 {
+  start-angle: 0deg;
+  total-angle: 360deg;
+}
+
+.bezel-ring-notch {
+  width: 100%;
+  height: 100%;
+  padding-bottom: 8px;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.bezel-ring-badge {
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-align: center;
+}
+
+.bezel-ring-inset {
+  padding-top: 34px;
+  padding-bottom: 24px;
+}
+
+.round-settings-above-notch {
+  margin-bottom: 12px;
+}
+
+.round-orbital-dock {
+  width: 376px;
+  height: 104px;
+  flex-direction: row;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.round-orbital-orb {
+  width: 78px;
+  height: 78px;
+  margin-left: 6px;
+  margin-right: 6px;
+  border-radius: 39px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.round-orb-outer {
+  margin-top: 0px;
+}
+
+.round-orb-center {
+  margin-top: 10px;
+}
+
+.round-orb-inner {
+  margin-top: 18px;
+}
+
+.round-orbital-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.round-orbital-label {
+  width: 66px;
+  margin-top: 3px;
+  color: #eaf3fa;
+  font-size: 15px;
+  lines: 1;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
+.hold-track-orb {
+  width: 48px;
+  height: 5px;
+  margin-top: 5px;
+  border-radius: 3px;
+  background-color: #263a49;
+}
+
+.sq-halo-frame {
+  border-width: 0px;
+}
+.sq-perim-underlay {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+}
+
+.sq-perim-corners-col {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.sq-perim-corners-row {
+  width: 100%;
+  height: 108px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.sq-parc {
+  width: 108px;
+  height: 108px;
+  stroke-width: 12px;
+}
+
+.sq-parc-tl {
+  start-angle: 270deg;
+  total-angle: 90deg;
+}
+
+.sq-parc-tr-cw {
+  start-angle: 0deg;
+  total-angle: 90deg;
+}
+
+.sq-parc-tr-ccw {
+  start-angle: 90deg;
+  total-angle: -90deg;
+}
+
+.sq-parc-br-cw {
+  start-angle: 90deg;
+  total-angle: 90deg;
+}
+
+.sq-parc-br-ccw {
+  start-angle: 180deg;
+  total-angle: -90deg;
+}
+
+.sq-parc-bl {
+  start-angle: 180deg;
+  total-angle: 90deg;
+}
+
+.sq-perim-hbars-col {
+  width: 100%;
+  height: 100%;
+  padding-left: 54px;
+  padding-right: 54px;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.sq-perim-hbar-row {
+  width: 100%;
+  height: 12px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.sq-perim-htrack {
+  height: 12px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-perim-half-full {
+  width: 50%;
+}
+
+.sq-perim-half-dual {
+  width: 47%;
+  border-radius: 3px;
+}
+
+.sq-perim-hbar-start {
+  justify-content: flex-start;
+}
+
+.sq-perim-hbar-end {
+  justify-content: flex-end;
+}
+
+.sq-perim-hfill {
+  height: 12px;
+}
+
+.sq-perim-vbars-row {
+  width: 100%;
+  height: 100%;
+  padding-top: 54px;
+  padding-bottom: 54px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.sq-perim-vtrack {
+  width: 12px;
+  height: 100%;
+  background-color: #223349;
+  flex-direction: column;
+}
+
+.sq-perim-vbar-up {
+  justify-content: flex-end;
+}
+
+.sq-perim-vbar-down {
+  justify-content: flex-start;
+}
+
+.sq-perim-vfill {
+  width: 12px;
+}
+
+
+.sq-halo-ev { border-color: #34d399; }
+.sq-halo-fuel { border-color: #60a5fa; }
+.sq-halo-charging { border-color: #10b981; }
+.sq-halo-low { border-color: #f59e0b; }
+.sq-halo-critical { border-color: #f97066; }
+.sq-halo-ev-day { border-color: #0d9488; }
+.sq-halo-fuel-day { border-color: #2563eb; }
+.sq-halo-charging-day { border-color: #059669; }
+.sq-halo-low-day { border-color: #d97706; }
+.sq-halo-critical-day { border-color: #dc2626; }
+
+.sq-fill-ev { background-color: #34d399; }
+.sq-fill-fuel { background-color: #60a5fa; }
+.sq-fill-charging { background-color: #10b981; }
+.sq-fill-low { background-color: #f59e0b; }
+.sq-fill-critical { background-color: #f97066; }
+.sq-fill-ev-day { background-color: #0d9488; }
+.sq-fill-fuel-day { background-color: #2563eb; }
+.sq-fill-charging-day { background-color: #059669; }
+.sq-fill-low-day { background-color: #d97706; }
+.sq-fill-critical-day { background-color: #dc2626; }
+
+.sq-badge-ev { color: #34d399; }
+.sq-badge-fuel { color: #60a5fa; }
+.sq-badge-charging { color: #10b981; }
+.sq-badge-low { color: #f59e0b; }
+.sq-badge-critical { color: #f97066; }
+.sq-badge-dual { color: #b8cde0; }
+.sq-badge-ev-day { color: #0d9488; }
+.sq-badge-fuel-day { color: #2563eb; }
+.sq-badge-charging-day { color: #059669; }
+.sq-badge-low-day { color: #b45309; }
+.sq-badge-critical-day { color: #dc2626; }
+.sq-badge-dual-day { color: #365068; }
+
+.sq-rail-strip {
+  width: 410px;
+  height: 22px;
+  margin-bottom: 4px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sq-rail-full {
+  width: 320px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-rail-half {
+  width: 198px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-rail-fill {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.sq-rail-badge {
+  width: 82px;
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-align: right;
+}
+
+.square-tile-bento {
+  border-radius: 24px;
+}
+
+.square-hero-hud {
+  height: 138px;
+}
+
+.square-hud-dock {
+  width: 418px;
+  height: 92px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 28px;
+  background-color: #131f2c;
+  flex-direction: row;
+  justify-content: space-around;
+  align-items: center;
+}
+
+.square-hud-pill {
+  width: 94px;
+  height: 76px;
+  border-radius: 22px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.square-hud-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.square-hud-label {
+  width: 82px;
+  margin-top: 4px;
+  color: #eaf3fa;
+  font-size: 16px;
+  lines: 1;
+  text-align: center;
+  text-overflow: ellipsis;
 }
 </style>

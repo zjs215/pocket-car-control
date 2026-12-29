@@ -50,7 +50,13 @@ final class GenericKeyAutomation {
         }
     }
 
+    static final long UNVERIFIED_CANDIDATE_TTL_MS = 15_000L;
+    private static final long UNVERIFIED_OBSERVER_THROTTLE_MS = 2_000L;
+
     record ReviewedWidget(int id, String signature) {}
+
+    record UnverifiedCandidateHint(String address, String name, int rssi,
+                                   boolean genericGeelyAuto, long seenAtElapsedMs) {}
 
     enum CardState {
         READY(""),
@@ -89,6 +95,8 @@ final class GenericKeyAutomation {
     private OfficialFailureObserver officialFailureObserver;
     private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
     private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
+    private UnverifiedCandidateHint lastUnverifiedCandidate;
+    private long lastUnverifiedObserverNotifyAtMs = -1L;
 
     GenericKeyAutomation(GarageApp app, SharedPreferences prefs) {
         this.app = app;
@@ -331,15 +339,85 @@ final class GenericKeyAutomation {
     }
 
     void onUnverifiedCandidateDiscovery(Run activeRun, ScanResult result, boolean genericGeelyAutoRule, long nowElapsedMs) {
+        String addr = "";
+        String name = "";
+        if (result != null && result.getDevice() != null) {
+            try {
+                addr = GenericKeyProfile.normalizeMac(result.getDevice().getAddress());
+                name = GenericKeyBroadcastParser.cleanDecodedName(result.getDevice().getName());
+            } catch (SecurityException ignored) {
+            }
+        }
+        onUnverifiedCandidateDiscovery(activeRun, result, addr, name, genericGeelyAutoRule, nowElapsedMs);
+    }
+
+    void onUnverifiedCandidateDiscovery(Run activeRun,
+                                        ScanResult result,
+                                        String seenAddress,
+                                        String resolvedName,
+                                        boolean genericGeelyAutoRule,
+                                        long nowElapsedMs) {
         if (!current(activeRun)) return;
-        if (genericGeelyAutoRule) {
+        String normAddr = GenericKeyProfile.normalizeMac(seenAddress);
+        String cleanName = GenericKeyBroadcastParser.cleanDecodedName(resolvedName);
+        int rssi = result != null ? result.getRssi() : -127;
+        UnverifiedCandidateHint prev = lastUnverifiedCandidate;
+        if (!normAddr.isEmpty() && rssi > -127 && rssi < 0) {
+            lastUnverifiedCandidate = new UnverifiedCandidateHint(
+                    normAddr, cleanName, rssi, genericGeelyAutoRule, nowElapsedMs);
+        }
+        if (genericGeelyAutoRule && result != null) {
             maybeWakeOfficialGeelyApp(activeRun, result, true, nowElapsedMs);
         }
-        if (monitorObserver != null) monitorObserver.run();
+        boolean switchedDevice = prev == null || !normAddr.equalsIgnoreCase(prev.address());
+        if (monitorObserver != null && (switchedDevice
+                || lastUnverifiedObserverNotifyAtMs < 0L
+                || nowElapsedMs - lastUnverifiedObserverNotifyAtMs >= UNVERIFIED_OBSERVER_THROTTLE_MS)) {
+            lastUnverifiedObserverNotifyAtMs = nowElapsedMs;
+            monitorObserver.run();
+        }
+    }
+
+    void onUnverifiedGenericAutoDiscovery(Run activeRun, ScanResult result, String seenAddress, String resolvedName, long nowElapsedMs) {
+        onUnverifiedCandidateDiscovery(activeRun, result, seenAddress, resolvedName, true, nowElapsedMs);
     }
 
     void onUnverifiedGenericAutoDiscovery(Run activeRun, ScanResult result, long nowElapsedMs) {
         onUnverifiedCandidateDiscovery(activeRun, result, true, nowElapsedMs);
+    }
+
+    UnverifiedCandidateHint recentUnverifiedCandidate(long nowElapsedMs) {
+        UnverifiedCandidateHint hint = lastUnverifiedCandidate;
+        if (hint == null || nowElapsedMs < hint.seenAtElapsedMs()
+                || (nowElapsedMs - hint.seenAtElapsedMs()) > UNVERIFIED_CANDIDATE_TTL_MS) {
+            return null;
+        }
+        GenericKeyProfile current = profile();
+        if (!current.isValid() || current.isCarAudioAddress(hint.address())
+                || current.isKnownKeyAddress(hint.address())) {
+            return null;
+        }
+        return hint;
+    }
+
+    static String formatUnverifiedCandidateStatus(UnverifiedCandidateHint hint) {
+        if (hint == null) return "";
+        String tail = hint.address() != null && hint.address().length() >= 5
+                ? "尾号 " + hint.address().substring(hint.address().length() - 5)
+                : "未知地址";
+        String title = (hint.name() != null && !hint.name().isEmpty())
+                ? hint.name() + " · " + tail
+                : tail;
+        String rssiSuffix = (hint.rssi() > -127 && hint.rssi() < 0) ? " · " + hint.rssi() + " dBm" : "";
+        if (hint.genericGeelyAuto()) {
+            return "已发现同名候选广播（" + title + rssiSuffix + "），请打开吉利 App 连接一次以确认本车";
+        }
+        return "已发现匹配规则的未确认设备（" + title + rssiSuffix + "），请打开官方 App 连接或在钥匙配置中点选绑定";
+    }
+
+    private void clearUnverifiedCandidateHint() {
+        lastUnverifiedCandidate = null;
+        lastUnverifiedObserverNotifyAtMs = -1L;
     }
 
     SharedPreferences planPreferences() {
@@ -443,6 +521,7 @@ final class GenericKeyAutomation {
 
     void reload() {
         stop();
+        clearUnverifiedCandidateHint();
         unlockProfiles = null;
         status = "";
         signal = null;
@@ -453,6 +532,7 @@ final class GenericKeyAutomation {
     void reloadPreservingIntent() {
         if (app.washMode != null) app.washMode.clear();
         stop("座驾已切换，监测已挂起");
+        clearUnverifiedCandidateHint();
         unlockProfiles = null;
         status = "";
         signal = null;
@@ -537,9 +617,10 @@ final class GenericKeyAutomation {
         if (!keepActionToggles) {
             unlockProfiles().clearPocketUnlock();
         }
+        clearUnverifiedCandidateHint();
         status = updatedProfile.hasScreenOffHardwareFilter()
                 ? "已保存无感钥匙与当前车卡绑定"
-                : "已保存前缀规则；建议在车旁亮屏扫描捕获一次广播特征以保障息屏唤醒";
+                : "已保存前缀规则；请在车旁打开官方 App 连接一次或在钥匙配置中点选绑定本车设备";
         app.changed();
         return true;
     }
@@ -699,6 +780,7 @@ final class GenericKeyAutomation {
         signal = null;
         scanState = GalaxyProximity.ScanState.STOPPED;
         status = message;
+        clearUnverifiedCandidateHint();
         officialWakeBackoff.reset();
         lastOfficialWakeAtMs = 0L;
         lastVehicleBeaconAtMs = 0L;

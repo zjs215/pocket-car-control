@@ -148,6 +148,16 @@ final class MiHomeCommandList {
             case ENGINE_CLOSE -> "关闭远程启动";
             default -> command.label;
         };
+        if (BrandConfig.LINCOLN_NAMESPACE.equals(brand.namespace)) return switch (command) {
+            case ENGINE -> "启动 / 熄火";
+            case ENGINE_OPEN -> "远程启动";
+            case ENGINE_CLOSE -> "远程熄火";
+            default -> command.label;
+        };
+        if (BrandConfig.BENDA_NAMESPACE.equals(brand.namespace)) return switch (command) {
+            case ENGINE -> "车辆开关机";
+            default -> command.label;
+        };
         if (BrandConfig.JIYUE_NAMESPACE.equals(brand.namespace)) return switch (command) {
             case TRUNK -> "切换尾门";
             case WINDOW_VENT -> "车窗透气";

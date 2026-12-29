@@ -3,6 +3,7 @@ package com.otrong.carcontrol.phone;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
@@ -11,7 +12,9 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /** A single system snapshot used for enrollment, reconnection and the final dispatch check. */
 record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
@@ -81,20 +84,91 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
             } catch (IllegalArgumentException | IllegalStateException unsupportedServerProfile) {
                 // Some phones only expose GATT client connections.
             }
-            if (devices.isEmpty()) return new CarKeyConnections(State.NO_GATT_CONNECTION);
-            List<GalaxyKeyPeer> peers = new ArrayList<>();
+            List<GalaxyKeyPeer> gattPeers = new ArrayList<>();
             for (BluetoothDevice device : devices) {
                 if (device != null && BluetoothAdapter.checkBluetoothAddress(device.getAddress())) {
-                    peers.add(new GalaxyKeyPeer(device.getAddress(), device.getName(),
+                    gattPeers.add(new GalaxyKeyPeer(device.getAddress(), device.getName(),
                             isGattCompatibleType(device.getType())));
                 }
             }
+            List<GalaxyKeyPeer> bondedOsHeldPeers = new ArrayList<>();
+            try {
+                var bonded = adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (BluetoothDevice bondedDev : bonded) {
+                        if (bondedDev == null || !BluetoothAdapter.checkBluetoothAddress(bondedDev.getAddress())) {
+                            continue;
+                        }
+                        int type = bondedDev.getType();
+                        BluetoothClass btClass = bondedDev.getBluetoothClass();
+                        int major = btClass == null ? BluetoothClass.Device.Major.UNCATEGORIZED : btClass.getMajorDeviceClass();
+                        if (!isEligibleBondedOsHeldLePeer(bondedDev.getBondState(), type, major)) {
+                            continue;
+                        }
+                        if (BleCarTransport.isLowEnergyDeviceConnected(manager, bondedDev)) {
+                            bondedOsHeldPeers.add(new GalaxyKeyPeer(bondedDev.getAddress(), bondedDev.getName(), true));
+                        }
+                    }
+                }
+            } catch (SecurityException | IllegalStateException ignored) {
+                // Keep GATT snapshot if bonded device inspection is restricted by the OS.
+            }
+            if (devices.isEmpty() && bondedOsHeldPeers.isEmpty()) {
+                return new CarKeyConnections(State.NO_GATT_CONNECTION);
+            }
+            List<GalaxyKeyPeer> peers = mergeConnectedPeers(gattPeers, bondedOsHeldPeers);
             return peers.isEmpty() ? new CarKeyConnections(State.NO_USABLE_ADDRESS) : new CarKeyConnections(State.READY, peers);
         } catch (SecurityException denied) {
             return new CarKeyConnections(State.PERMISSION_REQUIRED);
         } catch (IllegalArgumentException | IllegalStateException unavailable) {
             return new CarKeyConnections(State.UNAVAILABLE);
         }
+    }
+
+    static List<GalaxyKeyPeer> mergeConnectedPeers(List<GalaxyKeyPeer> gattPeers,
+                                                   List<GalaxyKeyPeer> bondedOsHeldPeers) {
+        List<GalaxyKeyPeer> merged = new ArrayList<>();
+        Set<String> seenAddresses = new LinkedHashSet<>();
+        if (gattPeers != null) {
+            for (GalaxyKeyPeer peer : gattPeers) {
+                if (peer == null) continue;
+                String norm = GenericKeyProfile.normalizeMac(peer.address());
+                if (norm.isEmpty() || !seenAddresses.add(norm)) continue;
+                merged.add(peer);
+            }
+        }
+        if (bondedOsHeldPeers != null) {
+            for (GalaxyKeyPeer peer : bondedOsHeldPeers) {
+                if (peer == null) continue;
+                String norm = GenericKeyProfile.normalizeMac(peer.address());
+                if (norm.isEmpty() || !seenAddresses.add(norm)) continue;
+                merged.add(peer);
+            }
+        }
+        return List.copyOf(merged);
+    }
+
+    /**
+     * Admits bonded pure-BLE keys ({@link BluetoothDevice#DEVICE_TYPE_LE}) and BLE HID car keys
+     * ({@link BluetoothClass.Device.Major#PERIPHERAL}) held open by the OS input/LE stack where
+     * {@code getConnectedDevices(GATT)} returns empty, while strictly excluding Classic/Dual-mode
+     * infotainment audio head units, headsets, wearables, phones, and computers.
+     */
+    static boolean isEligibleBondedOsHeldLePeer(int bondState, int deviceType, int majorDeviceClass) {
+        if (bondState != BluetoothDevice.BOND_BONDED || !isGattCompatibleType(deviceType)) {
+            return false;
+        }
+        if (majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO
+                || majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
+                || majorDeviceClass == BluetoothClass.Device.Major.COMPUTER
+                || majorDeviceClass == BluetoothClass.Device.Major.PHONE
+                || majorDeviceClass == BluetoothClass.Device.Major.IMAGING
+                || majorDeviceClass == BluetoothClass.Device.Major.TOY
+                || majorDeviceClass == BluetoothClass.Device.Major.HEALTH) {
+            return false;
+        }
+        return deviceType == BluetoothDevice.DEVICE_TYPE_LE
+                || majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL;
     }
 
     /** Any peer returned by GATT / GATT_SERVER profiles is connectable over LE unless explicitly classic-only. */

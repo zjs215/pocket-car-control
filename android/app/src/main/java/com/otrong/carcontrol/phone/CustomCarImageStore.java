@@ -31,6 +31,7 @@ final class CustomCarImageStore {
     private final Map<String, byte[]> customBytesCache = new HashMap<>();
     private final Map<String, CarImage.Packaged> customPackagedCache = new HashMap<>();
     private final Map<String, CarImage.Packaged> customLitePackagedCache = new HashMap<>();
+    private final Map<String, CarImage.Packaged> customHeadlightCropCache = new HashMap<>();
     private final CarImage.Cache hashLookupCache = new CarImage.Cache(24);
 
     CustomCarImageStore(Context context) {
@@ -164,6 +165,7 @@ final class CustomCarImageStore {
         customBytesCache.put(key, copy);
         customPackagedCache.put(key, packaged);
         customLitePackagedCache.remove(key);
+        customHeadlightCropCache.remove(key);
         hashLookupCache.remember(packaged);
         return packaged;
     }
@@ -173,6 +175,7 @@ final class CustomCarImageStore {
         customBytesCache.remove(key);
         customPackagedCache.remove(key);
         customLitePackagedCache.remove(key);
+        customHeadlightCropCache.remove(key);
         File file = fileForBrand(key);
         return file.exists() && file.delete();
     }
@@ -195,6 +198,7 @@ final class CustomCarImageStore {
         customBytesCache.clear();
         customPackagedCache.clear();
         customLitePackagedCache.clear();
+        customHeadlightCropCache.clear();
         File[] files = storeDir.listFiles((dir, name) -> name.endsWith(".png") || name.endsWith(".png.tmp"));
         if (files != null) {
             for (File file : files) {
@@ -238,6 +242,27 @@ final class CustomCarImageStore {
         customLitePackagedCache.put(resolvedKey, lite);
         if (lite != null) hashLookupCache.remember(lite);
         return CarImage.resolveWearCarImage(standard, lite, true);
+    }
+
+    synchronized CarImage.Packaged headlightCropForVehicleMode(
+            String vehicleId, String fallbackBrandId, WearDialConfig.CarMode mode) {
+        if (mode != WearDialConfig.CarMode.CUSTOM) return null;
+        String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
+        CarImage.Packaged standard = packagedForMode(vehKey, mode);
+        String resolvedKey = vehKey;
+        if (standard == null && allowsLegacyBrandFallback(vehicleId, fallbackBrandId)) {
+            standard = packagedForMode(fallbackBrandId, mode);
+            resolvedKey = safeBrandId(fallbackBrandId);
+        }
+        if (standard == null) return null;
+        if (customHeadlightCropCache.containsKey(resolvedKey)) {
+            return customHeadlightCropCache.get(resolvedKey);
+        }
+        byte[] pngBytes = readCustomPngBytes(resolvedKey);
+        CarImage.Packaged cropped = CarImage.packageCapsuleHeadlightFromPngBytes(pngBytes);
+        customHeadlightCropCache.put(resolvedKey, cropped);
+        if (cropped != null) hashLookupCache.remember(cropped);
+        return cropped;
     }
 
     synchronized CarImage.Packaged packagedByHash(String brandId, WearDialConfig.CarMode activeMode, String hash) {

@@ -30,6 +30,14 @@ final class CarImage {
     static final int TARGET_CHUNKS = 48;
     static final int LITE_TARGET_CHUNKS = TARGET_CHUNKS;
     static final int LITE_MAX_CHUNKS = 64;
+    static final float HEADLIGHT_CROP_WIDTH_RATIO = 0.58f;
+    static final int CAPSULE_CROP_TARGET_CHUNKS = 24;
+    private static final int[][] CAPSULE_CROP_TIERS = {
+            {200, 128},
+            {176, 112},
+            {152, 96},
+            {132, 84}
+    };
     private static final int LEGACY_PRE208_TARGET_CHUNKS = 96;
     private static final int KEY_FINGERPRINT_WIDTH = 96;
     private static final int KEY_FINGERPRINT_HEIGHT = 40;
@@ -463,6 +471,231 @@ final class CarImage {
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
         }
+    }
+
+    /**
+     * Detects whether a side / three-quarter vehicle render faces right ({@code true}) or left ({@code false})
+     * by comparing upper silhouette contour height across the left hood/cabin band ({@code 12%..38%}) versus
+     * the right cabin/tailgate band ({@code 62%..88%}). Because a vehicle hood sits lower vertically (larger
+     * top {@code y}) than the greenhouse roof / C-pillar / SUV tailgate, whichever flank has a noticeably
+     * lower upper contour is the front headlight end (defaults to {@code false} for standard left-facing renders).
+     */
+    static boolean detectFrontOnRight(int[] pixels, int w, int h) {
+        if (pixels == null || w < MIN_VEHICLE_WIDTH || h < MIN_VEHICLE_HEIGHT || pixels.length < w * h) {
+            return false;
+        }
+        int minX = w;
+        int maxX = -1;
+        int minY = h;
+        int maxY = -1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                if (((pixels[row + x] >>> 24) & 0xFF) > TRIM_ALPHA_THRESHOLD) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        int spanW = maxX - minX + 1;
+        int spanH = maxY - minY + 1;
+        if (spanW < MIN_VEHICLE_WIDTH || spanH < MIN_VEHICLE_HEIGHT) {
+            return false;
+        }
+        int leftStart = minX + Math.round(spanW * 0.12f);
+        int leftEnd = minX + Math.round(spanW * 0.38f);
+        int rightStart = minX + Math.round(spanW * 0.62f);
+        int rightEnd = minX + Math.round(spanW * 0.88f);
+
+        long leftTopSum = 0L;
+        int leftCols = 0;
+        for (int x = leftStart; x <= leftEnd && x <= maxX; x++) {
+            int topY = findSolidTopY(pixels, w, h, x, minY, maxY);
+            if (topY >= 0) {
+                leftTopSum += (topY - minY);
+                leftCols++;
+            }
+        }
+        long rightTopSum = 0L;
+        int rightCols = 0;
+        for (int x = Math.max(minX, rightStart); x <= rightEnd && x <= maxX; x++) {
+            int topY = findSolidTopY(pixels, w, h, x, minY, maxY);
+            if (topY >= 0) {
+                rightTopSum += (topY - minY);
+                rightCols++;
+            }
+        }
+        if (leftCols < 3 || rightCols < 3) {
+            return false;
+        }
+        float leftMeanDrop = leftTopSum / (float) leftCols;
+        float rightMeanDrop = rightTopSum / (float) rightCols;
+        // Right side has lower contour (larger drop from roof top) -> hood/headlights are on the right!
+        return (rightMeanDrop - leftMeanDrop) >= (spanH * 0.035f);
+    }
+
+    private static int findSolidTopY(int[] pixels, int w, int h, int x, int minY, int maxY) {
+        for (int y = minY; y <= maxY; y++) {
+            if (((pixels[y * w + x] >>> 24) & 0xFF) > 36) {
+                if (y + 1 >= h || ((pixels[(y + 1) * w + x] >>> 24) & 0xFF) > TRIM_ALPHA_THRESHOLD) {
+                    return y;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Pure-Java front-58% headlight hero crop for narrow capsule smart bands ({@code 192x490} / {@code 212x520}):
+     * isolates the front bumper, DRL signature, wheel arch, and A-pillar while applying a smooth Hermite
+     * {@link #smoothstep} alpha dissolve across the rear cut edge so it melts cleanly into dark OLED dials.
+     */
+    static NormalizedPixels cropCapsuleHeadlightPixels(int[] pixels, int w, int h) {
+        if (pixels == null || w < MIN_VEHICLE_WIDTH || h < MIN_VEHICLE_HEIGHT || pixels.length < w * h) {
+            return null;
+        }
+        int minX = w;
+        int maxX = -1;
+        int minY = h;
+        int maxY = -1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                if (((pixels[row + x] >>> 24) & 0xFF) > TRIM_ALPHA_THRESHOLD) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        int subjectW = maxX - minX + 1;
+        int subjectH = maxY - minY + 1;
+        if (subjectW < MIN_VEHICLE_WIDTH || subjectH < MIN_VEHICLE_HEIGHT) {
+            return null;
+        }
+        boolean frontOnRight = detectFrontOnRight(pixels, w, h);
+        int keepW = Math.min(subjectW, Math.max(MIN_VEHICLE_WIDTH, Math.round(subjectW * HEADLIGHT_CROP_WIDTH_RATIO)));
+        int sliceLeft = frontOnRight ? (maxX + 1 - keepW) : minX;
+        int sliceRight = sliceLeft + keepW;
+
+        // Recompute tight vertical bounds inside the cropped front slice
+        int subMinY = h;
+        int subMaxY = -1;
+        for (int y = minY; y <= maxY; y++) {
+            int row = y * w;
+            for (int x = sliceLeft; x < sliceRight; x++) {
+                if (((pixels[row + x] >>> 24) & 0xFF) > TRIM_ALPHA_THRESHOLD) {
+                    if (y < subMinY) subMinY = y;
+                    if (y > subMaxY) subMaxY = y;
+                }
+            }
+        }
+        if (subMaxY < subMinY) {
+            return null;
+        }
+        int top = Math.max(0, subMinY - 1);
+        int bottom = Math.min(h, subMaxY + 2);
+        int outW = sliceRight - sliceLeft;
+        int outH = bottom - top;
+        if (outW < MIN_VEHICLE_WIDTH || outH < MIN_VEHICLE_HEIGHT) {
+            return null;
+        }
+
+        int[] out = new int[outW * outH];
+        int fadeSpan = subjectW > keepW ? Math.max(6, Math.round(outW * 0.16f)) : 0;
+        for (int y = 0; y < outH; y++) {
+            int srcRow = (top + y) * w;
+            int dstRow = y * outW;
+            for (int x = 0; x < outW; x++) {
+                int p = pixels[srcRow + sliceLeft + x];
+                int a = (p >>> 24) & 0xFF;
+                if (a == 0) continue;
+                if (fadeSpan > 0) {
+                    int distFromCut = frontOnRight ? x : (outW - 1 - x);
+                    if (distFromCut < fadeSpan) {
+                        float ramp = smoothstep((distFromCut + 0.5f) / fadeSpan);
+                        a = Math.round(a * ramp);
+                    }
+                }
+                out[dstRow + x] = a <= 0 ? 0 : ((a << 24) | (p & 0x00FFFFFF));
+            }
+        }
+        return new NormalizedPixels(out, outW, outH, false, false, false,
+                frontOnRight, !frontOnRight, false, false);
+    }
+
+    static Bitmap cropCapsuleHeadlightBitmap(Bitmap source) {
+        if (source == null || source.isRecycled()) return null;
+        int w = source.getWidth();
+        int h = source.getHeight();
+        if (w < MIN_VEHICLE_WIDTH || h < MIN_VEHICLE_HEIGHT) return null;
+        int[] raw = new int[w * h];
+        source.getPixels(raw, 0, w, 0, 0, w, h);
+        NormalizedPixels cropped = cropCapsuleHeadlightPixels(raw, w, h);
+        if (cropped == null || cropped.pixels() == null) return null;
+        Bitmap bmp = Bitmap.createBitmap(cropped.width(), cropped.height(), Bitmap.Config.ARGB_8888);
+        bmp.setPixels(cropped.pixels(), 0, cropped.width(), 0, 0, cropped.width(), cropped.height());
+        return bmp;
+    }
+
+    static Packaged packageCapsuleHeadlightFromBitmap(Bitmap source) {
+        Bitmap cropped = cropCapsuleHeadlightBitmap(source);
+        if (cropped == null) return null;
+        try {
+            Packaged best = null;
+            for (int[] tier : CAPSULE_CROP_TIERS) {
+                Bitmap scaled = scaleDown(cropped, tier[0], tier[1]);
+                if (scaled == null) continue;
+                byte[] png;
+                try {
+                    png = toPng(scaled);
+                } finally {
+                    if (scaled != cropped) scaled.recycle();
+                }
+                if (png == null) continue;
+                Packaged candidate = packagePng(png, LITE_MAX_CHUNKS);
+                if (candidate == null) continue;
+                best = candidate;
+                if (candidate.chunks().size() <= CAPSULE_CROP_TARGET_CHUNKS) break;
+            }
+            return best;
+        } finally {
+            cropped.recycle();
+        }
+    }
+
+    static Packaged packageCapsuleHeadlightFromPngBytes(byte[] pngBytes) {
+        if (pngBytes == null || pngBytes.length == 0) return null;
+        try {
+            Bitmap decoded = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.length);
+            if (decoded == null) return null;
+            try {
+                return packageCapsuleHeadlightFromBitmap(decoded);
+            } finally {
+                decoded.recycle();
+            }
+        } catch (RuntimeException stubbedInUnitTest) {
+            return null;
+        }
+    }
+
+    static Packaged packageCapsuleHeadlightFromPackaged(Packaged full) {
+        if (full == null || full.chunks() == null || full.chunks().isEmpty()) return null;
+        StringBuilder b64 = new StringBuilder(full.chunks().size() * CHUNK_CHARS);
+        for (String chunk : full.chunks()) {
+            if (chunk != null) b64.append(chunk);
+        }
+        if (b64.length() == 0) return null;
+        byte[] pngBytes;
+        try {
+            pngBytes = Base64.getDecoder().decode(b64.toString());
+        } catch (IllegalArgumentException badB64) {
+            return null;
+        }
+        return packageCapsuleHeadlightFromPngBytes(pngBytes);
     }
 
     /**

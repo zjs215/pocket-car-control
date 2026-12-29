@@ -317,7 +317,7 @@ test('stageHuaweiGtBundles splits runtime into 6 self-contained Error-34-safe bu
     const fixtures = JSON.parse(fs.readFileSync(path.join(repoRoot, 'protocol/band-message-v1-fixtures.json'), 'utf8'))
     const helloFrame = parseLastSent()
     assert.equal(helloFrame.type, 'hello')
-    assert.equal(helloFrame.bandApp, '0.1.4')
+    assert.equal(helloFrame.bandApp, '0.1.6')
 
     subscribedMsgCb({ data: JSON.stringify({ ...fixtures.phoneMessages.helloReply, id: helloFrame.id }) })
     const statusFrame = parseLastSent()

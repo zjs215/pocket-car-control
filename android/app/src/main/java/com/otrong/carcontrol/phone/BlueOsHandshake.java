@@ -23,6 +23,8 @@ final class BlueOsHandshake {
         this.cancel = cancel;
     }
 
+    boolean awaitingConnection() { return phase == Phase.CONNECTING; }
+
     boolean beginDiscovery(boolean rediscovery, Runnable onTimeout) {
         if (phase != (rediscovery ? Phase.SERVICES : Phase.CONNECTING)) return false;
         phase = Phase.DISCOVERING;

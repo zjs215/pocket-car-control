@@ -5,10 +5,16 @@
 import {
   CLASSIC_THEME,
   THEME_SCENES,
+  buildOrbitalDockSlots,
+  buildSquareHudSlots,
+  createDisabledCircularOuterRingSpec,
+  createDisabledSquareDialSpec,
   describeThemeSummary,
   groupSlotRows,
   readThemeConfig,
   resolveActionIcon,
+  resolveCircularOuterRingSpec,
+  resolveSquareWatchDialSpec,
   resolveConfirmIcon,
   resolveMotionDot,
   resolveThemeArt,
@@ -50,6 +56,8 @@ export {
 
 export const SNAPSHOT_STORAGE_KEY = 'pcc.snapshot.v1'
 export const PREFS_STORAGE_KEY = 'pcc.prefs.v2'
+export const BLUEOS_HELLO_TIMEOUT_MS = 12000
+export const BLUEOS_HELLO_RETRY_GRACE_MS = 2500
 export const STATUS_POLL_MS = 30000
 export const POST_EXECUTE_SYNC_MS = 1500
 export const TOAST_DURATION_MS = 2800
@@ -86,7 +94,18 @@ export function createGarageController(options) {
   let snapshotLoaded = false
   let lastSavedPrefsJson = ''
   let lastSavedSnapshotJson = ''
+  let lastCachedOuterRing = null
+  let lastOuterRingVehicleId = ''
+  let lastOuterRingSig = ''
+  let lastTicksSig = ''
+  let lastOrbitalSig = ''
+  let lastCachedSquareDial = null
+  let lastSquareDialVehicleId = ''
+  let lastSquareDialSig = ''
+  let lastSquareHudSig = ''
   const diagnostics = []
+  const initialOuterRing = createDisabledCircularOuterRingSpec()
+  const initialSquareDial = createDisabledSquareDialSpec()
 
   const view = {
     isRound: isRound,
@@ -110,6 +129,34 @@ export function createGarageController(options) {
     showTitle: true,
     showSettings: true,
     textScale: 'M',
+    outerRing: initialOuterRing,
+    outerRingEnabled: false,
+    outerRingRenderStyle: 'none',
+    outerRingPrimaryPct: 0,
+    outerRingSecondaryPct: 0,
+    outerRingPrimaryColor: '#34d399',
+    outerRingSecondaryColor: '#60a5fa',
+    outerRingTrackColor: '#223349',
+    outerRingBadgeText: '',
+    outerRingBadgeColor: '#34d399',
+    outerRingTicks: initialOuterRing.ticks,
+    isOrbitalRoundDock: false,
+    orbitalSlots: [],
+    squareDial: initialSquareDial,
+    squareDialEnabled: false,
+    squareHaloEnabled: false,
+    squareDualRail: false,
+    squareHaloClass: '',
+    squarePrimaryPct: 0,
+    squareSecondaryPct: 0,
+    squarePrimaryFillClass: 'sq-fill-ev',
+    squareSecondaryFillClass: 'sq-fill-ev',
+    squareBadgeText: '',
+    squareBadgeToneClass: 'sq-badge-ev',
+    squarePerim: initialSquareDial.perim,
+    isSquareBentoLayout: false,
+    isSquareHudLayout: false,
+    squareHudSlots: [],
     vehicleId: '',
     vehicleType: 'car',
     vehicleGuard: '',
@@ -196,7 +243,8 @@ export function createGarageController(options) {
     now: clock,
     appVersion: appVersion,
     alwaysSendBandApp: false,
-    helloTimeoutMs: 5000,
+    helloTimeoutMs: typeof cfg.helloTimeoutMs === 'number' ? cfg.helloTimeoutMs : BLUEOS_HELLO_TIMEOUT_MS,
+    helloRetryGraceMs: typeof cfg.helloRetryGraceMs === 'number' ? cfg.helloRetryGraceMs : BLUEOS_HELLO_RETRY_GRACE_MS,
     emitConnectingBeforeHello: false,
     statusPollMs: STATUS_POLL_MS,
     postExecuteSyncMs: POST_EXECUTE_SYNC_MS,
@@ -221,6 +269,107 @@ export function createGarageController(options) {
       recordDiagnostic(ok ? ('已连接手机' + (bName ? ' · ' + bName : '')) : '版本不匹配')
     },
     refreshPlatformAppearance: function (ctx) {
+      function syncCircularDialAppearance(dayMode) {
+        if (view.vehicleId && lastOuterRingVehicleId && view.vehicleId !== lastOuterRingVehicleId) {
+          lastCachedOuterRing = null
+        }
+        if (view.vehicleId) {
+          lastOuterRingVehicleId = view.vehicleId
+        }
+        const nextRing = resolveCircularOuterRingSpec(isRound, isLite, ctx.dialConfig, view, lastCachedOuterRing, dayMode)
+        if (nextRing.enabled && nextRing.hasTelemetry) {
+          lastCachedOuterRing = nextRing
+        }
+        const ringSig = [
+          nextRing.enabled, nextRing.renderStyle, nextRing.roundLayout, nextRing.channel,
+          nextRing.primaryPct, nextRing.secondaryRenderPct, nextRing.primaryColor,
+          nextRing.secondaryColor, nextRing.trackColor, nextRing.badgeText, nextRing.badgeColor,
+          nextRing.activeSegments
+        ].join('|')
+        if (ringSig !== lastOuterRingSig) {
+          lastOuterRingSig = ringSig
+          view.outerRing = nextRing
+        }
+        view.outerRingEnabled = nextRing.enabled
+        view.outerRingRenderStyle = nextRing.renderStyle
+        view.outerRingPrimaryPct = nextRing.primaryPct
+        view.outerRingSecondaryPct = nextRing.secondaryRenderPct
+        view.outerRingPrimaryColor = nextRing.primaryColor
+        view.outerRingSecondaryColor = nextRing.secondaryColor
+        view.outerRingTrackColor = nextRing.trackColor
+        view.outerRingBadgeText = nextRing.badgeText
+        view.outerRingBadgeColor = nextRing.badgeColor
+        const ticksSig = nextRing.renderStyle === 'ticks_360'
+          ? (nextRing.activeSegments + '|' + nextRing.primaryColor + '|' + nextRing.trackColor)
+          : ''
+        if (ticksSig !== lastTicksSig) {
+          lastTicksSig = ticksSig
+          view.outerRingTicks = nextRing.ticks
+        }
+        const orbitalActive = !!(isRound && nextRing.roundLayout === 'orbital_dock')
+        view.isOrbitalRoundDock = orbitalActive
+        if (!orbitalActive) {
+          if (lastOrbitalSig !== '') {
+            lastOrbitalSig = ''
+            view.orbitalSlots = []
+          }
+        } else {
+          const nextOrbital = buildOrbitalDockSlots(view.slots)
+          const orbSig = JSON.stringify(nextOrbital)
+          if (orbSig !== lastOrbitalSig) {
+            lastOrbitalSig = orbSig
+            view.orbitalSlots = nextOrbital
+          }
+        }
+      }
+      function syncSquareDialAppearance(dayMode) {
+        if (view.vehicleId && lastSquareDialVehicleId && view.vehicleId !== lastSquareDialVehicleId) {
+          lastCachedSquareDial = null
+        }
+        if (view.vehicleId) {
+          lastSquareDialVehicleId = view.vehicleId
+        }
+        const nextSq = resolveSquareWatchDialSpec(isRound, isLite, ctx.dialConfig, view, lastCachedSquareDial, dayMode)
+        if (nextSq.perimeterEnabled && nextSq.hasTelemetry) {
+          lastCachedSquareDial = nextSq
+        }
+        const sqSig = [
+          nextSq.enabled, nextSq.perimeterEnabled, nextSq.sqStyle, nextSq.sqLayout,
+          nextSq.primaryPct, nextSq.secondaryRenderPct, nextSq.haloClass,
+          nextSq.primaryFillClass, nextSq.secondaryFillClass, nextSq.badgeText, nextSq.badgeToneClass
+        ].join('|')
+        if (sqSig !== lastSquareDialSig) {
+          lastSquareDialSig = sqSig
+          view.squareDial = nextSq
+        }
+        view.squareDialEnabled = nextSq.perimeterEnabled
+        view.squareHaloEnabled = nextSq.isHalo
+        view.squareDualRail = nextSq.isDualRail
+        view.squareHaloClass = nextSq.haloClass
+        view.squarePrimaryPct = nextSq.primaryPct
+        view.squareSecondaryPct = nextSq.secondaryRenderPct
+        view.squarePrimaryFillClass = nextSq.primaryFillClass
+        view.squareSecondaryFillClass = nextSq.secondaryFillClass
+        view.squareBadgeText = nextSq.badgeText
+        view.squareBadgeToneClass = nextSq.badgeToneClass
+        view.squarePerim = nextSq.perim
+        view.isSquareBentoLayout = !!(!isRound && nextSq.sqLayout === 'bento_2x2')
+        const hudActive = !!(!isRound && nextSq.sqLayout === 'hud_dock')
+        view.isSquareHudLayout = hudActive
+        if (!hudActive) {
+          if (lastSquareHudSig !== '') {
+            lastSquareHudSig = ''
+            view.squareHudSlots = []
+          }
+        } else {
+          const nextHud = buildSquareHudSlots(view.slots)
+          const hudSig = JSON.stringify(nextHud)
+          if (hudSig !== lastSquareHudSig) {
+            lastSquareHudSig = hudSig
+            view.squareHudSlots = nextHud
+          }
+        }
+      }
       if (isLite) {
         view.isRound = isRound
         view.themeArt = ''
@@ -233,6 +382,8 @@ export function createGarageController(options) {
         view.heroCompact = view.heroValue.length >= 4
         view.autoExitEnabled = false
         view.autoExitSeconds = 30
+        syncCircularDialAppearance(false)
+        syncSquareDialAppearance(false)
         return
       }
       const variant = resolveThemeVariant(ctx.activeTheme, nowDateFn())
@@ -251,6 +402,8 @@ export function createGarageController(options) {
       view.heroCompact = view.heroValue.length >= 4
       view.autoExitEnabled = autoExitEnabled
       view.autoExitSeconds = autoExitSeconds > 0 ? autoExitSeconds : 30
+      syncCircularDialAppearance(isDay)
+      syncSquareDialAppearance(isDay)
     },
     cloneExtraViewArrays: function (snapshot) {
       if (!isLite) snapshot.diagnosticLines = view.diagnosticLines

@@ -79,6 +79,8 @@ public final class HuaweiWearEngineLinkTest {
         boolean permissionGranted = false;
         List<HuaweiWearEngineLink.DeviceInfo> devices = Collections.<HuaweiWearEngineLink.DeviceInfo>emptyList();
         int pingCode = WearEngineErrorCode.ERROR_CODE_P2P_WATCH_APP_RUNNING;
+        String registeredIdentity;
+        String sentIdentity;
         Consumer<byte[]> inboundSink;
         Consumer<Boolean> monitorSink;
         final List<byte[]> sentDataPackets = new ArrayList<>();
@@ -114,6 +116,7 @@ public final class HuaweiWearEngineLinkTest {
         @Override
         public void registerP2pReceiver(String deviceUuid, String watchPkg, String watchCertSha256,
                                         Consumer<byte[]> onDataPacket, Runnable onRegistered, Consumer<Exception> onError) {
+            registeredIdentity = watchCertSha256;
             this.inboundSink = onDataPacket;
             onRegistered.run();
         }
@@ -126,6 +129,7 @@ public final class HuaweiWearEngineLinkTest {
         @Override
         public void sendDataPacket(String deviceUuid, String watchPkg, String watchCertSha256,
                                    byte[] packet, Consumer<Integer> onResultCode, Consumer<Exception> onError) {
+            sentIdentity = watchCertSha256;
             sentDataPackets.add(packet);
             onResultCode.accept(WearEngineErrorCode.ERROR_CODE_COMM_SUCCESS);
         }
@@ -145,6 +149,53 @@ public final class HuaweiWearEngineLinkTest {
             released = true;
             inboundSink = null;
         }
+    }
+
+    @Test
+    public void liteIdentityProbeAndRebindRejectOldCallbacks() throws Exception {
+        org.junit.Assume.assumeFalse(BuildConfig.HUAWEI_LITE_PEER_ID.isEmpty());
+        Map<String, String> store = new HashMap<>();
+        SharedPreferences prefs = mapBackedPrefs(store);
+        FakeSdkGateway sdk = new FakeSdkGateway();
+        sdk.permissionGranted = true;
+        sdk.devices = List.of(new HuaweiWearEngineLink.DeviceInfo("sample", "GT", "GT", true, true));
+        List<String> received = new ArrayList<>();
+        List<Runnable> timers = new ArrayList<>();
+        HuaweiWearEngineLink link = new HuaweiWearEngineLink(null, prefs, Runnable::run,
+                (task, delay) -> timers.add(task), timers::remove,
+                (node, bytes) -> received.add(new String(bytes, StandardCharsets.UTF_8)),
+                node -> {}, () -> {}, (title, detail, warn) -> {}, sdk, () -> 100L, tempFolder.newFolder());
+        List<String> results = new ArrayList<>();
+        link.probePhoneToWatch(results::add);
+        assertTrue(sdk.sentDataPackets.isEmpty());
+        link.connect();
+        String identity = sdk.registeredIdentity;
+        assertEquals(BuildConfig.HUAWEI_LITE_PEER_ID, identity);
+        String prefix = HuaweiWearConfig.watchPackageName() + "_";
+        assertTrue(identity.startsWith(prefix));
+        byte[] point = java.util.Base64.getDecoder().decode(identity.substring(prefix.length()));
+        assertEquals(65, point.length);
+        assertEquals(4, point[0]);
+        link.probePhoneToWatch(results::add);
+        assertEquals(identity, sdk.sentIdentity);
+        assertTrue(new String(sdk.sentDataPackets.get(0), StandardCharsets.UTF_8).contains("phone_probe"));
+        assertTrue(results.get(1).contains("手机发送成功"));
+        timers.get(timers.size() - 1).run();
+        assertEquals(2, results.size());
+        Consumer<byte[]> stale = sdk.inboundSink;
+        store.put(HuaweiWearConfig.PREF_PEER_MODE, "sha");
+        link.reconnect();
+        assertEquals(BuildConfig.HUAWEI_WATCH_CERT_SHA256, sdk.registeredIdentity);
+        byte[] hello = "{\"type\":\"hello\"}".getBytes(StandardCharsets.UTF_8);
+        stale.accept(hello);
+        assertTrue(received.isEmpty());
+        sdk.inboundSink.accept(hello);
+        assertEquals(1, received.size());
+        store.remove(HuaweiWearConfig.PREF_PEER_MODE);
+        store.put(HuaweiWearConfig.PREF_WATCH_CERT_SHA256, TEST_WATCH_CERT);
+        link.reconnect();
+        assertEquals(TEST_WATCH_CERT, sdk.registeredIdentity);
+        link.close();
     }
 
     @Test

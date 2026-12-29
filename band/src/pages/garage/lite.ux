@@ -2,7 +2,8 @@
   <stack class="page">
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
+        <stack class="{{ layoutProfile === 'capsule' ? 'sb-range-stack sb-range-stack-capsule' : 'sb-range-stack' }}" if="{{ !needsLiteSetupCard }}">
+          <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) + ' range-sb-clear' }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : ' model-wide')) + dialScrollModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <text class="{{ ui.motion }}" if="{{ hasDisplayMotion }}">{{ motion }}</text>
@@ -16,7 +17,7 @@
               </div>
             </div>
           </div>
-          <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <image class="{{ ui.vehicleImage + squareBandDial.scrollCarClass }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy }}">
               <div class="{{ ui.energyReading }}">
@@ -24,7 +25,7 @@
                 <text class="{{ electric.length > 3 ? ui.distanceCompact : ui.distance }}">{{ electric }}<span class="{{ ui.unit }}">{{ electricUnit }}</span></text>
               </div>
               <div class="{{ ui.energyTrack }}">
-                <div class="{{ ui.energyFill }} electric-fill" if="{{ electricPercent > 0 }}" style="width: {{ electricPercent }}%"></div>
+                <div class="{{ ui.energyFill }} electric-fill" if="{{ electricBarPercent > 0 }}" style="width: {{ electricBarPercent }}%"></div>
               </div>
             </div>
             <div class="{{ ui.energy }}">
@@ -33,7 +34,7 @@
                 <text class="{{ fuel.length > 3 ? ui.distanceCompact : ui.distance }}">{{ fuel }}<span class="{{ ui.unit }}">{{ fuelUnit }}</span></text>
               </div>
               <div class="{{ ui.energyTrack }}">
-                <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelPercent > 0 }}" style="width: {{ fuelPercent }}%"></div>
+                <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelBarPercent > 0 }}" style="width: {{ fuelBarPercent }}%"></div>
               </div>
             </div>
           </div>
@@ -41,7 +42,8 @@
             <div class="{{ showTotalRange ? ui.rangeDot : ui.activeRangeDot }}"></div>
             <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
           </div>
-        </div>
+          </div>
+        </stack>
         <div class="{{ ui.vehicleMeta }}">
           <div class="{{ ui.refresh }}" @click="refresh">
             <image class="{{ ui.refreshIcon }}" src="/common/images/refresh.png"></image>
@@ -97,22 +99,115 @@
       </div>
     </scroll>
     <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
+      <stack class="sb-watch-underlay" show="{{ squareBandDial.perimeterEnabled && watchPage === 0 }}">
+        <stack class="sb-perim-stage" show="{{ squareBandDial.isPerimeterRing }}">
+          <stack class="sb-perim-rect-wrap" show="{{ !squareBandDial.perim.isStadium }}">
+            <div class="sb-perim-corners-col">
+              <div class="sb-perim-corners-row">
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.tlArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.trArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </div>
+              <div class="sb-perim-corners-row">
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.blArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.brArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </div>
+            </div>
+            <div class="sb-perim-hbars-col">
+              <div class="sb-perim-hbar-row">
+                <div class="{{ 'sb-perim-htrack sb-perim-hbar-start ' + squareBandDial.perim.halfBarWidthClass }}">
+                  <div class="{{ 'sb-perim-hfill ' + squareBandDial.perim.leftFillClass }}" style="width: {{ squareBandDial.perim.topLeftPct }}%"></div>
+                </div>
+                <div class="{{ 'sb-perim-htrack ' + squareBandDial.perim.topRightDirClass + ' ' + squareBandDial.perim.halfBarWidthClass }}">
+                  <div class="{{ 'sb-perim-hfill ' + squareBandDial.perim.rightFillClass }}" style="width: {{ squareBandDial.perim.topRightPct }}%"></div>
+                </div>
+              </div>
+              <div class="sb-perim-hbar-row">
+                <div class="{{ 'sb-perim-htrack sb-perim-hbar-end ' + squareBandDial.perim.halfBarWidthClass }}">
+                  <div class="{{ 'sb-perim-hfill ' + squareBandDial.perim.leftFillClass }}" style="width: {{ squareBandDial.perim.bottomLeftPct }}%"></div>
+                </div>
+                <div class="{{ 'sb-perim-htrack ' + squareBandDial.perim.bottomRightDirClass + ' ' + squareBandDial.perim.halfBarWidthClass }}">
+                  <div class="{{ 'sb-perim-hfill ' + squareBandDial.perim.rightFillClass }}" style="width: {{ squareBandDial.perim.bottomRightPct }}%"></div>
+                </div>
+              </div>
+            </div>
+            <div class="sb-perim-vbars-row">
+              <div class="{{ 'sb-perim-vtrack sb-perim-vbar-up' }}">
+                <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.leftFillClass }}" style="height: {{ squareBandDial.perim.leftEdgePct }}%"></div>
+              </div>
+              <div class="{{ 'sb-perim-vtrack ' + squareBandDial.perim.rightEdgeDirClass }}">
+                <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.rightFillClass }}" style="height: {{ squareBandDial.perim.rightEdgePct }}%"></div>
+              </div>
+            </div>
+          </stack>
+          <stack class="sb-perim-cap-wrap" show="{{ squareBandDial.perim.isStadium }}">
+            <div class="sb-perim-cap-col">
+              <stack class="sb-perim-cap-dome">
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.tlArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.trArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </stack>
+              <stack class="sb-perim-cap-dome">
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.blArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.brArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </stack>
+            </div>
+            <div class="sb-perim-cap-vbars-row">
+              <div class="{{ 'sb-perim-vtrack sb-perim-vbar-up' }}">
+                <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.leftFillClass }}" style="height: {{ squareBandDial.perim.leftEdgePct }}%"></div>
+              </div>
+              <div class="{{ 'sb-perim-vtrack ' + squareBandDial.perim.rightEdgeDirClass }}">
+                <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.rightFillClass }}" style="height: {{ squareBandDial.perim.rightEdgePct }}%"></div>
+              </div>
+            </div>
+          </stack>
+        </stack>
+        <stack class="sb-crown-stage" show="{{ squareBandDial.isCrownArc }}">
+          <div class="sb-crown-top-wrap">
+            <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownTopShapeClass }}" show="{{ squareBandDial.crownTopShow }}" type="arc" percent="{{ squareBandDial.primaryPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+          </div>
+          <div class="sb-crown-bottom-wrap" show="{{ squareBandDial.crownBottomShow }}">
+            <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownBottomShapeClass }}" type="arc" percent="{{ squareBandDial.rightPct }}" style="color: {{ squareBandDial.secondaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+          </div>
+        </stack>
+        <div class="sb-watch-rails-row" show="{{ squareBandDial.isDualRail }}">
+          <div class="sb-watch-rail-track">
+            <div class="{{ 'sb-watch-rail-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+          </div>
+          <div class="sb-watch-rail-track">
+            <div class="{{ 'sb-watch-rail-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+          </div>
+        </div>
+        <div class="sb-watch-pillars-row" show="{{ squareBandDial.isSidePillar }}">
+          <div class="sb-watch-pillar-track">
+            <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+          </div>
+          <div class="sb-watch-pillar-track" show="{{ squareBandDial.isDualChannel }}">
+            <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+          </div>
+        </div>
+      </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
-        <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
+        <div class="{{ watchHomeUi.mileagePage + (squareBandDial.perimeterEnabled ? ' watch-mileage-sb-clear' : ' watch-mileage-page-classic') }}" @click="onBackdropAbsorb">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
-            <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '') }}">
-              <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
+            <div class="{{ 'watch-connection-row' + (squareBandDial.perimeterEnabled ? ' watch-connection-row-sb-center' : (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '')) }}">
+              <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' && !squareBandDial.perimeterEnabled }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
             <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-              <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
+              <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' || squareBandDial.perimeterEnabled }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
                 <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car watch-hero-tall-no-car') + dialWatchHeroScale }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
+              </div>
+              <div class="sb-watch-badge-row" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgePrimaryText }}">
+                <div class="sb-watch-badge-pill">
+                  <text class="{{ 'sb-pill-text ' + squareBandDial.badgePrimaryClass }}">{{ squareBandDial.badgePrimaryText }}</text>
+                  <text class="sb-pill-sep" show="{{ !!squareBandDial.badgeSecondaryText }}"> · </text>
+                  <text class="{{ 'sb-pill-text ' + squareBandDial.badgeSecondaryClass }}" show="{{ !!squareBandDial.badgeSecondaryText }}">{{ squareBandDial.badgeSecondaryText }}</text>
+                </div>
               </div>
               <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
@@ -128,11 +223,16 @@
             </div>
             <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
-          <div class="watch-home-footer">
+          <div class="{{ 'watch-home-footer' + (squareBandDial.crownBottomShow || squareBandDial.isPerimeterRing ? ' watch-home-footer-sb-arc' : '') }}">
             <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
               <text class="watch-motion">{{ motion }}</text>
+            </div>
+            <div class="sb-watch-bottom-badge-row" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgeBottomText }}">
+              <div class="sb-watch-bottom-badge-pill">
+                <text class="{{ 'sb-pill-text ' + squareBandDial.badgeBottomClass }}">{{ squareBandDial.badgeBottomText }}</text>
+              </div>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
               <image class="watch-next-icon" src="/common/images/chevron-down.png"></image>
@@ -410,6 +510,15 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   align-items: center;
 }
 
+  .watch-connection-row-sb-center {
+  height: 24px;
+  margin-bottom: 2px;
+  padding-right: 0px;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+
   .watch-model-top-left {
   width: 196px;
   height: 40px;
@@ -501,6 +610,17 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   padding: 16px 18px 14px;
 }
 
+  .watch-mileage-sb-inset {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
+  .watch-mileage-sb-crown {
+  padding-top: 22px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
   .watch-hero-unit-tall, .watch-hero-unit-ghost-tall {
   font-size: 19px;
   padding-bottom: 9px;
@@ -510,6 +630,28 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   width: 300px;
   height: 186px;
   margin-top: 14px;
+}
+
+  .watch-home-footer-sb-arc {
+  padding-bottom: 14px;
+}
+
+  .watch-car-sb-framed {
+  width: 272px;
+  height: 150px;
+  margin-top: 8px;
+}
+
+  .watch-car-aero {
+  width: 268px;
+  height: 146px;
+  margin-top: 8px;
+}
+
+  .watch-car-headlight {
+  width: 288px;
+  height: 164px;
+  margin-top: 8px;
 }
 
   .watch-car-short {

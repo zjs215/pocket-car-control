@@ -10,6 +10,19 @@ on:
         required: false
         default: false
         type: boolean
+      preview_active:
+        description: '预览版通道总开关（auto = 自动提取高于稳定版的活跃 RC；false = 紧急熔断关闭全部预览包）'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - 'false'
+      withdraw_channels:
+        description: '可选按通道屏蔽预览包（如 phone 或 phone,wear；留空不额外屏蔽）'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -34,6 +47,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FULL_ARCHIVE: ${{ inputs.full_archive }}
+          PREVIEW_ACTIVE: ${{ inputs.preview_active }}
+          WITHDRAW_CHANNELS: ${{ inputs.withdraw_channels }}
         run: |
           $repo = $env:GITHUB_REPOSITORY
           $fullArchive = ($env:FULL_ARCHIVE -eq 'true')
@@ -187,10 +202,38 @@ jobs:
             }
           }
 
+          New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
+          $allReleasesPath = 'artifacts/all-releases-meta.json'
+          [IO.File]::WriteAllText($allReleasesPath, ($allReleases | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding($false)))
+          $activePreviewJson = (& node scripts/lib/preview-release.mjs select-active $allReleasesPath | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to evaluate active preview releases.' }
+          $activePreview = $activePreviewJson | ConvertFrom-Json
+
+          $previewTags = @()
+          foreach ($pTag in @($activePreview.phoneTag, $activePreview.wearTag, $activePreview.installerTag)) {
+            if ([string]::IsNullOrWhiteSpace($pTag)) { continue }
+            $pDir = "artifacts/$pTag"
+            New-Item -ItemType Directory -Force -Path $pDir | Out-Null
+            gh release download $pTag --repo $repo --dir $pDir --pattern '*.apk' --pattern '*.rpk' --pattern '*.brandpack' --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE -ne 0) { throw "Preview asset download failed for $pTag." }
+            $pMetaObj = $activePreview.metaByTag.$pTag
+            if ($pMetaObj) {
+              [IO.File]::WriteAllText((Join-Path $pDir 'PREVIEW-META.json'), ($pMetaObj | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+              $cleanBody = if ($pMetaObj.cleanBody) { [string]$pMetaObj.cleanBody } else { '' }
+              [IO.File]::WriteAllText((Join-Path $pDir 'RELEASE-NOTES.md'), $cleanBody, (New-Object Text.UTF8Encoding($false)))
+            }
+            if ($pTag -notlike 'installer-*') {
+              $previewTags += [string]$pTag
+            }
+          }
+
           $publishParams = @{
             CompanionTag = $companionTag
             InstallerTag = $installerTag
             ArchiveTags = $archiveTags
+            PreviewTags = $previewTags
+            InstallerPreviewTag = [string]$activePreview.installerTag
+            PreviewActive = ($env:PREVIEW_ACTIVE -ne 'false')
           }
           if ($vivoTag) { $publishParams.VivoTag = $vivoTag }
           if ($zeppTag) { $publishParams.ZeppTag = $zeppTag }
@@ -215,6 +258,7 @@ jobs:
 
   sync-website:
     needs: publish
+    if: github.event.release.prerelease != true && inputs.preview_active != 'false' && inputs.withdraw_channels == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

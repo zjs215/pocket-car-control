@@ -157,6 +157,15 @@ final class GalaxyKeyPowerSavePolicy {
         return awayIdle ? AWAY_TICK_INTERVAL_MS : IDLE_TICK_INTERVAL_MS;
     }
 
+    // Keep the original 15, 17, 19, 21 ... second samples. Inserting two intermediate
+    // reads costs less than a fast scan and avoids moving the next two-second window.
+    static boolean bridgeFreshConnection(long connectedAt, long now) {
+        if (connectedAt < 0L || now < connectedAt) return false;
+        long age = now - connectedAt;
+        return age >= FRESH_KEY_CONNECTION_RANGING_MS
+                && age < FRESH_KEY_CONNECTION_RANGING_MS + 2 * DRIVING_CONNECTED_RSSI_INTERVAL_MS;
+    }
+
     static long connectedRssiIntervalMs(boolean sustainedNearInCar) {
         return connectedRssiIntervalMs(sustainedNearInCar, false);
     }
@@ -164,5 +173,35 @@ final class GalaxyKeyPowerSavePolicy {
     static long connectedRssiIntervalMs(boolean dwell, boolean guardWeakReturn) {
         if (!dwell) return NORMAL_CONNECTED_RSSI_INTERVAL_MS;
         return guardWeakReturn ? GUARDED_CONNECTED_RSSI_INTERVAL_MS : DRIVING_CONNECTED_RSSI_INTERVAL_MS;
+    }
+
+    /**
+     * Preserves the 15s {@link #HOME_TICK_INTERVAL_MS} while indoors away from the vehicle
+     * (including zero-timer {@code autoConnect = true} passive whitelist standby), while clamping
+     * active or mid-handshake key connections under smart {@code HOME} Wi-Fi down to
+     * {@code connectedPollIntervalMs} (2s) or the pending handshake timeout. This keeps
+     * {@code sampleFresh()} alive (preventing permanent "车机信号 · 等待测距") and feeds
+     * {@link NetworkProximityArbiter} within its 5s approach window so garage/courtyard approaches
+     * can exit {@code HOME}.
+     */
+    static long clampHomeConnectedRangingDelayMs(long baseDelayMs,
+                                                 boolean homeSuppressed,
+                                                 boolean externalKeyLinkActive,
+                                                 boolean connectedRssiConnected,
+                                                 long connectedPollIntervalMs,
+                                                 long nonPassiveHandshakeDelayMs) {
+        if (!homeSuppressed) return baseDelayMs;
+        long clamped = baseDelayMs;
+        if (connectedRssiConnected) {
+            long pollMs = connectedPollIntervalMs > 0L
+                    ? connectedPollIntervalMs
+                    : DRIVING_CONNECTED_RSSI_INTERVAL_MS;
+            clamped = Math.min(clamped, Math.max(ACTIVE_TICK_INTERVAL_MS, pollMs));
+        } else if (nonPassiveHandshakeDelayMs > 0L) {
+            clamped = Math.min(clamped, Math.max(250L, nonPassiveHandshakeDelayMs));
+        } else if (externalKeyLinkActive) {
+            clamped = Math.min(clamped, DRIVING_CONNECTED_RSSI_INTERVAL_MS);
+        }
+        return clamped;
     }
 }

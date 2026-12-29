@@ -2,9 +2,34 @@
     <string name="app_name">车控安装助手</string>
     <string name="source_summary">打开助手时自动检查线上稳定版</string>
     <string name="update_checking">正在检查线上稳定版…</string>
-    <string name="update_checked">线上稳定版 %1$s · 支持离线安装</string>
-    <string name="update_checked_notes">线上稳定版 %1$s · 点此查看更新内容</string>
-    <string name="update_unavailable">线上版本暂不可用 · 可使用内置包</string>
+    <string name="update_checking_preview">正在检查预览版通道…</string>
+    <string name="update_checked">线上稳定版 %1$s · 通道 ›</string>
+    <string name="update_checked_notes">线上稳定版 %1$s · 更新与通道 ›</string>
+    <string name="update_unavailable">线上版本暂不可用 · 切换通道 ›</string>
+    <string name="update_preview_active">预览版通道 · %1$s · 点此切回稳定版 ›</string>
+    <string name="update_preview_fallback_stable">预览版通道已开启（当前提供稳定版 %1$s） ›</string>
+    <string name="update_preview_unavailable">预览版通道已开启 · 线上暂不可用（点此切换） ›</string>
+    <string name="channel_dialog_title">更新内容与版本通道</string>
+    <string name="channel_tab_stable">稳定版（推荐）</string>
+    <string name="channel_tab_preview">预览尝鲜版</string>
+    <string name="channel_hint_stable">默认仅获取经全量验证的正式版本，日常控车稳定省心。</string>
+    <string name="channel_hint_preview">已订阅预览尝鲜版：存在更高构建号的 RC 测试包时优先提供预览版；正式版转正或更高时自动平滑归队。</string>
+    <string name="channel_consent_title">开启预览版尝鲜通道？</string>
+    <string name="channel_consent_body">1. 抢先体验：优先获取尚未全量开放的新功能（如圆形外圈表盘、新车型适配与穿戴体验改进）；
+
+2. 反馈协助：预览版可能存在未发现的偶发缺陷，遇异常请在口袋车控内提交「带快照反馈」；
+
+3. 升级与归队规则：预览版与正式版采用相同官方签名，支持免卸载覆盖升级；受安卓系统防降级限制，装入预览版后在下一正式版发布前无法直接覆盖回旧版，随时切回「稳定版通道」即可在正式版发布时自动平滑归队。</string>
+    <string name="channel_consent_confirm">确认开启预览通道</string>
+    <string name="channel_consent_cancel">保持稳定版</string>
+    <string name="channel_switched_preview">已开启预览版尝鲜通道，正在检查最新预览包…</string>
+    <string name="channel_switched_stable">已切回稳定版通道，正在同步正式版清单…</string>
+    <string name="channel_switch_entry">更新通道（稳定版 / 预览尝鲜版）</string>
+    <string name="channel_notes_empty">当前暂无可展示的线上更新说明，联网后将自动刷新。</string>
+    <string name="preview_known_risks_prefix">本期测试重点：%1$s</string>
+    <string name="update_online_preview_version">线上预览版 v%1$s</string>
+    <string name="update_ahead_preview">已装预览版 %1$s (#%2$d) · 高于当前稳定版 %3$s，待正式版发布后自动归队</string>
+    <string name="install_preview_version">安装预览版 v%1$s (%2$s)</string>
     <string name="release_notes_title">%1$s 更新内容</string>
     <string name="release_notes_more">点击查看完整更新内容</string>
     <string name="update_online_version">线上 v%1$s</string>
@@ -208,6 +233,7 @@
     <string name="watch_manual_connect_hint">仅在未自动扫到手表时手填：请填手表「无线调试首页」上的 IP 与连接端口（Wear OS 2 或底座已激活无线调试则端口填 5555）。</string>
     <string name="watch_huawei_manual_hint">手表「通过 WLAN 调试」显示的 IP 地址（自动扫描命中时会自动填入，端口固定 5555）：</string>
     <string name="watch_read_version">读取手表版本</string>
+    <string name="watch_grant_self_update_action">一键激活手表自更新权限（已装新版免重刷）</string>
     <string name="watch_version_reading">正在读取手表版本…</string>
     <string name="watch_version_known">手表已安装 %1$s</string>
     <string name="watch_version_missing">手表尚未安装腕上车控</string>

@@ -12,6 +12,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -23,6 +24,11 @@ import java.util.regex.Pattern;
  *   <li>Global wearable typography scale ({@link TextScale}: {@code S / M / L}) and monotonic revision;</li>
  *   <li>Per-brand ({@code brand.id}) visual &amp; metric settings ({@link CarMode}, {@link HeroMetric},
  *       energy breakdown bars, vehicle title visibility, minimal status footer);</li>
+ *   <li>Circular watchface outer-ring battery/fuel gauge ({@link RingStyle}: {@code none | arc_270 | dual_split | ticks_360},
+ *       {@link RingMetric}, {@link RoundLayout});</li>
+ *   <li>Square watchface G2 squircle halo / dual rail &amp; Bento / HUD layouts ({@link SquareStyle}, {@link SquareLayout});</li>
+ *   <li>Smart band (narrow-rect Pro &amp; pill capsule) edge rails / crown arc / liquid pillar &amp; car crop view
+ *       ({@link BandStyle}, {@link BandCarView});</li>
  *   <li>Per-brand control slot ordering, visibility ({@code 1..5} slots), and custom short labels
  *       ({@code 1..4} Unicode code points).</li>
  * </ul>
@@ -36,6 +42,10 @@ final class WearDialConfig {
     static final int MAX_CUSTOM_LABEL_CODE_POINTS = 4;
     static final int MAX_HOME_SLOTS = 5;
     static final int DEFAULT_HOME_SLOTS = 4;
+    static final int LOW_ELECTRIC_PERCENT_THRESHOLD = 20;
+    static final int LOW_FUEL_PERCENT_THRESHOLD = 15;
+    static final int LOW_COMBINED_RANGE_KM_THRESHOLD = 80;
+    static final int LOW_TWO_WHEEL_RANGE_KM_THRESHOLD = 15;
 
     static final String PREF_SCALE_KEY = "wear.dial.scale.v1";
     static final String PREF_REV_KEY = "wear.dial.rev.v1";
@@ -46,6 +56,8 @@ final class WearDialConfig {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern ALERT_MOTION_PATTERN = Pattern.compile(
             "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告");
+    private static final Pattern CHARGING_ACTIVE_PATTERN = Pattern.compile(
+            "充电中|快充|慢充|超充|正在充电|补能中|充电|已插枪");
     private static final List<CarAction> DEFAULT_BUILTIN_CANDIDATES = List.of(
             CarAction.LOCK, CarAction.CLIMATE, CarAction.WINDOW_VENT, CarAction.TRUNK);
     private static final List<CarAction> LYNK_CANDIDATES = List.of(
@@ -77,7 +89,7 @@ final class WearDialConfig {
 
         static CarMode fromId(String raw) {
             if (raw == null) return AUTO;
-            String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
             for (CarMode item : values()) {
                 if (item.id.equals(normalized)) return item;
             }
@@ -102,7 +114,7 @@ final class WearDialConfig {
 
         static TextScale fromId(String raw) {
             if (raw == null) return MEDIUM;
-            String normalized = raw.trim().toUpperCase(java.util.Locale.ROOT);
+            String normalized = raw.trim().toUpperCase(Locale.ROOT);
             for (TextScale item : values()) {
                 if (item.id.equals(normalized)) return item;
             }
@@ -129,7 +141,7 @@ final class WearDialConfig {
 
         static HeroMetric fromId(String raw) {
             if (raw == null) return AUTO;
-            String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
             for (HeroMetric item : values()) {
                 if (item.id.equals(normalized)) return item;
             }
@@ -137,19 +149,315 @@ final class WearDialConfig {
         }
     }
 
+    enum RingStyle {
+        NONE("none", "关闭外圈", "无外圈"),
+        ARC_270("arc_270", "270° 星环", "270°星环"),
+        DUAL_SPLIT("dual_split", "左右双弧", "双能分弧"),
+        TICKS_360("ticks_360", "360° 刻度", "360°刻度");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        RingStyle(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        boolean isEnabled() {
+            return this != NONE;
+        }
+
+        static RingStyle fromId(String raw) {
+            if (raw == null) return NONE;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (RingStyle item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return NONE;
+        }
+    }
+
+    enum RingMetric {
+        AUTO("auto", "自动匹配", "自动"),
+        ELEC_PCT("elec_pct", "纯电电量 %", "纯电%"),
+        FUEL_PCT("fuel_pct", "燃油油量 %", "油量%"),
+        DUAL_ENERGY("dual_energy", "电 + 油双通道", "电+油");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        RingMetric(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        static RingMetric fromId(String raw) {
+            if (raw == null) return AUTO;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (RingMetric item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return AUTO;
+        }
+    }
+
+    enum RoundLayout {
+        CLASSIC_STACK("classic_stack", "标准层叠", "标准"),
+        COCKPIT_CARD("cockpit_card", "星环车图", "星环车图"),
+        CHRONO_NUMERAL("chrono_numeral", "双能大字", "双能大字"),
+        ORBITAL_DOCK("orbital_dock", "极简环岛", "极简环岛");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        RoundLayout(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        static RoundLayout fromId(String raw) {
+            if (raw == null) return CLASSIC_STACK;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (RoundLayout item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return CLASSIC_STACK;
+        }
+    }
+
+    enum SquareStyle {
+        NONE("none", "关闭外框", "无方框"),
+        SQUIRCLE_HALO("squircle_halo", "澎湃超椭圆环", "超椭圆环"),
+        DUAL_RAIL("dual_rail", "左右双能侧轨", "双能侧轨");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        SquareStyle(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        boolean isEnabled() {
+            return this != NONE;
+        }
+
+        static SquareStyle fromId(String raw) {
+            if (raw == null) return NONE;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (SquareStyle item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return NONE;
+        }
+    }
+
+    enum SquareLayout {
+        CLASSIC("classic", "经典座舱", "经典方盘"),
+        BENTO_2X2("bento_2x2", "2×2 毛玻璃方格", "毛玻璃方格"),
+        HUD_DOCK("hud_dock", "全景车图 HUD", "全景HUD");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        SquareLayout(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        static SquareLayout fromId(String raw) {
+            if (raw == null) return CLASSIC;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (SquareLayout item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return CLASSIC;
+        }
+    }
+
+    enum BandStyle {
+        NONE("none", "关闭光轨", "无光轨"),
+        PERIMETER_RING("perimeter_ring", "贴边外圈环", "外圈环"),
+        TWIN_RAIL("twin_rail", "双翼能量侧轨", "双翼侧轨"),
+        CROWN_ARC("crown_arc", "上下天际弧", "天际弧"),
+        SIDE_PILLAR("side_pillar", "胶囊液态立柱", "液态立柱");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        BandStyle(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        boolean isEnabled() {
+            return this != NONE;
+        }
+
+        static BandStyle fromId(String raw) {
+            if (raw == null) return NONE;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (BandStyle item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return NONE;
+        }
+    }
+
+    enum BandCarView {
+        STANDARD("standard", "标准整车", "标准整车"),
+        HEADLIGHT_CROP("headlight_crop", "前脸大灯特写", "前脸特写"),
+        TOPDOWN_AERO("topdown_aero", "极简轮廓舱", "极简轮廓");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        BandCarView(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        static BandCarView fromId(String raw) {
+            if (raw == null) return STANDARD;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            for (BandCarView item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return STANDARD;
+        }
+    }
+
+    enum RingChannel {
+        EV("ev"),
+        FUEL("fuel"),
+        DUAL("dual");
+
+        final String id;
+
+        RingChannel(String id) {
+            this.id = id;
+        }
+    }
+
+    enum RingState {
+        NORMAL("normal"),
+        CHARGING("charging"),
+        LOW("low");
+
+        final String id;
+
+        RingState(String id) {
+            this.id = id;
+        }
+    }
+
+    record RingTelemetry(
+            RingChannel channel,
+            int primaryPct,
+            int secondaryPct,
+            RingState state,
+            boolean primaryLow,
+            boolean secondaryLow,
+            boolean primaryEstimated,
+            boolean secondaryEstimated) {
+        RingTelemetry {
+            channel = channel == null ? RingChannel.EV : channel;
+            primaryPct = clampPercent(primaryPct);
+            secondaryPct = secondaryPct < 0 ? -1 : clampPercent(secondaryPct);
+            state = state == null ? RingState.NORMAL : state;
+        }
+
+        RingTelemetry(
+                RingChannel channel,
+                int primaryPct,
+                int secondaryPct,
+                RingState state,
+                boolean primaryLow,
+                boolean secondaryLow) {
+            this(channel, primaryPct, secondaryPct, state, primaryLow, secondaryLow, false, false);
+        }
+
+        boolean hasSecondary() {
+            return channel == RingChannel.DUAL && secondaryPct >= 0;
+        }
+    }
+
+    enum PresetGroup {
+        UNIVERSAL,
+        ROUND,
+        SQUARE,
+        RECT_BAND,
+        CAPSULE_BAND
+    }
+
     enum Preset {
-        CLASSIC("classic", "经典图文", "显示车图 · 标准字号 · 完整能源条"),
-        BIG_NUMERAL("big_numeral", "大字无车图", "关闭车图省蓝牙 · 大字 L · 极简底栏"),
-        COMPACT_KEYS("compact_keys", "紧凑极简", "关闭车图 · 隐藏能源副条与车名");
+        CLASSIC("classic", "经典图文", "显示车图 · 标准字号 · 完整能源条", PresetGroup.UNIVERSAL),
+        BIG_NUMERAL("big_numeral", "大字无车图", "关闭车图省蓝牙 · 大字 L · 极简底栏", PresetGroup.UNIVERSAL),
+        COMPACT_KEYS("compact_keys", "紧凑极简", "关闭车图 · 隐藏能源副条与车名", PresetGroup.UNIVERSAL),
+        STAR_RING("star_ring", "星环座舱", "270° 电量外圈 · 居中车图 · 沉浸底栏", PresetGroup.ROUND),
+        DUAL_ORBIT("dual_orbit", "双能分弧", "左电右油双外弧 · 综合续航 · 增程插混推荐", PresetGroup.ROUND),
+        CHRONO_TICKS("chrono_ticks", "极简环岛", "360° 刻度外圈 · 无车图大字 · 首屏环岛圆钮", PresetGroup.ROUND),
+        SQUIRCLE_BENTO("squircle_bento", "澎湃超椭圆", "G2 贴边外圈进度环 · 2×2 毛玻璃方格", PresetGroup.SQUARE),
+        SQUARE_HUD("square_hud", "双轨全景舱", "左右电油双侧轨 · 全景车图 · 底部 HUD 坞", PresetGroup.SQUARE),
+        PRO_PERIMETER_RING("pro_perimeter_ring", "外圈窄矩舱", "贴边圆角外圈进度 · 左电右油双C环抱 · 标准整车", PresetGroup.RECT_BAND),
+        PRO_TWIN_RAIL("pro_twin_rail", "双轨窄矩舱", "双翼油电侧轨 · 标准整车 · 手环 Pro 推荐", PresetGroup.RECT_BAND),
+        PRO_CROWN_AERO("pro_crown_aero", "天际窄矩舱", "上电下油天际双弧 · 极简轮廓舱", PresetGroup.RECT_BAND),
+        PRO_PILLAR_HUD("pro_pillar_hud", "窄矩立柱舱", "窄矩双能液态柱 · 大字续航 · 无车图", PresetGroup.RECT_BAND),
+        CAPSULE_PERIMETER_RING("capsule_perimeter_ring", "胶囊跑道舱", "贴边跑道外圈进度 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
+        CAPSULE_HEADLIGHT("capsule_headlight", "胶囊前脸舱", "上电下油天际双弧 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
+        CAPSULE_TWIN_RAIL("capsule_twin_rail", "胶囊双翼舱", "双翼油电侧轨 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
+        CAPSULE_PILLAR("capsule_pillar", "胶囊立柱舱", "胶囊双能液态柱 · 大字续航 · 无车图省传输", PresetGroup.CAPSULE_BAND);
 
         final String id;
         final String title;
         final String subtitle;
+        final PresetGroup group;
+        final boolean circularOuterRing;
 
-        Preset(String id, String title, String subtitle) {
+        Preset(String id, String title, String subtitle, PresetGroup group) {
             this.id = id;
             this.title = title;
             this.subtitle = subtitle;
+            this.group = group;
+            this.circularOuterRing = group == PresetGroup.ROUND;
+        }
+
+        static List<Preset> universalPresets() {
+            return List.of(CLASSIC, BIG_NUMERAL, COMPACT_KEYS);
+        }
+
+        static List<Preset> circularOuterRingPresets() {
+            return List.of(STAR_RING, DUAL_ORBIT, CHRONO_TICKS);
+        }
+
+        static List<Preset> squareWatchPresets() {
+            return List.of(SQUIRCLE_BENTO, SQUARE_HUD);
+        }
+
+        static List<Preset> rectBandPresets() {
+            return List.of(PRO_PERIMETER_RING, PRO_TWIN_RAIL, PRO_CROWN_AERO, PRO_PILLAR_HUD);
+        }
+
+        static List<Preset> capsuleBandPresets() {
+            return List.of(CAPSULE_PERIMETER_RING, CAPSULE_HEADLIGHT, CAPSULE_TWIN_RAIL, CAPSULE_PILLAR);
+        }
+
+        static List<Preset> smartBandPresets() {
+            return List.of(PRO_TWIN_RAIL, CAPSULE_HEADLIGHT, CAPSULE_PILLAR);
         }
     }
 
@@ -162,7 +470,16 @@ final class WearDialConfig {
             List<String> slotOrder,
             Set<String> hiddenActions,
             Map<String, String> customLabels,
-            boolean showSettings) {
+            boolean showSettings,
+            RingStyle ringStyle,
+            RingMetric ringMetric,
+            RoundLayout roundLayout,
+            SquareStyle squareStyle,
+            SquareLayout squareLayout,
+            BandStyle rectStyle,
+            BandCarView rectCarView,
+            BandStyle capsuleStyle,
+            BandCarView capsuleCarView) {
 
         static final BrandProfile DEFAULT = new BrandProfile(
                 CarMode.AUTO,
@@ -173,7 +490,16 @@ final class WearDialConfig {
                 List.of(),
                 Set.of(),
                 Map.of(),
-                true);
+                true,
+                RingStyle.NONE,
+                RingMetric.AUTO,
+                RoundLayout.CLASSIC_STACK,
+                SquareStyle.NONE,
+                SquareLayout.CLASSIC,
+                BandStyle.NONE,
+                BandCarView.STANDARD,
+                BandStyle.NONE,
+                BandCarView.STANDARD);
 
         BrandProfile(
                 CarMode carMode,
@@ -185,7 +511,71 @@ final class WearDialConfig {
                 Set<String> hiddenActions,
                 Map<String, String> customLabels) {
             this(carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
-                    slotOrder, hiddenActions, customLabels, true);
+                    slotOrder, hiddenActions, customLabels, true,
+                    RingStyle.NONE, RingMetric.AUTO, RoundLayout.CLASSIC_STACK,
+                    SquareStyle.NONE, SquareLayout.CLASSIC,
+                    BandStyle.NONE, BandCarView.STANDARD, BandStyle.NONE, BandCarView.STANDARD);
+        }
+
+        BrandProfile(
+                CarMode carMode,
+                HeroMetric heroMetric,
+                boolean showEnergyBars,
+                boolean showTitle,
+                boolean minimalMeta,
+                List<String> slotOrder,
+                Set<String> hiddenActions,
+                Map<String, String> customLabels,
+                boolean showSettings) {
+            this(carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    RingStyle.NONE, RingMetric.AUTO, RoundLayout.CLASSIC_STACK,
+                    SquareStyle.NONE, SquareLayout.CLASSIC,
+                    BandStyle.NONE, BandCarView.STANDARD, BandStyle.NONE, BandCarView.STANDARD);
+        }
+
+        BrandProfile(
+                CarMode carMode,
+                HeroMetric heroMetric,
+                boolean showEnergyBars,
+                boolean showTitle,
+                boolean minimalMeta,
+                List<String> slotOrder,
+                Set<String> hiddenActions,
+                Map<String, String> customLabels,
+                boolean showSettings,
+                RingStyle ringStyle,
+                RingMetric ringMetric,
+                RoundLayout roundLayout) {
+            this(carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    ringStyle, ringMetric, roundLayout,
+                    SquareStyle.NONE, SquareLayout.CLASSIC,
+                    BandStyle.NONE, BandCarView.STANDARD, BandStyle.NONE, BandCarView.STANDARD);
+        }
+
+        BrandProfile(
+                CarMode carMode,
+                HeroMetric heroMetric,
+                boolean showEnergyBars,
+                boolean showTitle,
+                boolean minimalMeta,
+                List<String> slotOrder,
+                Set<String> hiddenActions,
+                Map<String, String> customLabels,
+                boolean showSettings,
+                RingStyle ringStyle,
+                RingMetric ringMetric,
+                RoundLayout roundLayout,
+                SquareStyle squareStyle,
+                SquareLayout squareLayout,
+                BandStyle bandStyle,
+                BandCarView bandCarView) {
+            this(carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    ringStyle, ringMetric, roundLayout,
+                    squareStyle, squareLayout,
+                    bandStyle, bandCarView, bandStyle, bandCarView);
         }
 
         BrandProfile {
@@ -194,13 +584,133 @@ final class WearDialConfig {
             slotOrder = sanitizeActionList(slotOrder);
             hiddenActions = sanitizeActionSet(hiddenActions);
             customLabels = sanitizeCustomLabels(customLabels);
+            ringStyle = ringStyle == null ? RingStyle.NONE : ringStyle;
+            ringMetric = ringMetric == null ? RingMetric.AUTO : ringMetric;
+            roundLayout = roundLayout == null ? RoundLayout.CLASSIC_STACK : roundLayout;
+            squareStyle = squareStyle == null ? SquareStyle.NONE : squareStyle;
+            squareLayout = squareLayout == null ? SquareLayout.CLASSIC : squareLayout;
+            rectStyle = rectStyle == null ? BandStyle.NONE : rectStyle;
+            rectCarView = rectCarView == null ? BandCarView.STANDARD : rectCarView;
+            capsuleStyle = capsuleStyle == null ? BandStyle.NONE : capsuleStyle;
+            capsuleCarView = capsuleCarView == null ? BandCarView.STANDARD : capsuleCarView;
+        }
+
+        BandStyle bandStyle() {
+            return capsuleStyle != BandStyle.NONE ? capsuleStyle : rectStyle;
+        }
+
+        BandCarView bandCarView() {
+            return capsuleCarView != BandCarView.STANDARD ? capsuleCarView : rectCarView;
         }
 
         BrandProfile withShowSettings(boolean nextShowSettings) {
             if (showSettings == nextShowSettings) return this;
             return new BrandProfile(
                     carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
-                    slotOrder, hiddenActions, customLabels, nextShowSettings);
+                    slotOrder, hiddenActions, customLabels, nextShowSettings,
+                    ringStyle, ringMetric, roundLayout,
+                    squareStyle, squareLayout, rectStyle, rectCarView, capsuleStyle, capsuleCarView);
+        }
+
+        BrandProfile withOuterRing(RingStyle nextRing, RingMetric nextMetric, RoundLayout nextLayout) {
+            return new BrandProfile(
+                    carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    nextRing, nextMetric, nextLayout,
+                    squareStyle, squareLayout, rectStyle, rectCarView, capsuleStyle, capsuleCarView);
+        }
+
+        BrandProfile withSquareDial(SquareStyle nextStyle, RingMetric nextMetric, SquareLayout nextLayout) {
+            return new BrandProfile(
+                    carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    ringStyle, nextMetric, roundLayout,
+                    nextStyle, nextLayout, rectStyle, rectCarView, capsuleStyle, capsuleCarView);
+        }
+
+        BrandProfile withRectBandDial(BandStyle nextStyle, RingMetric nextMetric, BandCarView nextCarView) {
+            return new BrandProfile(
+                    carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    ringStyle, nextMetric, roundLayout,
+                    squareStyle, squareLayout, nextStyle, nextCarView, capsuleStyle, capsuleCarView);
+        }
+
+        BrandProfile withCapsuleBandDial(BandStyle nextStyle, RingMetric nextMetric, BandCarView nextCarView) {
+            return new BrandProfile(
+                    carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    ringStyle, nextMetric, roundLayout,
+                    squareStyle, squareLayout, rectStyle, rectCarView, nextStyle, nextCarView);
+        }
+
+        BrandProfile withBandDial(BandStyle nextStyle, RingMetric nextMetric, BandCarView nextCarView) {
+            return new BrandProfile(
+                    carMode, heroMetric, showEnergyBars, showTitle, minimalMeta,
+                    slotOrder, hiddenActions, customLabels, showSettings,
+                    ringStyle, nextMetric, roundLayout,
+                    squareStyle, squareLayout, nextStyle, nextCarView, nextStyle, nextCarView);
+        }
+
+        boolean hasCircularCustomization() {
+            return ringStyle != RingStyle.NONE
+                    || ringMetric != RingMetric.AUTO
+                    || roundLayout != RoundLayout.CLASSIC_STACK;
+        }
+
+        boolean hasSquareCustomization() {
+            return squareStyle != SquareStyle.NONE
+                    || squareLayout != SquareLayout.CLASSIC;
+        }
+
+        boolean hasRectBandCustomization() {
+            return rectStyle != BandStyle.NONE
+                    || rectCarView != BandCarView.STANDARD;
+        }
+
+        boolean hasCapsuleBandCustomization() {
+            return capsuleStyle != BandStyle.NONE
+                    || capsuleCarView != BandCarView.STANDARD;
+        }
+
+        boolean hasBandCustomization() {
+            return hasRectBandCustomization() || hasCapsuleBandCustomization();
+        }
+
+        boolean hasHeadlightCropEnabled() {
+            return rectCarView == BandCarView.HEADLIGHT_CROP
+                    || capsuleCarView == BandCarView.HEADLIGHT_CROP;
+        }
+
+        boolean hasAnyPerimeterGaugeEnabled() {
+            return ringStyle.isEnabled()
+                    || squareStyle.isEnabled()
+                    || rectStyle.isEnabled()
+                    || capsuleStyle.isEnabled();
+        }
+
+        String diagnosticGaugeSummary() {
+            if (!hasCircularCustomization() && !hasSquareCustomization() && !hasBandCustomization()) {
+                return RingStyle.NONE.id;
+            }
+            if (!hasSquareCustomization() && !hasBandCustomization()) {
+                return ringStyle.id;
+            }
+            List<String> parts = new ArrayList<>(4);
+            if (ringStyle.isEnabled() || roundLayout != RoundLayout.CLASSIC_STACK) {
+                parts.add(ringStyle.id);
+            }
+            if (hasSquareCustomization()) {
+                parts.add("sq:" + squareStyle.id + "/" + squareLayout.id);
+            }
+            if (hasRectBandCustomization() && hasCapsuleBandCustomization()
+                    && (rectStyle != capsuleStyle || rectCarView != capsuleCarView)) {
+                parts.add("rect:" + rectStyle.id + "/" + rectCarView.id);
+                parts.add("cap:" + capsuleStyle.id + "/" + capsuleCarView.id);
+            } else if (hasBandCustomization()) {
+                parts.add("bd:" + bandStyle().id + "/" + bandCarView().id);
+            }
+            return parts.isEmpty() ? ringStyle.id : String.join("+", parts);
         }
 
         boolean isDefault() {
@@ -210,6 +720,9 @@ final class WearDialConfig {
                     && showTitle
                     && !minimalMeta
                     && showSettings
+                    && !hasCircularCustomization()
+                    && !hasSquareCustomization()
+                    && !hasBandCustomization()
                     && slotOrder.isEmpty()
                     && hiddenActions.isEmpty()
                     && customLabels.isEmpty();
@@ -227,6 +740,19 @@ final class WearDialConfig {
                     .put("title", showTitle)
                     .put("meta", minimalMeta ? "min" : "full")
                     .put("settings", showSettings);
+            if (ringStyle != RingStyle.NONE) out.put("ring", ringStyle.id);
+            if (ringMetric != RingMetric.AUTO) out.put("ringMetric", ringMetric.id);
+            if (roundLayout != RoundLayout.CLASSIC_STACK) out.put("roundLayout", roundLayout.id);
+            if (squareStyle != SquareStyle.NONE) out.put("sqStyle", squareStyle.id);
+            if (squareLayout != SquareLayout.CLASSIC) out.put("sqLayout", squareLayout.id);
+            if (hasBandCustomization()) {
+                out.put("rectStyle", rectStyle.id);
+                out.put("rectCar", rectCarView.id);
+                out.put("capStyle", capsuleStyle.id);
+                out.put("capCar", capsuleCarView.id);
+                if (bandStyle() != BandStyle.NONE) out.put("bdStyle", bandStyle().id);
+                if (bandCarView() != BandCarView.STANDARD) out.put("bdCar", bandCarView().id);
+            }
             if (!slotOrder.isEmpty()) out.put("order", new JSONArray(slotOrder));
             if (!hiddenActions.isEmpty()) out.put("hidden", new JSONArray(hiddenActions));
             if (!customLabels.isEmpty()) {
@@ -257,6 +783,25 @@ final class WearDialConfig {
             boolean minimal = "min".equalsIgnoreCase(obj.optString("meta", "full"))
                     || obj.optBoolean("minimalMeta", false);
             boolean settings = obj.optBoolean("settings", true);
+            RingStyle ring = RingStyle.fromId(obj.optString("ring", RingStyle.NONE.id));
+            RingMetric ringMetric = RingMetric.fromId(obj.optString("ringMetric", RingMetric.AUTO.id));
+            RoundLayout roundLayout = RoundLayout.fromId(obj.optString("roundLayout", RoundLayout.CLASSIC_STACK.id));
+            SquareStyle squareStyle = SquareStyle.fromId(obj.optString("sqStyle", SquareStyle.NONE.id));
+            SquareLayout squareLayout = SquareLayout.fromId(obj.optString("sqLayout", SquareLayout.CLASSIC.id));
+            BandStyle legacyBandStyle = BandStyle.fromId(obj.optString("bdStyle", BandStyle.NONE.id));
+            BandCarView legacyBandCar = BandCarView.fromId(obj.optString("bdCar", BandCarView.STANDARD.id));
+            BandStyle rectStyle = obj.has("rectStyle")
+                    ? BandStyle.fromId(obj.optString("rectStyle", BandStyle.NONE.id))
+                    : legacyBandStyle;
+            BandCarView rectCarView = obj.has("rectCar")
+                    ? BandCarView.fromId(obj.optString("rectCar", BandCarView.STANDARD.id))
+                    : legacyBandCar;
+            BandStyle capsuleStyle = obj.has("capStyle")
+                    ? BandStyle.fromId(obj.optString("capStyle", BandStyle.NONE.id))
+                    : legacyBandStyle;
+            BandCarView capsuleCarView = obj.has("capCar")
+                    ? BandCarView.fromId(obj.optString("capCar", BandCarView.STANDARD.id))
+                    : legacyBandCar;
             List<String> order = readJsonActionList(obj.optJSONArray("order"));
             Set<String> hidden = new LinkedHashSet<>(readJsonActionList(obj.optJSONArray("hidden")));
             Map<String, String> labels = new LinkedHashMap<>();
@@ -270,7 +815,10 @@ final class WearDialConfig {
                     if (!cleaned.isEmpty()) labels.put(key, cleaned);
                 }
             }
-            return new BrandProfile(car, hero, bars, title, minimal, order, hidden, labels, settings);
+            return new BrandProfile(
+                    car, hero, bars, title, minimal, order, hidden, labels, settings,
+                    ring, ringMetric, roundLayout, squareStyle, squareLayout,
+                    rectStyle, rectCarView, capsuleStyle, capsuleCarView);
         }
     }
 
@@ -295,30 +843,181 @@ final class WearDialConfig {
                         revision + 1,
                         new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, true, true, false,
                                 brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
-                                brandProfile.showSettings()));
+                                brandProfile.showSettings(),
+                                RingStyle.NONE, RingMetric.AUTO, RoundLayout.CLASSIC_STACK,
+                                SquareStyle.NONE, SquareLayout.CLASSIC,
+                                BandStyle.NONE, BandCarView.STANDARD));
                 case BIG_NUMERAL -> new Snapshot(
                         TextScale.LARGE,
                         revision + 1,
                         new BrandProfile(CarMode.OFF, HeroMetric.AUTO, true, true, true,
                                 brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
-                                brandProfile.showSettings()));
+                                brandProfile.showSettings(),
+                                RingStyle.NONE, RingMetric.AUTO, RoundLayout.CLASSIC_STACK,
+                                SquareStyle.NONE, SquareLayout.CLASSIC,
+                                BandStyle.NONE, BandCarView.STANDARD));
                 case COMPACT_KEYS -> new Snapshot(
                         TextScale.MEDIUM,
                         revision + 1,
                         new BrandProfile(CarMode.OFF, HeroMetric.AUTO, false, false, true,
                                 brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
-                                brandProfile.showSettings()));
+                                brandProfile.showSettings(),
+                                RingStyle.NONE, RingMetric.AUTO, RoundLayout.CLASSIC_STACK,
+                                SquareStyle.NONE, SquareLayout.CLASSIC,
+                                BandStyle.NONE, BandCarView.STANDARD));
+                case STAR_RING -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                RingStyle.ARC_270, RingMetric.AUTO, RoundLayout.COCKPIT_CARD,
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case DUAL_ORBIT -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                RingStyle.DUAL_SPLIT, RingMetric.DUAL_ENERGY, RoundLayout.CHRONO_NUMERAL,
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case CHRONO_TICKS -> new Snapshot(
+                        TextScale.LARGE,
+                        revision + 1,
+                        new BrandProfile(CarMode.OFF, HeroMetric.AUTO, false, false, true,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                RingStyle.TICKS_360, RingMetric.AUTO, RoundLayout.ORBITAL_DOCK,
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case SQUIRCLE_BENTO -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                SquareStyle.SQUIRCLE_HALO, SquareLayout.BENTO_2X2,
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case SQUARE_HUD -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.DUAL_ENERGY, brandProfile.roundLayout(),
+                                SquareStyle.DUAL_RAIL, SquareLayout.HUD_DOCK,
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case PRO_PERIMETER_RING -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                BandStyle.PERIMETER_RING, BandCarView.STANDARD,
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case PRO_TWIN_RAIL -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                BandStyle.TWIN_RAIL, BandCarView.STANDARD,
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case PRO_CROWN_AERO -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                BandStyle.CROWN_ARC, BandCarView.TOPDOWN_AERO,
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case PRO_PILLAR_HUD -> new Snapshot(
+                        TextScale.LARGE,
+                        revision + 1,
+                        new BrandProfile(CarMode.OFF, HeroMetric.AUTO, false, false, true,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                BandStyle.SIDE_PILLAR, BandCarView.STANDARD,
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case CAPSULE_PERIMETER_RING -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                BandStyle.PERIMETER_RING, BandCarView.HEADLIGHT_CROP));
+                case CAPSULE_HEADLIGHT -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                BandStyle.CROWN_ARC, BandCarView.HEADLIGHT_CROP));
+                case CAPSULE_TWIN_RAIL -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                BandStyle.TWIN_RAIL, BandCarView.HEADLIGHT_CROP));
+                case CAPSULE_PILLAR -> new Snapshot(
+                        TextScale.LARGE,
+                        revision + 1,
+                        new BrandProfile(CarMode.OFF, HeroMetric.AUTO, false, false, true,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                BandStyle.SIDE_PILLAR, BandCarView.STANDARD));
             };
         }
 
         String buttonSummaryLabel() {
             if (isDefault()) return "自定义穿戴表盘 · 默认";
-            List<String> tags = new ArrayList<>(3);
+            List<String> tags = new ArrayList<>(5);
+            if (brandProfile.ringStyle().isEnabled()) tags.add(brandProfile.ringStyle().shortLabel);
+            else if (brandProfile.roundLayout() != RoundLayout.CLASSIC_STACK) tags.add(brandProfile.roundLayout().shortLabel);
+            if (brandProfile.squareStyle().isEnabled()) tags.add(brandProfile.squareStyle().shortLabel);
+            else if (brandProfile.squareLayout() != SquareLayout.CLASSIC) tags.add(brandProfile.squareLayout().shortLabel);
+            if (brandProfile.rectStyle().isEnabled()) tags.add(brandProfile.rectStyle().shortLabel);
+            if (brandProfile.capsuleStyle().isEnabled()
+                    && brandProfile.capsuleStyle() != brandProfile.rectStyle()) {
+                tags.add(brandProfile.capsuleStyle().shortLabel);
+            }
+            if (brandProfile.bandCarView() != BandCarView.STANDARD && tags.size() < 3) {
+                tags.add(brandProfile.bandCarView().shortLabel);
+            }
             if (brandProfile.carMode().disablesCarImage()) tags.add("无车图");
             else if (brandProfile.carMode() != CarMode.AUTO) tags.add(brandProfile.carMode().label);
             if (textScale != TextScale.MEDIUM) tags.add(textScale.label);
             if (brandProfile.heroMetric() != HeroMetric.AUTO) tags.add(brandProfile.heroMetric().shortLabel);
-            if (!brandProfile.showEnergyBars()) tags.add("无副条");
+            if (!brandProfile.showEnergyBars() && !brandProfile.hasAnyPerimeterGaugeEnabled()) tags.add("无副条");
             if (!brandProfile.showTitle()) tags.add("隐藏车名");
             if (!brandProfile.showSettings()) tags.add("隐藏设置");
             if (brandProfile.hasSlotCustomization() && tags.size() < 3) tags.add("按键已定制");
@@ -328,6 +1027,10 @@ final class WearDialConfig {
         }
 
         JSONObject toDialJson(JSONObject rawVehicle, int maxSlots) throws JSONException {
+            return toDialJson(rawVehicle, maxSlots, VehicleType.CAR);
+        }
+
+        JSONObject toDialJson(JSONObject rawVehicle, int maxSlots, VehicleType vehicleType) throws JSONException {
             JSONObject dial = new JSONObject()
                     .put("rev", revision)
                     .put("car", brandProfile.carMode().id)
@@ -348,6 +1051,47 @@ final class WearDialConfig {
                     evKm = readNonNegativeInt(rawVehicle, "totalKm");
                 }
                 if (evKm != null) dial.put("evKm", evKm);
+            }
+            if (brandProfile.hasCircularCustomization()) {
+                dial.put("ring", brandProfile.ringStyle().id)
+                        .put("ringMetric", brandProfile.ringMetric().id)
+                        .put("roundLayout", brandProfile.roundLayout().id);
+            } else if (brandProfile.ringMetric() != RingMetric.AUTO
+                    && (brandProfile.hasSquareCustomization() || brandProfile.hasBandCustomization())) {
+                dial.put("ringMetric", brandProfile.ringMetric().id);
+            }
+            if (brandProfile.squareStyle() != SquareStyle.NONE) {
+                dial.put("sqStyle", brandProfile.squareStyle().id);
+            }
+            if (brandProfile.squareLayout() != SquareLayout.CLASSIC) {
+                dial.put("sqLayout", brandProfile.squareLayout().id);
+            }
+            if (brandProfile.hasBandCustomization()) {
+                dial.put("rectStyle", brandProfile.rectStyle().id)
+                        .put("rectCar", brandProfile.rectCarView().id)
+                        .put("capStyle", brandProfile.capsuleStyle().id)
+                        .put("capCar", brandProfile.capsuleCarView().id);
+                if (brandProfile.bandStyle() != BandStyle.NONE) {
+                    dial.put("bdStyle", brandProfile.bandStyle().id);
+                }
+                if (brandProfile.bandCarView() != BandCarView.STANDARD) {
+                    dial.put("bdCar", brandProfile.bandCarView().id);
+                }
+            }
+            if (brandProfile.hasAnyPerimeterGaugeEnabled() && rawVehicle != null) {
+                RingTelemetry ring = resolveRingTelemetry(rawVehicle, brandProfile, vehicleType);
+                if (ring != null) {
+                    dial.put("ringCh", ring.channel().id)
+                            .put("ringPct", ring.primaryPct())
+                            .put("ringState", ring.state().id);
+                    if (ring.primaryLow()) dial.put("ringLow", true);
+                    if (ring.primaryEstimated()) dial.put("ringEst", true);
+                    if (ring.hasSecondary()) {
+                        dial.put("ringSubPct", ring.secondaryPct());
+                        if (ring.secondaryLow()) dial.put("ringSubLow", true);
+                        if (ring.secondaryEstimated()) dial.put("ringSubEst", true);
+                    }
+                }
             }
             return dial;
         }
@@ -477,14 +1221,6 @@ final class WearDialConfig {
         return trimmed;
     }
 
-    /**
-     * Resolves the ordered list of candidate {@link CarAction}s for {@code brand} in the Phone Studio editor,
-     * honoring any previously saved {@code slotOrder} while appending newly discovered widget slots.
-     *
-     * <p>For Lynk &amp; Co, once a real widget reading or cached mapping has discovered active slots
-     * (e.g. a 3-slot Lynk 03 widget), phantom undisplayed slots are NOT injected—aligning 1:1 with
-     * {@link PhoneCockpitCard}.
-     */
     static List<CarAction> candidateActions(
             BrandConfig brand,
             Map<CarAction, BrandAdapter.Control> liveControls,
@@ -551,7 +1287,16 @@ final class WearDialConfig {
             Snapshot snapshot,
             JSONObject response,
             boolean cardDisablesCarImage) throws JSONException {
-        return applyToWireReply(brand, snapshot, response, cardDisablesCarImage, null);
+        return applyToWireReply(brand, snapshot, response, cardDisablesCarImage, null, null);
+    }
+
+    static JSONObject applyToWireReply(
+            BrandConfig brand,
+            Snapshot snapshot,
+            JSONObject response,
+            boolean cardDisablesCarImage,
+            CarImage.Packaged overrideCarImage) throws JSONException {
+        return applyToWireReply(brand, snapshot, response, cardDisablesCarImage, overrideCarImage, null);
     }
 
     /**
@@ -563,7 +1308,8 @@ final class WearDialConfig {
             Snapshot snapshot,
             JSONObject response,
             boolean cardDisablesCarImage,
-            CarImage.Packaged overrideCarImage) throws JSONException {
+            CarImage.Packaged overrideCarImage,
+            CarImage.Packaged headlightCropCarImage) throws JSONException {
         if (response == null) return null;
         Snapshot active = snapshot == null ? Snapshot.DEFAULT : snapshot;
         BrandProfile profile = active.brandProfile();
@@ -571,6 +1317,7 @@ final class WearDialConfig {
         boolean isLynk = (brand != null && brand == BrandConfig.LYNKCO) || "LYNKCO".equals(brandId);
 
         boolean twoWheel = brand != null && brand.isTwoWheel();
+        VehicleType activeVehicleType = twoWheel ? VehicleType.TWO_WHEEL : VehicleType.CAR;
         JSONObject rawVehicle = response.optJSONObject("vehicle");
         if (twoWheel && rawVehicle != null) {
             rawVehicle = new JSONObject(rawVehicle.toString());
@@ -578,9 +1325,9 @@ final class WearDialConfig {
             rawVehicle.remove("fuelPercent");
         }
         List<String> finalMapped = reorderAndFilterMapped(
-                response.optJSONArray("mapped"), brandId, profile, twoWheel ? VehicleType.TWO_WHEEL : VehicleType.CAR);
+                response.optJSONArray("mapped"), brandId, profile, activeVehicleType);
         int slotBudget = Math.max(maxAllowedSlots(brandId, profile), finalMapped.size());
-        response.put("dial", active.toDialJson(rawVehicle, slotBudget));
+        response.put("dial", active.toDialJson(rawVehicle, slotBudget, activeVehicleType));
 
         if (rawVehicle != null) {
             response.put("vehicle", compileVehicleJson(rawVehicle, profile));
@@ -589,13 +1336,26 @@ final class WearDialConfig {
         if (profile.carMode().disablesCarImage()) {
             response.remove("carImageHash");
             response.remove("carImageChunks");
+            response.remove("carCropHash");
+            response.remove("carCropChunks");
             response.put("noCarImage", true);
-        } else if (overrideCarImage != null) {
-            response.remove("noCarImage");
-            response.put("carImageHash", overrideCarImage.hash())
-                    .put("carImageChunks", overrideCarImage.chunks().size());
-        } else if (cardDisablesCarImage && !response.has("carImageHash")) {
-            response.put("noCarImage", true);
+        } else {
+            if (overrideCarImage != null) {
+                response.remove("noCarImage");
+                response.put("carImageHash", overrideCarImage.hash())
+                        .put("carImageChunks", overrideCarImage.chunks().size());
+            } else if (cardDisablesCarImage && !response.has("carImageHash")) {
+                response.put("noCarImage", true);
+            }
+            if (profile.hasHeadlightCropEnabled()
+                    && headlightCropCarImage != null
+                    && response.has("carImageHash")) {
+                response.put("carCropHash", headlightCropCarImage.hash())
+                        .put("carCropChunks", headlightCropCarImage.chunks().size());
+            } else {
+                response.remove("carCropHash");
+                response.remove("carCropChunks");
+            }
         }
 
         if (response.has("mapped")) {
@@ -705,12 +1465,168 @@ final class WearDialConfig {
     }
 
     /**
-     * When a 4-wheel vehicle explicitly selects {@link HeroMetric#FUEL_KM} on a single-channel
-     * widget that shares one primary range / energy-percent slot between EV and pure-ICE models
-     * (leaving dedicated {@code fuelKm} and {@code fuelPercent} null), normalizes the single-channel
-     * range and percentage as fuel telemetry so neither Phone Cockpit nor Wearable Dial mislabels
-     * a pure-fuel car as electric.
+     * Pre-computes normalized perimeter gauge telemetry ({@code 0..100} primary/secondary arcs/rails +
+     * charging / low-energy alert states) from {@code rawVehicle} BEFORE {@link #compileVehicleJson}
+     * strips secondary energy fields when {@code showEnergyBars == false}.
      */
+    static int estimateElectricGaugePercent(int electricKm, boolean twoWheel) {
+        if (electricKm <= 0) return 0;
+        float refSpan = twoWheel ? 100f : 500f;
+        return Math.max(1, clampPercent(Math.round(electricKm * 100f / Math.max(electricKm, refSpan))));
+    }
+
+    static int estimateFuelGaugePercent(int fuelKm) {
+        if (fuelKm <= 0) return 0;
+        return Math.max(1, clampPercent(Math.round(fuelKm * 100f / Math.max(fuelKm, 800f))));
+    }
+
+    static RingTelemetry resolveRingTelemetry(
+            JSONObject rawVehicle,
+            BrandProfile profile,
+            VehicleType vehicleType) {
+        if (rawVehicle == null) return null;
+        BrandProfile active = profile == null ? BrandProfile.DEFAULT : profile;
+        boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
+
+        Integer totalKm = readNonNegativeInt(rawVehicle, "totalKm");
+        Integer electricKm = readNonNegativeInt(rawVehicle, "electricKm");
+        Integer fuelKm = twoWheel ? null : readNonNegativeInt(rawVehicle, "fuelKm");
+        Integer electricPct = readValidPercent(rawVehicle, "electricPercent");
+        Integer fuelPct = twoWheel ? null : readValidPercent(rawVehicle, "fuelPercent");
+        boolean hasDedicatedFuel = fuelKm != null || fuelPct != null;
+
+        // Honor single-channel pure-fuel normalization (86UA): when user chose FUEL_KM on a single-slot widget,
+        // single-channel electricPercent / totalKm actually represent fuel telemetry.
+        if (!twoWheel && active.heroMetric() == HeroMetric.FUEL_KM && !hasDedicatedFuel) {
+            if (fuelKm == null) {
+                fuelKm = totalKm != null ? totalKm : electricKm;
+            }
+            if (fuelPct == null && electricPct != null) {
+                fuelPct = electricPct;
+            }
+            electricKm = null;
+            electricPct = null;
+        }
+
+        // Fallback gauge estimation when an official widget exposes *Km without *Percent (e.g. Deepal fuelKm=620)
+        if (electricPct == null && electricKm != null) {
+            electricPct = estimateElectricGaugePercent(electricKm, twoWheel);
+        }
+        if (!twoWheel && fuelPct == null && fuelKm != null) {
+            fuelPct = estimateFuelGaugePercent(fuelKm);
+        }
+        if (electricPct == null && fuelPct == null && totalKm != null) {
+            boolean treatAsFuel = !twoWheel && (active.heroMetric() == HeroMetric.FUEL_KM
+                    || active.ringMetric() == RingMetric.FUEL_PCT);
+            float refSpan = twoWheel ? 100f : (treatAsFuel ? 800f : 500f);
+            int estimated = clampPercent(Math.round(totalKm * 100f / Math.max(totalKm, refSpan)));
+            if (treatAsFuel) fuelPct = estimated;
+            else electricPct = estimated;
+        }
+
+        if (electricPct == null && fuelPct == null) {
+            return null;
+        }
+
+        RingMetric wantedMetric = twoWheel && (active.ringMetric() == RingMetric.FUEL_PCT
+                || active.ringMetric() == RingMetric.DUAL_ENERGY)
+                ? RingMetric.AUTO
+                : active.ringMetric();
+
+        boolean stylePrefersDual = active.ringStyle() == RingStyle.DUAL_SPLIT
+                || active.squareStyle().isEnabled()
+                || active.rectStyle().isEnabled()
+                || active.capsuleStyle().isEnabled();
+
+        boolean explicitSingleMetric = wantedMetric == RingMetric.ELEC_PCT
+                || wantedMetric == RingMetric.FUEL_PCT;
+        boolean wantsDual = !twoWheel
+                && !explicitSingleMetric
+                && (stylePrefersDual || wantedMetric == RingMetric.DUAL_ENERGY)
+                && electricPct != null
+                && fuelPct != null;
+
+        String motion = rawVehicle.optString("motion", "").trim();
+        boolean charging = isChargingMotion(motion);
+        Integer combinedKm = effectiveTotalKm(totalKm, electricKm, fuelKm);
+
+        if (wantsDual) {
+            boolean evLow = electricPct < LOW_ELECTRIC_PERCENT_THRESHOLD;
+            boolean fuelLow = fuelPct < LOW_FUEL_PERCENT_THRESHOLD;
+            boolean overallLow = !charging && ((evLow && fuelLow)
+                    || (combinedKm != null && combinedKm < LOW_COMBINED_RANGE_KM_THRESHOLD));
+            RingState state = charging ? RingState.CHARGING : (overallLow ? RingState.LOW : RingState.NORMAL);
+            return tagEstimatedRingTelemetry(
+                    new RingTelemetry(RingChannel.DUAL, electricPct, fuelPct, state, evLow, fuelLow),
+                    rawVehicle, active, twoWheel);
+        }
+
+        boolean useFuel = !twoWheel
+                && ((wantedMetric == RingMetric.FUEL_PCT && fuelPct != null)
+                || (electricPct == null && fuelPct != null)
+                || (wantedMetric == RingMetric.AUTO && active.heroMetric() == HeroMetric.FUEL_KM && fuelPct != null));
+
+        if (useFuel) {
+            boolean low = fuelPct < LOW_FUEL_PERCENT_THRESHOLD
+                    || (fuelKm != null && electricKm == null && fuelKm < LOW_COMBINED_RANGE_KM_THRESHOLD);
+            RingState state = charging ? RingState.CHARGING : (low ? RingState.LOW : RingState.NORMAL);
+            return tagEstimatedRingTelemetry(
+                    new RingTelemetry(RingChannel.FUEL, fuelPct, -1, state, low, false),
+                    rawVehicle, active, twoWheel);
+        }
+
+        int resolvedEv = electricPct != null ? electricPct : fuelPct;
+        int lowKmFloor = twoWheel ? LOW_TWO_WHEEL_RANGE_KM_THRESHOLD : 60;
+        boolean evLow = resolvedEv < LOW_ELECTRIC_PERCENT_THRESHOLD
+                || (fuelPct == null && electricKm != null && electricKm < lowKmFloor)
+                || (fuelPct == null && electricKm == null && totalKm != null && totalKm < lowKmFloor);
+        RingState state = charging ? RingState.CHARGING : (evLow ? RingState.LOW : RingState.NORMAL);
+        return tagEstimatedRingTelemetry(
+                new RingTelemetry(RingChannel.EV, resolvedEv, -1, state, evLow, false),
+                rawVehicle, active, twoWheel);
+    }
+
+    private static RingTelemetry tagEstimatedRingTelemetry(
+            RingTelemetry base,
+            JSONObject rawVehicle,
+            BrandProfile active,
+            boolean twoWheel) {
+        if (base == null || rawVehicle == null) return base;
+        Integer exactEv = readValidPercent(rawVehicle, "electricPercent");
+        Integer exactFuel = twoWheel ? null : readValidPercent(rawVehicle, "fuelPercent");
+        Integer rawFuelKm = twoWheel ? null : readNonNegativeInt(rawVehicle, "fuelKm");
+        boolean hasDedicatedFuel = rawFuelKm != null || exactFuel != null;
+        if (!twoWheel && active.heroMetric() == HeroMetric.FUEL_KM && !hasDedicatedFuel) {
+            if (exactFuel == null && exactEv != null) {
+                exactFuel = exactEv;
+            }
+            exactEv = null;
+        }
+        boolean primaryEst;
+        boolean secondaryEst = false;
+        if (base.channel() == RingChannel.DUAL) {
+            primaryEst = exactEv == null;
+            secondaryEst = exactFuel == null;
+        } else if (base.channel() == RingChannel.FUEL) {
+            primaryEst = exactFuel == null;
+        } else {
+            boolean fellBackToExactFuel = exactEv == null
+                    && readNonNegativeInt(rawVehicle, "electricKm") == null
+                    && exactFuel != null;
+            primaryEst = exactEv == null && !fellBackToExactFuel;
+        }
+        if (!primaryEst && !secondaryEst) return base;
+        return new RingTelemetry(
+                base.channel(),
+                base.primaryPct(),
+                base.secondaryPct(),
+                base.state(),
+                base.primaryLow(),
+                base.secondaryLow(),
+                primaryEst,
+                secondaryEst);
+    }
+
     static VehicleStatus normalizeStatusForHero(
             VehicleStatus status, HeroMetric heroMetric, VehicleType vehicleType) {
         if (status == null || vehicleType == VehicleType.TWO_WHEEL) {
@@ -764,7 +1680,6 @@ final class WearDialConfig {
 
         switch (active.heroMetric()) {
             case AUTO -> {
-                // Synthesize combined EREV/PHEV cruising range when widget exposes electricKm + fuelKm without totalKm (e.g. Deepal EREV, GWM PHEV).
                 Integer synthesized = effectiveTotalKm(totalKm, electricKm, fuelKm);
                 if (totalKm == null && synthesized != null) {
                     out.put("totalKm", synthesized);
@@ -804,12 +1719,9 @@ final class WearDialConfig {
             case ELEC_PCT -> {
                 if (electricPct != null) {
                     if (!active.showEnergyBars() || !hasFuel) {
-                        // Zero-watch-upgrade path: pure EV (or hidden bars) renders electricPercent% as Hero immediately!
                         out.remove("totalKm");
                         out.remove("electricKm");
                     }
-                    // When hasFuel && showEnergyBars, keep totalKm/fuelKm intact for legacy watches
-                    // while updated watches read dial.hero == "elec_pct" directly.
                 }
             }
         }
@@ -860,6 +1772,16 @@ final class WearDialConfig {
         if (motion == null) return false;
         String cleaned = NON_ALERT_CHARGING_DONE.matcher(motion.trim()).replaceAll("");
         return !cleaned.isEmpty() && ALERT_MOTION_PATTERN.matcher(cleaned).find();
+    }
+
+    static boolean isChargingMotion(String motion) {
+        if (motion == null) return false;
+        String cleaned = NON_ALERT_CHARGING_DONE.matcher(motion.trim()).replaceAll("");
+        return !cleaned.isEmpty() && CHARGING_ACTIVE_PATTERN.matcher(cleaned).find();
+    }
+
+    private static int clampPercent(int value) {
+        return Math.max(0, Math.min(100, value));
     }
 
     private static boolean isVerifiedLynkSlot(JSONObject labels, JSONObject states, String actionId) {

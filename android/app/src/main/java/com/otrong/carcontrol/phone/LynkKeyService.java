@@ -83,6 +83,7 @@ public final class LynkKeyService extends Service {
     private void handleInteractiveWake(long eventNow, String wakeMarker, String wakeDetail) {
         if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
         screenOn = true;
+        if (engine != null) engine.clearPriorityRanging();
         screenOffSinceMs = 0L;
         long sid = currentSessionId();
         FeedbackDiagnosticProbes.recordBleLifecycle(app, "LYNK_KEY", sid, wakeMarker, wakeDetail);
@@ -276,6 +277,7 @@ public final class LynkKeyService extends Service {
             return false;
         }
         engine = new CarProximityEngine(TUNING);
+        engine.trackJourney(app.keyJourneys.begin(app.activeVehicleId()));
         pocket = new PocketDetector(this, main, runtime.charging::charging, this::scheduleNow,
                 () -> app.note("口袋补偿传感器降级", "1.5 秒内未收到接近传感器数据，继续普通测距", false));
         broadcastDistance = new CarProximityEngine(TUNING);
@@ -429,6 +431,7 @@ public final class LynkKeyService extends Service {
                 runtime.hasPendingCarAudioDeparture()
                         || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK),
                 nowCheck);
+        engine.recordGate(env.outcome(), runtime.arbiter.home(), app.washMode.blocked());
         if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
             pauseForCharging(env);
             return;
@@ -474,6 +477,13 @@ public final class LynkKeyService extends Service {
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+        if (activeRanging && connectedRssi != null) delay = connectedRssi.nextPollDelay(nowElapsed, delay);
+        boolean connRssiActive = sameVehicle && connectedRssi != null && connectedRssi.connected();
+        long connPollMs = connectedRssi != null ? connectedRssi.currentPollIntervalMs() : -1L;
+        long handshakeDelayMs = (sameVehicle && connectedRssi != null)
+                ? connectedRssi.remainingNonPassiveHandshakeDelayMs(nowElapsed) : -1L;
+        delay = GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                delay, runtime.arbiter.home(), sameVehicle, connRssiActive, connPollMs, handshakeDelayMs);
         if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.home() && !passiveStandby) {
             delay = runtime.cabin.tickDelay(nowElapsed, delay, connectedRssi != null && connectedRssi.measuring());
         }
@@ -549,13 +559,17 @@ public final class LynkKeyService extends Service {
             FeedbackDiagnosticProbes.recordBlePostWakeKeyConnected(
                     app, "LYNK_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                    && connectedRssi.currentPollIntervalMs() > GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS
-                    && engine.hasUnlockApproachTrend(now)) {
-                connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+                    && connectedRssi.recheckApproach(engine, now)) {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, rssi, at);
-            if (runtime.arbiter.home()) return;
+            if (runtime.arbiter.home()) {
+                if (lastBroadcastUi < 0 || now - lastBroadcastUi >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+                    lastBroadcastUi = now;
+                    publishStatus(now);
+                }
+                return;
+            }
             receiveQuickNoticeSample(CONNECTION, rssi, at, now);
                 if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !manualOverride
                     && manualDispatchSeq == app.actions.nonProximityDispatchSeq()
@@ -607,7 +621,13 @@ public final class LynkKeyService extends Service {
             runtime.arbiter.sample("BEACON", sample.rssi(), choice == null ? GalaxyUnlockProfiles.DEFAULT_DBM : choice.dbm(),
                     sample.atElapsedMs(), now);
         }
-        if (runtime.arbiter.home()) return;
+        if (runtime.arbiter.home()) {
+            if (lastBroadcastUi < 0 || now - lastBroadcastUi >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+                lastBroadcastUi = now;
+                publishStatus(now);
+            }
+            return;
+        }
         receiveQuickNoticeSample(BEACON, sample.rssi(), sample.atElapsedMs(), now);
         if (!runtime.cabin.saving()) broadcast.requestFastScan(sample.atElapsedMs());
         engine.syncUnlockSelection(profiles.selectionRevision());
@@ -806,7 +826,7 @@ public final class LynkKeyService extends Service {
                     now);
             boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
             boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
-                    screenOn, home, passiveStandby, connectedDwell && !engine.guardWeakReturn(now), autoUnlockActive);
+                    screenOn, home, passiveStandby, connectedDwell && !engine.hasWeakReturnEvidence(now), autoUnlockActive);
             broadcast.update(now, home || passiveStandby, home, awayIdle, keepBalancedForUnlock, discoverByName,
                     this::recordBroadcast, this::recordReconnectBroadcast);
             broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(),
@@ -858,9 +878,14 @@ public final class LynkKeyService extends Service {
                 screenOffSinceMs,
                 effectiveKeyConnectedSinceMs(),
                 now);
-        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell,
-                connectedDwell && !runtime.arbiter.home() && engine.guardWeakReturn(now)),
-                KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
+        boolean guarded = connectedDwell && !runtime.arbiter.home() && engine.guardWeakReturn(now);
+        long priorityInterval = runtime.lockedReturnIntervalMs(app, engine, now,
+                connectedDwell && run.unlock() && verified
+                        && profiles.canUnlockAt(LocalDateTime.now()));
+        connectedRssi.setPollIntervalMs(priorityInterval > 0 ? priorityInterval
+                : runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell, guarded),
+                priorityInterval > 0 ? KeyRuntimeHistory.FastReason.LOCKED_RETURN
+                        : KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
                         screenOffSinceMs, effectiveKeyConnectedSinceMs(), now));
         connectedRssi.update(bluetooth == null ? null : bluetooth.getAdapter(), now, verified,
                 this::boundPeerConnected);
@@ -1018,8 +1043,9 @@ public final class LynkKeyService extends Service {
         } else if (sameVehicle) {
             status = "已核对本车，等待连接态距离信号";
         } else {
+            String idleWait = screenOn ? "正在监测中，等待本车钥匙连接" : "息屏监测中，等待本车钥匙连接";
             status = app.lynkKey.cardState() == LynkKeyAutomation.CardState.LOADING
-                    ? "等待顶部小组件加载车辆信息" : (waitingReason.isEmpty() ? "息屏监测中，等待本车钥匙连接" : waitingReason);
+                    ? "等待顶部小组件加载车辆信息" : (waitingReason.isEmpty() ? idleWait : waitingReason);
         }
         if (app.washMode.blocked()) status = "洗车已结束 · 确认远离后恢复靠近解锁";
         else if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) status = runtime.arbiter.status();
@@ -1035,6 +1061,10 @@ public final class LynkKeyService extends Service {
                 .append(sameVehicle ? "已检测到本车蓝牙连接" : "等待已核对的本车连接");
         String carAudioDetail = runtime.carAudioBindingDetailLine(app.lynkKey.carAudioAddress());
         if (!carAudioDetail.isEmpty()) details.append('\n').append(carAudioDetail);
+        if (!fresh && sameVehicle && connectedRssi != null
+                && connectedRssi.measuring() && !connectedRssi.connected()) {
+            details.append("\n连接态测距 · ").append(connectedRssi.status());
+        }
         if (!broadcast.error().isEmpty()) details.append('\n').append(broadcast.error());
         var effective = display.effectiveUnlockProfile();
         if (run.unlock() && effective != null && !effective.equals(choice)) {
@@ -1134,6 +1164,7 @@ public final class LynkKeyService extends Service {
 
     @SuppressLint("MissingPermission")
     private void evaluateWash(long now, LynkKeyAutomation.CardState card) {
+        engine.recordGate(ProximityMonitorRuntime.GateOutcome.ACTIVE, false, true);
         var snapshot = CarKeyConnections.read(this);
         boolean btOn = snapshot.state() != CarKeyConnections.State.BLUETOOTH_OFF;
         boolean canRange = app.lynkKey.nearQuickNoticeEnabled() && !app.lynkKey.noticeDismissed()
@@ -1321,6 +1352,7 @@ public final class LynkKeyService extends Service {
                             engine.activePolicy(ControlDirection.LOCK).signalBand());
                 },
                 widgetStaleAllowed, direction == ControlDirection.LOCK, allowInferredStaleUnlock);
+        engine.recordDispatch(direction, result.state());
         if ("waiting".equals(result.state())) {
             engine.setWaitingReason(result.note());
             return;

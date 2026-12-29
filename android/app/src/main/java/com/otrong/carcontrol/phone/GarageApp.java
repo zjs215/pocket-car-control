@@ -88,6 +88,7 @@ public final class GarageApp extends Application {
     LynkKeyAutomation lynkKey;
     GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
+    final KeyJourneyHistory keyJourneys = new KeyJourneyHistory();
     private VehicleProfileStore vehicleProfiles;
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
@@ -112,6 +113,9 @@ public final class GarageApp extends Application {
     private boolean wearableHaptics = true;
     private String wearableTriggerMode = TRIGGER_DIALOG;
     private int wearableAutoExitSeconds = DEFAULT_AUTO_EXIT_SECONDS;
+    // Invalidate open phone prompts even when authorization is revoked and restored on the same card.
+    private long authorizationGeneration;
+
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private final ControlPolicy.SetupGrace setupGrace = new ControlPolicy.SetupGrace(
             main::postDelayed, main::removeCallbacks, this::onSetupDisarmGraceExpired);
@@ -128,6 +132,7 @@ public final class GarageApp extends Application {
     private String lastResult = "";
     private String oppoTestResult = "";
     private XiaomiRearCardController xiaomiRearCard;
+    private PhoneWatchSelfUpdateCoordinator watchSelfUpdate;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -197,12 +202,42 @@ public final class GarageApp extends Application {
         ProcessExitDiagnostics.inspectOnStartup(this, prefs,
                 (title, detail) -> appendEvent(title, detail, true));
         actions = new ActionRouter(this, prefs, main);
+        watchSelfUpdate = new PhoneWatchSelfUpdateCoordinator(this, prefs, main,
+                new PhoneWatchSelfUpdateCoordinator.Host() {
+                    @Override public WearDeviceMode wearDeviceMode() { return GarageApp.this.wearDeviceMode(); }
+                    @Override public WearVersionTracker.Snapshot wearVersionSnapshot() { return GarageApp.this.wearVersionSnapshot(); }
+                    @Override public boolean isCarControlBusy() {
+                        return actions == null || actions.busyForRelay();
+                    }
+                    @Override public void sendToWatchSpp(WearTransport.Session targetSession, String jsonFrame) {
+                        if (targetSession == null || targetSession.transport() != ModuleRegistry.Wear.SPP) return;
+                        link.send(targetSession, jsonFrame, () -> {
+                            if (diagnosticProbes != null) {
+                                diagnosticProbes.wearWireRing().recordOutbound(
+                                        System.currentTimeMillis(), targetSession,
+                                        BandMessage.WATCH_UPDATE_OFFER_TYPE, "watchApkOffer");
+                            }
+                        }, ignored -> {});
+                    }
+                    @Override public void broadcastToAllWatchSpp(String jsonFrame) {
+                        link.broadcastConfigBySession(s -> s.transport() == ModuleRegistry.Wear.SPP ? jsonFrame : null);
+                    }
+                    @Override public void recordUiEvent(String title, String detail, boolean warning) {
+                        appendEvent(title, detail, warning);
+                    }
+                    @Override public void onStateChanged() {
+                        changed();
+                    }
+                });
         xiaomiRearCard = new XiaomiRearCardController(this, main);
         main.post(this::tryResumeWearCommunication);
         if (modules.hasBrand()) {
             widgets = createWidgets();
             restoreControlAuthorization();
+            QuickTiles.syncComponentsEnabled(this);
             main.post(this::tryResumeKeyMonitoring);
+        } else {
+            QuickTiles.syncComponentsEnabled(this);
         }
         main.post(this::syncNotificationListener);
         main.post(() -> {
@@ -452,7 +487,9 @@ public final class GarageApp extends Application {
 
     private void reloadBrandScopedPreferences() {
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
-        QuickTiles.setComponentsEnabled(this, quickTilesEnabled());
+        if (!quickTilesEnabled()) {
+            QuickTiles.setComponentsEnabled(this, false);
+        }
     }
 
     boolean hasSavedBrandProfile(BrandConfig candidate) {
@@ -1038,6 +1075,11 @@ public final class GarageApp extends Application {
         return created;
     }
 
+    ControlAuthorizationPrompt.Target authorizationTarget() {
+        GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
+        return new ControlAuthorizationPrompt.Target(activeVehicleId(), brand, card, isArmed(), authorizationGeneration);
+    }
+
     boolean isArmed() {
         GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
         return !brand.readOnly() && card != null && armedCardId == card.id
@@ -1141,6 +1183,14 @@ public final class GarageApp extends Application {
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
         changed();
+    }
+
+    boolean lockedApproachPriority() {
+        return prefs.getBoolean("bluetoothKey.lockedApproachPriority", true);
+    }
+
+    void setLockedApproachPriority(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.lockedApproachPriority", enabled).apply();
     }
 
     boolean quickRelockEnabled() { return prefs.getBoolean("bluetoothKey.quickRelock", false); }
@@ -1464,13 +1514,6 @@ public final class GarageApp extends Application {
             String zeppPayload = BandMessage.configPush(
                     wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, blueOsTheme, null, activeVehId, vehicleName);
             link.broadcastConfigBySession(session -> {
-                if (diagnosticProbes != null) {
-                    diagnosticProbes.wearWireRing().recordOutbound(
-                            System.currentTimeMillis(),
-                            session,
-                            "config",
-                            "brand=" + wireBrand.id + " fleet=" + fleetCount);
-                }
                 ModuleRegistry.Wear transport = session.transport();
                 if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
                     boolean lite = link.sessions().isLiteSession(session);
@@ -1481,6 +1524,14 @@ public final class GarageApp extends Application {
                 if (transport == ModuleRegistry.Wear.VELA
                         || transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) return velaPayload;
                 return sppPayload;
+            }, deliveredSession -> {
+                if (diagnosticProbes != null) {
+                    diagnosticProbes.wearWireRing().recordOutbound(
+                            System.currentTimeMillis(),
+                            deliveredSession,
+                            "config",
+                            "brand=" + wireBrand.id + " fleet=" + fleetCount);
+                }
             });
         } catch (JSONException ignored) {
         }
@@ -1563,6 +1614,9 @@ public final class GarageApp extends Application {
                 HuaweiWearEnvironment.inspect(this, prefs).summaryLine(),
                 link.huaweiStatus(),
                 WearConnectionDiagnostics.formatDiagnosticSection(wearRuntimeSnap, wearConnDiag));
+        if (watchSelfUpdate != null) {
+            wearPeerSection += watchSelfUpdate.diagnosticLine() + "\n";
+        }
         long nowMs = System.currentTimeMillis();
         String crashSection = crashRecovery == null
                 ? "" : crashRecovery.formatDiagnosticSection(nowMs);
@@ -2277,6 +2331,22 @@ public final class GarageApp extends Application {
 
     WearVersionTracker.Snapshot wearVersionSnapshot() { return link.wearVersionSnapshot(); }
 
+    PhoneWatchSelfUpdateCoordinator.PhoneUiState watchSelfUpdateUiState() {
+        return watchSelfUpdate == null
+                ? PhoneWatchSelfUpdateCoordinator.buildPhoneUiState(
+                        false, false, false, false, false,
+                        PhoneWatchSelfUpdateCoordinator.RelayPhase.IDLE, 0, null, "")
+                : watchSelfUpdate.uiState();
+    }
+
+    void triggerOneTapWatchUpgrade() {
+        if (watchSelfUpdate != null) watchSelfUpdate.triggerOneTapWatchUpgrade();
+    }
+
+    void maybeRefreshWatchSelfUpdateCache() {
+        if (watchSelfUpdate != null) watchSelfUpdate.maybeRefreshInBackground();
+    }
+
     String installedWearVersion() { return link.wearVersionSnapshot().version(); }
 
     boolean recordPendingWearInstall(ModuleRegistry.Wear transport,
@@ -2320,6 +2390,7 @@ public final class GarageApp extends Application {
     private void onWearDisconnected(WearTransport.Session session) {
         diagnosticProbes.wearWireRing().recordInbound(
                 System.currentTimeMillis(), session, "disconnect", "穿戴会话断开");
+        if (watchSelfUpdate != null) watchSelfUpdate.onWatchSppDisconnected(session);
         actions.disconnect(session);
         link.sessions().onDisconnected(session);
         if (themeSync.disconnected(session)) {
@@ -2336,6 +2407,7 @@ public final class GarageApp extends Application {
         } else {
             if (widgets != null) widgets.cancelRefresh("穿戴通信已停止");
             actions.finishControlObservation();
+            if (watchSelfUpdate != null) watchSelfUpdate.stop();
             link.stop();
         }
         syncNotificationListener();
@@ -2371,9 +2443,11 @@ public final class GarageApp extends Application {
         }
         boolean armed = isArmed() || hasDeferredControlAuthorization();
         boolean keyMonitoringRunning = wantsAnyKeyMonitoring();
+        boolean activeSurfaceConsumer = QuickTiles.hasListeningTiles()
+                || (xiaomiRearCard != null && xiaomiRearCard.isActive());
         widgets.setListening(ControlPolicy.shouldListenWidgets(
                 screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected,
-                keyMonitoringRunning, armed, widgets.isConfiguring()));
+                keyMonitoringRunning, armed, widgets.isConfiguring(), activeSurfaceConsumer));
     }
 
     void galaxyProximityChanged() {
@@ -2404,6 +2478,7 @@ public final class GarageApp extends Application {
 
     private void clearControlAuthorization() {
         setupGrace.clear();
+        authorizationGeneration++;
         armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
         clearSavedAuthorization();
     }
@@ -2473,6 +2548,7 @@ public final class GarageApp extends Application {
         setupGrace.clear();
         widgets.restore();
         ControlPolicy.AuthorizationRecord saved = savedAuthorization();
+        authorizationGeneration++;
         armedCardId = saved.cardId();
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             if (prefs.contains(ARMED_BRAND) || prefs.contains(ARMED_PACK_VERSION) || prefs.contains(ARMED_PACK_SHA256)) {
@@ -2506,6 +2582,7 @@ public final class GarageApp extends Application {
             setupGrace.clear();
             ControlPolicy.AuthorizationRecord record = ControlPolicy.AuthorizationRecord.forBrand(
                     brand.id, card.id, brand.external(), brand.pack);
+            authorizationGeneration++;
             armedCardId = card.id;
             var edit = prefs.edit().putInt(ARMED_CARD_ID, record.cardId()).putString(ARMED_BRAND, record.brandId());
             if (brand.external()) {
@@ -2615,6 +2692,7 @@ public final class GarageApp extends Application {
         if (quickTilesEnabled()) {
             QuickTileIcons.syncActiveVehicleTileIcons(this);
         }
+        QuickTiles.syncComponentsEnabled(this);
         QuickTiles.refreshListening();
         if (xiaomiRearCard != null) xiaomiRearCard.onAppStateChanged();
         if (smartAlerts != null) smartAlerts.onAppStateChanged();
@@ -2746,10 +2824,33 @@ public final class GarageApp extends Application {
     }
 
     private void onBandMessage(WearTransport.Session session, byte[] data) {
-        if (widgets == null || !link.isCurrent(session)) return;
+        if (!link.isCurrent(session)) return;
         try {
             BandMessage request = BandMessage.decode(data);
             if (request == null) return;
+            if (BandMessage.WATCH_UPDATE_REQUEST_TYPE.equals(request.type())) {
+                link.confirm(session);
+                String modeDetail = request.watchUpdateRequest() == null
+                        ? "" : ("mode=" + request.watchUpdateRequest().mode());
+                diagnosticProbes.wearWireRing().recordInbound(
+                        System.currentTimeMillis(), session, request.type(), modeDetail);
+                if (watchSelfUpdate != null) {
+                    watchSelfUpdate.onWatchUpdateRequest(session, request.watchUpdateRequest());
+                }
+                return;
+            }
+            if (BandMessage.WATCH_UPDATE_PROGRESS_TYPE.equals(request.type())) {
+                link.confirm(session);
+                String prgDetail = request.watchUpdateProgress() == null
+                        ? "" : (request.watchUpdateProgress().state() + " " + request.watchUpdateProgress().percent() + "%");
+                diagnosticProbes.wearWireRing().recordInbound(
+                        System.currentTimeMillis(), session, request.type(), prgDetail);
+                if (watchSelfUpdate != null) {
+                    watchSelfUpdate.onWatchUpdateProgress(session, request.watchUpdateProgress());
+                }
+                return;
+            }
+            if (widgets == null) return;
             link.confirm(session);
             if (!"car_image".equals(request.type())
                     && !"control_icon".equals(request.type())
@@ -2777,10 +2878,13 @@ public final class GarageApp extends Application {
                         changed();
                     }
                     BrandConfig helloBrand = effectiveWireBrand();
-                    diagnosticProbes.wearWireRing().recordOutbound(
-                            System.currentTimeMillis(), session, "hello-reply",
-                            "ver=" + BuildConfig.VERSION_NAME + " brand=" + helloBrand.id);
                     sendReply(session, request.id(), () -> {
+                        if (diagnosticProbes != null) {
+                            diagnosticProbes.wearWireRing().recordOutbound(
+                                    System.currentTimeMillis(), session, "hello-reply",
+                                    "ver=" + BuildConfig.VERSION_NAME + " brand=" + helloBrand.id);
+                        }
+                    }, () -> {
                         BrandConfig wireBrand = effectiveWireBrand();
                         WearDialConfig.Snapshot dial = wearDialSnapshot();
                         JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
@@ -2799,6 +2903,10 @@ public final class GarageApp extends Application {
                     }
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
                         boolean blueOsLite = link.sessions().isLiteSession(session);
+                        if (!link.isBlueOsDynamicMtuActive()) {
+                            applyBlueOsHelloFields(hello, null, null, blueOsLite);
+                            return compactBlueOsHelloReplyFor20B(hello);
+                        }
                         JSONObject blueOsTheme = blueOsLite ? null : sanitizeBlueOsTheme(wearableThemeReply());
                         link.sessions().recordBlueOsTheme(session, blueOsTheme);
                         return applyBlueOsHelloFields(
@@ -2816,8 +2924,14 @@ public final class GarageApp extends Application {
                         hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE)
                                 .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE)
                                 .put(BandMessage.SWITCH_VEHICLE_FEATURE);
+                        if (session.transport() == ModuleRegistry.Wear.SPP) {
+                            hello.getJSONArray("features").put(BandMessage.WATCH_APK_RELAY_FEATURE);
+                        }
                         return hello;
                     });
+                    if (session.transport() == ModuleRegistry.Wear.SPP && watchSelfUpdate != null) {
+                        watchSelfUpdate.onWatchSppHello(session, request);
+                    }
                 }
                 case "status" -> {
                     KeyRuntimeHistory.INSTANCE.statusRequested(SystemClock.elapsedRealtime());
@@ -2851,10 +2965,10 @@ public final class GarageApp extends Application {
                     GalaxyWidgets host = widgets;
                     var card = host.primary();
                     boolean[] completed = {false};
-                    actions.refresh((state, note) -> {
+                    actions.refreshWithEvidence((state, note, evidence) -> {
                         completed[0] = true;
                         if (host == widgets && host.primary() == card && link.isCurrent(session)) {
-                            reply(session, request, state, note);
+                            reply(session, request, state, note, evidence);
                         }
                     });
                     if (!completed[0]) host.supportWearRefresh(() -> widgets == host && link.isCurrent(session)
@@ -2883,9 +2997,13 @@ public final class GarageApp extends Application {
         if (outcome != null && request.wantsCancelAck()) {
             String status = outcome.wearReplyStatus();
             String msg = outcome.wearReplyMessage();
-            diagnosticProbes.wearWireRing().recordOutbound(
-                    System.currentTimeMillis(), session, "cancel_ack:" + status, "req=cancel · " + msg);
             sendReply(session, request.id(),
+                    () -> {
+                        if (diagnosticProbes != null) {
+                            diagnosticProbes.wearWireRing().recordOutbound(
+                                    System.currentTimeMillis(), session, "cancel_ack:" + status, "req=cancel · " + msg);
+                        }
+                    },
                     () -> BandMessage.cancelAck(request.id(), status, msg, outcome.queueId()));
         }
     }
@@ -2944,18 +3062,32 @@ public final class GarageApp extends Application {
     }
 
     void reply(WearTransport.Session session, BandMessage request, String state, String note) {
-        if (!"status".equals(request.type()) || !"ready".equals(state)) {
-            String outDetail = "req=" + request.type()
-                    + (request.action() == null ? "" : ("/" + request.action().id))
-                    + (note == null || note.isEmpty() ? "" : (" · " + note));
-            diagnosticProbes.wearWireRing().recordOutbound(
-                    System.currentTimeMillis(), session, state, outDetail);
-        }
+        reply(session, request, state, note, GalaxyWidgets.RefreshEvidence.OTHER);
+    }
+
+    static boolean warnOnWearRefresh(String state, GalaxyWidgets.RefreshEvidence evidence) {
+        return !"refreshed".equals(state)
+                && !("cached".equals(state) && evidence == GalaxyWidgets.RefreshEvidence.SAME_TIME);
+    }
+
+    private void reply(WearTransport.Session session, BandMessage request, String state, String note,
+                       GalaxyWidgets.RefreshEvidence evidence) {
+        Runnable recordDelivered = (!"status".equals(request.type()) || !"ready".equals(state))
+                ? () -> {
+                    if (diagnosticProbes != null) {
+                        String outDetail = "req=" + request.type()
+                                + (request.action() == null ? "" : ("/" + request.action().id))
+                                + (note == null || note.isEmpty() ? "" : (" · " + note));
+                        diagnosticProbes.wearWireRing().recordOutbound(
+                                System.currentTimeMillis(), session, state, outDetail);
+                    }
+                }
+                : null;
         if ("prepare".equals(request.type()) && !"confirm".equals(state)) {
             note("操作暂不可用", brand.defaultActionLabel(request.action()) + " · " + note, true);
         }
         if ("refresh".equals(request.type())) {
-            note(note, "手环刷新", !"refreshed".equals(state));
+            note(note, "穿戴刷新", warnOnWearRefresh(state, evidence));
         }
         ActionRouter.LockedQueueWireSnapshot queueSnap =
                 BandMessage.WAITING_UNLOCK_FEATURE.equals(state) && actions != null
@@ -2963,9 +3095,10 @@ public final class GarageApp extends Application {
         long remMs = queueSnap == null ? 0L : queueSnap.remainingMs();
         long qId = queueSnap == null ? 0L : queueSnap.queueId();
         if ("execute".equals(request.type()) && request.compactAck()) {
-            sendReply(session, request.id(), () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
+            sendReply(session, request.id(), recordDelivered,
+                    () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
         } else {
-            send(session, request.id(), () -> {
+            send(session, request.id(), recordDelivered, () -> {
                 JSONObject r = BandMessage.reply(request.id(), state, note);
                 if (remMs > 0L) {
                     r.put("remainingMs", remMs);
@@ -3070,8 +3203,12 @@ public final class GarageApp extends Application {
     }
 
     void send(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
+        send(session, id, null, builder);
+    }
+
+    void send(WearTransport.Session session, String id, Runnable onDelivered, BandMessage.ReplyBuilder builder) {
         Boolean themeDay = link.sessions().themeDayFor(session);
-        sendReply(session, id, () -> {
+        sendReply(session, id, onDelivered, () -> {
             JSONObject base = builder.build();
             if ((session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
                     || session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE)
@@ -3102,9 +3239,15 @@ public final class GarageApp extends Application {
     }
 
     private void sendReply(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
+        sendReply(session, id, null, builder);
+    }
+
+    private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
+                           BandMessage.ReplyBuilder builder) {
         String text = BandMessage.encodeReply(id, builder,
                 error -> Log.e(TAG, "event=reply_state_failed id=" + id, error));
         link.send(session, text,
+                onDelivered,
                 reason -> {
                     Log.i(TAG, "event=reply_send_failed id=" + id + " reason=" + reason);
                     diagnosticProbes.wearWireRing().recordOutbound(
@@ -3134,7 +3277,7 @@ public final class GarageApp extends Application {
                 .put("haptics", wearableHaptics)
                 .put("trigger", wearableTriggerMode)
                 .put("theme", wearableThemeReply())
-                .put("brand", wireBrand.id).put("brandName", wireBrand.name).put("available", available).put("vehicle", effectiveReading.json());
+                .put("brand", wireBrand.id).put("brandName", wireBrand.name).put("available", available).put("vehicle", BrandPack.adaptTwoWheelWireVehicleJson(wireBrand, effectiveReading));
         DepartureGuard.Report departure = smartAlerts == null ? null : smartAlerts.currentReport();
         if (departure != null && !departure.wrist().isEmpty() && antiCrossover.allowCacheWrite()) {
             response.put("departureGuard", departure.wrist());
@@ -3174,11 +3317,25 @@ public final class GarageApp extends Application {
         CarImage.Packaged overrideCarImage = customCarImages == null || dialSnapshot == null ? null
                 : customCarImages.packagedForVehicleMode(activeVehId, wireBrand.id,
                         dialSnapshot.brandProfile().carMode(), velaLiteSession);
+        boolean wantsHeadlightCrop = includeRasterAssets
+                && dialSnapshot != null
+                && dialSnapshot.brandProfile().hasHeadlightCropEnabled()
+                && !dialSnapshot.brandProfile().carMode().disablesCarImage();
+        CarImage.Packaged headlightCropCarImage = null;
+        if (wantsHeadlightCrop) {
+            if (overrideCarImage != null && customCarImages != null) {
+                headlightCropCarImage = customCarImages.headlightCropForVehicleMode(
+                        activeVehId, wireBrand.id, dialSnapshot.brandProfile().carMode());
+            } else if (antiCrossover.allowCacheWrite() && widgets != null) {
+                headlightCropCarImage = widgets.headlightCropForWear();
+            }
+        }
         boolean cardDisablesCar = widgets != null && widgets.currentCardDisablesCarImage();
         if (brand.readOnly()) {
             response.put("mapped", new JSONArray())
                     .put("controlNotice", "当前品牌仅支持读取车况");
-            return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage);
+            return WearDialConfig.applyToWireReply(
+                    brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
         }
         ActionRouter.ControlPause pause = actions.wearControlPause();
         String status = response.optString("status");
@@ -3186,13 +3343,13 @@ public final class GarageApp extends Application {
             JSONObject saved = widgets.cachedWearReading("cached".equals(status));
             if (saved != null) {
                 return WearDialConfig.applyToWireReply(
-                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage);
+                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage, headlightCropCarImage);
             }
             if (widgets.wearRefreshTimedOut() && widgets.read().updatedAt() == 0) {
                 response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
                         .put("mapped", new JSONArray()).put("vehicleCached", true)
                         .put("controlNotice", "请在手机刷新官方卡片");
-                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage);
+                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
             }
         }
         String notice = actions.liveControlNotice(pause, true);
@@ -3273,7 +3430,7 @@ public final class GarageApp extends Application {
                 .put("vehicleCached", widgets.showsLastReading())
                 .put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
                 .put("controlPending", pause != ActionRouter.ControlPause.NONE);
-        return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage);
+        return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
     }
 
     JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {
@@ -3306,7 +3463,20 @@ public final class GarageApp extends Application {
         hello.put("features", features);
         if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
         else hello.remove("theme");
-        hello.put("bandDisplay", bandDisplayJson);
+        if (bandDisplayJson != null) hello.put("bandDisplay", bandDisplayJson);
+        else hello.remove("bandDisplay");
+        return hello;
+    }
+
+    static JSONObject compactBlueOsHelloReplyFor20B(JSONObject hello) {
+        if (hello == null) return null;
+        hello.remove("dial");
+        hello.remove("theme");
+        hello.remove("bandDisplay");
+        hello.remove("haptics");
+        hello.remove("trigger");
+        hello.remove("vehicleType");
+        hello.remove("autoExitSeconds");
         return hello;
     }
 
@@ -3359,6 +3529,8 @@ public final class GarageApp extends Application {
         response.remove("actionIcons");
         response.remove("carImageHash");
         response.remove("carImageChunks");
+        response.remove("carCropHash");
+        response.remove("carCropChunks");
         response.remove("noCarImage");
         response.remove("autoExitSeconds");
         response.remove("mode");

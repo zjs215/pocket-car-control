@@ -52,6 +52,9 @@ final class AppUpdateController {
         boolean isCompanionVehicleReady();
         String companionBrandName();
         void onLatestWearVersionKnown(String latestWearVersion);
+        default boolean canDirectUpgradeAndroidWatch() { return false; }
+        default String directUpgradeAndroidWatchLabel() { return "一键升级手表"; }
+        default void triggerDirectUpgradeAndroidWatch() {}
     }
 
     private final Activity activity;
@@ -314,16 +317,27 @@ final class AppUpdateController {
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         } else {
             boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
-            if (wearHasUpdate) {
-                builder.setPositiveButton(hasInstaller ? "打开安装助手" : "下载安装助手",
-                        (d, w) -> openOrDownloadInstaller());
+            if (wearHasUpdate && host.canDirectUpgradeAndroidWatch()) {
+                builder.setPositiveButton(host.directUpgradeAndroidWatchLabel(),
+                        (d, w) -> host.triggerDirectUpgradeAndroidWatch());
                 builder.setNegativeButton("关闭", null);
+                builder.setNeutralButton(hasInstaller ? "打开安装助手" : "前往官网",
+                        (d, w) -> {
+                            if (hasInstaller) openOrDownloadInstaller();
+                            else openUrl(AppUpdater.wearDownloadUrl(false));
+                        });
             } else {
-                builder.setPositiveButton("知道了", null);
-                builder.setNegativeButton(hasInstaller ? "打开安装助手" : "安装穿戴端",
-                        (d, w) -> openOrDownloadInstaller());
+                if (wearHasUpdate) {
+                    builder.setPositiveButton(hasInstaller ? "打开安装助手" : "下载安装助手",
+                            (d, w) -> openOrDownloadInstaller());
+                    builder.setNegativeButton("关闭", null);
+                } else {
+                    builder.setPositiveButton("知道了", null);
+                    builder.setNegativeButton(hasInstaller ? "打开安装助手" : "安装穿戴端",
+                            (d, w) -> openOrDownloadInstaller());
+                }
+                builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
             }
-            builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         }
         showActiveDialog(builder);
     }
@@ -383,12 +397,22 @@ final class AppUpdateController {
                 wearLabel, installedWear, liveConnected, release, blueOsMode);
         boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
 
+        boolean directWatch = !blueOsMode && host.canDirectUpgradeAndroidWatch();
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle(liveConnected ? "发现穿戴端新版本" : "发现穿戴端新版本（待连接确认）")
                 .setView(buildUpdatePromptView(header, notes))
-                .setPositiveButton(blueOsMode ? "下载蓝河安装包" : (hasInstaller ? "打开安装助手" : "下载安装助手"),
-                        (d, w) -> triggerWearUpdateAction(release, blueOsMode))
-                .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(blueOsMode)))
+                .setPositiveButton(directWatch
+                        ? host.directUpgradeAndroidWatchLabel()
+                        : (blueOsMode ? "下载蓝河安装包" : (hasInstaller ? "打开安装助手" : "下载安装助手")),
+                        (d, w) -> {
+                            if (directWatch) host.triggerDirectUpgradeAndroidWatch();
+                            else triggerWearUpdateAction(release, blueOsMode);
+                        })
+                .setNeutralButton((directWatch && hasInstaller) ? "打开安装助手" : "前往官网",
+                        (d, w) -> {
+                            if (directWatch && hasInstaller) openOrDownloadInstaller();
+                            else openUrl(AppUpdater.wearDownloadUrl(blueOsMode));
+                        })
                 .setNegativeButton(liveConnected ? "跳过此版本" : "已安装 / 暂不提醒", (d, w) ->
                         AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_WEAR_VERSION, release.version()));
         showActiveDialog(builder);

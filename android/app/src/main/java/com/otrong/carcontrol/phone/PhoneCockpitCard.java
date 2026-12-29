@@ -70,10 +70,13 @@ import java.util.regex.Pattern;
  */
 final class PhoneCockpitCard extends LinearLayout {
     static final String PREF_ENABLED_KEY = "home.nativeCockpitEnabled.v2";
-    static final long REFRESH_WATCHDOG_TIMEOUT_MS = 9_000L;
-    static final long REFRESH_UPDATED_HOLD_MS = 1_800L;
+    static final long REFRESH_WATCHDOG_TIMEOUT_MS = GalaxyWidgets.MAX_REFRESH_WAIT_MS + 1_000L;
+    static final long REFRESH_UPDATED_HOLD_MS = 1_400L;
     static final long REFRESH_UNCHANGED_HOLD_MS = 2_400L;
     static final String AUTO_PUSH_NO_REFRESH_HINT = "该品牌官方卡片自动推送更新（可左滑查看官方原卡）";
+    static final String SAME_TIME_HINT = "官方卡片已回传，车况时间未变，状态待确认";
+    static final String NO_REPLY_HINT = "暂未收到官方卡片回传";
+    static final String REFRESH_PENDING_CONFIRM_HINT = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
     static final String REFRESH_UNCHANGED_TIMEOUT_HINT = "官方卡片暂未返回新数据（可左滑查看官方卡片状态）";
     private static final Pattern LYNK_PLACEHOLDER_PATTERN = Pattern.compile("^功能[1-4]$");
 
@@ -89,6 +92,9 @@ final class PhoneCockpitCard extends LinearLayout {
         IDLE,
         REFRESHING,
         UPDATED,
+        PENDING_CONFIRM,
+        SAME_TIME_PENDING,
+        NO_REPLY,
         UNCHANGED
     }
 
@@ -183,7 +189,11 @@ final class PhoneCockpitCard extends LinearLayout {
         }
     }
 
-    record EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel) {}
+    record EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel, boolean hasPercent) {
+        EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel) {
+            this(kindLabel, valueLabel, percent, fuel, true);
+        }
+    }
 
     record TileModel(
             CarAction slotAction,
@@ -533,6 +543,11 @@ final class PhoneCockpitCard extends LinearLayout {
         return switch (active) {
             case REFRESHING -> new RefreshCapsuleSpec("刷新中…", RefreshGlyphMode.SPINNING, true, false);
             case UPDATED -> new RefreshCapsuleSpec("已更新", RefreshGlyphMode.CHECKMARK, true, false);
+            case PENDING_CONFIRM -> new RefreshCapsuleSpec(
+                    WidgetReadBackJudge.PENDING_CONFIRM_PROMPT, RefreshGlyphMode.REFRESH_STATIC, true, false);
+            case SAME_TIME_PENDING -> new RefreshCapsuleSpec(
+                    "时间未变，状态待确认", RefreshGlyphMode.REFRESH_STATIC, true, false);
+            case NO_REPLY -> new RefreshCapsuleSpec("暂未收到回传", RefreshGlyphMode.REFRESH_STATIC, false, true);
             case UNCHANGED -> new RefreshCapsuleSpec("暂未更新", RefreshGlyphMode.REFRESH_STATIC, false, true);
             case IDLE -> {
                 String compact = compactCapsuleTimeText(updatedText);
@@ -544,17 +559,33 @@ final class PhoneCockpitCard extends LinearLayout {
         };
     }
 
-    static String buildTelemetrySignature(
-            VehicleStatus status,
-            Map<CarAction, BrandAdapter.Control> controls) {
+    static boolean hasAnyLoadingControl(Map<CarAction, BrandAdapter.Control> controls) {
+        if (controls == null || controls.isEmpty()) return false;
+        for (BrandAdapter.Control ctrl : controls.values()) {
+            if (ctrl != null && "loading".equals(ctrl.slotState())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String buildVehicleCoreSignature(VehicleStatus status) {
         VehicleStatus st = status == null ? VehicleStatus.EMPTY : status;
-        StringBuilder sb = new StringBuilder(96);
+        StringBuilder sb = new StringBuilder(64);
         sb.append(st.totalKm()).append('|')
                 .append(st.electricKm()).append('|')
                 .append(st.fuelKm()).append('|')
                 .append(st.electricPercent()).append('|')
                 .append(st.fuelPercent()).append('|')
                 .append(st.motion() == null ? "" : st.motion().trim());
+        return sb.toString();
+    }
+
+    static String buildTelemetrySignature(
+            VehicleStatus status,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append(buildVehicleCoreSignature(status));
         if (controls != null && !controls.isEmpty()) {
             for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
                 if (entry.getKey() == null || entry.getValue() == null) continue;
@@ -593,33 +624,85 @@ final class PhoneCockpitCard extends LinearLayout {
             long currentRevision,
             String callbackState,
             boolean officialFailureRollback) {
-        if (baseline == null || officialFailureRollback) {
+        return evaluateRefreshCompletion(
+                baseline, currentScope, currentReading, currentControls,
+                currentRevision, callbackState, officialFailureRollback, false);
+    }
+
+    static RefreshState evaluateRefreshCompletion(
+            RefreshBaseline baseline,
+            String currentScope,
+            VehicleStatus currentReading,
+            Map<CarAction, BrandAdapter.Control> currentControls,
+            long currentRevision,
+            String callbackState,
+            boolean officialFailureRollback,
+            boolean periodicRedrawNoise) {
+        return evaluateRefreshCompletion(baseline, currentScope, currentReading, currentControls,
+                currentRevision, callbackState, officialFailureRollback, periodicRedrawNoise,
+                GalaxyWidgets.RefreshEvidence.OTHER);
+    }
+
+    static RefreshState evaluateRefreshCompletion(
+            RefreshBaseline baseline, String currentScope, VehicleStatus currentReading,
+            Map<CarAction, BrandAdapter.Control> currentControls, long currentRevision,
+            String callbackState, boolean officialFailureRollback, boolean periodicRedrawNoise,
+            GalaxyWidgets.RefreshEvidence evidence) {
+        if (baseline == null) {
             return RefreshState.UNCHANGED;
         }
-        if (!Objects.equals(baseline.vehicleScope(), currentScope == null ? "" : currentScope)) {
+        String safeBaseScope = baseline.vehicleScope() == null ? "" : baseline.vehicleScope();
+        String safeCurrentScope = currentScope == null ? "" : currentScope;
+        if (!Objects.equals(safeBaseScope, safeCurrentScope)) {
             return RefreshState.IDLE;
         }
+        if (officialFailureRollback) return RefreshState.UNCHANGED;
+        if (evidence == GalaxyWidgets.RefreshEvidence.NO_REPLY) return RefreshState.NO_REPLY;
         VehicleStatus st = currentReading == null ? VehicleStatus.EMPTY : currentReading;
-        if (st.updatedAt() > baseline.updatedAt()) {
-            return RefreshState.UPDATED;
+        if (st.updatedAt() <= 0L || evidence == GalaxyWidgets.RefreshEvidence.INCONCLUSIVE) {
+            return RefreshState.UNCHANGED;
+        }
+        // Cached controls can be re-resolved without a new frame (e.g. when authorization changes).
+        if (currentRevision <= baseline.widgetRevision() && st.updatedAt() <= baseline.updatedAt()) {
+            return RefreshState.UNCHANGED;
         }
         String currentLabel = st.updatedLabel() == null ? "" : compactCapsuleTimeText(st.updatedLabel());
-        if (!currentLabel.isEmpty()
-                && !"刷新车况".equals(currentLabel)
-                && !"已缓存".equals(currentLabel)
-                && !currentLabel.equals(baseline.normalizedLabel())) {
-            return RefreshState.UPDATED;
-        }
-        String currentSig = buildTelemetrySignature(st, currentControls);
-        if (!Objects.equals(currentSig, baseline.telemetrySignature())) {
-            return RefreshState.UPDATED;
-        }
-        if ("refreshed".equals(callbackState)
-                && currentRevision > baseline.widgetRevision()
-                && st.updatedAt() > 0L) {
-            return RefreshState.UPDATED;
-        }
-        return RefreshState.UNCHANGED;
+        String baseFull = baseline.telemetrySignature() == null ? "" : baseline.telemetrySignature();
+        int sep = baseFull.indexOf(';');
+        String baseCore = sep >= 0 ? baseFull.substring(0, sep) : baseFull;
+        String baseControls = sep >= 0 ? baseFull.substring(sep + 1) : "";
+        String currentCore = buildVehicleCoreSignature(st);
+        String currentControlsSig = WidgetReadBackJudge.buildSettledControlsSignature(currentControls);
+        boolean loadingSlots = hasAnyLoadingControl(currentControls);
+        boolean passiveMidFlight = callbackState == null || callbackState.isEmpty();
+
+        WidgetReadBackJudge.Verdict verdict = WidgetReadBackJudge.evaluateRefresh(
+                safeBaseScope,
+                safeCurrentScope,
+                baseline.widgetRevision(),
+                currentRevision,
+                baseline.updatedAt(),
+                st.updatedAt(),
+                st.updatedAt() > 0L,
+                baseline.normalizedLabel(),
+                currentLabel,
+                baseCore,
+                currentCore,
+                baseControls,
+                currentControlsSig,
+                loadingSlots,
+                passiveMidFlight,
+                false,
+                periodicRedrawNoise,
+                evidence == GalaxyWidgets.RefreshEvidence.SAME_TIME);
+        return switch (verdict) {
+            case VEHICLE_MISMATCH -> RefreshState.IDLE;
+            case TARGET_MATCHED, REFRESHED_CONTENT_CHANGED -> RefreshState.UPDATED;
+            case REDRAWN_PENDING_CONFIRM -> evidence == GalaxyWidgets.RefreshEvidence.SAME_TIME
+                    && st.updatedAt() > 0L && st.updatedAt() == baseline.updatedAt() && !loadingSlots
+                    ? RefreshState.SAME_TIME_PENDING : RefreshState.PENDING_CONFIRM;
+            case OFFICIAL_FAILURE, NO_UPDATE -> RefreshState.UNCHANGED;
+        };
     }
 
     /**
@@ -702,14 +785,17 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         VehicleType vType = activeBrand.vehicleType();
+        boolean pureFuelTwoWheel = activeBrand.isPureFuelTwoWheel();
         boolean hasValidMetricsForType = vType.isTwoWheel()
-                ? (status.totalKm() != null || status.electricKm() != null || status.electricPercent() != null)
+                ? (pureFuelTwoWheel
+                        ? (status.totalKm() != null || status.fuelKm() != null || status.fuelPercent() != null)
+                        : (status.totalKm() != null || status.electricKm() != null || status.electricPercent() != null))
                 : hasAnyMetric;
 
         VehicleStatus displayStatus = WearDialConfig.normalizeStatusForHero(status, profile.heroMetric(), vType);
-        HeroResolved hero = resolveHero(displayStatus, profile, hasValidMetricsForType, vType);
+        HeroResolved hero = resolveHero(displayStatus, profile, hasValidMetricsForType, vType, pureFuelTwoWheel);
         List<EnergyBarModel> bars = profile.showEnergyBars()
-                ? compileEnergyBars(displayStatus, profile.heroMetric(), vType)
+                ? compileEnergyBars(displayStatus, profile.heroMetric(), vType, pureFuelTwoWheel)
                 : List.of();
 
         String updatedLabel = status.updatedLabel() == null ? "" : status.updatedLabel().trim();
@@ -759,12 +845,36 @@ final class PhoneCockpitCard extends LinearLayout {
             VehicleStatus status,
             WearDialConfig.BrandProfile profile,
             boolean hasAnyMetric,
-            VehicleType vehicleType) {
+            VehicleType vehicleType,
+            boolean pureFuelTwoWheel) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
         if (!hasAnyMetric) {
+            if (pureFuelTwoWheel) {
+                return new HeroResolved("—", "", status.updatedAt() > 0L ? "油量 / 续航" : "暂无车况数据");
+            }
             return twoWheel
                     ? new HeroResolved("—", "", status.updatedAt() > 0L ? "电量 / 续航" : "暂无车况数据")
                     : new HeroResolved("--", "km", "暂无车况数据");
+        }
+        if (pureFuelTwoWheel) {
+            if (status.fuelPercent() != null
+                    && (profile.heroMetric() == WearDialConfig.HeroMetric.AUTO
+                    || profile.heroMetric() == WearDialConfig.HeroMetric.ELEC_PCT)) {
+                String caption = status.fuelKm() != null
+                        ? ("当前油量 · 预估续航 " + status.fuelKm() + " km")
+                        : "当前油量";
+                return new HeroResolved(String.valueOf(status.fuelPercent()), "%", caption);
+            }
+            if (status.fuelKm() != null) {
+                return new HeroResolved(String.valueOf(status.fuelKm()), "km", "剩余续航");
+            }
+            if (status.totalKm() != null && status.totalKm() >= 0) {
+                return new HeroResolved(String.valueOf(status.totalKm()), "km", "续航里程");
+            }
+            if (status.fuelPercent() != null) {
+                return new HeroResolved(String.valueOf(status.fuelPercent()), "%", "当前油量");
+            }
+            return new HeroResolved("—", "", "暂无车况数据");
         }
         WearDialConfig.HeroMetric preferred = profile.heroMetric();
         if (twoWheel && preferred == WearDialConfig.HeroMetric.FUEL_KM) {
@@ -839,11 +949,19 @@ final class PhoneCockpitCard extends LinearLayout {
     private static List<EnergyBarModel> compileEnergyBars(
             VehicleStatus status,
             WearDialConfig.HeroMetric heroMetric,
-            VehicleType vehicleType) {
+            VehicleType vehicleType,
+            boolean pureFuelTwoWheel) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
-        Integer effectiveTotalKm = WearDialConfig.effectiveTotalKm(
-                status.totalKm(), status.electricKm(), twoWheel ? null : status.fuelKm());
         List<EnergyBarModel> bars = new ArrayList<>(2);
+        if (pureFuelTwoWheel) {
+            if (status.fuelPercent() != null) {
+                String value = status.fuelKm() != null
+                        ? ("续航 " + status.fuelKm() + " km · 油量 " + status.fuelPercent() + "%")
+                        : (status.fuelPercent() + "% · 续航 —");
+                bars.add(new EnergyBarModel("油量与续航", value, clampPercent(status.fuelPercent()), true, true));
+            }
+            return List.copyOf(bars);
+        }
         boolean shouldShowElectricBar = twoWheel
                 ? status.electricPercent() != null
                 : (status.electricKm() != null || status.electricPercent() != null);
@@ -861,11 +979,9 @@ final class PhoneCockpitCard extends LinearLayout {
             } else {
                 value = twoWheel ? (status.electricPercent() + "% · 续航 —") : (status.electricPercent() + "%");
             }
-            // Two-wheel safety redline: when battery SOC is absent, track fill stays 0 (NEVER estimate/fake 50%).
-            int pct = status.electricPercent() != null
-                    ? clampPercent(status.electricPercent())
-                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), effectiveTotalKm));
-            bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false));
+            boolean hasElectricPercent = status.electricPercent() != null;
+            int pct = hasElectricPercent ? clampPercent(status.electricPercent()) : 0;
+            bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false, hasElectricPercent));
         }
         if (!twoWheel && (status.fuelKm() != null || status.fuelPercent() != null)) {
             String value;
@@ -876,10 +992,9 @@ final class PhoneCockpitCard extends LinearLayout {
             } else {
                 value = status.fuelPercent() + "%";
             }
-            int pct = status.fuelPercent() != null
-                    ? clampPercent(status.fuelPercent())
-                    : estimateRangePercent(status.fuelKm(), effectiveTotalKm);
-            bars.add(new EnergyBarModel("燃油", value, pct, true));
+            boolean hasFuelPercent = status.fuelPercent() != null;
+            int pct = hasFuelPercent ? clampPercent(status.fuelPercent()) : 0;
+            bars.add(new EnergyBarModel("燃油", value, pct, true, hasFuelPercent));
         }
         return List.copyOf(bars);
     }
@@ -1046,6 +1161,10 @@ final class PhoneCockpitCard extends LinearLayout {
                     subtitle = "已上锁";
                 }
             }
+        } else if (slotAction == CarAction.WINDOW_TOGGLE
+                && ("on".equals(slotState) || "off".equals(slotState))) {
+            active = "on".equals(slotState);
+            subtitle = active ? "车窗已开" : "车窗已关";
         } else if (!MiHomeVoice.usesStaticDirectionalButtons(brand)
                 && ("on".equals(slotState) || dir == ControlDirection.CLOSE)) {
             active = true;
@@ -1082,7 +1201,7 @@ final class PhoneCockpitCard extends LinearLayout {
         };
     }
 
-    private static ControlDirection resolveEffectiveDirection(BrandAdapter.Control ctrl) {
+    static ControlDirection resolveEffectiveDirection(BrandAdapter.Control ctrl) {
         if (ctrl == null) return null;
         if (ctrl.wearDirection() != null) return ctrl.wearDirection();
         return ctrl.target() == null ? null : ctrl.target().direction();
@@ -1106,7 +1225,7 @@ final class PhoneCockpitCard extends LinearLayout {
             return "待验证";
         }
         if (ctrl != null && ctrl.slotLabel() != null && !ctrl.slotLabel().trim().isEmpty()) {
-            return ctrl.slotLabel().trim();
+            return expandPhoneControlSlotLabel(ctrl.slotLabel(), ctrl.target());
         }
         if (slotAction == CarAction.LOCK) {
             if (dir == ControlDirection.LOCK) return "上锁";
@@ -1123,23 +1242,40 @@ final class PhoneCockpitCard extends LinearLayout {
                 mapped = brand.controls.actionLabels().get(canonical);
             }
             if (mapped != null && !mapped.trim().isEmpty()) {
-                return compactActionName(canonical, mapped.trim());
+                return mapped.trim();
             }
         }
-        return compactActionName(canonical, canonical.label);
+        return canonical.label;
     }
 
-    private static String compactActionName(CarAction action, String fallback) {
-        return switch (action) {
-            case WINDOW_VENT -> "窗微开";
-            case WINDOW_OPEN -> "窗全开";
-            case WINDOW_TOGGLE -> "车窗";
-            case HEAT -> "快升温";
-            case COOL -> "快降温";
-            case SENTRY -> "哨兵";
-            case CHARGE_PORT -> "充电口";
-            case LI_WHEEL -> "方向盘热";
-            default -> fallback;
+    static String expandPhoneControlSlotLabel(String slotLabel, BrandAdapter.Target target) {
+        String trimmed = slotLabel == null ? "" : slotLabel.trim();
+        if (target != null) {
+            if (target.isCategory(BrandAdapter.ControlCategory.WINDOW)
+                    && target.direction() == ControlDirection.CLOSE) {
+                return "关窗";
+            }
+            if (!target.isCategory(BrandAdapter.ControlCategory.LOCK)) {
+                String category = target.categoryLabel();
+                if (category != null && !category.trim().isEmpty()) {
+                    return expandStandardShortActionLabel(category.trim());
+                }
+            }
+        }
+        return expandStandardShortActionLabel(trimmed);
+    }
+
+    static String expandStandardShortActionLabel(String label) {
+        if (label == null) return "";
+        String trimmed = label.trim();
+        return switch (trimmed) {
+            case "快升温" -> "快速升温";
+            case "快降温" -> "快速降温";
+            case "窗微开" -> "车窗微开";
+            case "窗全开" -> "车窗全开";
+            case "哨兵" -> "哨兵模式";
+            case "方向盘热", "盘加热" -> "方向盘加热";
+            default -> trimmed;
         };
     }
 
@@ -1239,13 +1375,6 @@ final class PhoneCockpitCard extends LinearLayout {
         return Math.max(0, Math.min(100, pct));
     }
 
-    private static int estimateRangePercent(Integer partKm, Integer totalKm) {
-        if (partKm == null || partKm <= 0) return 0;
-        if (totalKm != null && totalKm > 0) {
-            return clampPercent(Math.round((partKm * 100f) / Math.max(partKm, totalKm)));
-        }
-        return clampPercent(Math.round((partKm * 100f) / 500f));
-    }
 
     /**
      * Computes symmetric 2/3-column row sizes for arbitrary control tile counts without dropping
@@ -2014,7 +2143,11 @@ final class PhoneCockpitCard extends LinearLayout {
     private final TextView refreshCapsuleTextView;
     private final StudioHexButtonView studioButtonView;
 
+    private final Typeface normalCapsuleTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private final Typeface boldCapsuleTypeface = Typeface.create("sans-serif-medium", Typeface.BOLD);
     private RefreshState refreshState = RefreshState.IDLE;
+    private boolean suppressInlineRefreshFeedback;
+    private boolean lastModelRefreshEnabled = true;
     private RefreshBaseline activeRefreshBaseline;
     private boolean manualRefreshSupported = true;
     private final Runnable refreshWatchdogTask = this::onRefreshWatchdogExpired;
@@ -2158,8 +2291,8 @@ final class PhoneCockpitCard extends LinearLayout {
         refreshCapsuleView = new LinearLayout(context);
         refreshCapsuleView.setOrientation(HORIZONTAL);
         refreshCapsuleView.setGravity(Gravity.CENTER_VERTICAL);
-        refreshCapsuleView.setMinimumHeight(ui.dp(32));
-        refreshCapsuleView.setPadding(ui.dp(10), ui.dp(5), ui.dp(11), ui.dp(5));
+        refreshCapsuleView.setMinimumHeight(ui.dp(28));
+        refreshCapsuleView.setPadding(ui.dp(9), ui.dp(4), ui.dp(10), ui.dp(4));
         refreshCapsuleView.setFocusable(true);
         refreshCapsuleView.setClickable(true);
         MiuixUiPrimitives.attachSpringPress(refreshCapsuleView);
@@ -2169,15 +2302,15 @@ final class PhoneCockpitCard extends LinearLayout {
         });
 
         refreshGlyphView = new RefreshGlyphView(context);
-        LinearLayout.LayoutParams glyphLp = new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13));
-        glyphLp.setMarginEnd(ui.dp(5));
+        LinearLayout.LayoutParams glyphLp = new LinearLayout.LayoutParams(ui.dp(12), ui.dp(12));
+        glyphLp.setMarginEnd(ui.dp(4));
         refreshCapsuleView.addView(refreshGlyphView, glyphLp);
 
         refreshCapsuleTextView = new TextView(context);
         refreshCapsuleTextView.setText("刷新车况");
         refreshCapsuleTextView.setTextSize(11.5f);
         refreshCapsuleTextView.setSingleLine(true);
-        refreshCapsuleTextView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        refreshCapsuleTextView.setTypeface(normalCapsuleTypeface);
         refreshCapsuleView.addView(refreshCapsuleTextView, new LinearLayout.LayoutParams(-2, -2));
 
         ui.themeStyles().bind(refreshCapsuleView, (view, palette) -> syncRefreshCapsuleVisuals(palette));
@@ -2329,10 +2462,10 @@ final class PhoneCockpitCard extends LinearLayout {
         styleStatusTone(activePalette);
 
         this.manualRefreshSupported = resolveManualRefreshSupport(app, model);
+        this.lastModelRefreshEnabled = model.refreshEnabled();
         maybeObservePassiveRefreshUpdate(app);
         boolean allowTap = model.refreshEnabled() && refreshState != RefreshState.REFRESHING;
         refreshCapsuleView.setEnabled(allowTap || !manualRefreshSupported);
-        refreshCapsuleView.setAlpha(model.refreshEnabled() || refreshState == RefreshState.REFRESHING ? 1f : 0.56f);
         syncRefreshCapsuleVisuals(activePalette);
 
         heroCaptionView.setText(model.heroCaption());
@@ -2803,10 +2936,12 @@ final class PhoneCockpitCard extends LinearLayout {
             header.addView(valView, new LayoutParams(-2, -2));
             col.addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-            EnergyTrackView track = new EnergyTrackView(getContext(), bar.percent(), bar.fuel(), day);
-            LayoutParams trackLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(6));
-            trackLp.topMargin = ui.dp(6);
-            col.addView(track, trackLp);
+            if (bar.hasPercent()) {
+                EnergyTrackView track = new EnergyTrackView(getContext(), bar.percent(), bar.fuel(), day);
+                LayoutParams trackLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(6));
+                trackLp.topMargin = ui.dp(6);
+                col.addView(track, trackLp);
+            }
 
             LayoutParams colLp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) colLp.setMarginStart(ui.dp(8));
@@ -2837,7 +2972,7 @@ final class PhoneCockpitCard extends LinearLayout {
             for (int colIndex = 0; colIndex < cols && cursor < tiles.size(); colIndex++, cursor++) {
                 TileModel tile = tiles.get(cursor);
                 Bitmap officialBmp = icons.get(tile.slotAction().id);
-                View tileView = buildControlTileView(tile, scale, interactionEnabled, palette, officialBmp);
+                View tileView = buildControlTileView(tile, scale, cols, interactionEnabled, palette, officialBmp);
                 LayoutParams cellLp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
                 if (colIndex > 0) cellLp.setMarginStart(ui.dp(8));
                 row.addView(tileView, cellLp);
@@ -2848,18 +2983,35 @@ final class PhoneCockpitCard extends LinearLayout {
         }
     }
 
+    static float resolveTileTitleTextSizeSp(String label, int columns, float scale) {
+        int codePoints = label == null ? 0 : label.codePointCount(0, label.length());
+        if (columns >= 3) {
+            if (codePoints >= 5) return 11.5f * Math.min(1.04f, scale);
+            if (codePoints == 4) return 12.5f * Math.min(1.06f, scale);
+        } else if (codePoints >= 7) {
+            return 12.2f * Math.min(1.06f, scale);
+        }
+        return 13.5f * scale;
+    }
+
     private View buildControlTileView(
             TileModel tile,
             float scale,
+            int cols,
             boolean interactionEnabled,
             ThemeStyles.Palette palette,
             Bitmap officialIconBitmap) {
         boolean day = palette == ThemeStyles.DAY;
+        boolean compactThreeCol = cols >= 3;
         LinearLayout cell = new LinearLayout(getContext());
         cell.setOrientation(HORIZONTAL);
         cell.setGravity(Gravity.CENTER_VERTICAL);
         cell.setMinimumHeight(ui.dp(54));
-        cell.setPadding(ui.dp(11), ui.dp(9), ui.dp(10), ui.dp(9));
+        cell.setPadding(
+                ui.dp(compactThreeCol ? 9 : 11),
+                ui.dp(9),
+                ui.dp(compactThreeCol ? 7 : 10),
+                ui.dp(9));
         cell.setFocusable(true);
 
         int fillColor;
@@ -2891,7 +3043,8 @@ final class PhoneCockpitCard extends LinearLayout {
             icon.setImageTintList(null);
             icon.clearColorFilter();
             icon.setImageBitmap(officialIconBitmap);
-            iconLp = new LayoutParams(ui.dp(24), ui.dp(24));
+            int side = ui.dp(compactThreeCol ? 21 : 24);
+            iconLp = new LayoutParams(side, side);
         } else {
             int iconRes = tile.unlockedIcon()
                     ? R.drawable.ic_tile_unlocked
@@ -2901,9 +3054,10 @@ final class PhoneCockpitCard extends LinearLayout {
                     ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)
                     : PhoneUiKit.foreground(tile.ready() ? PhoneUiKit.INK : PhoneUiKit.MUTED, palette);
             icon.setImageTintList(ColorStateList.valueOf(iconTint));
-            iconLp = new LayoutParams(ui.dp(20), ui.dp(20));
+            int side = ui.dp(compactThreeCol ? 18 : 20);
+            iconLp = new LayoutParams(side, side);
         }
-        iconLp.setMarginEnd(ui.dp(9));
+        iconLp.setMarginEnd(ui.dp(compactThreeCol ? 6 : 9));
         cell.addView(icon, iconLp);
 
         LinearLayout textCol = ui.column();
@@ -2911,7 +3065,7 @@ final class PhoneCockpitCard extends LinearLayout {
         title.setText(tile.label());
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setTextSize(13.5f * scale);
+        title.setTextSize(resolveTileTitleTextSizeSp(tile.label(), cols, scale));
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setTextColor(tile.active()
                 ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)
@@ -2960,34 +3114,54 @@ final class PhoneCockpitCard extends LinearLayout {
         this.onRefreshStateChanged = listener == null ? state -> {} : listener;
     }
 
+    boolean isInlineRefreshFeedbackSuppressed() {
+        return suppressInlineRefreshFeedback;
+    }
+
+    void handoffRefreshFeedbackToPullIndicator() {
+        if (!suppressInlineRefreshFeedback && refreshState != RefreshState.IDLE) {
+            this.suppressInlineRefreshFeedback = true;
+            syncRefreshCapsuleVisuals(activePalette);
+        }
+    }
+
     void beginRefreshCycle(RefreshBaseline baseline) {
+        beginRefreshCycle(baseline, CockpitPullRefreshPolicy.TriggerSource.INLINE_CAPSULE);
+    }
+
+    void beginRefreshCycle(
+            RefreshBaseline baseline, CockpitPullRefreshPolicy.TriggerSource triggerSource) {
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
         this.activeRefreshBaseline = baseline;
+        this.suppressInlineRefreshFeedback =
+                triggerSource == CockpitPullRefreshPolicy.TriggerSource.PULL_GESTURE;
         this.refreshState = RefreshState.REFRESHING;
-        refreshGlyphView.setMode(RefreshGlyphMode.SPINNING);
         syncRefreshCapsuleVisuals(activePalette);
         onRefreshStateChanged.accept(this.refreshState);
         postDelayed(refreshWatchdogTask, REFRESH_WATCHDOG_TIMEOUT_MS);
     }
 
+    static boolean isCurrentRefresh(RefreshBaseline active, RefreshBaseline callback) {
+        // Consecutive requests can have identical readings and revisions.
+        return active != null && active == callback;
+    }
+
     RefreshState completeRefreshCycle(
-            GarageApp app,
-            String callbackState,
-            boolean officialFailureRollback) {
+            GarageApp app, RefreshBaseline baseline, String callbackState,
+            boolean officialFailureRollback, GalaxyWidgets.RefreshEvidence evidence) {
+        if (!isCurrentRefresh(activeRefreshBaseline, baseline)) return RefreshState.IDLE;
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
-        if (refreshState == RefreshState.UPDATED && activeRefreshBaseline == null) {
-            return RefreshState.UPDATED;
-        }
-        RefreshBaseline baseline = this.activeRefreshBaseline;
         this.activeRefreshBaseline = null;
         String scope = resolveVehicleScope(app);
         VehicleStatus currentReading = app == null ? VehicleStatus.EMPTY : app.currentVehicleReading();
         Map<CarAction, BrandAdapter.Control> controls = app == null ? lastRenderedControls : app.resolveLiveControlsSnapshot();
         long revision = resolvePrimaryWidgetRevision(app);
+        boolean periodicRedrawNoise = app != null && app.brand != null && app.brand.hasPeriodicRedrawNoise();
         RefreshState next = evaluateRefreshCompletion(
-                baseline, scope, currentReading, controls, revision, callbackState, officialFailureRollback);
+                baseline, scope, currentReading, controls, revision,
+                callbackState, officialFailureRollback, periodicRedrawNoise, evidence);
         applyTerminalRefreshState(next);
         return next;
     }
@@ -3006,10 +3180,16 @@ final class PhoneCockpitCard extends LinearLayout {
             onRefreshStateChanged.accept(this.refreshState);
             return;
         }
+        GalaxyWidgets.Card primaryCard = app.widgets == null ? null : app.widgets.primary();
+        if ((primaryCard != null && app.widgets.isRawHeaderLoading(primaryCard))
+                || hasAnyLoadingControl(lastRenderedControls)) {
+            return;
+        }
         VehicleStatus currentReading = app.currentVehicleReading();
         long revision = resolvePrimaryWidgetRevision(app);
         RefreshState checked = evaluateRefreshCompletion(
-                activeRefreshBaseline, scope, currentReading, lastRenderedControls, revision, "", false);
+                activeRefreshBaseline, scope, currentReading, lastRenderedControls, revision, "", false,
+                app.brand.hasPeriodicRedrawNoise());
         if (checked == RefreshState.UPDATED) {
             removeCallbacks(refreshWatchdogTask);
             activeRefreshBaseline = null;
@@ -3019,9 +3199,12 @@ final class PhoneCockpitCard extends LinearLayout {
 
     private void onRefreshWatchdogExpired() {
         if (refreshState != RefreshState.REFRESHING) return;
+        boolean suppressedByPull = suppressInlineRefreshFeedback;
         activeRefreshBaseline = null;
         applyTerminalRefreshState(RefreshState.UNCHANGED);
-        if (getContext() != null) {
+        if (!CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
+                RefreshState.UNCHANGED, suppressedByPull, false)
+                && getContext() != null) {
             android.widget.Toast.makeText(
                     getContext(), REFRESH_UNCHANGED_TIMEOUT_HINT, android.widget.Toast.LENGTH_SHORT).show();
         }
@@ -3031,17 +3214,22 @@ final class PhoneCockpitCard extends LinearLayout {
         removeCallbacks(refreshResetToIdleTask);
         if (terminal == RefreshState.UPDATED) {
             this.refreshState = RefreshState.UPDATED;
-            refreshGlyphView.setMode(RefreshGlyphMode.CHECKMARK);
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             syncRefreshCapsuleVisuals(activePalette);
             onRefreshStateChanged.accept(this.refreshState);
-            postDelayed(refreshResetToIdleTask, REFRESH_UPDATED_HOLD_MS);
-        } else if (terminal == RefreshState.UNCHANGED) {
-            this.refreshState = RefreshState.UNCHANGED;
-            refreshGlyphView.setMode(RefreshGlyphMode.REFRESH_STATIC);
+            long holdMs = suppressInlineRefreshFeedback
+                    ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
+                    : REFRESH_UPDATED_HOLD_MS;
+            postDelayed(refreshResetToIdleTask, holdMs);
+        } else if (terminal == RefreshState.PENDING_CONFIRM || terminal == RefreshState.SAME_TIME_PENDING
+                || terminal == RefreshState.UNCHANGED || terminal == RefreshState.NO_REPLY) {
+            this.refreshState = terminal;
             syncRefreshCapsuleVisuals(activePalette);
             onRefreshStateChanged.accept(this.refreshState);
-            postDelayed(refreshResetToIdleTask, REFRESH_UNCHANGED_HOLD_MS);
+            long holdMs = suppressInlineRefreshFeedback
+                    ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
+                    : REFRESH_UNCHANGED_HOLD_MS;
+            postDelayed(refreshResetToIdleTask, holdMs);
         } else {
             resetRefreshToIdle();
         }
@@ -3051,6 +3239,7 @@ final class PhoneCockpitCard extends LinearLayout {
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
         activeRefreshBaseline = null;
+        suppressInlineRefreshFeedback = false;
         refreshState = RefreshState.IDLE;
         syncRefreshCapsuleVisuals(activePalette);
         onRefreshStateChanged.accept(this.refreshState);
@@ -3067,7 +3256,8 @@ final class PhoneCockpitCard extends LinearLayout {
     static String resolveVehicleScope(GarageApp app) {
         if (app == null || app.brand == null) return "";
         String vid = app.activeVehicleId();
-        return (vid == null || vid.isBlank()) ? app.brand.id : (app.brand.id + "#" + vid);
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        return app.brand.id + "#" + (vid == null ? "" : vid) + "#" + (card == null ? -1 : card.id);
     }
 
     static long resolvePrimaryWidgetRevision(GarageApp app) {
@@ -3097,10 +3287,18 @@ final class PhoneCockpitCard extends LinearLayout {
     private void syncRefreshCapsuleVisuals(ThemeStyles.Palette palette) {
         boolean day = palette == ThemeStyles.DAY;
         String rawUpdated = lastRenderedModel == null ? "" : lastRenderedModel.updatedText();
-        RefreshCapsuleSpec spec = formatRefreshCapsuleSpec(refreshState, rawUpdated, manualRefreshSupported);
+        RefreshState displayedState = CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                refreshState, suppressInlineRefreshFeedback);
+        RefreshCapsuleSpec spec = formatRefreshCapsuleSpec(displayedState, rawUpdated, manualRefreshSupported);
         refreshCapsuleTextView.setText(spec.text());
 
-        if (spec.glyphMode() == RefreshGlyphMode.NONE) {
+        boolean hidePlaceholderDuringPull = CockpitPullRefreshPolicy.shouldHidePlaceholderInlineCapsuleDuringPull(
+                refreshState, suppressInlineRefreshFeedback, spec.text());
+        refreshCapsuleView.setVisibility(hidePlaceholderDuringPull ? View.INVISIBLE : View.VISIBLE);
+
+        boolean hideGlyphDuringPull = CockpitPullRefreshPolicy.shouldHideInlineGlyphDuringPull(
+                refreshState, suppressInlineRefreshFeedback);
+        if (spec.glyphMode() == RefreshGlyphMode.NONE || hideGlyphDuringPull) {
             refreshGlyphView.setMode(RefreshGlyphMode.NONE);
             refreshGlyphView.setVisibility(View.GONE);
         } else {
@@ -3108,10 +3306,19 @@ final class PhoneCockpitCard extends LinearLayout {
             refreshGlyphView.setMode(spec.glyphMode());
         }
 
+        boolean pullFlightQuiet = suppressInlineRefreshFeedback && refreshState == RefreshState.REFRESHING;
+        float targetAlpha = pullFlightQuiet
+                ? 0.56f
+                : ((lastModelRefreshEnabled || refreshState == RefreshState.REFRESHING) ? 1f : 0.56f);
+        refreshCapsuleView.setAlpha(targetAlpha);
+
+        boolean transientActive = displayedState != RefreshState.IDLE;
+        refreshCapsuleTextView.setTypeface(transientActive ? boldCapsuleTypeface : normalCapsuleTypeface);
+
         int bg;
         int stroke;
         int fg;
-        if (refreshState == RefreshState.UPDATED) {
+        if (displayedState == RefreshState.UPDATED) {
             fg = day ? 0xFF0F7B58 : 0xFF6FE7B8;
             bg = day ? 0x2215996E : 0x3322B07D;
             stroke = day ? 0x4D15996E : 0x595CE0B2;
@@ -3124,21 +3331,25 @@ final class PhoneCockpitCard extends LinearLayout {
             bg = day ? 0x20E67700 : 0x30F08C00;
             stroke = day ? 0x44E67700 : 0x4DF08C00;
         } else if (!manualRefreshSupported) {
+            // Borderless low-key timestamp tag aligned with MIUIX zero-nested-border elevation
             fg = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
-            bg = day ? 0x120F2538 : 0x1EFFFFFF;
-            stroke = day ? 0x1E0F2538 : 0x22FFFFFF;
+            bg = day ? 0x080F2538 : 0x0EFFFFFF;
+            stroke = 0;
         } else {
-            fg = day ? MiuixUiPrimitives.LIGHT_INK : 0xFFE6EEF8;
-            bg = day ? 0x180F2538 : 0x28FFFFFF;
-            stroke = day ? 0x260F2538 : 0x2EFFFFFF;
+            // Borderless subtle timestamp tag (still tappable for one-hand / TalkBack refresh)
+            fg = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+            bg = day ? 0x0D0F2538 : 0x15FFFFFF;
+            stroke = 0;
         }
 
         refreshCapsuleTextView.setTextColor(fg);
         refreshGlyphView.setTint(fg);
-        GradientDrawable shape = ui.rounded(bg, 16);
-        shape.setStroke(Math.max(1, ui.dp(1)), stroke);
-        GradientDrawable mask = ui.rounded(Color.WHITE, 16);
-        int ripple = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00FFFFFF) | 0x28000000;
+        GradientDrawable shape = ui.rounded(bg, 14);
+        if (stroke != 0) {
+            shape.setStroke(Math.max(1, ui.dp(1)), stroke);
+        }
+        GradientDrawable mask = ui.rounded(Color.WHITE, 14);
+        int ripple = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00FFFFFF) | 0x22000000;
         refreshCapsuleView.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), shape, mask));
         refreshCapsuleView.setContentDescription(manualRefreshSupported
                 ? ("刷新车况，当前状态：" + spec.text())

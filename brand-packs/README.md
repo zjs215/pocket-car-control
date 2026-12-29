@@ -12,7 +12,7 @@
 - [岚图 v1](voyah-v1.brandpack)
 - [比亚迪 v2](byd-v2.brandpack)
 - [奇瑞汽车 v2](chery-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [阿维塔 v1](avatr-v1.brandpack)
+- [阿维塔 v2](avatr-v2.brandpack)
 - [小鹏汽车 v1](xpeng-v1.brandpack)
 - [MG v1](mg-v1.brandpack)
 - [小米汽车 v1](xiaomi-v1.brandpack)
@@ -58,7 +58,10 @@
 - [金箭智行 v1](jinjian-v1.brandpack)（两轮电动车 · 待真车验证）
 - [安吉星 v1](onstar-v1.brandpack)（待真车验证）
 - [大众安徽 v1](vwanhui-v1.brandpack)（待真车验证）
-- [东风风神 v1](fengshen-v1.brandpack)
+- [东风风神 v2](fengshen-v2.brandpack)
+- [福特派互联 v1](ford-v1.brandpack)（只读车况）
+- [林肯之道 v1](lincoln-v1.brandpack)
+- [奔达 v1](benda-v1.brandpack)（两轮燃油摩托 · 需跳官方App执行）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -432,3 +435,27 @@
 - 对应官方 App：`东风风神` `4.8.3`（`versionCode=1233`，`com.dfcyc.app.dffs`，东风汽车集团股份有限公司乘用车公司 / 东风奕派汽车科技官方 App），签名证书 SHA-256：`67efecceffba214e1bfa41da26d407f8bf7e1ff19856c66c764873f83f14552e`（`CN=dffs, O=dffs`）。
 - 目标组件：`com.szlanyou.quickcontrol.widget.MiddleWidget`（4×2 车控布局 `quickcontrol_app_middle_widget`，与东风奕派同源深圳联友 `quickcontrol` 组件架构；请勿绑定无远控按钮的 2×2 `SmallWidget` / `TwoThreeAppWidgetNew`、容器字段不同的 4×4 `BigWidget` 或早期旧版 `TwoFiveAppWidgetThird`）。
 - 试装适配（`minPhoneVersionCode: 203`，`MiddleWidget` 注册 `com.szlanyou.quickcontrol.fs.ui.function1..4` 与 `.refresh` 广播直控，`foregroundLaunch: false`）：支持车辆名称（`tvName`）、常态续航（`tvEndurance`）、充电中状态与电量百分比（`llIsRechargeMiddle` + `tvMiddleElectricQuantity`）、实车图（`pic`）及分钟级更新时间兼刷新触发（`llTime` / `llRefreshAnimContainer` / `tvTime`，自动避开外层 `llRefresh` 跳首页容器），未绑车访客层（`llMiddleDefault`）可见时自动拦截。右侧四动态槽位（`llButton1..4` + `iv1..4`，前缀 `quickcontrol_`）支持车锁、后备箱、空调、极速降温、极速升温、除霜、车窗、天窗/遮阳帘、远程启动、哨兵模式与寻车（含闪灯寻车与鸣笛）十一项车控，已在 `WidgetIcons.disabledCandidates` 隔离同轮廓 `ic_ready_car*`（一键备车）防跨密度误匹配 `ic_remote_boot*`，并接入米家语音（`FENGSHEN_EXTERNAL` 共 22 条指令）、OPPO 小布确认页、系统快捷磁贴及 `STATEFUL_SINGLE` 通用蓝牙靠近钥匙联动。
+
+## 福特派互联 v1（`ford-v1.brandpack`，仅车况回读）
+
+- 对应官方 App：`福特派互联` `6.19.0`（`versionCode=20850`，`com.ford.fordpasscn`，开发者与运营主体：福特汽车（中国）有限公司，备案号 `沪ICP备16027192号-5A`），签名证书 SHA-256：`222c72cd8f6e3fc05635be1aded79f0d7450f707df786ec91e07871160d5554b`。
+- 目标组件：`com.ford.fordpasscn.MiddleHomeWidgetProvider`（4×2 中号桌面小组件 `ford_home_widget_middle`；请勿绑定仅作为 App 启动快捷入口的 2×2 `SmallHomeWidgetProvider`）。
+- 试装适配（`minPhoneVersionCode: 203`，只读车况包 `ownerLayout`）：官方 4×2 布局仅包含综合续航里程（`tv_mileage`）、电量/油量数值与双色进度条（`vehicle_dte_electricity_value` / `vehicle_dte_oil_value` 及对应 `progress_bar`）、实车图（`iv_vehicle`）与刷新时间（`tv_update_time`），未提供任何远程控车按钮槽位（点击面板仅通过 `SplashActivity` 打开官方首页），已严格按只读车况适配包处理，并在未登录（`tv_start_ford_trip`）与未激活/不支持车联（`tv_go_to_activate_vehicle` / `tv_unSupport_connection_function`）可见时自动拦截。
+
+## 林肯之道 v1（`lincoln-v1.brandpack`，待真车验证）
+
+- 对应官方 App：`林肯之道` `6.9.0`（`versionCode=2020734`，`com.lincoln.lincolnwaycn`，开发者与运营主体：林肯中国 / 福特汽车（中国）有限公司，备案号 `沪ICP备16027192号-8A`），签名证书 SHA-256：`222c72cd8f6e3fc05635be1aded79f0d7450f707df786ec91e07871160d5554b`（与福特派互联同源福特中国官方签名）。
+- 目标组件：`com.lincoln.lincolnwaycn.MiddleHomeWidgetProvider`（4×2 车控布局 `home_widget_middle`，兼容深色布局 `home_widget_middle_dark`；请勿绑定无车控按钮的 2×2 `SmallHomeWidgetProvider`）。
+- 试装适配（`minPhoneVersionCode: 203`，官方组件通过 `com.fordmps.mobileapp.home_widget.action.BACKGROUND` 后台服务执行控车且真机快照 `FB-261228-CLES` 验证 `redirectedToOfficialApp: false`，保持 `foregroundLaunch: false`）：支持综合续航（`tv_active_title_km` + `tv_active_title_km_unit`）、电量/油量百分比与进度条（`tv_active_charging` / `tv_active_fuel`）、锁车状态（`tv_active_lock_status`）、车型图（`iv_active_default_vehicle`）及分钟级刷新时间（`tv_active_title_time` / `item_update_status_middle_widget`）回读，未登录（`item_not_active_middle_widget`）与无车联模块（`item_un_tcu_middle_widget` / `unbind_tv_start_trip`）可见时自动拦截。底部四固定槽位（`start_layout`、`unlock_layout`、`lock_layout`、`horn_layout`，前缀 `middle_widget_`，自动隔离 `*_disabled*` 置灰态）支持启动/熄火、独立解锁、独立上锁与寻车四项后台车控，接入米家语音（`LINCOLN_EXTERNAL` 共 7 条指令）、OPPO 小布确认页、系统快捷磁贴及 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙联动。
+
+## 奔达 v1（`benda-v1.brandpack`，两轮燃油摩托，待真车验证）
+
+- 对应官方 App：`奔达` `1.9.1`（`versionCode=10031`，`com.benda.motor`，奔达摩托杭州土星动力科技有限公司官方关联智能车联主体：浙江拾伍机车有限公司，备案号 `浙ICP备2022026679号-3A`），签名证书 SHA-256：`36ee46239bc979ca53afe0214145fa5f62158784d4dc6159e7c582c68c88f523`。
+- 目标组件：`com.benda.motor.widget.BendaCarWidget4x2Provider`（4×2 车控布局 `widget_current_car_4x2`；同时避免绑定小尺寸布局）。
+- 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 250`，字节码确认按钮采用 `PendingIntent.getActivity` 拉起 `bendamotor://widget?action=toggleLock` 前台深链控车，标 `foregroundLaunch: true`）：支持燃油油量百分比与进度条（`widget_fuel_value` + `widget_fuel_progress`，纯燃油两轮模式不在缺省 `--` 时伪造 50% 占位油量）、实车图（`widget_car_image`）及分钟级刷新时间（`widget_data_time`）回读，未登录/未绑车空状态层（`widget_empty_container`）可见时自动拦截，并显式剔除 `widget_car_address` 街道定位文本映射以防止位置隐私外露。右下角单圆形槽位（`widget_btn_lock`，前缀 `widget_`）按官方资源语义 `@string/widget_lock_status` 映射「车辆开关机」（`power_on` -> `ENGINE`），接入米家语音（`BENDA_EXTERNAL`）与系统快捷磁贴。
+
+## FREELANDER神行者 v1（`freelander-v1.brandpack`，待真车验证）
+
+- 对应官方 App：`FREELANDER神行者` `1.3.1`（`versionCode=1111241028`，`com.chery.app.fr`，开发者与运营主体：奇瑞捷豹路虎汽车销售有限公司，备案号 `苏ICP备2026001256号-3A`），签名证书 SHA-256：`056bef899675929db084771e5938d3ec878fd77afbb937016b6bb5b7ffa02d2f`。
+- 目标组件：`com.chery.ldk.plugin.widget.view.WidgetProviderM`（4×2 快捷车控布局 `widget_layout_m`，兼容 4×4 `widget_layout_l`；请勿绑定无控车按钮的 2×2 `WidgetProviderS` / `widget_layout_s`）。
+- 试装适配（`minPhoneVersionCode: 203`，基于奇瑞 LDK 组件架构与真机快照 `FB-261229-24FR` 实证 `redirectedToOfficialApp: true` 标记 `foregroundLaunch: true`）：支持车型名称（`car_name`）、综合续航（`car_number` + `car_unit`）、插混/纯电/燃油车型的油电分项续航与双进度条百分比（`car_oil` + `progress_oil`、`car_electric` + `progress_electric`）、充电状态（`charging`）、锁态告警（`car_warning`）、实车图（`iv_car`）及更新时间（`car_time` / `ll_update`）同步，未登录/未绑车层（`ll_nocar`）可见时自动拦截。底部四自定义槽位 `icon_buttons`（`car_action1..4` + `car_pb1..4`，前缀 `ctl_`，并内置真机快照 `digest16` 渲染指纹兜底）支持车锁（`ctl_lock_off` 闭锁态点击解锁 / `ctl_lock_on` 开锁态点击上锁）、空调、后备箱/尾门、前备箱、车窗与寻车六项车控，接入米家语音（`FREELANDER_EXTERNAL` 共 14 条指令）、OPPO 小布确认页与系统快捷磁贴。

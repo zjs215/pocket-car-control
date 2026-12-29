@@ -6,6 +6,8 @@ import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -23,7 +25,11 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
+import android.graphics.Rect;
 import android.view.Display;
+import android.view.DisplayCutout;
+import java.util.ArrayList;
+import java.util.Collections;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -215,6 +221,9 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     private volatile int matchedRearDisplayId = -1;
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
+    private volatile int matchedRearWidthPx = 904;
+    private volatile int matchedRearHeightPx = 572;
+    private volatile List<int[]> cachedRearCutoutRects = Collections.emptyList();
     private volatile Boolean cachedFocusAllowed;
     private volatile Boolean cachedMiuiKeyguardAllowed;
     private volatile long lastFocusProbeWallMs;
@@ -316,6 +325,59 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
         matchedRearDisplayId = matched == null ? -1 : matched.getDisplayId();
         lastDisplayState = matched == null ? Display.STATE_UNKNOWN : matched.getState();
+        if (matched != null) {
+            updateHardwareCutoutCache(matched);
+        }
+    }
+
+    private void updateHardwareCutoutCache(Display rearDisplay) {
+        try {
+            Display.Mode mode = rearDisplay.getMode();
+            int rawW = mode == null ? 0 : mode.getPhysicalWidth();
+            int rawH = mode == null ? 0 : mode.getPhysicalHeight();
+            if (rawW > 0 && rawH > 0) {
+                matchedRearWidthPx = Math.max(rawW, rawH);
+                matchedRearHeightPx = Math.min(rawW, rawH);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                DisplayCutout cutout = rearDisplay.getCutout();
+                if (cutout != null) {
+                    List<Rect> rects = cutout.getBoundingRects();
+                    if (rects != null && !rects.isEmpty()) {
+                        boolean portrait = rawH > rawW && rawW > 0;
+                        List<int[]> converted = new ArrayList<>(rects.size());
+                        for (Rect r : rects) {
+                            if (r == null || r.isEmpty()) continue;
+                            if (portrait) {
+                                // Normalize portrait cutout coordinates into left-Deco landscape rear-card orientation
+                                if (r.top >= rawH * 0.55f) {
+                                    converted.add(new int[]{rawH - r.bottom, r.left, rawH - r.top, r.right});
+                                } else {
+                                    converted.add(new int[]{r.top, rawW - r.right, r.bottom, rawW - r.left});
+                                }
+                            } else {
+                                converted.add(new int[]{r.left, r.top, r.right, r.bottom});
+                            }
+                        }
+                        if (!converted.isEmpty()) {
+                            cachedRearCutoutRects = Collections.unmodifiableList(converted);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    XiaomiRearScreenModel.LensGeometry resolveHardwareLensGeometry(
+            XiaomiRearScreenModel.LensRingScale scale,
+            XiaomiRearScreenModel.LensRingOffset offset) {
+        return XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                matchedRearWidthPx,
+                matchedRearHeightPx,
+                cachedRearCutoutRects,
+                scale,
+                offset);
     }
 
     private static Display findMatchingRearDisplay(
@@ -772,7 +834,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 "主屏亮屏未锁屏时，系统防误触会将背屏锁定在默认时钟或息屏状态。请先确认主屏下拉通知栏已有口袋车控常驻通知，再按电源键锁屏、反扣手机点亮背屏，并在默认时钟界面左右或上下滑动切换到动态卡片页。");
         appendGuideStep(root, ui,
                 "4. 小米 17 Pro 系统与「背屏中心」版本要求",
-                "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上）。");
+                XiaomiRearScreenModel.buildStep4VersionGuideBody());
 
         // Inline 1-tap action buttons inside the guide sheet
         LinearLayout actionRow1 = ui.row();
@@ -809,6 +871,15 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         r2Lp.topMargin = ui.dp(8);
         root.addView(actionRow2, r2Lp);
 
+        Button quarkRearBtn = compactSheetButton(
+                ui,
+                "夸克网盘 · 『" + XiaomiRearScreenModel.QUARK_REAR_UPDATE_FOLDER + "』 ↗",
+                () -> openQuarkRearUpdateShare(context, safeToast));
+        LinearLayout.LayoutParams qkLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(34));
+        qkLp.topMargin = ui.dp(8);
+        root.addView(quarkRearBtn, qkLp);
+
         scroll.addView(root);
 
         dialogs.builder()
@@ -816,6 +887,22 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 .setView(scroll)
                 .setNegativeButton("完成", null)
                 .show();
+    }
+
+    static void openQuarkRearUpdateShare(Context context, Consumer<String> toast) {
+        if (context == null) return;
+        Consumer<String> safeToast = toast == null ? msg -> {} : toast;
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(BrandCatalog.QUARK_SHARE_URL))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (tryStart(context, view)) {
+            safeToast.accept("请在夸克网盘进入『" + XiaomiRearScreenModel.QUARK_REAR_UPDATE_FOLDER + "』目录下载官方更新包");
+            return;
+        }
+        ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", BrandCatalog.QUARK_SHARE_URL));
+        }
+        safeToast.accept("未找到可用浏览器，已复制夸克网盘链接：" + BrandCatalog.QUARK_SHARE_URL);
     }
 
     private static void appendGuideStep(LinearLayout parent, PhoneUiKit ui, String title, String body) {

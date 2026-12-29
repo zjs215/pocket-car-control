@@ -50,6 +50,22 @@ final class CarProximityEngine {
     private boolean waitingForLockReadback;
     private String unlockEndReason = "";
     private GattState boundLink = GattState.UNKNOWN;
+    private long boundSinceMs = -1L;
+    // Scheduling hints only. None of these is evidence for a vehicle action.
+    private long lastPriorityBandAt = -1L;
+    private boolean crossedWeakBoundary;
+    private boolean trackingPriorityExit;
+    private KeyJourneyHistory.Session journey;
+
+    void trackJourney(KeyJourneyHistory.Session session) { journey = session; }
+
+    void recordGate(ProximityMonitorRuntime.GateOutcome state, boolean home, boolean washing) {
+        if (journey != null) journey.environment(state, home, washing);
+    }
+
+    void recordDispatch(ControlDirection direction, String state) {
+        if (journey != null) journey.dispatchResult(direction, state);
+    }
     private UnlockPath unlockPath = UnlockPath.NONE;
     private boolean unlockPathReachedNear;
     private long wakeRearmAfterMs = -1L;
@@ -118,6 +134,7 @@ final class CarProximityEngine {
 
     void syncUnlockSelection(long nextRevision) {
         if (unlockSelectionRevision == nextRevision) return;
+        clearPriorityRanging();
         unlockSelectionRevision = nextRevision;
         clearConnectionApproaches();
         unlockEndReason = "";
@@ -132,6 +149,7 @@ final class CarProximityEngine {
     long unlockSelectionRevision() { return unlockSelectionRevision; }
 
     void resetDistanceEvidence() {
+        clearPriorityRanging();
         lateConnection.interruptConnection();
         reconnectVisit.interruptSamples();
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
@@ -193,6 +211,12 @@ final class CarProximityEngine {
         reconnectVisit.clear();
     }
 
+    void clearPriorityRanging() {
+        lastPriorityBandAt = -1L;
+        crossedWeakBoundary = false;
+        trackingPriorityExit = false;
+    }
+
     void resetRangingForAddressChange(long nextRevision, long now) {
         resetRangingForAddressChange(nextRevision, now, null);
     }
@@ -236,12 +260,14 @@ final class CarProximityEngine {
     /** A sleeping phone may not have ticked during a trip. Start the absence clocks
      * when monitoring resumes, without synthesizing a beacon, a link or a distance. */
     void resumeAfterCabin(long now) {
+        clearPriorityRanging();
         lastPresentAtMs = now;
         absentStartedAtMs = -1L;
         if (boundLink == GattState.ABSENT) linkLostAt = now;
     }
 
     void onInCabinAudioDisconnected(long nowElapsedMs) {
+        clearPriorityRanging();
         lockPolicy.rearmNearFromInCabinAudio(nowElapsedMs);
         departureFarRun = false;
         cancelPocketDeparture();
@@ -325,6 +351,7 @@ final class CarProximityEngine {
     }
 
     void onLocalLockTriggered() {
+        clearPriorityRanging();
         confirmedAbsentSinceMs = 0L;
         absentStartedAtMs = -1L;
         inferredLocked = true;
@@ -518,6 +545,7 @@ final class CarProximityEngine {
 
     void selectLockProfile(GalaxyUnlockProfiles.Choice choice) {
         if (Objects.equals(lockProfile, choice)) return;
+        clearPriorityRanging();
         int prevUnlockFarDbm = unlockFarDbm();
         lockProfile = choice;
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
@@ -531,6 +559,12 @@ final class CarProximityEngine {
 
     void markUnlocked() {
         clearConnectionApproaches();
+        // Only the automatic lock paired with this accelerated return needs
+        // a handoff. Manual operations and ordinary visits keep their clock.
+        trackingPriorityExit = lockProfile != null && lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR
+                && lastPriorityBandAt >= 0 && lastSampleAtMs >= lastPriorityBandAt
+                && lastSampleAtMs - lastPriorityBandAt <= APPROACH_RANGING_BOOST_MS;
+        lastPriorityBandAt = -1L;
         unlockEndReason = "";
         unlockPolicy.markUnlocked();
         unlockPath = UnlockPath.REGULAR_UNLOCK;
@@ -605,12 +639,58 @@ final class CarProximityEngine {
         return approachingForUnlock(nowElapsedMs, lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR);
     }
 
-    boolean guardWeakReturn(long now) {
-        // Only consulted during screen-off dwell. Preserve the old far-field cadence
-        // and never grant a return, change eligibility, or extend an expired seed here.
+    private boolean awaitingReturn(long now) {
         return upcoming != null && !unlockPathChosenThisApproach() && !unlockConsumedForVisit
-                && !pocketSuppressed && sampleFresh(now) && lastRssi > unlockPolicy.farThreshold(upcoming)
+                && !pocketSuppressed && sampleFresh(now) && lastRssi > unlockPolicy.farThreshold(upcoming);
+    }
+
+    boolean hasWeakReturnEvidence(long now) {
+        return awaitingReturn(now) && lateConnection.hasRecentWeakSignal(now, tuning);
+    }
+
+    private boolean inReturnBand(long now) {
+        return boundLink == GattState.PRESENT && awaitingReturn(now) && lastRssi < upcoming.dbm()
+                && lockPolicy.visit() != GalaxyProximityPolicy.Visit.NEAR;
+    }
+
+    boolean guardWeakReturn(long now) {
+        return hasWeakReturnEvidence(now) || (GalaxyKeyPowerSavePolicy.bridgeFreshConnection(boundSinceMs, now)
+                && inReturnBand(now));
+    }
+
+    boolean trackingPriorityExit() { return trackingPriorityExit; }
+
+    boolean shouldRecheckRanging(long now, boolean priorityRead) {
+        return hasUnlockApproachTrend(now)
+                || (priorityRead && crossedWeakBoundary && sampleFresh(now) && !pocketSuppressed);
+    }
+
+    // A supplemental read must not remove the next regular read when RSSI
+    // crosses either edge of the weak band. A steady far signal cannot renew it.
+    long lockedReturnIntervalMs(long now) {
+        if (boundLink != GattState.PRESENT || pocketSuppressed || !sampleFresh(now)) return 0L;
+        if (trackingPriorityExit) {
+            // Catch the first falling edge. Never accelerate the far confirmation:
+            // a few seconds of body shielding must not be mistaken for leaving.
+            return GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
+        }
+        if (upcoming == null || unlockConsumedForVisit || unlockPathChosenThisApproach()
+                || lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR || lastRssi >= upcoming.dbm()) return 0L;
+        boolean inBand = lastRssi > unlockPolicy.farThreshold(upcoming);
+        // With both directions armed, missing a short weak dip can also hide
+        // the near visit required for a subsequent independent departure lock.
+        boolean weak = lastRssi <= upcoming.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM
                 && lateConnection.hasRecentWeakSignal(now, tuning);
+        if (inBand && (lockProfile != null || weak)) {
+            lastPriorityBandAt = lastSampleAtMs;
+        }
+        // Cover one slow poll and the fast tick which evaluates the sample.
+        long holdMs = GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS
+                + GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
+        if (lastPriorityBandAt >= 0 && now >= lastPriorityBandAt && now - lastPriorityBandAt <= holdMs) {
+            return GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
+        }
+        return inBand ? GalaxyKeyPowerSavePolicy.GUARDED_CONNECTED_RSSI_INTERVAL_MS : 0L;
     }
 
     void recordStaleUnlockFallback(GalaxyProximityPolicy.Proposal proposal) {
@@ -668,6 +748,7 @@ final class CarProximityEngine {
             }
         }
         if (state != boundLink) {
+            clearPriorityRanging();
             if (state == GattState.ABSENT) {
                 linkLostAt = at;
                 clearPocketApproach();
@@ -681,6 +762,8 @@ final class CarProximityEngine {
                 }
             }
             recordTransition("LINK_" + boundLink, "LINK_" + state, "bound_link_changed");
+            if (journey != null) journey.link(state == GattState.PRESENT);
+            boundSinceMs = state == GattState.PRESENT ? at : -1L;
             boundLink = state;
         }
     }
@@ -700,6 +783,7 @@ final class CarProximityEngine {
 
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
+        if (!Objects.equals(upcoming, next)) lastPriorityBandAt = -1L;
         boolean allowMigration = tuning.resolveFallbackProfile();
         lateConnection.selectPlan(next, allowMigration);
         reconnectVisit.selectPlan(next, allowMigration);
@@ -746,6 +830,7 @@ final class CarProximityEngine {
                          boolean allowApproachFallback, boolean chargingBlocked,
                          Supplier<GalaxyUnlockProfiles.Choice> profileChooser) {
         if (!acceptsSample(sample)) return false;
+        crossedWeakBoundary = false;
         long at = sample.atElapsedMs();
         long now = sample.nowElapsedMs();
         markMonitoringActive(now);
@@ -757,6 +842,7 @@ final class CarProximityEngine {
             currentApproachStartedWallMs = System.currentTimeMillis();
         }
         if (lastSampleAtMs >= 0 && at - lastSampleAtMs > tuning.sampleAgeMs()) {
+            clearPriorityRanging();
             departureFarRun = false;
             if (pocketApproach.qualifiedAt(now, tuning.requestAgeMs()) >= 0L) unlockPolicy.stopWaitingForLock();
             pocketApproach.suspend();
@@ -776,6 +862,8 @@ final class CarProximityEngine {
         int rssi = sample.rssi();
         long retainedBefore = lockPolicy.retainedGaps() + unlockPolicy.retainedGaps();
         if (lockEnabled) lockPolicy.receive(rssi, at, now);
+        if (!lockEnabled || rssi <= farDbm()) trackingPriorityExit = false;
+        if (!unlockEnabled) lastPriorityBandAt = -1L;
         boolean approachFallback = false;
         if (unlockEnabled) {
             boolean trackApproach = allowApproachFallback && !reconnectVisit.confirming() && !unlockPathChosenThisApproach()
@@ -787,6 +875,15 @@ final class CarProximityEngine {
             if (upcoming != null) {
                 if (!unlockConsumedForVisit && !unlockPathChosenThisApproach() && !pocketSuppressed) {
                     int farThreshold = unlockPolicy.farThreshold(upcoming);
+                    int weakBoundary = upcoming.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM;
+                    crossedWeakBoundary = lockEnabled && boundLink == GattState.PRESENT && sampleFresh(now)
+                            && lastRssi > weakBoundary && lastRssi < upcoming.dbm() && rssi <= weakBoundary;
+                    // One fading sample just outside the band must not silence
+                    // a return already being monitored at the guarded interval.
+                    if (boundLink == GattState.PRESENT && sampleFresh(now)
+                            && lastRssi > farThreshold && lastRssi < upcoming.dbm() && rssi <= farThreshold) {
+                        lastPriorityBandAt = at;
+                    }
                     boolean crossedOutOfFar = lastSampleAtMs >= 0 && lastRssi <= farThreshold && rssi > farThreshold;
                     boolean crossedIntoNear = lastSampleAtMs >= 0 && lastRssi < upcoming.dbm()
                             && rssi >= upcoming.dbm();
@@ -848,6 +945,8 @@ final class CarProximityEngine {
         if (unlockEnabled && upcoming != null && confirmedAbsentSinceMs > 0L) {
             evaluateOptimisticReturnUnlock(at, smoothedRssi(ControlDirection.UNLOCK), upcoming.dbm(), chargingBlocked);
         }
+        if (journey != null) journey.signal(unlockEnabled && !unlockConsumedForVisit
+                ? unlockPolicy.signalBand() : lockPolicy.signalBand());
         recordPocketDeparture(lockEnabled, at, rssi);
         rearmPocketVisit(unlockEnabled && upcoming != null, at);
         return true;
@@ -980,6 +1079,8 @@ final class CarProximityEngine {
     }
 
     void suppressPocketVisit(long now) {
+        clearPriorityRanging();
+        if (!pocketSuppressed && journey != null) journey.suppressed();
         cancelQuickRelock();
         clearConnectionApproaches();
         var proposal = unlockPolicy.pending(now);
@@ -1178,6 +1279,7 @@ final class CarProximityEngine {
     void markWaitingForLockReadback() {
         waitingForLockReadback = true;
         if (observed != null) {
+            if (journey != null) journey.dispatchResult(observed.direction(), "readback");
             if (observed == optimisticProposal) optimisticWaitingForLock = true;
             else activePolicy(observed.direction()).waitForLock(observed);
         }
@@ -1191,6 +1293,7 @@ final class CarProximityEngine {
     void recordUnlockEnd(GalaxyProximityPolicy.Proposal proposal, String reason) {
         if (proposal.direction() != ControlDirection.UNLOCK || reason == null || reason.isEmpty()) return;
         unlockEndReason = reason;
+        if (journey != null) journey.unlockEnded(reason);
     }
 
     /** Returns the reason when an observed request ends while waiting. */
@@ -1223,6 +1326,10 @@ final class CarProximityEngine {
             if (!expired && waitingForLockReadback) reason += "，此前在等待官方锁态";
             recordUnlockEnd(observed, reason);
             if (!waitingReason.isEmpty()) cancelledReason = reason;
+        }
+        if (journey != null) {
+            if (next != null) journey.proposed(next.direction());
+            else if (observed != null) journey.expired(waitingForLockReadback);
         }
         observed = next;
         clearWaitState();

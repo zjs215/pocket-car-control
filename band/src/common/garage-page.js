@@ -10,6 +10,8 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
 import manifest from '../manifest.json'
 import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
+import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
+import { buildVelaSquareHudSlots, createDisabledSquareBandSpec, resolveVelaSquareBandSpec } from './square-band-dial.js'
 
 const ACTIONS = [
   ['lock', '车锁'],
@@ -48,6 +50,23 @@ const CONNECT_WAIT_INTERVAL_MS = 400
 const CONTROL_STATUS_INTERVAL_MS = 1500
 const PHONE_CONFIRM_INTERVAL_MS = 2500
 const TOAST_DURATION_MS = 2800
+const BLOCKED_TOAST_DURATION_MS = 5200
+
+function summarizeBlockedControlNotice(message) {
+  const raw = typeof message === 'string' ? message.trim() : ''
+  if (!raw) return '未发送：操作被拦截，请在手机核对'
+  if (/允许跳转官方\s*App|前台执行/.test(raw)) {
+    return '未发送：请在手机开启允许跳转官方 App'
+  }
+  const body = raw.replace(/^未发送[：:\s]*/, '')
+  return '未发送：' + (body.length > 20 ? body.slice(0, 20) + '…' : body)
+}
+
+function formatBlockedReceiptToast(message) {
+  const raw = typeof message === 'string' ? message.trim() : ''
+  if (!raw) return '未发送：操作被拦截，请在手机核对'
+  return /^未发送[：:\s]/.test(raw) ? raw : ('未发送：' + raw)
+}
 const PROTOCOL = 1
 const MIN_PHONE_APP = '0.1.14'
 const COMPACT_EXECUTE_ACK = 'compact_execute_ack'
@@ -224,6 +243,13 @@ function energyReading(km, percent) {
   if (typeof km === 'number' && km >= 0) return { value: String(km), unit: '\u00a0km' }
   if (percent !== null) return { value: String(percent), unit: '%' }
   return { value: '—', unit: '\u00a0km' }
+}
+
+function estimateEnergyBarPercent(km, refSpan) {
+  if (typeof km !== 'number' || !isFinite(km) || km < 0) return null
+  if (km === 0) return 0
+  const span = Math.max(km, refSpan)
+  return Math.max(1, Math.min(100, Math.round((km * 100) / span)))
 }
 
 function totalReading(data, electricPercent, fuelPercent, dial) {
@@ -444,6 +470,9 @@ export function createGaragePage(options = {}) {
     pickerFocusId: '',
     switchingVehicleId: '',
     dialScale: 'M',
+    dialRingCfg: null,
+    cachedOuterRing: null,
+    cachedSquareBand: null,
     showSettings: true,
     gestureSettingsOverride: false,
     brand: 'GALAXY',
@@ -462,6 +491,8 @@ export function createGaragePage(options = {}) {
     fuelUnit: '\u00a0km',
     electricPercent: null,
     fuelPercent: null,
+    electricBarPercent: null,
+    fuelBarPercent: null,
     motion: '等待车况',
     updated: '等待车况',
     emptyLabel: '在手机打开「口袋车控」绑定车辆后即可抬腕控车',
@@ -710,6 +741,63 @@ export function createGaragePage(options = {}) {
       const s = this.dialScaleTag
       return s ? (' dial-round-tile-' + s) : ''
     },
+    squareBandDial() {
+      if (this.layoutProfile === 'circle') return createDisabledSquareBandSpec()
+      return resolveVelaSquareBandSpec({
+        profile: this.layoutProfile,
+        lite: LITE,
+        twoPage: this.useTwoPageShell,
+        dial: this.dialRingCfg || this.dial,
+        electricPercent: this.electricPercent,
+        fuelPercent: this.fuelPercent,
+        electricBarPercent: this.electricBarPercent,
+        fuelBarPercent: this.fuelBarPercent,
+        total: this.total,
+        totalUnit: this.totalUnit,
+        motion: this.motion,
+        vehicleType: this.vehicleType,
+        themeDay: this.themeDay && !this.useTwoPageShell,
+        cachedSpec: this.cachedSquareBand
+      })
+    },
+    isSquareBentoLayout() {
+      return this.layoutProfile === 'square' && !this.compatibilityNotice
+        && this.squareBandDial.sqLayout === 'bento_2x2'
+    },
+    isSquareHudLayout() {
+      return this.layoutProfile === 'square' && !this.compatibilityNotice
+        && this.squareBandDial.sqLayout === 'hud_dock'
+    },
+    squareHudSlots() {
+      if (!this.isSquareHudLayout) return []
+      return buildVelaSquareHudSlots(this.singleControlRows)
+    },
+    outerRing() {
+      if (this.layoutProfile !== 'circle') return createDisabledOuterRingSpec()
+      return resolveVelaOuterRingSpec({
+        isRound: true,
+        lite: LITE_ROUND_PAGE,
+        dial: this.dialRingCfg,
+        electricPercent: this.electricPercent,
+        fuelPercent: this.fuelPercent,
+        electricBarPercent: this.electricBarPercent,
+        fuelBarPercent: this.fuelBarPercent,
+        total: this.total,
+        totalUnit: this.totalUnit,
+        motion: this.motion,
+        vehicleType: this.vehicleType,
+        themeDay: this.themeDay,
+        cachedRing: this.cachedOuterRing
+      })
+    },
+    isOrbitalRoundDock() {
+      return this.layoutProfile === 'circle' && !this.compatibilityNotice
+        && this.outerRing.roundLayout === 'orbital_dock'
+    },
+    orbitalSlots() {
+      if (!this.isOrbitalRoundDock) return []
+      return buildVelaOrbitalSlots(this.singleControlRows)
+    },
     dialSquareModelScale() {
       const s = this.dialScaleTag
       return s ? (' dial-sq-model-' + s) : ''
@@ -741,6 +829,7 @@ export function createGaragePage(options = {}) {
     this.available = []
     this.mapped = []
     this.controlNotice = ''
+    this.blockedNoticeSticky = ''
     this.blockedControls = {}
     this.cachedVehicle = false
     this.lockUnlocked = false
@@ -975,8 +1064,23 @@ export function createGaragePage(options = {}) {
     })
   },
 
+  prefersCropCarImage(dialOverride) {
+    const d = dialOverride !== undefined ? dialOverride : (this.dialRingCfg || this.dial)
+    if (!d || typeof d !== 'object') return false
+    if (this.layoutProfile === 'capsule') {
+      const capCar = typeof d.capCar === 'string' ? d.capCar : d.bdCar
+      return capCar === 'headlight_crop'
+    }
+    if (this.layoutProfile === 'rect') {
+      const rectCar = typeof d.rectCar === 'string' ? d.rectCar : d.bdCar
+      return rectCar === 'headlight_crop'
+    }
+    return false
+  },
+
   carImageCacheKey() {
-    return this.vehicleId ? (this.brand + '#' + this.vehicleId) : this.brand
+    const base = this.vehicleId ? (this.brand + '#' + this.vehicleId) : this.brand
+    return this.prefersCropCarImage() ? (base + ':crop') : base
   },
 
   lookupCarImageEntry() {
@@ -1096,6 +1200,7 @@ export function createGaragePage(options = {}) {
     }
     if (this.layoutProfile === next) {
       this.ui = layoutClasses(next)
+      this.refreshWatchHomeUi()
       if (this.isCircularProfile() && !this.circleTwoPageLoaded) this.loadCircleTwoPageSetting()
       else if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) this.loadRectTwoPageSetting()
       if (LITE) this.updateRows()
@@ -1105,10 +1210,21 @@ export function createGaragePage(options = {}) {
     this.ui = layoutClasses(next)
     this.updateRows()
     this.refreshTheme()
+    this.refreshWatchHomeUi()
     if (this.isCircularProfile()) this.loadCircleTwoPageSetting()
     else if (this.canSyncBandDisplay()) this.loadRectTwoPageSetting()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
+  },
+
+  refreshWatchHomeUi() {
+    const base = watchHomeClasses(this.watchHomeSize || 'standard', this.layoutProfile, this.shortRect)
+    if (this.layoutProfile !== 'circle') {
+      const spec = this.squareBandDial
+      if (spec && spec.watchMileageClass) base.mileagePage += spec.watchMileageClass
+      if (spec && spec.watchCarClass) base.car += spec.watchCarClass
+    }
+    this.watchHomeUi = base
   },
 
   isCircularProfile() {
@@ -1287,6 +1403,8 @@ export function createGaragePage(options = {}) {
       this.displayParking(null, '')
       this.storedSnapshot = ''
       writeSnapshot('', () => {})
+      this.cachedOuterRing = null
+      this.cachedSquareBand = null
     }
     this.vehicleId = id
   },
@@ -1311,6 +1429,7 @@ export function createGaragePage(options = {}) {
       }
       if (snapshot.dial && typeof snapshot.dial === 'object') {
         this.dial = snapshot.dial
+        this.dialRingCfg = snapshot.dial
         this.dialScale = snapshot.dial.scale === 'S' || snapshot.dial.scale === 'L' ? snapshot.dial.scale : 'M'
         this.showSettings = snapshot.dial.settings !== false
       }
@@ -1322,6 +1441,7 @@ export function createGaragePage(options = {}) {
       this.lockUnlocked = isVehicleUnlocked(snapshot.lockState, snapshot.motion)
       this.displayParking(snapshot, snapshot.vehicleId)
       this.showVehicle(snapshot)
+      this.syncOuterRingCache()
       this.storedSnapshot = value
       this.modeLabel = '离线缓存'
       this.mapped = knownActions(snapshot.mapped).slice(0, homeActions(this.brand, this.dial))
@@ -1331,6 +1451,8 @@ export function createGaragePage(options = {}) {
       this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped, this.controlStates)
       this.updateRows()
       this.snapshotChecked = true
+      if (!this.dialRingCfg && this.dial) this.dialRingCfg = this.dial
+      this.syncSquareBandDialState()
       this.resolveCarImageCache()
       this.updateHomeLayoutReady()
     }, () => {
@@ -2026,6 +2148,7 @@ export function createGaragePage(options = {}) {
         this.watchPage = 0
       }
       this.updateRows()
+      this.syncSquareBandDialState()
     }
     this.updateHomeLayoutReady()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
@@ -2074,6 +2197,7 @@ export function createGaragePage(options = {}) {
       this.watchPage = 0
     }
     this.updateRows()
+    this.syncSquareBandDialState()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
   },
@@ -2437,11 +2561,12 @@ export function createGaragePage(options = {}) {
     return this.features === null ? typeof feature === 'string' : this.features.indexOf(feature || type) >= 0
   },
 
-  showToast(message) {
+  showToast(message, durationMs = TOAST_DURATION_MS) {
     if (!this.visible || !message) return
     this.clearToast()
     this.toastText = message
-    this.toastTimer = setTimeout(() => this.clearToast(), TOAST_DURATION_MS)
+    const ttl = typeof durationMs === 'number' && durationMs > 0 ? durationMs : TOAST_DURATION_MS
+    this.toastTimer = setTimeout(() => this.clearToast(), ttl)
   },
 
   clearToast() {
@@ -2449,6 +2574,7 @@ export function createGaragePage(options = {}) {
     this.toastTimer = null
     this.toastText = ''
     this.receiptShowing = false
+    this.blockedNoticeSticky = ''
   },
 
   showExecutionReceipt(status, message, command = '') {
@@ -2457,11 +2583,14 @@ export function createGaragePage(options = {}) {
       text = command ? '已发送「' + command + '」' : '指令已发送'
     } else if (status === 'unknown') {
       text = (text ? text + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
+    } else if (status === 'blocked') {
+      text = formatBlockedReceiptToast(text)
     }
     if (status === WAITING_UNLOCK_FEATURE && text) {
       text = text + '（右滑/返回可取消）'
     }
-    this.showToast(text)
+    const duration = status === 'blocked' ? BLOCKED_TOAST_DURATION_MS : TOAST_DURATION_MS
+    this.showToast(text, duration)
     this.receiptShowing = !!text
     if (status === 'dispatched' || status === WAITING_UNLOCK_FEATURE) this.vibrateShort()
     else this.vibrateFailure()
@@ -2533,6 +2662,8 @@ export function createGaragePage(options = {}) {
     this.receiptShowing = true
     this.scheduleStatus()
   },
+
+  onBackdropAbsorb() {},
 
   toggleRange() {
     if (this.confirmTitle || this.vehiclePickerOpen || !this.rangeBreakdown.length) return
@@ -3054,8 +3185,9 @@ export function createGaragePage(options = {}) {
         && (action.indexOf('lynk_') === 0
           || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported, this.tapActions) || action === 'lock' && this.cachedVehicle)))) {
       const reason = this.blockedControls[action]
+      const serverNotice = this.blockedNoticeSticky && this.controlNotice === this.blockedNoticeSticky ? '' : this.controlNotice
       const notice = this.controlDirectionsSupported || action === 'lock'
-        ? this.controlNotice || (typeof reason === 'string' && reason) || '请刷新车况，核对按钮状态'
+        ? serverNotice || (typeof reason === 'string' && reason) || this.controlNotice || '请刷新车况，核对按钮状态'
         : '请更新手机端后使用此项车控'
       this.showToast(notice)
       this.vibrateFailure()
@@ -3279,7 +3411,10 @@ export function createGaragePage(options = {}) {
     this.lynkControlLabels = {}
     this.controlStates = {}
     this.dial = null
+    this.dialRingCfg = null
+    this.cachedSquareBand = null
     this.dialScale = 'M'
+    this.refreshWatchHomeUi()
     this.showSettings = true
     this.imageSync = null
     this.carImageHash = ''
@@ -3446,6 +3581,17 @@ export function createGaragePage(options = {}) {
       this.recordEvent('recv', request, 'execute_ack:' + reply.status)
       this.clearRequest()
       this.clearConfirmation()
+      if (reply.status === 'blocked') {
+        const shortNotice = summarizeBlockedControlNotice(reply.message)
+        this.controlPending = false
+        this.statusOnly = true
+        this.showExecutionReceipt('blocked', reply.message, command)
+        this.blockedNoticeSticky = shortNotice
+        this.controlNotice = shortNotice
+        this.updateRows()
+        this.syncStatus()
+        return
+      }
       this.controlPending = true
       this.controlNotice = ''
       this.available = []
@@ -3562,9 +3708,19 @@ export function createGaragePage(options = {}) {
     this.phoneConfirmation = reply.phoneConfirmation === true
     const previousNotice = this.controlNotice
     const wasControlPending = this.controlPending
-    this.controlNotice = typeof reply.controlNotice === 'string' ? reply.controlNotice : ''
+    const incomingNotice = typeof reply.controlNotice === 'string' ? reply.controlNotice : ''
+    const nextPending = reply.controlPending === true || this.phoneConfirmation
+    if (incomingNotice || nextPending || (request.type === 'execute' && reply.status !== 'blocked')) {
+      this.blockedNoticeSticky = ''
+      this.controlNotice = incomingNotice
+    } else if (request.type === 'status' && this.receiptShowing && this.blockedNoticeSticky) {
+      this.controlNotice = this.blockedNoticeSticky
+    } else {
+      this.blockedNoticeSticky = ''
+      this.controlNotice = ''
+    }
     this.blockedControls = reply.blocked && typeof reply.blocked === 'object' ? reply.blocked : {}
-    this.controlPending = reply.controlPending === true || this.phoneConfirmation
+    this.controlPending = nextPending
     if (this.phoneConfirmation) this.controlNotice = '请在手机确认' + this.brandName() + '操作'
     const externalBrand = !['GALAXY', 'LYNKCO', 'GEELY', 'ZEEKR'].includes(this.brand)
     const forBrand = ids => knownActions(ids).filter(id => {
@@ -3679,6 +3835,11 @@ export function createGaragePage(options = {}) {
       if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token, reply.remainingMs, reply.queueId)
       else this.clearWaitingUnlockCancel()
       this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
+      if (reply.status === 'blocked') {
+        const shortNotice = summarizeBlockedControlNotice(reply.message)
+        this.blockedNoticeSticky = shortNotice
+        this.controlNotice = shortNotice
+      }
     } else if (request.type !== 'status') {
       const dispatched = (request.type === 'execute' && reply.status === 'dispatched')
         || (request.type === 'open_phone' && (reply.status === 'opened' || reply.status === 'notified'))
@@ -3689,7 +3850,9 @@ export function createGaragePage(options = {}) {
       } else if (reply.status === 'confirm' && (directionChanged || lynkTargetUnavailable)) {
         message = '按钮状态已变化，请重新选择'
       }
-      this.showToast(typeof message === 'string' ? message : '')
+      const duration = (request.type === 'prepare' || request.type === 'execute') && reply.status === 'blocked'
+        ? BLOCKED_TOAST_DURATION_MS : TOAST_DURATION_MS
+      this.showToast(typeof message === 'string' ? message : '', duration)
       if (dispatched) this.vibrateShort()
       else if (request.type === 'prepare' || request.type === 'execute') this.vibrateFailure()
     } else if ((!this.receiptShowing || this.phoneConfirmation)
@@ -3708,8 +3871,15 @@ export function createGaragePage(options = {}) {
         }
       }
       this.themeChunksSinceStatus = 0
-      const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
-      const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
+      const useCropCar = this.prefersCropCarImage()
+        && typeof reply.carCropHash === 'string' && reply.carCropHash
+        && typeof reply.carCropChunks === 'number' && reply.carCropChunks > 0
+      const imageHash = useCropCar
+        ? reply.carCropHash
+        : (typeof reply.carImageHash === 'string' ? reply.carImageHash : '')
+      const imageChunks = useCropCar
+        ? reply.carCropChunks
+        : (typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0)
       if (reply.noCarImage === true && !imageHash) {
         this.imageSync = null
         const found = this.lookupCarImageEntry()
@@ -3917,7 +4087,9 @@ export function createGaragePage(options = {}) {
 
   receiveDial(dial) {
     if (!dial || typeof dial !== 'object') return
+    const prevCrop = this.prefersCropCarImage(this.dialRingCfg || this.dial)
     this.dial = dial
+    this.dialRingCfg = dial
     this.dialScale = dial.scale === 'S' || dial.scale === 'L' ? dial.scale : 'M'
     this.showSettings = dial.settings !== false
     if (this.showSettings) this.gestureSettingsOverride = false
@@ -3939,8 +4111,56 @@ export function createGaragePage(options = {}) {
         clearCachedCarImage(this.carImageCache, this.brand, staleUri)
       }
     }
+    if (dial.car !== 'off' && prevCrop !== this.prefersCropCarImage(dial)) {
+      this.imageSync = null
+      const found = this.lookupCarImageEntry()
+      if (found.entry && this.failedCarImageHash !== found.entry.hash) {
+        this.carImageHash = found.entry.hash
+        this.carImageUri = found.entry.uri
+        this.carImageSrc = found.entry.uri
+        this.carImageFromCache = true
+      } else {
+        this.carImageHash = ''
+        this.carImageUri = ''
+        this.carImageFromCache = false
+      }
+    }
     if (dial.title === false && this.vehicleName) {
       this.vehicleName = ''
+    }
+    this.syncOuterRingCache()
+    this.syncSquareBandDialState()
+  },
+
+  syncSquareBandDialState() {
+    if (this.layoutProfile !== 'circle' && (this.dialRingCfg || this.dial)) {
+      const next = this.squareBandDial
+      if (next && next.perimeterEnabled && next.hasTelemetry) {
+        this.cachedSquareBand = next
+      }
+    }
+    this.refreshWatchHomeUi()
+  },
+
+  syncOuterRingCache() {
+    if (this.layoutProfile !== 'circle' || !this.dialRingCfg) return
+    const next = resolveVelaOuterRingSpec({
+      isRound: true,
+      lite: LITE_ROUND_PAGE,
+      dial: this.dialRingCfg,
+      electricPercent: this.electricPercent,
+      fuelPercent: this.fuelPercent,
+      electricBarPercent: this.electricBarPercent,
+      fuelBarPercent: this.fuelBarPercent,
+      total: this.total,
+      totalUnit: this.totalUnit,
+      motion: this.motion,
+      vehicleType: this.vehicleType,
+      themeDay: this.themeDay,
+      cachedRing: this.cachedOuterRing
+    })
+    if (next.enabled && next.hasTelemetry) {
+      this.cachedOuterRing = next
     }
   },
 
@@ -3951,6 +4171,16 @@ export function createGaragePage(options = {}) {
     const evKmSource = (typeof data.electricKm === 'number' && data.electricKm >= 0)
       ? data.electricKm
       : (this.dial && typeof this.dial.evKm === 'number' && this.dial.evKm >= 0 ? this.dial.evKm : data.electricKm)
+    const evKmNum = (typeof evKmSource === 'number' && isFinite(evKmSource) && evKmSource >= 0) ? evKmSource : null
+    const fuelKmNum = (this.vehicleType !== 'two_wheel' && typeof data.fuelKm === 'number' && isFinite(data.fuelKm) && data.fuelKm >= 0)
+      ? data.fuelKm
+      : null
+    this.electricBarPercent = this.electricPercent !== null
+      ? this.electricPercent
+      : estimateEnergyBarPercent(evKmNum, this.vehicleType === 'two_wheel' ? 100 : 500)
+    this.fuelBarPercent = this.vehicleType === 'two_wheel'
+      ? null
+      : (this.fuelPercent !== null ? this.fuelPercent : estimateEnergyBarPercent(fuelKmNum, 800))
     const electric = energyReading(evKmSource, this.electricPercent)
     const fuel = energyReading(data.fuelKm, this.fuelPercent)
     this.total = total.value
@@ -3971,6 +4201,8 @@ export function createGaragePage(options = {}) {
     this.vehicleReady = data.updatedAt > 0 || total.value !== '—' || electric.value !== '—'
       || fuel.value !== '—' || (!!motion && !['状态未知', '未知', '--', '—', '等待车况'].includes(motion))
     this.updateRangeBreakdown()
+    this.syncOuterRingCache()
+    this.syncSquareBandDialState()
   },
 
   updateRangeBreakdown() {
@@ -3981,10 +4213,10 @@ export function createGaragePage(options = {}) {
     }
     const readings = []
     if (this.electric !== '—') {
-      readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricPercent })
+      readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricBarPercent })
     }
     if (this.vehicleType !== 'two_wheel' && this.fuel !== '—') {
-      readings.push({ id: 'fuel', value: this.fuel + this.fuelUnit, percent: this.fuelPercent })
+      readings.push({ id: 'fuel', value: this.fuel + this.fuelUnit, percent: this.fuelBarPercent })
     }
     this.rangeBreakdown = readings
     if (!readings.length) this.showTotalRange = false

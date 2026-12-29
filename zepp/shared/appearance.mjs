@@ -370,3 +370,441 @@ export function groupSlotRows(slots) {
   }
   return rows
 }
+
+const OUTER_RING_STYLES = ['none', 'arc_270', 'dual_split', 'ticks_360']
+const ROUND_LAYOUTS = ['classic_stack', 'cockpit_card', 'chrono_numeral', 'orbital_dock']
+const TOTAL_ZEPP_TICKS = 18
+
+function clampPct(val) {
+  if (typeof val !== 'number' || !isFinite(val)) return 0
+  return Math.max(0, Math.min(100, Math.round(val)))
+}
+
+function isChargingText(motion) {
+  const value = typeof motion === 'string' ? motion.trim() : ''
+  if (!value) return false
+  const cleaned = value.replace(/未充电|未插枪|已充满|充电完成|充电结束|补能完成/g, '')
+  return /正在充电|充电中|^充电$|充电剩余|(?:预计|剩余|还需|约|\d).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪/.test(cleaned)
+}
+
+export function resolveCircularOuterRingSpec(isRound, dialConfig, viewState, cachedRing, themeDay) {
+  const disabled = {
+    enabled: false,
+    hasTelemetry: false,
+    style: 'none',
+    roundLayout: 'classic_stack',
+    channel: 'ev',
+    primaryPct: 0,
+    secondaryPct: -1,
+    state: 'normal',
+    primaryLow: false,
+    secondaryLow: false,
+    primaryColor: 0,
+    secondaryColor: 0,
+    trackColor: 0,
+    badgeText: '',
+    activeSegments: 0,
+    totalSegments: TOTAL_ZEPP_TICKS
+  }
+  if (!isRound || !dialConfig || typeof dialConfig !== 'object') {
+    return disabled
+  }
+  const rawStyle = typeof dialConfig.ring === 'string' ? dialConfig.ring.trim().toLowerCase() : 'none'
+  const style = OUTER_RING_STYLES.indexOf(rawStyle) !== -1 ? rawStyle : 'none'
+  const rawLayout = typeof dialConfig.roundLayout === 'string' ? dialConfig.roundLayout.trim().toLowerCase() : 'classic_stack'
+  const roundLayout = ROUND_LAYOUTS.indexOf(rawLayout) !== -1 ? rawLayout : 'classic_stack'
+
+  if (style === 'none' && roundLayout === 'classic_stack') {
+    return disabled
+  }
+
+  const twoWheel = !!(viewState && viewState.vehicleType === 'two_wheel')
+  let hasTelemetry = false
+  let channel = 'ev'
+  let primaryPct = 0
+  let secondaryPct = -1
+  let state = 'normal'
+  let primaryLow = false
+  let secondaryLow = false
+  let primaryEstimated = false
+  let secondaryEstimated = false
+
+  if (typeof dialConfig.ringPct === 'number' && isFinite(dialConfig.ringPct)) {
+    hasTelemetry = true
+    const rawCh = typeof dialConfig.ringCh === 'string' ? dialConfig.ringCh.trim().toLowerCase() : 'ev'
+    channel = twoWheel ? 'ev' : ((rawCh === 'fuel' || rawCh === 'dual') ? rawCh : 'ev')
+    primaryPct = clampPct(dialConfig.ringPct)
+    primaryEstimated = dialConfig.ringEst === true
+    if (!twoWheel && channel === 'dual' && typeof dialConfig.ringSubPct === 'number' && isFinite(dialConfig.ringSubPct) && dialConfig.ringSubPct >= 0) {
+      secondaryPct = clampPct(dialConfig.ringSubPct)
+      secondaryEstimated = dialConfig.ringSubEst === true
+    } else if (channel === 'dual') {
+      channel = 'ev'
+    }
+    const rawSt = typeof dialConfig.ringState === 'string' ? dialConfig.ringState.trim().toLowerCase() : 'normal'
+    state = (rawSt === 'charging' || rawSt === 'low') ? rawSt : 'normal'
+    primaryLow = dialConfig.ringLow === true || state === 'low' || primaryPct < (channel === 'fuel' ? 15 : 20)
+    secondaryLow = channel === 'dual' && (dialConfig.ringSubLow === true || (secondaryPct >= 0 && secondaryPct < 15))
+  } else {
+    // Fallback for live config push (where dial omits ringPct): inspect viewState energyItems / hero / cachedRing
+    let evPct = null
+    let fuelPct = null
+    let evEst = false
+    let fuelEst = false
+    const items = (viewState && Array.isArray(viewState.energyItems)) ? viewState.energyItems : []
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      if (!it || typeof it !== 'object') continue
+      if (it.id === 'electric' && it.hasBar && typeof it.percent === 'number') {
+        evPct = clampPct(it.percent)
+        evEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+      if (!twoWheel && it.id === 'fuel' && it.hasBar && typeof it.percent === 'number') {
+        fuelPct = clampPct(it.percent)
+        fuelEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+    }
+    if (evPct === null && viewState && viewState.heroUnit === '%' && /^\d+$/.test(String(viewState.heroValue || ''))) {
+      evPct = clampPct(Number(viewState.heroValue))
+    }
+    if (evPct !== null || fuelPct !== null) {
+      hasTelemetry = true
+      const charging = isChargingText(viewState && viewState.motion)
+      const wantsDual = !twoWheel && (style === 'dual_split' || dialConfig.ringMetric === 'dual_energy') && evPct !== null && fuelPct !== null
+      if (wantsDual) {
+        channel = 'dual'
+        primaryPct = evPct
+        secondaryPct = fuelPct
+        primaryEstimated = evEst
+        secondaryEstimated = fuelEst
+        primaryLow = evPct < 20
+        secondaryLow = fuelPct < 15
+        state = charging ? 'charging' : ((primaryLow && secondaryLow) ? 'low' : 'normal')
+      } else if (!twoWheel && (dialConfig.ringMetric === 'fuel_pct' || evPct === null) && fuelPct !== null) {
+        channel = 'fuel'
+        primaryPct = fuelPct
+        primaryEstimated = fuelEst
+        primaryLow = fuelPct < 15
+        state = charging ? 'charging' : (primaryLow ? 'low' : 'normal')
+      } else {
+        channel = 'ev'
+        primaryPct = evPct !== null ? evPct : fuelPct
+        primaryEstimated = evPct !== null ? evEst : fuelEst
+        primaryLow = primaryPct < 20
+        state = charging ? 'charging' : (primaryLow ? 'low' : 'normal')
+      }
+    } else if (cachedRing && cachedRing.hasTelemetry) {
+      hasTelemetry = true
+      channel = twoWheel ? 'ev' : cachedRing.channel
+      primaryPct = clampPct(cachedRing.primaryPct)
+      secondaryPct = (!twoWheel && cachedRing.secondaryPct >= 0) ? clampPct(cachedRing.secondaryPct) : -1
+      primaryEstimated = cachedRing.primaryEstimated === true
+      secondaryEstimated = cachedRing.secondaryEstimated === true
+      if (!twoWheel && style === 'dual_split' && secondaryPct >= 0) channel = 'dual'
+      else if (channel === 'dual' && style !== 'dual_split' && dialConfig.ringMetric !== 'dual_energy') {
+        channel = 'ev'
+        secondaryPct = -1
+        secondaryEstimated = false
+      }
+      state = cachedRing.state
+      primaryLow = cachedRing.primaryLow
+      secondaryLow = channel === 'dual' && cachedRing.secondaryLow
+    }
+  }
+
+  const charging = state === 'charging'
+  let primaryColor
+  if (charging) {
+    primaryColor = themeDay ? 0x059669 : 0x10b981
+  } else if (primaryLow || state === 'low') {
+    primaryColor = primaryPct <= 8 ? 0xf97066 : 0xf59e0b
+  } else if (channel === 'fuel') {
+    primaryColor = themeDay ? 0x2563eb : 0x60a5fa
+  } else {
+    primaryColor = themeDay ? 0x0d9488 : 0x34d399
+  }
+
+  let secondaryColor
+  if (charging) {
+    secondaryColor = themeDay ? 0x0284c7 : 0x38bdf8
+  } else if (secondaryLow) {
+    secondaryColor = 0xf59e0b
+  } else if (channel === 'dual' && secondaryPct >= 0) {
+    secondaryColor = themeDay ? 0x2563eb : 0x60a5fa
+  } else {
+    secondaryColor = primaryColor
+  }
+
+  const trackColor = themeDay ? 0xc6d5e6 : 0x223349
+  const enabled = style !== 'none'
+  let badgeText = ''
+  if (enabled && hasTelemetry && style !== 'ticks_360' && roundLayout !== 'orbital_dock') {
+    const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
+    if (style === 'dual_split' && channel === 'dual' && secondaryPct >= 0) {
+      if (!primaryEstimated && !secondaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+      } else if (!primaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else if (!secondaryEstimated) {
+        badgeText = (secondaryLow ? '⚠ ' : '') + '油' + secondaryPct + '%'
+      }
+    } else if (!primaryEstimated) {
+      if (!twoWheel && channel === 'fuel') {
+        badgeText = prefix + '油' + primaryPct + '%'
+      } else if (!twoWheel && style === 'dual_split') {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else {
+        badgeText = prefix + primaryPct + '%'
+      }
+    }
+  }
+
+  const activeSegments = !enabled || primaryPct <= 0
+    ? 0
+    : Math.max(1, Math.round(TOTAL_ZEPP_TICKS * (primaryPct / 100)))
+
+  return {
+    enabled: enabled,
+    hasTelemetry: hasTelemetry,
+    style: style,
+    roundLayout: roundLayout,
+    channel: channel,
+    primaryPct: primaryPct,
+    secondaryPct: secondaryPct,
+    state: state,
+    primaryLow: primaryLow,
+    secondaryLow: secondaryLow,
+    primaryEstimated: primaryEstimated,
+    secondaryEstimated: secondaryEstimated,
+    primaryColor: primaryColor,
+    secondaryColor: secondaryColor,
+    trackColor: trackColor,
+    badgeText: badgeText,
+    activeSegments: activeSegments,
+    totalSegments: TOTAL_ZEPP_TICKS
+  }
+}
+
+export function computeOrbitalButtonCenters(screenW, screenH, count) {
+  const n = Math.max(0, Math.min(4, Math.floor(count || 0)))
+  if (n === 0) return []
+  const size = Math.min(screenW || 480, screenH || 480)
+  const cx = (screenW || 480) / 2
+  const cy = (screenH || 480) / 2
+  const scale = size / 480
+  const orbitR = Math.round(146 * scale)
+  const diameter = Math.round((n >= 4 ? 82 : 88) * scale)
+  const angles = n === 1
+    ? [90]
+    : (n === 2 ? [116, 64] : (n === 3 ? [130, 90, 50] : [142, 107, 73, 38]))
+  const out = []
+  for (let i = 0; i < n; i++) {
+    const rad = angles[i] * Math.PI / 180
+    out.push({
+      cx: Math.round(cx + Math.cos(rad) * orbitR),
+      cy: Math.round(cy + Math.sin(rad) * orbitR - Math.round(22 * scale)),
+      diameter: diameter
+    })
+  }
+  return out
+}
+
+const SQUARE_STYLES = ['none', 'squircle_halo', 'dual_rail']
+const SQUARE_LAYOUTS = ['classic', 'bento_2x2', 'hud_dock']
+
+export function resolveSquareWatchDialSpec(isRound, dialConfig, viewState, cachedSpec, themeDay) {
+  const disabled = {
+    enabled: false,
+    perimeterEnabled: false,
+    hasTelemetry: false,
+    sqStyle: 'none',
+    sqLayout: 'classic',
+    channel: 'ev',
+    primaryPct: 0,
+    secondaryPct: -1,
+    secondaryRenderPct: 0,
+    state: 'normal',
+    primaryLow: false,
+    secondaryLow: false,
+    primaryColor: 0,
+    secondaryColor: 0,
+    trackColor: 0,
+    badgeText: ''
+  }
+  if (isRound || !dialConfig || typeof dialConfig !== 'object') {
+    return disabled
+  }
+  const rawStyle = typeof dialConfig.sqStyle === 'string' ? dialConfig.sqStyle.trim().toLowerCase() : 'none'
+  const sqStyle = SQUARE_STYLES.indexOf(rawStyle) !== -1 ? rawStyle : 'none'
+  const rawLayout = typeof dialConfig.sqLayout === 'string' ? dialConfig.sqLayout.trim().toLowerCase() : 'classic'
+  const sqLayout = SQUARE_LAYOUTS.indexOf(rawLayout) !== -1 ? rawLayout : 'classic'
+  const perimeterEnabled = sqStyle !== 'none'
+  const enabled = perimeterEnabled || sqLayout !== 'classic'
+  if (!enabled) {
+    return disabled
+  }
+
+  const twoWheel = !!(viewState && viewState.vehicleType === 'two_wheel')
+  const isDualRail = sqStyle === 'dual_rail'
+  let hasTelemetry = false
+  let channel = 'ev'
+  let primaryPct = 0
+  let secondaryPct = -1
+  let state = 'normal'
+  let primaryLow = false
+  let secondaryLow = false
+
+  if (typeof dialConfig.ringPct === 'number' && isFinite(dialConfig.ringPct)) {
+    hasTelemetry = true
+    const rawCh = typeof dialConfig.ringCh === 'string' ? dialConfig.ringCh.trim().toLowerCase() : 'ev'
+    channel = twoWheel ? 'ev' : ((rawCh === 'fuel' || rawCh === 'dual') ? rawCh : 'ev')
+    primaryPct = clampPct(dialConfig.ringPct)
+    if (!twoWheel && channel === 'dual' && typeof dialConfig.ringSubPct === 'number' && isFinite(dialConfig.ringSubPct) && dialConfig.ringSubPct >= 0) {
+      secondaryPct = clampPct(dialConfig.ringSubPct)
+    } else if (channel === 'dual') {
+      channel = 'ev'
+    }
+    const rawSt = typeof dialConfig.ringState === 'string' ? dialConfig.ringState.trim().toLowerCase() : 'normal'
+    state = (rawSt === 'charging' || rawSt === 'low') ? rawSt : 'normal'
+    primaryLow = dialConfig.ringLow === true || state === 'low' || primaryPct < (channel === 'fuel' ? 15 : 20)
+    secondaryLow = channel === 'dual' && (dialConfig.ringSubLow === true || (secondaryPct >= 0 && secondaryPct < 15))
+  } else {
+    let evPct = null
+    let fuelPct = null
+    const items = (viewState && Array.isArray(viewState.energyItems)) ? viewState.energyItems : []
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      if (!it || typeof it !== 'object') continue
+      if (it.id === 'electric' && it.hasBar && typeof it.percent === 'number') evPct = clampPct(it.percent)
+      if (!twoWheel && it.id === 'fuel' && it.hasBar && typeof it.percent === 'number') fuelPct = clampPct(it.percent)
+    }
+    if (evPct === null && viewState && viewState.heroUnit === '%' && /^\d+$/.test(String(viewState.heroValue || ''))) {
+      evPct = clampPct(Number(viewState.heroValue))
+    }
+    if (evPct !== null || fuelPct !== null) {
+      hasTelemetry = true
+      const chargingNow = isChargingText(viewState && viewState.motion)
+      const rawMetric = typeof dialConfig.ringMetric === 'string' ? dialConfig.ringMetric.trim().toLowerCase() : 'auto'
+      const explicitSingle = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+      const wantsDual = !twoWheel && !explicitSingle && (perimeterEnabled || rawMetric === 'dual_energy') && evPct !== null && fuelPct !== null
+      if (wantsDual) {
+        channel = 'dual'
+        primaryPct = evPct
+        secondaryPct = fuelPct
+        primaryLow = evPct < 20
+        secondaryLow = fuelPct < 15
+        state = chargingNow ? 'charging' : ((primaryLow && secondaryLow) ? 'low' : 'normal')
+      } else if (!twoWheel && (dialConfig.ringMetric === 'fuel_pct' || evPct === null) && fuelPct !== null) {
+        channel = 'fuel'
+        primaryPct = fuelPct
+        primaryLow = fuelPct < 15
+        state = chargingNow ? 'charging' : (primaryLow ? 'low' : 'normal')
+      } else {
+        channel = 'ev'
+        primaryPct = evPct !== null ? evPct : fuelPct
+        primaryLow = primaryPct < 20
+        state = chargingNow ? 'charging' : (primaryLow ? 'low' : 'normal')
+      }
+    } else if (cachedSpec && cachedSpec.hasTelemetry) {
+      hasTelemetry = true
+      channel = twoWheel ? 'ev' : cachedSpec.channel
+      primaryPct = clampPct(cachedSpec.primaryPct)
+      secondaryPct = (!twoWheel && cachedSpec.secondaryPct >= 0) ? clampPct(cachedSpec.secondaryPct) : -1
+      const rawMetric = typeof dialConfig.ringMetric === 'string' ? dialConfig.ringMetric.trim().toLowerCase() : 'auto'
+      const explicitSingle = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+      if (!twoWheel && perimeterEnabled && !explicitSingle && secondaryPct >= 0) channel = 'dual'
+      else if (channel === 'dual' && explicitSingle) {
+        channel = rawMetric === 'fuel_pct' ? 'fuel' : 'ev'
+        secondaryPct = -1
+      }
+      state = cachedSpec.state
+      primaryLow = cachedSpec.primaryLow
+      secondaryLow = channel === 'dual' && cachedSpec.secondaryLow
+    }
+  }
+
+  const charging = state === 'charging'
+  let primaryColor
+  if (charging) {
+    primaryColor = themeDay ? 0x059669 : 0x10b981
+  } else if (primaryLow || state === 'low') {
+    primaryColor = primaryPct <= 8 ? 0xf97066 : 0xf59e0b
+  } else if (channel === 'fuel') {
+    primaryColor = themeDay ? 0x2563eb : 0x60a5fa
+  } else {
+    primaryColor = themeDay ? 0x0d9488 : 0x34d399
+  }
+
+  let secondaryColor
+  if (charging) {
+    secondaryColor = themeDay ? 0x0284c7 : 0x38bdf8
+  } else if (secondaryLow) {
+    secondaryColor = 0xf59e0b
+  } else if (channel === 'dual' && secondaryPct >= 0) {
+    secondaryColor = themeDay ? 0x2563eb : 0x60a5fa
+  } else {
+    secondaryColor = primaryColor
+  }
+
+  const trackColor = themeDay ? 0xc6d5e6 : 0x223349
+  const secondaryRenderPct = (channel === 'dual' && secondaryPct >= 0) ? secondaryPct : primaryPct
+  let sqPrimaryEst = dialConfig.ringEst === true
+  let sqSecondaryEst = dialConfig.ringSubEst === true
+  if (typeof dialConfig.ringPct !== 'number' || !isFinite(dialConfig.ringPct)) {
+    const items = (viewState && Array.isArray(viewState.energyItems)) ? viewState.energyItems : []
+    let evEst = false
+    let fuelEst = false
+    let sawEv = false
+    let sawFuel = false
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      if (!it || typeof it !== 'object') continue
+      if (it.id === 'electric' && it.hasBar) {
+        sawEv = true
+        evEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+      if (!twoWheel && it.id === 'fuel' && it.hasBar) {
+        sawFuel = true
+        fuelEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+    }
+    if (sawEv || sawFuel) {
+      sqPrimaryEst = channel === 'fuel' ? fuelEst : evEst
+      sqSecondaryEst = fuelEst
+    }
+  }
+  let badgeText = ''
+  if (perimeterEnabled && hasTelemetry && sqLayout !== 'hud_dock') {
+    const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
+    if (perimeterEnabled && channel === 'dual' && secondaryPct >= 0) {
+      if (!sqPrimaryEst && !sqSecondaryEst) {
+        badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+      } else if (!sqPrimaryEst) {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else if (!sqSecondaryEst) {
+        badgeText = (secondaryLow ? '⚠ ' : '') + '油' + secondaryPct + '%'
+      }
+    } else if (!sqPrimaryEst) {
+      badgeText = (!twoWheel && channel === 'fuel') ? (prefix + '油' + primaryPct + '%') : (prefix + primaryPct + '%')
+    }
+  }
+
+  return {
+    enabled: enabled,
+    perimeterEnabled: perimeterEnabled,
+    hasTelemetry: hasTelemetry,
+    sqStyle: sqStyle,
+    sqLayout: sqLayout,
+    channel: channel,
+    primaryPct: primaryPct,
+    secondaryPct: secondaryPct,
+    secondaryRenderPct: secondaryRenderPct,
+    state: state,
+    primaryLow: primaryLow,
+    secondaryLow: secondaryLow,
+    primaryColor: primaryColor,
+    secondaryColor: secondaryColor,
+    trackColor: trackColor,
+    badgeText: badgeText
+  }
+}

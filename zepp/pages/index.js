@@ -5,7 +5,7 @@ import { Vibrator, VIBRATOR_SCENE_SHORT_LIGHT } from '@zos/sensor'
 import { setPageBrightTime, resetPageBrightTime } from '@zos/display'
 import { px } from '@zos/utils'
 import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
-import { createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
+import { computeOrbitalButtonCenters, createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
 
 function safeDeviceInfo() {
   try {
@@ -221,9 +221,14 @@ Page({
     const ctrl = this.state.controller
     if (!ctrl) return
 
-    const sidePad = isRound ? px(44) : px(20)
+    const outerRing = (isRound && v.outerRing && v.outerRing.enabled) ? v.outerRing : null
+    const orbitalDock = !!(isRound && v.outerRing && v.outerRing.roundLayout === 'orbital_dock')
+    const squareDial = (!isRound && v.squareDial && v.squareDial.enabled) ? v.squareDial : null
+    const squarePerimeter = !!(squareDial && squareDial.perimeterEnabled)
+    const squareLayout = squareDial ? squareDial.sqLayout : 'classic'
+    const sidePad = isRound ? (outerRing ? px(52) : px(44)) : (squarePerimeter ? px(24) : px(20))
     const contentW = W - sidePad * 2
-    const topPad = isRound ? px(32) : px(14)
+    const topPad = isRound ? (outerRing ? px(38) : px(32)) : (squarePerimeter ? px(18) : px(14))
 
     const isOverlay = !!(v.confirmVisible || v.vehiclePickerOpen || v.themeEditorOpen || v.settingsOpen)
     // Pure-text single-screen main view fills exact screen height with no scrolling.
@@ -234,6 +239,13 @@ Page({
       h: isOverlay ? Math.max(H, px(760)) : H,
       color: p.bg
     }))
+
+    if (!isOverlay && outerRing && !v.needsPairingCard && !v.needsSetupCard) {
+      this.renderCircularOuterRing(outerRing, W, H)
+    }
+    if (!isOverlay && squarePerimeter && !v.needsPairingCard && !v.needsSetupCard) {
+      this.renderSquareOuterFrame(squareDial, W, H)
+    }
 
     if (v.confirmVisible) {
       this.renderConfirmOverlay(v, W, H, isRound, p, ctrl)
@@ -345,21 +357,30 @@ Page({
     }
 
     // 2. Pure-text Status Echo Box (vehicle range/motion + energy summary + command/refresh echo)
-    const statusBoxX = isRound ? px(58) : sidePad
-    const statusBoxW = isRound ? (W - px(116)) : contentW
-    const statusBoxH = isRound ? px(82) : px(84)
+    const statusBoxX = isRound ? (outerRing ? px(66) : px(58)) : sidePad
+    const statusBoxW = isRound ? (W - (outerRing ? px(132) : px(116))) : contentW
+    const statusBoxH = isRound ? (orbitalDock ? px(88) : px(82)) : px(84)
     cursorY = this.renderStatusEchoBox(v, statusBoxX, statusBoxW, cursorY, statusBoxH, isRound, p, ctrl, fontScale)
 
-    // 3. Control Action Text Buttons fitting cleanly above bottom bar on one screen
-    const bottomBarH = px(40)
-    const bottomBarY = isRound ? (H - px(58)) : (H - px(50))
-    const controlsMaxH = Math.max(px(120), bottomBarY - cursorY - px(12))
-    const controlsX = isRound ? px(44) : sidePad
-    const controlsW = isRound ? (W - px(88)) : contentW
-    this.renderControlTextButtons(v, controlsX, controlsW, cursorY, controlsMaxH, p, ctrl, fontScale)
+    // 3. Control Action Buttons (Orbital lower-arc circular dock when roundLayout === 'orbital_dock', otherwise standard grid)
+    const hasNotchBadge = !!(outerRing && outerRing.badgeText)
+    const hasSquareBadge = !!(squarePerimeter && squareDial.badgeText)
+    const bottomBarY = isRound
+      ? (hasNotchBadge ? (H - px(74)) : (outerRing ? (H - px(64)) : (H - px(58))))
+      : (hasSquareBadge ? (H - px(60)) : (H - px(50)))
+    if (orbitalDock && Array.isArray(v.slots) && v.slots.length > 0) {
+      this.renderOrbitalControlButtons(v, W, H, cursorY, bottomBarY, p, ctrl, fontScale)
+    } else if (!isRound && squareLayout === 'hud_dock' && Array.isArray(v.slots) && v.slots.length > 0) {
+      this.renderSquareHudControlButtons(v, sidePad, contentW, cursorY, bottomBarY, p, ctrl, fontScale)
+    } else {
+      const controlsMaxH = Math.max(px(112), bottomBarY - cursorY - px(10))
+      const controlsX = isRound ? (outerRing ? px(52) : px(44)) : sidePad
+      const controlsW = isRound ? (W - (outerRing ? px(104) : px(88))) : contentW
+      this.renderControlTextButtons(v, controlsX, controlsW, cursorY, controlsMaxH, p, ctrl, fontScale, !isRound && squareLayout === 'bento_2x2')
+    }
 
     // 4. Bottom pure-text action bar (`刷新` / `设置`)
-    this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear)
+    this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear, bottomBarY)
   },
 
   renderStatusEchoBox(v, x, w, startY, boxH, isRound, p, ctrl, fontScale) {
@@ -432,7 +453,7 @@ Page({
     return startY + boxH + px(12)
   },
 
-  renderControlTextButtons(v, x, w, startY, maxH, p, ctrl, fontScale) {
+  renderControlTextButtons(v, x, w, startY, maxH, p, ctrl, fontScale, bentoMode) {
     const rows = Array.isArray(v.slotRows) ? v.slotRows : []
     if (rows.length === 0) {
       const emptyH = Math.min(maxH, px(128))
@@ -500,7 +521,7 @@ Page({
           y: y,
           w: tileW,
           h: tileH,
-          radius: px(18),
+          radius: bentoMode ? px(24) : px(18),
           color: bgColor
         }))
 
@@ -562,9 +583,205 @@ Page({
     return y
   },
 
-  renderBottomBar(v, W, H, isRound, p, ctrl, showGear) {
+  renderCircularOuterRing(ring, W, H) {
+    const inset = px(7)
+    const size = Math.min(W, H) - inset * 2
+    const arcX = Math.floor((W - size) / 2)
+    const arcY = Math.floor((H - size) / 2)
+    const lineW = px(12)
+    const pPct = ring.primaryPct
+    const sPct = (ring.channel === 'dual' && ring.secondaryPct >= 0) ? ring.secondaryPct : pPct
+
+    if (ring.style === 'arc_270') {
+      this.track(createWidget(widget.ARC, {
+        x: arcX,
+        y: arcY,
+        w: size,
+        h: size,
+        start_angle: 135,
+        end_angle: 405,
+        color: ring.trackColor,
+        line_width: lineW,
+        enable: false
+      }))
+      if (pPct > 0) {
+        const sweep = Math.max(6, Math.round(270 * (pPct / 100)))
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: 135,
+          end_angle: 135 + sweep,
+          color: ring.primaryColor,
+          line_width: lineW,
+          enable: false
+        }))
+      }
+    } else if (ring.style === 'dual_split') {
+      // Left EV flank (114°..246° clockwise upward) + Right Fuel flank (294°..426° upward from 426°)
+      this.track(createWidget(widget.ARC, {
+        x: arcX,
+        y: arcY,
+        w: size,
+        h: size,
+        start_angle: 114,
+        end_angle: 246,
+        color: ring.trackColor,
+        line_width: lineW,
+        enable: false
+      }))
+      this.track(createWidget(widget.ARC, {
+        x: arcX,
+        y: arcY,
+        w: size,
+        h: size,
+        start_angle: 294,
+        end_angle: 426,
+        color: ring.trackColor,
+        line_width: lineW,
+        enable: false
+      }))
+      if (pPct > 0) {
+        const leftSweep = Math.max(5, Math.round(132 * (pPct / 100)))
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: 114,
+          end_angle: 114 + leftSweep,
+          color: ring.primaryColor,
+          line_width: lineW,
+          enable: false
+        }))
+      }
+      if (sPct > 0) {
+        const rightSweep = Math.max(5, Math.round(132 * (sPct / 100)))
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: 426 - rightSweep,
+          end_angle: 426,
+          color: ring.secondaryColor,
+          line_width: lineW,
+          enable: false
+        }))
+      }
+    } else if (ring.style === 'ticks_360') {
+      const total = ring.totalSegments || 18
+      const active = ring.activeSegments || 0
+      const step = 360 / total
+      const tickSpan = Math.max(8, Math.floor(step - 6))
+      for (let i = 0; i < total; i++) {
+        const startA = Math.round(-90 + i * step)
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: startA,
+          end_angle: startA + tickSpan,
+          color: i < active ? ring.primaryColor : ring.trackColor,
+          line_width: px(11),
+          enable: false
+        }))
+      }
+    }
+
+    if (ring.badgeText) {
+      this.track(createWidget(widget.TEXT, {
+        x: Math.floor((W - px(184)) / 2),
+        y: H - px(28),
+        w: px(184),
+        h: px(20),
+        text: ring.badgeText,
+        text_size: px(14),
+        color: ring.style === 'dual_split' ? 0xb8cde0 : ring.primaryColor,
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+    }
+  },
+
+  renderOrbitalControlButtons(v, W, H, startY, bottomBarY, p, ctrl, fontScale) {
+    const slots = Array.isArray(v.slots) ? v.slots : []
+    const dockSlots = slots.slice(0, 4)
+    const centers = computeOrbitalButtonCenters(W, H, dockSlots.length)
+    for (let i = 0; i < dockSlots.length && i < centers.length; i++) {
+      const slot = dockSlots[i]
+      const c = centers[i]
+      const d = c.diameter
+      const bx = Math.round(c.cx - d / 2)
+      const by = Math.min(bottomBarY - d - px(6), Math.max(startY, Math.round(c.cy - d / 2)))
+      const isHolding = v.holdingAction === slot.id
+      const bgColor = isHolding
+        ? p.accent
+        : (slot.active ? p.cardActive : (slot.ready ? p.cardBg : p.cardDisabled))
+
+      const orb = this.track(createWidget(widget.FILL_RECT, {
+        x: bx,
+        y: by,
+        w: d,
+        h: d,
+        radius: Math.floor(d / 2),
+        color: bgColor
+      }))
+      const shortLabel = isHolding
+        ? (v.holdProgress + '%')
+        : (slot.label.length > 3 ? slot.label.slice(0, 3) : slot.label)
+      const lbl = this.track(createWidget(widget.TEXT, {
+        x: bx + px(6),
+        y: by + Math.floor(d * 0.24),
+        w: d - px(12),
+        h: Math.floor(d * 0.52),
+        text: shortLabel,
+        text_size: px(Math.round(18 * Math.min(1.06, fontScale))),
+        color: isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : p.muted),
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      this.bindSlotEvents([orb, lbl], slot.id, v.longPressEnabled, ctrl)
+    }
+
+    if (slots.length >= 5) {
+      const extra = slots[4]
+      const pillW = px(116)
+      const pillH = px(38)
+      const px0 = Math.floor((W - pillW) / 2)
+      const py0 = Math.max(startY, bottomBarY - px(136))
+      const isHolding = v.holdingAction === extra.id
+      const bg = this.track(createWidget(widget.FILL_RECT, {
+        x: px0,
+        y: py0,
+        w: pillW,
+        h: pillH,
+        radius: px(19),
+        color: isHolding ? p.accent : (extra.active ? p.cardActive : (extra.ready ? p.cardBg : p.cardDisabled))
+      }))
+      const txt = this.track(createWidget(widget.TEXT, {
+        x: px0 + px(8),
+        y: py0 + px(4),
+        w: pillW - px(16),
+        h: pillH - px(8),
+        text: isHolding ? ('蓄力 ' + v.holdProgress + '%') : extra.label,
+        text_size: px(16),
+        color: isHolding ? 0xffffff : (extra.ready ? p.ink : p.muted),
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      this.bindSlotEvents([bg, txt], extra.id, v.longPressEnabled, ctrl)
+    }
+  },
+
+  renderBottomBar(v, W, H, isRound, p, ctrl, showGear, overrideBarY) {
     const barH = px(40)
-    const barY = isRound ? (H - px(58)) : (H - px(50))
+    const barY = typeof overrideBarY === 'number' ? overrideBarY : (isRound ? (H - px(58)) : (H - px(50)))
     const gap = px(12)
 
     if (isRound && showGear) {
@@ -1119,5 +1336,318 @@ Page({
       h: isRound ? px(70) : px(34),
       color: p.bg
     }))
+  },
+
+  renderSquareOuterFrame(sq, W, H) {
+    const pad = px(4)
+    const lineW = px(5)
+    const pPct = Math.max(0, Math.min(100, sq.primaryPct || 0))
+    const sPct = Math.max(0, Math.min(100, sq.secondaryRenderPct || 0))
+
+    if (sq.sqStyle === 'squircle_halo') {
+      const boxW = W - pad * 2
+      const boxH = H - pad * 2
+      const cornerR = px(32)
+      const cornerD = cornerR * 2
+      const arcLen = Math.round(0.5 * Math.PI * cornerR)
+      const isDual = sq.channel === 'dual' && sq.secondaryPct >= 0
+      if (widget.STROKE_RECT) {
+        this.track(createWidget(widget.STROKE_RECT, {
+          x: pad,
+          y: pad,
+          w: boxW,
+          h: boxH,
+          radius: cornerR,
+          line_width: lineW,
+          color: sq.trackColor,
+          enable: false
+        }))
+      }
+      if (isDual) {
+        const gapHalf = px(8)
+        const halfSpan = Math.max(px(10), Math.floor(W / 2) - gapHalf - (pad + cornerR))
+        const sideSpan = Math.max(px(16), boxH - cornerD)
+        const cPerim = halfSpan * 2 + sideSpan + arcLen * 2
+
+        if (pPct > 0) {
+          let remL = Math.round(cPerim * (pPct / 100))
+          const bL = Math.min(remL, halfSpan)
+          if (bL > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: Math.floor(W / 2) - gapHalf - bL, y: H - pad - lineW, w: bL, h: lineW,
+              radius: px(2), color: sq.primaryColor, enable: false
+            }))
+            remL -= bL
+          }
+          const aBL = Math.min(remL, arcLen)
+          if (aBL > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aBL / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: pad, y: H - pad - cornerD, w: cornerD, h: cornerD,
+              start_angle: 90, end_angle: 90 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+            }))
+            remL -= aBL
+          }
+          const sL = Math.min(remL, sideSpan)
+          if (sL > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: pad, y: H - pad - cornerR - sL, w: lineW, h: sL,
+              radius: px(2), color: sq.primaryColor, enable: false
+            }))
+            remL -= sL
+          }
+          const aTL = Math.min(remL, arcLen)
+          if (aTL > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aTL / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: pad, y: pad, w: cornerD, h: cornerD,
+              start_angle: 180, end_angle: 180 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+            }))
+            remL -= aTL
+          }
+          const tL = Math.min(remL, halfSpan)
+          if (tL > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: pad + cornerR, y: pad, w: tL, h: lineW,
+              radius: px(2), color: sq.primaryColor, enable: false
+            }))
+          }
+        }
+
+        if (sPct > 0) {
+          let remR = Math.round(cPerim * (sPct / 100))
+          const bR = Math.min(remR, halfSpan)
+          if (bR > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: Math.floor(W / 2) + gapHalf, y: H - pad - lineW, w: bR, h: lineW,
+              radius: px(2), color: sq.secondaryColor, enable: false
+            }))
+            remR -= bR
+          }
+          const aBR = Math.min(remR, arcLen)
+          if (aBR > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aBR / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: W - pad - cornerD, y: H - pad - cornerD, w: cornerD, h: cornerD,
+              start_angle: 90 - deg, end_angle: 90, line_width: lineW, color: sq.secondaryColor, enable: false
+            }))
+            remR -= aBR
+          }
+          const sR = Math.min(remR, sideSpan)
+          if (sR > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: W - pad - lineW, y: H - pad - cornerR - sR, w: lineW, h: sR,
+              radius: px(2), color: sq.secondaryColor, enable: false
+            }))
+            remR -= sR
+          }
+          const aTR = Math.min(remR, arcLen)
+          if (aTR > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aTR / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: W - pad - cornerD, y: pad, w: cornerD, h: cornerD,
+              start_angle: 360 - deg, end_angle: 360, line_width: lineW, color: sq.secondaryColor, enable: false
+            }))
+            remR -= aTR
+          }
+          const tR = Math.min(remR, halfSpan)
+          if (tR > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: W - pad - cornerR - tR, y: pad, w: tR, h: lineW,
+              radius: px(2), color: sq.secondaryColor, enable: false
+            }))
+          }
+        }
+      } else if (pPct > 0) {
+        const topHalf = Math.max(px(12), Math.floor((boxW - cornerD) / 2))
+        const sideSpan = Math.max(px(16), boxH - cornerD)
+        const botSpan = Math.max(px(24), boxW - cornerD)
+        const totalPerim = topHalf * 2 + sideSpan * 2 + botSpan + arcLen * 4
+        let rem = Math.round(totalPerim * (pPct / 100))
+
+        const seg1 = Math.min(rem, topHalf)
+        if (seg1 > 0) {
+          this.track(createWidget(widget.FILL_RECT, {
+            x: Math.floor(W / 2), y: pad, w: seg1, h: lineW,
+            radius: px(2), color: sq.primaryColor, enable: false
+          }))
+          rem -= seg1
+        }
+        const aTR = Math.min(rem, arcLen)
+        if (aTR > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aTR / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: W - pad - cornerD, y: pad, w: cornerD, h: cornerD,
+            start_angle: 270, end_angle: 270 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aTR
+        }
+        const seg2 = Math.min(rem, sideSpan)
+        if (seg2 > 0) {
+          this.track(createWidget(widget.FILL_RECT, {
+            x: W - pad - lineW, y: pad + cornerR, w: lineW, h: seg2,
+            radius: px(2), color: sq.primaryColor, enable: false
+          }))
+          rem -= seg2
+        }
+        const aBR = Math.min(rem, arcLen)
+        if (aBR > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aBR / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: W - pad - cornerD, y: H - pad - cornerD, w: cornerD, h: cornerD,
+            start_angle: 0, end_angle: deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aBR
+        }
+        const seg3 = Math.min(rem, botSpan)
+        if (seg3 > 0) {
+          this.track(createWidget(widget.FILL_RECT, {
+            x: W - pad - cornerR - seg3, y: H - pad - lineW, w: seg3, h: lineW,
+            radius: px(2), color: sq.primaryColor, enable: false
+          }))
+          rem -= seg3
+        }
+        const aBL = Math.min(rem, arcLen)
+        if (aBL > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aBL / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: pad, y: H - pad - cornerD, w: cornerD, h: cornerD,
+            start_angle: 90, end_angle: 90 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aBL
+        }
+        const seg4 = Math.min(rem, sideSpan)
+        if (seg4 > 0) {
+          this.track(createWidget(widget.FILL_RECT, {
+            x: pad, y: H - pad - cornerR - seg4, w: lineW, h: seg4,
+            radius: px(2), color: sq.primaryColor, enable: false
+          }))
+          rem -= seg4
+        }
+        const aTL = Math.min(rem, arcLen)
+        if (aTL > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aTL / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: pad, y: pad, w: cornerD, h: cornerD,
+            start_angle: 180, end_angle: 180 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aTL
+        }
+        const seg5 = Math.min(rem, topHalf)
+        if (seg5 > 0) {
+          this.track(createWidget(widget.FILL_RECT, {
+            x: pad + cornerR, y: pad, w: seg5, h: lineW,
+            radius: px(2), color: sq.primaryColor, enable: false
+          }))
+        }
+      }
+    } else if (sq.sqStyle === 'dual_rail') {
+      const railY = px(56)
+      const railH = Math.max(px(120), H - px(112))
+      const leftX = pad
+      const rightX = W - pad - lineW
+      this.track(createWidget(widget.FILL_RECT, {
+        x: leftX,
+        y: railY,
+        w: lineW,
+        h: railH,
+        radius: px(3),
+        color: sq.trackColor,
+        enable: false
+      }))
+      this.track(createWidget(widget.FILL_RECT, {
+        x: rightX,
+        y: railY,
+        w: lineW,
+        h: railH,
+        radius: px(3),
+        color: sq.trackColor,
+        enable: false
+      }))
+      if (pPct > 0) {
+        const leftFill = Math.max(lineW, Math.round(railH * (pPct / 100)))
+        this.track(createWidget(widget.FILL_RECT, {
+          x: leftX,
+          y: railY + railH - leftFill,
+          w: lineW,
+          h: leftFill,
+          radius: px(3),
+          color: sq.primaryColor,
+          enable: false
+        }))
+      }
+      if (sPct > 0) {
+        const rightFill = Math.max(lineW, Math.round(railH * (sPct / 100)))
+        this.track(createWidget(widget.FILL_RECT, {
+          x: rightX,
+          y: railY + railH - rightFill,
+          w: lineW,
+          h: rightFill,
+          radius: px(3),
+          color: sq.secondaryColor,
+          enable: false
+        }))
+      }
+    }
+
+    if (sq.badgeText) {
+      this.track(createWidget(widget.TEXT, {
+        x: Math.floor((W - px(210)) / 2),
+        y: H - px(22),
+        w: px(210),
+        h: px(18),
+        text: sq.badgeText,
+        text_size: px(13),
+        color: sq.sqStyle === 'dual_rail' ? 0xb8cde0 : sq.primaryColor,
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS,
+        enable: false
+      }))
+    }
+  },
+
+  renderSquareHudControlButtons(v, x, w, startY, bottomBarY, p, ctrl, fontScale) {
+    const slots = Array.isArray(v.slots) ? v.slots.slice(0, 4) : []
+    const count = slots.length
+    if (count === 0) return
+    const dockH = px(74)
+    const dockY = Math.max(startY, bottomBarY - dockH - px(10))
+    const gap = px(8)
+    const pillW = Math.floor((w - gap * (count - 1)) / count)
+
+    for (let i = 0; i < count; i++) {
+      const slot = slots[i]
+      const px0 = x + i * (pillW + gap)
+      const isHolding = v.holdingAction === slot.id
+      const bgColor = isHolding
+        ? p.accent
+        : (slot.active ? p.cardActive : (slot.ready ? p.cardBg : p.cardDisabled))
+
+      const pill = this.track(createWidget(widget.FILL_RECT, {
+        x: px0,
+        y: dockY,
+        w: pillW,
+        h: dockH,
+        radius: px(22),
+        color: bgColor
+      }))
+      const shortText = isHolding
+        ? (v.holdProgress + '%')
+        : (slot.label.length > 4 ? slot.label.slice(0, 4) : slot.label)
+      const lbl = this.track(createWidget(widget.TEXT, {
+        x: px0 + px(4),
+        y: dockY + px(16),
+        w: pillW - px(8),
+        h: dockH - px(32),
+        text: shortText,
+        text_size: px(Math.round(18 * Math.min(1.06, fontScale))),
+        color: isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : p.muted),
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      this.bindSlotEvents([pill, lbl], slot.id, v.longPressEnabled, ctrl)
+    }
   }
 })

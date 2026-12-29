@@ -34,6 +34,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 jobs:
   sign:
@@ -42,6 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
+          token: ${{ secrets.RELEASE_TRAIN_TOKEN || github.token }}
       - name: Sign packs
         env:
           BRANDPACK_SIGN_KEY_PEM: ${{ secrets.BRANDPACK_SIGN_KEY_PEM }}
@@ -86,7 +88,9 @@ jobs:
       - name: Open PR with signed packs (pr mode)
         if: ${{ inputs.mode != 'artifact' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TRAIN_TOKEN || github.token }}
+          ACTIONS_DISPATCH_TOKEN: ${{ github.token }}
+          TOKEN_SOURCE: ${{ secrets.RELEASE_TRAIN_TOKEN != '' && 'RELEASE_TRAIN_TOKEN' || 'GITHUB_TOKEN' }}
           PACKS: ${{ inputs.packs }}
           MIN_CODE: ${{ inputs.min_phone_version_code }}
         run: |
@@ -104,5 +108,10 @@ jobs:
           git push origin "$BRANCH"
           BODY="Signed with unified long-term key (\`BRANDPACK_SIGN_KEY_PEM\`, \`kid=50d365f3cdc03364\`).\n\n- Packs: \`${PACKS}\`\n- minPhoneVersionCode: \`${MIN_CODE:-unchanged}\`"
           PR_URL="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "$BRANCH" --title "chore(brand-packs): sign ${PACKS}" --body "$(printf '%b' "$BODY")")"
-          echo "Created PR: ${PR_URL}"
-          echo "Created PR: ${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Created PR: ${PR_URL} (token_source=${TOKEN_SOURCE})"
+          echo "Created PR: ${PR_URL} (\`token_source=${TOKEN_SOURCE}\`)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${TOKEN_SOURCE}" == "GITHUB_TOKEN" ]]; then
+            echo "Dispatching build.yml on ${BRANCH} because GITHUB_TOKEN PR creation does not auto-trigger pull_request CI..."
+            GH_TOKEN="${ACTIONS_DISPATCH_TOKEN}" gh workflow run build.yml --repo "${GITHUB_REPOSITORY}" --ref "$BRANCH"
+            GH_TOKEN="${ACTIONS_DISPATCH_TOKEN}" gh workflow run train-conflict-check.yml --repo "${GITHUB_REPOSITORY}" --ref "$BRANCH" || true
+          fi

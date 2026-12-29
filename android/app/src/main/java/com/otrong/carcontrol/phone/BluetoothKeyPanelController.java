@@ -51,7 +51,7 @@ final class BluetoothKeyPanelController {
         boolean showsKeyFeature();
         boolean canConnectBluetooth();
         void bindWidget();
-        void toggleControl();
+        void requestControlAuthorization();
         void openNotificationAccess();
         void toast(String message);
     }
@@ -464,6 +464,7 @@ final class BluetoothKeyPanelController {
                     this::configureLynkKey);
         }
         ui.addSettingsRow(switches, "自动车锁方案", "地点、时段和控锁设置", () -> showUnlockProfiles(backend, proximity));
+        ui.addSettingsRow(switches, "锁屏靠近与行程复盘", "锁屏测距偏好、自动车锁记录和官方回读", this::showJourney);
         ui.add(card, switches, 2);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -810,6 +811,21 @@ final class BluetoothKeyPanelController {
         }
     }
 
+    private void showJourney() {
+        boolean priority = app.lockedApproachPriority();
+        String mode = priority ? "锁屏靠近优先已开启" : "当前使用均衡测距";
+        dialogs.builder().setTitle("行程复盘 · " + app.vehicleName())
+                .setMessage(mode + "\n开启后，锁屏时在返车过渡区每 0.5–1 秒测距一次。检测到靠近趋势或信号跨过弱信号门槛时，短时加快到每 0.25 秒一次。"
+                        + "启用离开上锁时，优先测距解锁后每 0.5 秒跟踪首次离车信号，连接车机音频后退出。长时间在车旁或未连接车机音频时会增加耗电。"
+                        + "此偏好适用于所有车辆，不改变解锁距离。\n\n"
+                        + app.keyJourneys.describe(app.activeVehicleId()))
+                .setNeutralButton(priority ? "改用均衡测距" : "开启靠近优先", (dialog, which) -> {
+                    app.setLockedApproachPriority(!priority);
+                    host.toast(priority ? "已切换到均衡测距" : "已开启锁屏靠近优先");
+                })
+                .setPositiveButton("关闭", null).show();
+    }
+
     private void runKeyAction(Backend backend, GalaxyProximity galaxy) {
         if (!host.isResumed() || keyPanel == null || !keyPanel.isShown()) return;
         switch (keyStep(backend, galaxy)) {
@@ -820,7 +836,7 @@ final class BluetoothKeyPanelController {
                 else if (backend == Backend.GALAXY) openGalaxyApp();
                 else openCurrentBrandApp();
             }
-            case AUTHORIZATION -> host.toggleControl();
+            case AUTHORIZATION -> host.requestControlAuthorization();
             case KEY -> {
                 if (backend == Backend.GENERIC
                         && app.genericKey.blockedByForegroundLaunch()

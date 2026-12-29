@@ -218,7 +218,10 @@ final class WidgetTree {
         if (config == BrandConfig.LYNKCO) {
             return named(root, "fr_sx") != null && named(root, "ll_loading_auth") == null;
         }
-        return (config == BrandConfig.GALAXY || config == BrandConfig.ZEEKR || config.controls != null) && loading(root);
+        return (config == BrandConfig.GALAXY
+                || config == BrandConfig.GEELY
+                || config == BrandConfig.ZEEKR
+                || config.controls != null) && loading(root);
     }
 
     static boolean isTimeLoadingText(String raw) {
@@ -300,7 +303,11 @@ final class WidgetTree {
     }
 
     View stalledRefreshTarget(ViewGroup root) {
-        if (config != BrandConfig.GALAXY || confirmationVisible(root) || !refreshLoading(root)) return null;
+        if ((config != BrandConfig.GALAXY && config != BrandConfig.GEELY)
+                || confirmationVisible(root)
+                || !refreshLoading(root)) {
+            return null;
+        }
         return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
     }
 
@@ -638,11 +645,15 @@ final class WidgetTree {
         if (container == null) container = named(root, barName);
         Map<Integer, WidgetReadings.Distance> distances = new LinkedHashMap<>();
         Map<Integer, Integer> percents = new LinkedHashMap<>();
-        collectEnergyReadings(container, distances, percents);
+        boolean[] sawDashPlaceholder = {false};
+        collectEnergyReadings(container, distances, percents, sawDashPlaceholder);
         WidgetReadings.Distance distance = distances.size() == 1 ? distances.values().iterator().next()
                 : new WidgetReadings.Distance("", "");
         View visibleBar = unique(container, view -> view instanceof ProgressBar && config.energyBars.contains(resource(view)));
-        Integer barPercent = progressPercent(visibleBar);
+        Integer barPercent = progressPercent(visibleBar, root);
+        if (percents.isEmpty() && sawDashPlaceholder[0] && BrandPack.isPlaceholderProgressBarValue(barPercent)) {
+            barPercent = null;
+        }
         Integer textPercent = percents.size() == 1 ? percents.values().iterator().next() : null;
         Integer percent = config == BrandConfig.GEELY && textPercent != null ? textPercent
                 : barPercent != null ? barPercent : textPercent;
@@ -651,17 +662,39 @@ final class WidgetTree {
 
     private Integer firstProgressPercent(View root, List<String> names) {
         for (String name : names) {
-            Integer percent = progressPercent(named(root, name));
+            Integer percent = progressPercent(named(root, name), root);
             if (percent != null) return percent;
         }
         return null;
     }
 
-    private Integer progressPercent(View view) {
-        if (!(view instanceof ProgressBar bar) || bar.isIndeterminate()) return null;
-        int minimum = bar.getMin();
-        int maximum = bar.getMax();
-        int progress = bar.getProgress();
+    private Integer progressPercent(View view, View root) {
+        if (!(view instanceof ProgressBar bar)) return null;
+        return parseProgressPercent(
+                isVisibleToRoot(bar, root),
+                bar.isIndeterminate(),
+                bar.getMin(),
+                bar.getMax(),
+                bar.getProgress());
+    }
+
+    static boolean isVisibleToRoot(View view, View root) {
+        if (view == null) return false;
+        for (View node = view; node != null; ) {
+            if (node.getVisibility() != View.VISIBLE) return false;
+            if (root != null && node == root) return true;
+            node = node.getParent() instanceof View parent ? parent : null;
+        }
+        return root == null;
+    }
+
+    static Integer parseProgressPercent(
+            boolean effectivelyVisible,
+            boolean indeterminate,
+            int minimum,
+            int maximum,
+            int progress) {
+        if (!effectivelyVisible || indeterminate) return null;
         if (maximum <= minimum || progress < minimum || progress > maximum) return null;
         return (int) Math.round(100.0 * (progress - (long) minimum) / (maximum - (long) minimum));
     }
@@ -669,22 +702,27 @@ final class WidgetTree {
     private void collectEnergyReadings(
             View view,
             Map<Integer, WidgetReadings.Distance> distances,
-            Map<Integer, Integer> percents) {
+            Map<Integer, Integer> percents,
+            boolean[] sawDashPlaceholder) {
         if (view == null || view.getVisibility() != View.VISIBLE
                 || (distances.size() > 1 && percents.size() > 1)) return;
         if (view instanceof TextView) {
+            String rawText = text(view);
+            if (BrandPack.isDashPlaceholder(rawText)) {
+                sawDashPlaceholder[0] = true;
+            }
             String unit = "";
             if (java.util.Objects.equals(config.energyValue, resource(view)) && view.getParent() instanceof ViewGroup row) {
                 unit = text(unique(row, other -> other.getParent() == row && java.util.Objects.equals(config.energyUnit, resource(other))));
             }
-            WidgetReadings.Distance candidate = new WidgetReadings.Distance(text(view), unit);
+            WidgetReadings.Distance candidate = new WidgetReadings.Distance(rawText, unit);
             Integer km = candidate.kilometers();
             if (km != null) distances.putIfAbsent(km, candidate);
             Integer pct = candidate.percent();
             if (pct != null) percents.putIfAbsent(pct, pct);
         } else if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
-                collectEnergyReadings(group.getChildAt(i), distances, percents);
+                collectEnergyReadings(group.getChildAt(i), distances, percents, sawDashPlaceholder);
             }
         }
     }

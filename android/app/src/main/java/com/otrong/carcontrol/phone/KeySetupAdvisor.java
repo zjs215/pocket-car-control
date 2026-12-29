@@ -693,7 +693,7 @@ final class KeySetupAdvisor {
             case "nio", "onvo", "firefly" -> List.of("nio", "onvo", "ledao", "firefly", "alps");
             case "liauto", "li_auto", "li" -> List.of("liauto", "lixiang", "li_");
             case "leapmotor" -> List.of("leap", "lingpao");
-            case "chery", "exeed", "icar", "jetour" -> List.of("chery", "exeed", "xingtu", "icar", "jetour", "jietu");
+            case "chery", "cheryqq", "exeed", "icar", "jetour", "freelander" -> List.of("chery", "exeed", "xingtu", "icar", "jetour", "jietu", "freelander");
             case "haval", "tank", "wey", "ora", "gwm" -> List.of("gwm", "haval", "tank", "wey", "ora");
             case "aion", "gac", "trumpchi" -> List.of("aion", "gac", "trumpchi", "hyper", "hyptec");
             case "volvo" -> List.of("volvo");
@@ -712,6 +712,7 @@ final class KeySetupAdvisor {
             case "qiankun" -> List.of("qiankun", "yinwang", "aito", "luxeed", "stelato", "maextro");
             case "bluelink", "kia" -> List.of("hyundai", "bluelink", "kia", "genesis", "elantra", "sonata", "tucson", "ev5", "ev6");
             case "mazda" -> List.of("mazda", "ez-6", "ez6", "ez-60", "ez60", "changan");
+            case "ford", "lincoln" -> List.of("ford", "lincoln", "mustang", "mach-e", "mache", "corsair", "nautilus", "aviator", "zephyr");
             default -> List.of();
         };
     }

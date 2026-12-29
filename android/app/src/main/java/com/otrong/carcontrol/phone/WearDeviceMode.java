@@ -93,6 +93,10 @@ enum WearDeviceMode {
         return this != BLUEOS && this != ZEPP_OS;
     }
 
+    boolean supportsWearableCarImage() {
+        return this != BLUEOS && this != ZEPP_OS;
+    }
+
     boolean usesWatchLayoutTerminology() {
         return this == BLUEOS || this == ZEPP_OS || this == HUAWEI;
     }

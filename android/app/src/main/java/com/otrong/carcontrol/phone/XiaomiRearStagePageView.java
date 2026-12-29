@@ -37,11 +37,11 @@ import java.util.function.Consumer;
  * Page 2 ({@code 背屏卡片}) hosted directly inside {@link PhoneCockpitCard.StageView} on the {@code 座舱}
  * tab alongside Page 0 ({@code 原生座舱}) and Page 1 ({@code 官方卡片}).
  *
- * <p>Provides a true-proportion (347:212) Xiaomi 17/18 Pro rear-glass Deco live mockup with left
- * 105dp dual-lens camera island clearance, enlarged vehicle showcase, official widget control icons
- * &amp; active states, inline tap-to-assign 3 quick-action slots, double-tap anti-mistouch guard,
- * background style selector, proactive Xiaomi 17 Pro / HyperOS blocker alert strip, and 1-tap
- * system rear-screen settings &amp; troubleshooting checklist.
+ * <p>Provides a true-proportion (347:212) Xiaomi 17/18 Pro rear-glass Deco live mockup with
+ * dual-camera EV/Fuel percentage neon rings, inline status refresh next to timestamp, enlarged
+ * vehicle showcase, 4 borderless caption-free pure-icon control capsules, inline tap-to-assign
+ * 4 quick-action slots, double-tap anti-mistouch guard, background &amp; lens-ring selectors, and
+ * 1-tap system rear-screen settings &amp; troubleshooting checklist.
  */
 final class XiaomiRearStagePageView extends LinearLayout {
 
@@ -61,7 +61,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final Switch masterSwitch;
     private final Switch doubleTapSwitch;
     private final Button bgStyleButton;
-    private final List<Button> slotButtons = new ArrayList<>(3);
+    private final Button lensRingButton;
+    private final List<Button> slotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
     private final TextView issueBannerView;
     private final GradientDrawable issueBannerDrawable = new GradientDrawable();
     private final TextView envSummaryView;
@@ -91,7 +92,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         int padH = ui.dp(16);
         int padV = ui.dp(14);
         setPadding(padH, padV, padH, padV);
-        cardSurfaceDrawable.setCornerRadius(ui.dp(22));
+        cardSurfaceDrawable.setCornerRadius(ui.dp(24));
         setBackground(cardSurfaceDrawable);
 
         // 1. Top Header Row (status dot + title + hardware badge + studio button)
@@ -126,7 +127,11 @@ final class XiaomiRearStagePageView extends LinearLayout {
         addView(headerRow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         // 2. Proportional 347:212 Xiaomi 17/18 Pro Rear Deco Live Preview Canvas
-        mockupView = new RearDecoMockupView(context, this::promptSlotPicker);
+        mockupView = new RearDecoMockupView(
+                context,
+                this::promptSlotPicker,
+                this::triggerPreviewRefresh,
+                this::cycleLensRingMode);
         LayoutParams mockupLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         mockupLp.topMargin = ui.dp(10);
         addView(mockupView, mockupLp);
@@ -163,10 +168,11 @@ final class XiaomiRearStagePageView extends LinearLayout {
         masterLp.topMargin = ui.dp(11);
         addView(masterRow, masterLp);
 
-        // 4. Double-Tap Anti-Mistouch + Background Style Selector Row (single-line, zero wrap)
+        // 4. Double-Tap Anti-Mistouch Switch Row (clean right-aligned switch)
         LinearLayout safetyRow = ui.row();
         safetyRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView dtLabel = ui.text("双击防误触（3.5 秒二次确认）", 12, PhoneUiKit.INK, false);
+        dtLabel.setTextSize(12.5f);
         dtLabel.setSingleLine(true);
         dtLabel.setEllipsize(TextUtils.TruncateAt.END);
         safetyRow.addView(dtLabel, new LayoutParams(0, -2, 1f));
@@ -178,51 +184,69 @@ final class XiaomiRearStagePageView extends LinearLayout {
             this.onConfigMutated.run();
         });
         safetyRow.addView(doubleTapSwitch, new LayoutParams(-2, -2));
+        LayoutParams safetyLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        safetyLp.topMargin = ui.dp(7);
+        addView(safetyRow, safetyLp);
 
-        bgStyleButton = ui.button("风格 · 澎湃流光", () -> {
+        // 5. Symmetrical 2-Column Visual Capsules (Background Style | Dual-Camera EV/Fuel Ring Mode)
+        LinearLayout visualPillsRow = ui.row();
+        visualPillsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        bgStyleButton = ui.button("底色 · 澎湃流光", () -> {
             if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
             XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
             XiaomiRearScreenModel.BackgroundStyle next = ctrl.currentConfig().backgroundStyle().next();
             ctrl.setBackgroundStyle(next);
             this.onConfigMutated.run();
         });
-        bgStyleButton.setTextSize(11.5f);
-        bgStyleButton.setMinHeight(ui.dp(30));
-        bgStyleButton.setMinimumHeight(ui.dp(30));
-        bgStyleButton.setPadding(ui.dp(10), ui.dp(2), ui.dp(10), ui.dp(2));
-        LayoutParams bgBtnLp = new LayoutParams(-2, ui.dp(30));
-        bgBtnLp.setMarginStart(ui.dp(8));
-        safetyRow.addView(bgStyleButton, bgBtnLp);
+        bgStyleButton.setTextSize(11.3f);
+        bgStyleButton.setSingleLine(true);
+        bgStyleButton.setEllipsize(TextUtils.TruncateAt.END);
+        bgStyleButton.setMinHeight(ui.dp(32));
+        bgStyleButton.setMinimumHeight(ui.dp(32));
+        bgStyleButton.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2));
+        visualPillsRow.addView(bgStyleButton, new LayoutParams(0, ui.dp(32), 1f));
 
-        LayoutParams safetyLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        safetyLp.topMargin = ui.dp(7);
-        addView(safetyRow, safetyLp);
+        lensRingButton = ui.button("镜头环 · 智能油电", this::cycleLensRingMode);
+        lensRingButton.setTextSize(11.3f);
+        lensRingButton.setSingleLine(true);
+        lensRingButton.setEllipsize(TextUtils.TruncateAt.END);
+        lensRingButton.setMinHeight(ui.dp(32));
+        lensRingButton.setMinimumHeight(ui.dp(32));
+        lensRingButton.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2));
+        LayoutParams ringBtnLp = new LayoutParams(0, ui.dp(32), 1f);
+        ringBtnLp.setMarginStart(ui.dp(6));
+        visualPillsRow.addView(lensRingButton, ringBtnLp);
 
-        // 5. 3-Slot Quick Action Assignment Pills
+        LayoutParams visualRowLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        visualRowLp.topMargin = ui.dp(7);
+        addView(visualPillsRow, visualRowLp);
+
+        // 6. 4-Slot Quick Action Assignment Pills (1:1 vertically aligned below the 4 rear icon buttons)
         LinearLayout slotsRow = ui.row();
         slotsRow.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
             final int slotIdx = i;
-            Button pill = ui.button("槽位 " + (i + 1), () -> promptSlotPicker(slotIdx));
-            pill.setTextSize(11.5f);
+            Button pill = ui.button((i + 1) + " · 未设", () -> promptSlotPicker(slotIdx));
+            pill.setTextSize(11f);
             pill.setSingleLine(true);
             pill.setEllipsize(TextUtils.TruncateAt.END);
             pill.setMinHeight(ui.dp(32));
             pill.setMinimumHeight(ui.dp(32));
-            pill.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2));
+            pill.setPadding(ui.dp(4), ui.dp(2), ui.dp(4), ui.dp(2));
             LayoutParams lp = new LayoutParams(0, ui.dp(32), 1f);
-            if (i > 0) lp.setMarginStart(ui.dp(6));
+            if (i > 0) lp.setMarginStart(ui.dp(5));
             slotsRow.addView(pill, lp);
             slotButtons.add(pill);
         }
         LayoutParams slotsLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        slotsLp.topMargin = ui.dp(8);
+        slotsLp.topMargin = ui.dp(6);
         addView(slotsRow, slotsLp);
 
-        // 6. Contextual Blocker / 17 Pro Alert Strip (tappable)
-        issueBannerDrawable.setCornerRadius(ui.dp(10));
+        // 7. Contextual Blocker / 17 Pro Alert Strip (tappable, borderless soft surface)
+        issueBannerDrawable.setCornerRadius(ui.dp(12));
         issueBannerView = ui.text("", 12, 0xFFF59E0B, true);
-        issueBannerView.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
+        issueBannerView.setPadding(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
         issueBannerView.setBackground(issueBannerDrawable);
         issueBannerView.setClickable(true);
         issueBannerView.setFocusable(true);
@@ -232,7 +256,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         issueLp.topMargin = ui.dp(8);
         addView(issueBannerView, issueLp);
 
-        // 7. HyperOS Environment Health Summary + Quick Fix Shortcuts + Always-Available Troubleshooting Bar
+        // 8. HyperOS Environment Health Summary + Quick Fix Shortcuts + Always-Available Troubleshooting Bar
         envSummaryView = ui.text("", 11, PhoneUiKit.MUTED, false);
         LayoutParams envSumLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         envSumLp.topMargin = ui.dp(7);
@@ -279,6 +303,14 @@ final class XiaomiRearStagePageView extends LinearLayout {
         });
     }
 
+    private void cycleLensRingMode() {
+        if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
+        XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+        XiaomiRearScreenModel.LensRingMode next = ctrl.currentConfig().lensRingMode().next();
+        ctrl.setLensRingMode(next);
+        this.onConfigMutated.run();
+    }
+
     private Button compactEnvButton(String label, Runnable action) {
         Button b = ui.button(label, action);
         b.setTextSize(10.8f);
@@ -288,6 +320,23 @@ final class XiaomiRearStagePageView extends LinearLayout {
         b.setMinimumHeight(ui.dp(28));
         b.setPadding(ui.dp(6), 0, ui.dp(6), 0);
         return b;
+    }
+
+    private void triggerPreviewRefresh() {
+        if (lastApp == null || lastApp.actions == null) return;
+        if (lastApp.widgets == null || lastApp.widgets.primary() == null) {
+            toast.accept("请先在主屏绑定官方小组件");
+            return;
+        }
+        toast.accept("正在刷新车况…");
+        lastApp.actions.refresh((state, note) -> {
+            if ("refreshed".equals(state)) {
+                toast.accept("车况已刷新");
+            } else if (note != null && !note.trim().isEmpty()) {
+                toast.accept(note.trim());
+            }
+            onConfigMutated.run();
+        });
     }
 
     private void triggerManualRepost() {
@@ -325,10 +374,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
     private void applyPalette(ThemeStyles.Palette palette) {
         boolean day = palette == ThemeStyles.DAY;
-        cardSurfaceDrawable.setColor(day ? 0xFFF7FAFF : 0xFF121A26);
-        cardSurfaceDrawable.setStroke(ui.dp(1), day ? 0x180F2538 : 0x22FFFFFF);
-        issueBannerDrawable.setColor(day ? 0x1CD97706 : 0x2EF59E0B);
-        issueBannerDrawable.setStroke(ui.dp(1), day ? 0x45D97706 : 0x55FBBF24);
+        cardSurfaceDrawable.setColor(day ? 0xFFFFFFFF : 0xFF131B26);
+        cardSurfaceDrawable.setStroke(0, 0);
+        issueBannerDrawable.setColor(day ? 0x16D97706 : 0x24F59E0B);
+        issueBannerDrawable.setStroke(0, 0);
         issueBannerView.setTextColor(day ? 0xFF92400E : 0xFFFDE68A);
         mockupView.invalidate();
     }
@@ -364,19 +413,16 @@ final class XiaomiRearStagePageView extends LinearLayout {
             hardwareBadgeView.setTextColor(day ? 0xFF084298 : 0xFF93C5FD);
         }
 
-        bgStyleButton.setText("风格 · " + cfg.backgroundStyle().label);
+        bgStyleButton.setText("底色 · " + cfg.backgroundStyle().label);
+        lensRingButton.setText("镜头环 · " + cfg.lensRingMode().label);
 
         List<PhoneCockpitCard.TileModel> resolvedSlots = XiaomiRearScreenModel.resolveDisplaySlots(
                 app.brand, cockpitModel, cfg.preferredSlots());
         for (int i = 0; i < slotButtons.size(); i++) {
             Button btn = slotButtons.get(i);
-            if (i < resolvedSlots.size()) {
-                btn.setText("槽" + (i + 1) + " · " + XiaomiRearScreenModel.formatSlotAssignmentTitle(resolvedSlots.get(i)));
-                btn.setEnabled(true);
-            } else {
-                btn.setText("槽" + (i + 1) + " · 未映射");
-                btn.setEnabled(cockpitModel != null && !cockpitModel.readOnly());
-            }
+            PhoneCockpitCard.TileModel mappedTile = i < resolvedSlots.size() ? resolvedSlots.get(i) : null;
+            btn.setText(XiaomiRearScreenModel.formatCompactSlotPillLabel(i, mappedTile));
+            btn.setEnabled(mappedTile != null || (cockpitModel != null && !cockpitModel.readOnly()));
         }
 
         String issueText = env.primaryIssueBanner(cfg.enabled(), shadeDismissed);
@@ -415,16 +461,21 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 slotIconBitmaps.add(ctrl.renderSlotIconBitmap(t, officialIcons, st));
             }
         }
+        XiaomiRearScreenModel.LensRingsSpec ringsSpec = ctrl.currentLensRingsSpec(cockpitModel, cfg.lensRingMode());
+        XiaomiRearScreenModel.LensGeometry lensGeo = ctrl.currentLensGeometry(cfg.lensRingScale(), cfg.lensRingOffset());
+        VehicleStatus rawReading = app.cockpitEffectiveReading(app.evaluateActiveAntiCrossover());
         mockupView.updatePreview(
                 XiaomiRearScreenModel.formatRearTitle(cockpitModel),
-                XiaomiRearScreenModel.formatRearHeroLine(cockpitModel),
+                XiaomiRearScreenModel.formatRearHeroLine(cockpitModel, rawReading),
                 XiaomiRearScreenModel.formatRearSubtitle(cockpitModel, "", ""),
                 carBmp,
                 cfg.backgroundStyle(),
                 accent,
                 resolvedSlots,
                 slotIconBitmaps,
-                modelArmed);
+                modelArmed,
+                lensGeo,
+                ringsSpec);
     }
 
     private void promptSlotPicker(int slotIndex) {
@@ -470,8 +521,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
     /**
      * Custom canvas drawing a faithful 347:212 Xiaomi 17/18 Pro rear Deco glass module:
-     * left 105dp dual-camera rings + flash dot, right 242dp live car control card with full-width
-     * non-folding telemetry, enlarged vehicle showcase, and official-icon + state squircles.
+     * left 105dp dual Leica camera cutouts wrapped with live EV (mint) &amp; Fuel (amber) neon
+     * percentage rings, right 242dp live car control card with inline status refresh chip,
+     * enlarged vehicle showcase, and 4 borderless caption-free icon capsules.
      */
     private static final class RearDecoMockupView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
@@ -482,9 +534,14 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private final RectF clockPillRect = new RectF();
         private final RectF carDstRect = new RectF();
         private final RectF iconDstRect = new RectF();
-        private final RectF[] slotHitRects = {new RectF(), new RectF(), new RectF()};
+        private final RectF ringOvalRect = new RectF();
+        private final RectF lensCutoutHitRect = new RectF();
+        private final RectF refreshHitRect = new RectF();
+        private final RectF[] slotHitRects = {new RectF(), new RectF(), new RectF(), new RectF()};
         private final Matrix shaderMatrix = new Matrix();
         private final Consumer<Integer> onSlotTapped;
+        private final Runnable onRefreshTapped;
+        private final Runnable onLensAreaTapped;
 
         private String title = "口袋车控";
         private String hero = "-- km";
@@ -495,16 +552,27 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private List<PhoneCockpitCard.TileModel> slots = List.of();
         private List<Bitmap> slotIcons = List.of();
         private boolean modelArmed = true;
+        private XiaomiRearScreenModel.LensGeometry lensGeo =
+                XiaomiRearScreenModel.LensGeometry.baseline(
+                        XiaomiRearScreenModel.LensRingScale.STANDARD,
+                        XiaomiRearScreenModel.LensRingOffset.CENTER);
+        private XiaomiRearScreenModel.LensRingsSpec ringsSpec = XiaomiRearScreenModel.LensRingsSpec.OFF;
 
         private XiaomiRearScreenModel.BackgroundStyle cachedBackdropStyle;
         private int cachedBackdropSeed;
         private Bitmap cachedBackdropBmp;
 
-        RearDecoMockupView(Context context, Consumer<Integer> onSlotTapped) {
+        RearDecoMockupView(
+                Context context,
+                Consumer<Integer> onSlotTapped,
+                Runnable onRefreshTapped,
+                Runnable onLensAreaTapped) {
             super(context);
             this.onSlotTapped = onSlotTapped == null ? idx -> {} : onSlotTapped;
+            this.onRefreshTapped = onRefreshTapped == null ? () -> {} : onRefreshTapped;
+            this.onLensAreaTapped = onLensAreaTapped == null ? () -> {} : onLensAreaTapped;
             setClickable(true);
-            setContentDescription("小米 17/18 Pro 背屏卡片实时比例预览，轻点槽位可修改背屏按键");
+            setContentDescription("小米 17/18 Pro 背屏卡片实时比例预览，轻点镜头切油电光环，轻点图标改背屏按键");
         }
 
         void updatePreview(
@@ -516,7 +584,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 int accentColor,
                 List<PhoneCockpitCard.TileModel> slots,
                 List<Bitmap> slotIcons,
-                boolean modelArmed) {
+                boolean modelArmed,
+                XiaomiRearScreenModel.LensGeometry lensGeo,
+                XiaomiRearScreenModel.LensRingsSpec ringsSpec) {
             this.title = title == null ? "" : title;
             this.hero = hero == null ? "--" : hero;
             this.subtitle = subtitle == null ? "" : subtitle;
@@ -526,14 +596,22 @@ final class XiaomiRearStagePageView extends LinearLayout {
             this.slots = slots == null ? List.of() : slots;
             this.slotIcons = slotIcons == null ? List.of() : slotIcons;
             this.modelArmed = modelArmed;
+            this.lensGeo = lensGeo == null
+                    ? XiaomiRearScreenModel.LensGeometry.baseline(
+                            XiaomiRearScreenModel.LensRingScale.STANDARD,
+                            XiaomiRearScreenModel.LensRingOffset.CENTER)
+                    : lensGeo;
+            this.ringsSpec = ringsSpec == null ? XiaomiRearScreenModel.LensRingsSpec.OFF : ringsSpec;
             invalidate();
         }
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int w = MeasureSpec.getSize(widthMeasureSpec);
-            int targetH = Math.max(1, Math.round(w * (XiaomiRearScreenModel.REAR_TOTAL_HEIGHT_DP
-                    / XiaomiRearScreenModel.REAR_TOTAL_WIDTH_DP) * 0.90f));
+            float hwAspect = (lensGeo != null && lensGeo.displayAspect() > 0.5f)
+                    ? lensGeo.displayAspect()
+                    : XiaomiRearScreenModel.DEFAULT_REAR_DISPLAY_ASPECT;
+            int targetH = Math.max(1, Math.round(w / hwAspect));
             setMeasuredDimension(w, targetH);
         }
 
@@ -542,12 +620,22 @@ final class XiaomiRearStagePageView extends LinearLayout {
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 float x = event.getX();
                 float y = event.getY();
+                if (!refreshHitRect.isEmpty() && refreshHitRect.contains(x, y)) {
+                    performClick();
+                    onRefreshTapped.run();
+                    return true;
+                }
                 for (int i = 0; i < slotHitRects.length; i++) {
                     if (!slotHitRects[i].isEmpty() && slotHitRects[i].contains(x, y)) {
                         performClick();
                         onSlotTapped.accept(i);
                         return true;
                     }
+                }
+                if (!lensCutoutHitRect.isEmpty() && lensCutoutHitRect.contains(x, y)) {
+                    performClick();
+                    onLensAreaTapped.run();
+                    return true;
                 }
             }
             return super.onTouchEvent(event);
@@ -556,6 +644,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
         @Override
         public boolean performClick() {
             return super.performClick();
+        }
+
+        private boolean hasTitle() {
+            return title != null && !title.isEmpty();
         }
 
         private Bitmap ensureBackdropBitmap() {
@@ -582,10 +674,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
             if (w <= 0f || h <= 0f) return;
             float d = getResources().getDisplayMetrics().density;
 
-            float corner = 18f * d;
-            outerRect.set(1f * d, 1f * d, w - 1f * d, h - 1f * d);
+            float corner = 20f * d;
+            outerRect.set(0.5f * d, 0.5f * d, w - 0.5f * d, h - 0.5f * d);
+            float ow = outerRect.width();
+            float oh = outerRect.height();
 
-            // 1. Always-opaque dark OLED Deco Shell + true radial glow backdrop (never washed out in Day theme)
+            // 1. Full-bleed dark OLED Deco glass shell + radial glow backdrop spanning across camera cutouts
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xFF070C14);
@@ -596,9 +690,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             if (backdrop != null && !backdrop.isRecycled()) {
                 BitmapShader bs = new BitmapShader(backdrop, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                 shaderMatrix.reset();
-                shaderMatrix.setScale(
-                        outerRect.width() / backdrop.getWidth(),
-                        outerRect.height() / backdrop.getHeight());
+                shaderMatrix.setScale(ow / backdrop.getWidth(), oh / backdrop.getHeight());
                 shaderMatrix.postTranslate(outerRect.left, outerRect.top);
                 bs.setLocalMatrix(shaderMatrix);
                 paint.setColor(0xFFFFFFFF);
@@ -608,50 +700,45 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 paint.setShader(null);
             }
 
-            // Subtle metallic Deco rim
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.2f * d);
-            paint.setColor(0x3DFFFFFF);
-            canvas.drawRoundRect(outerRect, corner, corner, paint);
-
-            // 2. Left 105/347 Dual-Camera Cutout Zone
-            float cutoutRight = outerRect.left + outerRect.width()
+            // 2. Left Dual-Camera Cutouts + Live EV/Fuel Neon Percentage Rings (1:1 with real 976x596 cutout screen)
+            float cutoutRight = outerRect.left + ow
                     * (XiaomiRearScreenModel.REAR_CUTOUT_LEFT_DP / XiaomiRearScreenModel.REAR_TOTAL_WIDTH_DP);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x6B000000);
-            screenRect.set(outerRect.left, outerRect.top, cutoutRight, outerRect.bottom);
-            canvas.drawRoundRect(screenRect, corner, corner, paint);
+            lensCutoutHitRect.set(outerRect.left, outerRect.top, cutoutRight, outerRect.bottom);
 
-            float lensCx = outerRect.left + (cutoutRight - outerRect.left) * 0.46f;
-            float lensR = Math.min((cutoutRight - outerRect.left) * 0.27f, h * 0.19f);
-            drawCameraLens(canvas, lensCx, outerRect.top + h * 0.30f, lensR, d);
-            drawCameraLens(canvas, lensCx, outerRect.top + h * 0.70f, lensR, d);
+            float topCx = outerRect.left + ow * lensGeo.topCxRatio();
+            float topCy = outerRect.top + oh * lensGeo.topCyRatio();
+            float botCx = outerRect.left + ow * lensGeo.botCxRatio();
+            float botCy = outerRect.top + oh * lensGeo.botCyRatio();
+            float ringR = oh * lensGeo.ringRadiusHeightRatio();
+            float physicalLensR = ringR * 0.935f;
+            float ringStroke = Math.max(2.2f * d, oh * 0.0142f);
 
-            float flashCx = lensCx + lensR * 1.42f;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x55FDE68A);
-            canvas.drawCircle(flashCx, outerRect.centerY(), 3.0f * d, paint);
+            drawCameraLens(canvas, topCx, topCy, physicalLensR, d);
+            drawCameraLens(canvas, botCx, botCy, physicalLensR, d);
 
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1f * d);
-            paint.setColor(0x22FFFFFF);
-            canvas.drawLine(cutoutRight, outerRect.top + 8f * d, cutoutRight, outerRect.bottom - 8f * d, paint);
+            if (ringsSpec != null && ringsSpec.isVisible()) {
+                XiaomiRearCardController.drawLensRingOnCanvas(
+                        canvas, paint, ringOvalRect, topCx, topCy, ringR, ringStroke, ringsSpec.topRing(), false);
+                XiaomiRearCardController.drawLensRingOnCanvas(
+                        canvas, paint, ringOvalRect, botCx, botCy, ringR, ringStroke, ringsSpec.bottomRing(), false);
+            }
 
             // 3. Right 242/347 Safe Car Control Area (matching xiaomi_rear_card.xml RelativeLayout)
-            float pad = 10f * d;
+            float pad = 10.5f * d;
             float safeLeft = cutoutRight + pad;
             float safeRight = outerRect.right - pad;
-            float safeTop = outerRect.top + 9f * d;
+            float safeTop = outerRect.top + 9.5f * d;
             float safeBottom = outerRect.bottom - 9f * d;
-            float btnH = Math.min(40f * d, h * 0.245f);
+            float btnH = Math.min(37f * d, h * 0.228f);
             float btnTop = safeBottom - btnH;
 
-            // Simulated Xiaomi system clock pill at top-right (matching real rear display)
+            // Simulated Xiaomi system clock pill at top-right (matching real 904x572 HyperOS vertical offset)
             float clockW = 38f * d;
-            float clockH = 16f * d;
-            clockPillRect.set(safeRight - clockW, safeTop, safeRight, safeTop + clockH);
+            float clockH = 15.5f * d;
+            float clockTop = safeTop + (hasTitle() ? 7.5f * d : 1.5f * d);
+            clockPillRect.set(safeRight - clockW, clockTop, safeRight, clockTop + clockH);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x40FFFFFF);
+            paint.setColor(0x36FFFFFF);
             canvas.drawRoundRect(clockPillRect, clockH * 0.5f, clockH * 0.5f, paint);
             textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             textPaint.setTextSize(9.2f * d);
@@ -664,11 +751,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
                     clockPillRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
                     textPaint);
 
-            // Enlarged Vehicle Showcase (68% of safe width, anchored above button dock)
+            boolean hasTitle = hasTitle();
+
+            // Enlarged Vehicle Showcase anchored above the 4-icon dock
             if (carBitmap != null && !carBitmap.isRecycled()) {
-                float stageTop = safeTop + 42f * d;
-                float stageBottom = btnTop - 3f * d;
-                float maxCarW = (safeRight - safeLeft) * 0.70f;
+                float stageTop = safeTop + (hasTitle ? 38f * d : 26f * d);
+                float stageBottom = btnTop - 3.5f * d;
+                float maxCarW = (safeRight - safeLeft) * 0.72f;
                 float maxCarH = Math.max(30f * d, stageBottom - stageTop);
                 float scale = Math.min(maxCarW / carBitmap.getWidth(), maxCarH / carBitmap.getHeight());
                 float cw = carBitmap.getWidth() * scale;
@@ -678,29 +767,63 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 canvas.drawBitmap(carBitmap, null, carDstRect, bmpPaint);
             }
 
-            // Full-width Top Telemetry Stack (title clears clock pill; hero & subtitle span full width without folding)
-            float titleAvailW = Math.max(40f * d, clockPillRect.left - safeLeft - 6f * d);
+            // Top Telemetry Stack + Inline Borderless Circular Refresh Button
+            float clockSafeW = Math.max(40f * d, clockPillRect.left - safeLeft - 6f * d);
             float fullAvailW = Math.max(60f * d, safeRight - safeLeft);
 
-            if (!title.isEmpty()) {
+            float heroBaselineY;
+            float subBaselineY;
+            if (hasTitle) {
                 textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-                textPaint.setTextSize(11.5f * d);
-                textPaint.setColor(0xE6FFFFFF);
-                canvas.drawText(ellipsize(title, textPaint, titleAvailW), safeLeft, safeTop + 11.5f * d, textPaint);
+                textPaint.setTextSize(11.2f * d);
+                textPaint.setColor(0xCCFFFFFF);
+                canvas.drawText(ellipsize(title, textPaint, clockSafeW), safeLeft, safeTop + 11.2f * d, textPaint);
+                heroBaselineY = safeTop + 30.5f * d;
+                subBaselineY = safeTop + 45f * d;
+            } else {
+                heroBaselineY = safeTop + 17.5f * d;
+                subBaselineY = safeTop + 33f * d;
             }
 
-            drawAutoSizedText(canvas, hero, safeLeft, safeTop + 31f * d, fullAvailW, 17.5f * d, 12.5f * d, true, 0xFFFFFFFF);
-            drawAutoSizedText(canvas, subtitle, safeLeft, safeTop + 45f * d, fullAvailW, 10f * d, 8.5f * d, false, 0xB8FFFFFF);
+            drawAutoSizedText(
+                    canvas, hero, safeLeft, heroBaselineY,
+                    clockSafeW,
+                    16.2f * d, 10.5f * d, true, 0xFFFFFFFF);
 
-            // 4. Bottom 3 Official-Icon + State Squircles + 1 Refresh Squircle
+            float refreshR = 8.8f * d;
+            float subMaxW = Math.max(48f * d, fullAvailW - refreshR * 2f - 8f * d);
+            float subDrawnW = drawAutoSizedText(
+                    canvas, subtitle, safeLeft, subBaselineY, subMaxW, 10f * d, 8.5f * d, false, 0xB8FFFFFF);
+
+            // Borderless circular refresh chip tucked right next to status timestamp
+            float refCx = Math.min(safeRight - refreshR, safeLeft + subDrawnW + 5.5f * d + refreshR);
+            float refCy = subBaselineY - 3.4f * d;
+            refreshHitRect.set(refCx - refreshR - 4f * d, refCy - refreshR - 4f * d,
+                    refCx + refreshR + 4f * d, refCy + refreshR + 4f * d);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x24FFFFFF);
+            canvas.drawCircle(refCx, refCy, refreshR, paint);
+
+            Drawable refDrawable = getContext().getDrawable(R.drawable.ic_rear_refresh);
+            if (refDrawable != null) {
+                Drawable copy = refDrawable.mutate();
+                copy.setColorFilter(new PorterDuffColorFilter(0xE6FFFFFF, PorterDuff.Mode.SRC_IN));
+                int half = Math.round(5.6f * d);
+                int cx = Math.round(refCx);
+                int cy = Math.round(refCy);
+                copy.setBounds(cx - half, cy - half, cx + half, cy + half);
+                copy.draw(canvas);
+            }
+
+            // 4. Bottom 4 Borderless, Caption-Free Pure-Icon Capsules
             for (RectF r : slotHitRects) r.setEmpty();
-            float refreshW = btnH * 0.96f;
-            float gap = 4.5f * d;
-            float slotsTotalW = (safeRight - safeLeft) - refreshW - gap;
-            float slotW = (slotsTotalW - gap * 2f) / 3f;
-            float btnRadius = 11f * d;
+            int slotCount = XiaomiRearScreenModel.MAX_QUICK_SLOTS;
+            float gap = 5.2f * d;
+            float slotW = ((safeRight - safeLeft) - gap * (slotCount - 1)) / slotCount;
+            float btnRadius = 13.5f * d;
 
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < slotCount; i++) {
                 float l = safeLeft + i * (slotW + gap);
                 slotHitRects[i].set(l, btnTop, l + slotW, safeBottom);
                 PhoneCockpitCard.TileModel tile = i < slots.size() ? slots.get(i) : null;
@@ -713,78 +836,41 @@ final class XiaomiRearStagePageView extends LinearLayout {
                     paint.setColor(0xFFFFFFFF);
                     paint.setAlpha(255);
                     paint.setShader(new LinearGradient(
-                            l, btnTop, l, safeBottom, 0xE81E78FF, 0xD90D5BDD, Shader.TileMode.CLAMP));
+                            l, btnTop, l, safeBottom, 0xEC2B86FF, 0xD9105BE0, Shader.TileMode.CLAMP));
                 } else if (state == XiaomiRearScreenModel.SlotVisualState.DISABLED) {
-                    paint.setColor(0x18FFFFFF);
+                    paint.setColor(0x12FFFFFF);
                 } else {
-                    paint.setColor(0x30FFFFFF);
+                    paint.setColor(0xFFFFFFFF);
+                    paint.setAlpha(255);
+                    paint.setShader(new LinearGradient(
+                            l, btnTop, l, safeBottom, 0x29FFFFFF, 0x1BFFFFFF, Shader.TileMode.CLAMP));
                 }
                 canvas.drawRoundRect(slotHitRects[i], btnRadius, btnRadius, paint);
                 paint.setShader(null);
 
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(1f * d);
-                paint.setColor(state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
-                        ? 0x8C93C5FD
-                        : (state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 0x16FFFFFF : 0x33FFFFFF));
-                canvas.drawRoundRect(slotHitRects[i], btnRadius, btnRadius, paint);
-
                 if (state == XiaomiRearScreenModel.SlotVisualState.ACTIVE) {
                     paint.setStyle(Paint.Style.FILL);
                     paint.setColor(0xFF6EE7B7);
-                    canvas.drawCircle(slotHitRects[i].right - 5.5f * d, slotHitRects[i].top + 5.5f * d, 2.1f * d, paint);
+                    canvas.drawCircle(slotHitRects[i].right - 5.5f * d, slotHitRects[i].top + 5.5f * d, 2.0f * d, paint);
                 }
 
                 Bitmap slotIcon = i < slotIcons.size() ? slotIcons.get(i) : null;
-                String btnLabel = tile == null
-                        ? ("+槽" + (i + 1))
-                        : XiaomiRearScreenModel.formatSlotButtonText(tile, false);
-
                 if (slotIcon != null && !slotIcon.isRecycled()) {
-                    float iconSide = Math.min(17.5f * d, btnH * 0.44f);
+                    float iconSide = Math.min(19.5f * d, btnH * 0.54f);
                     float ix = slotHitRects[i].centerX() - iconSide * 0.5f;
-                    float iy = slotHitRects[i].top + 3.5f * d;
+                    float iy = slotHitRects[i].centerY() - iconSide * 0.5f;
                     iconDstRect.set(ix, iy, ix + iconSide, iy + iconSide);
                     bmpPaint.setAlpha(255);
                     canvas.drawBitmap(slotIcon, null, iconDstRect, bmpPaint);
-
-                    int lblColor = state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
-                            ? 0xFFFFFFFF
-                            : (state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 0x73FFFFFF : 0xF2FFFFFF);
-                    drawCenteredAutoText(
-                            canvas, btnLabel, slotHitRects[i].centerX(),
-                            slotHitRects[i].bottom - 4.5f * d, slotW - 4f * d, 8.8f * d, 7.2f * d, lblColor);
                 } else {
                     drawCenteredAutoText(
-                            canvas, btnLabel, slotHitRects[i].centerX(),
-                            slotHitRects[i].centerY() + 3f * d, slotW - 4f * d, 9.5f * d, 7.5f * d, 0x88FFFFFF);
+                            canvas, "+", slotHitRects[i].centerX(),
+                            slotHitRects[i].centerY() + 4f * d, slotW - 4f * d, 13f * d, 10f * d, 0x66FFFFFF);
                 }
-            }
-
-            // Refresh squircle on far right
-            screenRect.set(safeRight - refreshW, btnTop, safeRight, safeBottom);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x30FFFFFF);
-            canvas.drawRoundRect(screenRect, btnRadius, btnRadius, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1f * d);
-            paint.setColor(0x33FFFFFF);
-            canvas.drawRoundRect(screenRect, btnRadius, btnRadius, paint);
-
-            Drawable refDrawable = getContext().getDrawable(R.drawable.ic_rear_refresh);
-            if (refDrawable != null) {
-                Drawable copy = refDrawable.mutate();
-                copy.setColorFilter(new PorterDuffColorFilter(0xEBFFFFFF, PorterDuff.Mode.SRC_IN));
-                int half = Math.round(8.5f * d);
-                int cx = Math.round(screenRect.centerX());
-                int cy = Math.round(screenRect.centerY());
-                copy.setBounds(cx - half, cy - half, cx + half, cy + half);
-                copy.draw(canvas);
             }
         }
 
-        private void drawAutoSizedText(
+        private float drawAutoSizedText(
                 Canvas canvas,
                 String text,
                 float x,
@@ -794,7 +880,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 float minSizePx,
                 boolean bold,
                 int color) {
-            if (text == null || text.isEmpty()) return;
+            if (text == null || text.isEmpty()) return 0f;
             textPaint.setTypeface(bold ? Typeface.create(Typeface.DEFAULT, Typeface.BOLD) : Typeface.DEFAULT);
             textPaint.setColor(color);
             float size = maxSizePx;
@@ -803,7 +889,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 size -= 0.75f;
                 textPaint.setTextSize(Math.max(minSizePx, size));
             }
-            canvas.drawText(ellipsize(text, textPaint, maxWidth), x, baselineY, textPaint);
+            String drawn = ellipsize(text, textPaint, maxWidth);
+            canvas.drawText(drawn, x, baselineY, textPaint);
+            return textPaint.measureText(drawn);
         }
 
         private void drawCenteredAutoText(
@@ -830,18 +918,26 @@ final class XiaomiRearStagePageView extends LinearLayout {
         }
 
         private void drawCameraLens(Canvas canvas, float cx, float cy, float r, float d) {
+            // Deep multi-coated Leica camera cutout glass look (seamless full-bleed cutout without vertical divider)
+            paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF0A0F18);
+            paint.setColor(0xFF06090F);
             canvas.drawCircle(cx, cy, r, paint);
+
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.6f * d);
-            paint.setColor(0x4D94A3B8);
-            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStrokeWidth(1.2f * d);
+            paint.setColor(0x3694A3B8);
+            canvas.drawCircle(cx, cy, r * 0.96f, paint);
+
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF172554);
-            canvas.drawCircle(cx, cy, r * 0.44f, paint);
+            paint.setColor(0xFF0D1526);
+            canvas.drawCircle(cx, cy, r * 0.62f, paint);
+
+            paint.setColor(0xFF16274C);
+            canvas.drawCircle(cx, cy, r * 0.34f, paint);
+
             paint.setColor(0x6693C5FD);
-            canvas.drawCircle(cx - r * 0.14f, cy - r * 0.14f, r * 0.13f, paint);
+            canvas.drawCircle(cx - r * 0.12f, cy - r * 0.12f, r * 0.10f, paint);
         }
 
         private static String ellipsize(String text, Paint paint, float maxWidth) {

@@ -5,10 +5,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  computeOrbitalButtonCenters,
   createZeppGarageController,
   SNAPSHOT_STORAGE_KEY,
   formatControlLabel,
   formatVehicleDisplay,
+  resolveCircularOuterRingSpec,
   resolveControlDirections
 } from '../shared/zepp-garage-controller.mjs'
 
@@ -289,6 +291,11 @@ test('formatVehicleDisplay honors dial hero elec_pct, evKm preservation, hidden 
   assert.equal(erevNoTotal.heroValue, '705')
   assert.equal(erevNoTotal.heroUnit, 'km')
   assert.equal(erevNoTotal.energyItems.length, 2)
+  assert.equal(erevNoTotal.energyItems[1].id, 'fuel')
+  assert.equal(erevNoTotal.energyItems[1].text, '油 620 km')
+  assert.equal(erevNoTotal.energyItems[1].compactValue, '620 km')
+  assert.equal(erevNoTotal.energyItems[1].hasBar, true)
+  assert.equal(erevNoTotal.energyItems[1].percent, 78)
 
   const iceFuelOnly = formatVehicleDisplay({
     fuelKm: 540,
@@ -921,4 +928,103 @@ test('Zepp resolves promoted find companion li_left to find glyph while keeping 
   assert.equal(resolveActionIcon('li_left', '', '闪灯', false, false), 'icons/find.png')
   assert.equal(resolveActionIcon('li_left', '', '喇叭', false, true), 'day-icons/find.png')
   assert.equal(resolveActionIcon('li_left', 'open', '左侧滑门', false, false), 'icons/window_open.png')
+})
+
+test('Zepp circular outer-ring spec supports arc_270, dual_split, ticks_360, cached config-push fallback, and square disablement', async () => {
+  // 1. Disabled by default or on square watches
+  assert.equal(resolveCircularOuterRingSpec(true, { rev: 1, ring: 'none' }, {}, null, false).enabled, false)
+  assert.equal(resolveCircularOuterRingSpec(false, { rev: 1, ring: 'arc_270', ringPct: 82 }, {}, null, false).enabled, false)
+
+  // 2. Round Zepp controller receives dual_split status and preserves percentages across live config push
+  const ctrl = createZeppGarageController({
+    isRound: true,
+    appVersion: '0.2.1',
+    appVersionCode: 3,
+    bridge: {
+      async request(req) {
+        if (req.method === 'BRIDGE_HELLO') return { ok: true, state: 'paired', node: 'zepp:8716544' }
+        if (req.method === 'BAND_MESSAGE') {
+          const msg = JSON.parse(req.payload)
+          if (msg.type === 'hello') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({ v: 1, id: msg.id, type: 'hello-reply', protocol: 1, phoneApp: '1.1.1', brand: 'GALAXY' })]
+            }
+          }
+          if (msg.type === 'status') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'ready',
+                brand: 'GALAXY',
+                vehicleName: '银河星耀8',
+                dial: {
+                  rev: 3,
+                  bars: false,
+                  ring: 'dual_split',
+                  ringMetric: 'dual_energy',
+                  roundLayout: 'chrono_numeral',
+                  ringCh: 'dual',
+                  ringPct: 16,
+                  ringSubPct: 74,
+                  ringState: 'normal',
+                  ringLow: true,
+                  ringSubLow: false
+                },
+                mapped: ['lock', 'climate', 'window_vent', 'trunk'],
+                available: ['lock', 'climate', 'window_vent', 'trunk'],
+                vehicle: { totalKm: 920, updatedAt: 1766900000000, updatedLabel: '刚刚' }
+              })]
+            }
+          }
+        }
+        return { ok: true }
+      }
+    }
+  })
+
+  ctrl.onShow()
+  await new Promise((r) => setTimeout(r, 25))
+  let st = ctrl.getState()
+  assert.equal(st.outerRing.enabled, true)
+  assert.equal(st.outerRing.style, 'dual_split')
+  assert.equal(st.outerRing.channel, 'dual')
+  assert.equal(st.outerRing.primaryPct, 16)
+  assert.equal(st.outerRing.secondaryPct, 74)
+  assert.equal(st.outerRing.primaryColor, 0xf59e0b)
+  assert.equal(st.outerRing.secondaryColor, 0x60a5fa)
+  assert.match(st.outerRing.badgeText, /电16% · 油74%/)
+
+  // Live Studio 2.0 config push switching to ticks_360 + orbital_dock (without ringPct) preserves cached 16% telemetry
+  ctrl.onSidePush({
+    type: 'PHONE_PUSH',
+    messages: [JSON.stringify({
+      v: 1,
+      id: 'cfg_zepp_orbital',
+      type: 'config',
+      trigger: 'dialog',
+      haptics: true,
+      dial: { rev: 4, ring: 'ticks_360', roundLayout: 'orbital_dock', bars: false, title: false, meta: 'min' }
+    })]
+  })
+  st = ctrl.getState()
+  assert.equal(st.outerRing.enabled, true)
+  assert.equal(st.outerRing.style, 'ticks_360')
+  assert.equal(st.outerRing.roundLayout, 'orbital_dock')
+  assert.equal(st.outerRing.primaryPct, 16)
+  assert.ok(st.outerRing.activeSegments >= 1)
+  assert.equal(st.outerRing.badgeText, '')
+
+  // Orbital lower-arc button centers stay inside 480x480 circular screen bounds in curved symmetry
+  const centers = computeOrbitalButtonCenters(480, 480, 4)
+  assert.equal(centers.length, 4)
+  assert.equal(centers[0].cy, centers[3].cy)
+  assert.equal(centers[1].cy, centers[2].cy)
+  assert.ok(centers[0].cy < centers[1].cy, 'outer orbital buttons curve upward along circular bezel')
+  ctrl.onDestroy()
 })
