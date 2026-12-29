@@ -10,6 +10,8 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 public class WatchAdbTest {
     @Test
@@ -74,9 +76,12 @@ public class WatchAdbTest {
         // Huawei WATCH 3 / 4 HarmonyOS 2-4 dual-framework hardware model codes & names
         assertTrue(WatchAdb.isWatch("GLL-AL04", ""));
         assertTrue(WatchAdb.isWatch("GLL-AL01", ""));
+        assertTrue(WatchAdb.isWatch("GLL-AL09", ""));
         assertTrue(WatchAdb.isWatch("MDS-AL00", ""));
         assertTrue(WatchAdb.isWatch("ARC-AL00", ""));
+        assertTrue(WatchAdb.isWatch("ARC-AL2B", ""));
         assertTrue(WatchAdb.isWatch("MDS-AL10", ""));
+        assertTrue(WatchAdb.isWatch("MDS-AL20", ""));
         assertTrue(WatchAdb.isWatch("LNA-AL00", ""));
         assertTrue(WatchAdb.isWatch("HUAWEI WATCH 3 Pro", ""));
         assertTrue(WatchAdb.isWatch("HUAWEI WATCH 4 Pro", ""));
@@ -103,6 +108,110 @@ public class WatchAdbTest {
         assertFalse(WatchAdb.isWatch("HUAWEI Mate 60 Pro+", "phone,nosdcard", ""));
         assertFalse(WatchAdb.isWatch("HUAWEI WATCH GT 4", "default", ""));
         assertFalse(WatchAdb.isWatch("HUAWEI WATCH 5", "default", ""));
+    }
+
+    @Test
+    public void detectsHuaweiHarmonyOsWatchesWhileKeepingWearOsAndWearOs2Untouched() {
+        // Huawei WATCH 3 / 4 series models & codes trigger HarmonyOS package-installer guard
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "ARC-AL00", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "ARC-AL2B", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "MDS-AL00", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "MDS-AL10", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "MDS-AL20", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "GLL-AL00", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "GLL-AL01", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "GLL-AL09", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "WDS-AL00", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "HUAWEI WATCH 4", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "HUAWEI WATCH 4 Pro", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "HUAWEI WATCH 3 Pro new", ""));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("HUAWEI", "Custom Enterprise Watch", "4.2.0"));
+        assertTrue(WatchAdb.isHuaweiHarmonyWatch("", "QingYun Watch", "3.1.0"));
+
+        // Legacy Android Wear 2.0 / Wear OS 2 Huawei Watch 2 and all non-HarmonyOS watches stay untouched
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("HUAWEI", "LEO-BX9", ""));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("HUAWEI", "LNA-AL00", ""));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("HUAWEI", "HUAWEI WATCH 2", ""));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("HUAWEI", "HUAWEI WATCH GT 5", "5.0.0"));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("HUAWEI", "HUAWEI WATCH 5", "5.0.0"));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("Samsung", "SM-L310", ""));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("OPPO", "OWW251", ""));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("Xiaomi", "M2501W1", ""));
+        assertFalse(WatchAdb.isHuaweiHarmonyWatch("Mobvoi", "TicWatch Pro 5", ""));
+
+        assertEquals(WearableProfile.HUAWEI_WATCH_3_4, WearableProfile.fromInternalModelCode("ARC-AL00"));
+        assertEquals(WearableProfile.HUAWEI_WATCH_3_4, WearableProfile.fromInternalModelCode("ARC-AL2B"));
+        assertEquals(WearableProfile.HUAWEI_WATCH_3_4, WearableProfile.fromInternalModelCode("MDS-AL20"));
+    }
+
+    @Test
+    public void huaweiGuardedInstallBuildsTrapProtectedCommandRestoresOnFailureAndHealsLeftoverDisabledInstaller()
+            throws Exception {
+        String cmd = WatchAdb.buildHuaweiSafeInstallShellCommand(WatchAdb.REMOTE_TMP_APK);
+        int trapIdx = cmd.indexOf("trap 'pm enable com.android.packageinstaller >/dev/null 2>&1;");
+        int disableIdx = cmd.indexOf("pm disable-user --user 0 com.android.packageinstaller");
+        int installIdx = cmd.indexOf("pm install -r " + WatchAdb.REMOTE_TMP_APK);
+        int enableIdx = cmd.lastIndexOf("pm enable com.android.packageinstaller >/dev/null 2>&1 || true");
+        int rmIdx = cmd.lastIndexOf("rm -f " + WatchAdb.REMOTE_TMP_APK);
+        assertTrue(trapIdx == 0);
+        assertTrue(cmd.contains("EXIT HUP INT TERM"));
+        assertTrue(disableIdx > trapIdx);
+        assertTrue(installIdx > disableIdx);
+        assertTrue(enableIdx > installIdx);
+        assertTrue(rmIdx > enableIdx);
+
+        // Normal install path runs atomic guarded command, then Java-side idempotent re-enable + cleanup
+        List<String> normalCalls = new ArrayList<String>();
+        String normalReply = WatchAdb.executeHuaweiGuardedPmInstall(WatchAdb.REMOTE_TMP_APK, shellCmd -> {
+            normalCalls.add(shellCmd);
+            return shellCmd.equals(cmd) ? "Success\r\n" : "Package com.android.packageinstaller new state: enabled\n";
+        });
+        assertTrue(WatchAdb.containsInstallSuccess(normalReply));
+        assertEquals(3, normalCalls.size());
+        assertEquals(cmd, normalCalls.get(0));
+        assertEquals(WatchAdb.ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND, normalCalls.get(1));
+        assertEquals("rm -f " + WatchAdb.REMOTE_TMP_APK, normalCalls.get(2));
+
+        // Mid-install disconnect / exception must still execute Java finally re-enable + cleanup without masking error
+        List<String> failedCalls = new ArrayList<String>();
+        IOException thrown = assertThrows(IOException.class, () ->
+                WatchAdb.executeHuaweiGuardedPmInstall(WatchAdb.REMOTE_TMP_APK, shellCmd -> {
+                    failedCalls.add(shellCmd);
+                    if (shellCmd.equals(cmd)) {
+                        throw new IOException("wlan0 disconnected on screen off");
+                    }
+                    return "";
+                }));
+        assertTrue(thrown.getMessage().contains("wlan0 disconnected"));
+        assertEquals(3, failedCalls.size());
+        assertEquals(WatchAdb.ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND, failedCalls.get(1));
+        assertEquals("rm -f " + WatchAdb.REMOTE_TMP_APK, failedCalls.get(2));
+
+        // Connection-time self-healing re-enables com.android.packageinstaller only when exact package is disabled
+        assertTrue(WatchAdb.isPackageInstallerDisabled(
+                "package:com.example.frozen\r\npackage:com.android.packageinstaller\r\n"));
+        assertFalse(WatchAdb.isPackageInstallerDisabled(
+                "package:com.google.android.packageinstaller\npackage:com.android.packageinstaller.overlay\n"));
+        assertFalse(WatchAdb.isPackageInstallerDisabled(""));
+        assertFalse(WatchAdb.isPackageInstallerDisabled(null));
+
+        List<String> healCalls = new ArrayList<String>();
+        assertTrue(WatchAdb.healHuaweiPackageInstallerIfDisabled(shellCmd -> {
+            healCalls.add(shellCmd);
+            return WatchAdb.LIST_DISABLED_PACKAGES_COMMAND.equals(shellCmd)
+                    ? "package:com.android.packageinstaller\n"
+                    : "Package com.android.packageinstaller new state: enabled\n";
+        }));
+        assertEquals(2, healCalls.size());
+        assertEquals(WatchAdb.LIST_DISABLED_PACKAGES_COMMAND, healCalls.get(0));
+        assertEquals(WatchAdb.ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND, healCalls.get(1));
+
+        List<String> healthyCalls = new ArrayList<String>();
+        assertFalse(WatchAdb.healHuaweiPackageInstallerIfDisabled(shellCmd -> {
+            healthyCalls.add(shellCmd);
+            return "package:com.google.android.packageinstaller\n";
+        }));
+        assertEquals(1, healthyCalls.size());
     }
 
     @Test
@@ -170,7 +279,7 @@ public class WatchAdbTest {
     }
 
     @Test
-    public void flagsSignatureConflictAndExtractsWlanIpv4ForUsbToWirelessBridge() {
+    public void flagsSignatureConflictUnknownSourcesVerificationAndExtractsWlanIpv4ForUsbToWirelessBridge() {
         InstallFailure sigConflict = WatchAdb.toInstallFailure("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package signatures do not match]");
         assertTrue(sigConflict.isSignatureConflict());
         assertTrue(sigConflict.getMessage().contains("卸载旧版"));
@@ -178,6 +287,15 @@ public class WatchAdbTest {
         InstallFailure restricted = WatchAdb.toInstallFailure("Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]");
         assertFalse(restricted.isSignatureConflict());
         assertTrue(restricted.getMessage().contains("监控 ADB 安装应用"));
+
+        InstallFailure verifierBlocked = WatchAdb.toInstallFailure("Failure [INSTALL_FAILED_VERIFICATION_FAILURE]");
+        assertFalse(verifierBlocked.isSignatureConflict());
+        assertTrue(verifierBlocked.getMessage().contains("未知来源"));
+        assertTrue(verifierBlocked.getMessage().contains("监控 ADB 安装应用"));
+
+        InstallFailure untrustedSource = WatchAdb.toInstallFailure("Failure [INSTALL_FAILED_APP_SOURCE_NOT_TRUSTED]");
+        assertFalse(untrustedSource.isSignatureConflict());
+        assertTrue(untrustedSource.getMessage().contains("监控 ADB 安装应用"));
 
         assertEquals("192.168.43.128",
                 WatchAdb.extractWlanIpv4("9: wlan0    inet 192.168.43.128/24 brd 192.168.43.255 scope global wlan0"));
