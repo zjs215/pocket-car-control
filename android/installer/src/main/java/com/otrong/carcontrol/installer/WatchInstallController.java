@@ -858,7 +858,9 @@ final class WatchInstallController {
                                 : (result.versionChecked()
                                 ? activity.getString(R.string.watch_confirmed, model)
                                 : activity.getString(R.string.watch_accepted));
-                        String message = selected.label() + "\n" + detail;
+                        String message = appendSelfUpdateGrantNote(
+                                selected.label() + "\n" + detail,
+                                result.selfUpdatePermissionGranted());
                         return new WatchInstallOutcome(version, selected.isLocal() ? "" : selected.version(), message);
                     }
                 },
@@ -937,9 +939,11 @@ final class WatchInstallController {
                                 ? activity.getString(fallbackLabelRes) : result.model();
                         AppUpdate.Installed version = result.versionChecked()
                                 ? new AppUpdate.Installed(selected.version(), selected.versionCode()) : null;
-                        String message = selected.label() + "\n" + (result.versionChecked()
-                                ? activity.getString(R.string.watch_confirmed, model)
-                                : activity.getString(R.string.watch_accepted));
+                        String message = appendSelfUpdateGrantNote(
+                                selected.label() + "\n" + (result.versionChecked()
+                                        ? activity.getString(R.string.watch_confirmed, model)
+                                        : activity.getString(R.string.watch_accepted)),
+                                result.selfUpdatePermissionGranted());
                         return new WatchInstallOutcome(version, selected.isLocal() ? "" : selected.version(), message);
                     }
                 }, outcome -> {
@@ -953,6 +957,128 @@ final class WatchInstallController {
                         promptSignatureConflictReinstall(() -> installWatch(true));
                         return;
                     }
+                    revealManualInputs(Stage.CONNECT);
+                    host.setStatus(WatchTransportCompliance.scrubSensitiveText(
+                            InstallerOperationRunner.failureMessage(failure,
+                                    activity.getString(legacyPrompt
+                                            ? R.string.watch_huawei_connect_failed_guide
+                                            : R.string.watch_connect_failed_guide))));
+                });
+    }
+
+    static String appendSelfUpdateGrantNote(String baseMessage, boolean granted) {
+        String clean = baseMessage == null ? "" : baseMessage;
+        if (!granted) return clean;
+        return clean + "\n✓ 已同步开启表端应用内自更新权限（后续升级免无线调试）";
+    }
+
+    static String describeSelfUpdateGrantResult(String fallbackModel, WatchAdb.SelfUpdateGrantResult result) {
+        String safeFallback = fallbackModel == null || fallbackModel.trim().isEmpty() ? "智能手表" : fallbackModel.trim();
+        if (result == null) {
+            return "未能确认手表自更新权限状态，请重试。";
+        }
+        String rawModel = result.model() == null ? "" : result.model().trim();
+        String model = rawModel.isEmpty() || rawModel.length() > 48 ? safeFallback : rawModel;
+        AppUpdate.Installed inst = result.installed();
+        String verLabel = inst == null || inst.version().isEmpty()
+                ? (inst == null ? "" : "#" + inst.code())
+                : "v" + inst.version() + " (#" + inst.code() + ")";
+        return switch (result.status()) {
+            case GRANTED -> "✓ 已为 " + model + (verLabel.isEmpty() ? "" : " · " + verLabel)
+                    + " 激活表端应用内自更新权限！后续升级可直接在手机「口袋车控 → 穿戴」或手表设置内一键完成，无需再开无线调试。";
+            case APP_NOT_INSTALLED -> model + " 尚未安装腕上车控：请直接点击上方「安装或更新」（安装过程中会自动为您开启自更新权限）。";
+            case OLD_WATCH_APK_MISSING_PERMISSION -> model + " 当前已装版本"
+                    + (verLabel.isEmpty() ? "" : "（" + verLabel + "）")
+                    + "暂未包含应用内自更新模块：请点击上方「安装或更新」刷入支持自更新的新版手表包，刷入时将自动激活权限。";
+            case ROM_RESTRICTED -> model + " 固件未放行 appops 自动授权：如手表升级时提示未知来源限制，请在手表「设置 → 安全 / 开发者选项」开启允许安装外部来源应用。";
+        };
+    }
+
+    void grantSelfUpdatePermission() {
+        if (runner.isBusy()) return;
+        if (latestUsbSnapshot.state() == WatchUsbHelper.State.ADB_READY) {
+            usbHelper.withPermittedDevice(
+                    this::runUsbGrantSelfUpdateOperation,
+                    () -> host.setStatus("未获得手机 USB 访问授权：请在系统弹窗中点击「确定」允许访问充电底座。"),
+                    this::runWirelessGrantSelfUpdateOperation);
+            return;
+        }
+        runWirelessGrantSelfUpdateOperation();
+    }
+
+    private void runUsbGrantSelfUpdateOperation(UsbDevice usbDevice) {
+        if (runner.isBusy()) return;
+        performGentleHaptic();
+        WearableProfile selectedProfile = host.selectedWearable();
+        String fallbackModel = activity.getString(selectedProfile != null && selectedProfile.isAndroidWatchApk()
+                ? selectedProfile.label : R.string.oppo_oneplus_watch);
+        runner.runOperation("正在通过 USB 底座激活手表自更新权限", 35, false,
+                operation -> {
+                    try (WatchAdb adb = new WatchAdb(activity.getApplicationContext())) {
+                        operation.attach(adb);
+                        return adb.grantSelfUpdatePermissionViaUsb(
+                                activity.getApplicationContext(), usbDevice, operation::report);
+                    }
+                },
+                result -> {
+                    if (result.installed() != null) {
+                        acceptWatchVersion(watchEndpoint(), true, result.installed());
+                    }
+                    host.setStatus(describeSelfUpdateGrantResult(fallbackModel, result));
+                },
+                ignored -> {},
+                failure -> host.setStatus(WatchTransportCompliance.scrubSensitiveText(
+                        InstallerOperationRunner.failureMessage(failure,
+                                "通过 USB 底座激活自更新权限未完成：请确认手表已开启 USB 调试且勾选「始终允许」。"))));
+    }
+
+    private void runWirelessGrantSelfUpdateOperation() {
+        if (runner.isBusy()) return;
+        final String ip;
+        final int port;
+        boolean legacySelected = isLegacyDirectWatch();
+        try {
+            ip = WatchAdb.localIp(watchIpInput.getText().toString());
+            port = WatchAdb.port(watchConnectPortInput.getText().toString());
+        } catch (IOException | IllegalArgumentException invalid) {
+            revealManualInputs(Stage.CONNECT);
+            boolean missingEndpoint = watchIpInput.getText().toString().trim().isEmpty()
+                    || watchConnectPortInput.getText().toString().trim().isEmpty();
+            host.setStatus(missingEndpoint
+                    ? activity.getString(legacySelected
+                            ? R.string.watch_huawei_missing_endpoint
+                            : R.string.watch_missing_connect_endpoint)
+                    : invalid.getMessage());
+            return;
+        }
+        boolean legacyPrompt = legacySelected || port == WatchAdb.LEGACY_ADB_PORT;
+        if (legacyPrompt) performGentleHaptic();
+        String endpoint = watchEndpoint();
+        WearableProfile selectedProfile = host.selectedWearable();
+        String fallbackModel = activity.getString(selectedProfile != null && selectedProfile.isAndroidWatchApk()
+                ? selectedProfile.label : R.string.watch_5);
+        runner.runOperation("正在激活手表应用内自更新权限", 35, false,
+                operation -> {
+                    try (WatchAdb adb = new WatchAdb(activity.getApplicationContext())) {
+                        operation.attach(adb);
+                        WatchAdb.SelfUpdateGrantResult result = adb.grantSelfUpdatePermission(
+                                ip, port, legacyPrompt, operation::report);
+                        host.deviceSettings().edit()
+                                .putBoolean("watchPaired", true)
+                                .putString("watchIp", ip)
+                                .putString("watchPort", Integer.toString(port))
+                                .apply();
+                        return result;
+                    }
+                },
+                result -> {
+                    if (result.installed() != null) {
+                        acceptWatchVersion(endpoint, true, result.installed());
+                    }
+                    host.setStatus(describeSelfUpdateGrantResult(fallbackModel, result));
+                },
+                ignored -> {},
+                failure -> {
                     revealManualInputs(Stage.CONNECT);
                     host.setStatus(WatchTransportCompliance.scrubSensitiveText(
                             InstallerOperationRunner.failureMessage(failure,

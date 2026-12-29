@@ -122,6 +122,45 @@ public final class InstallerControllersTest {
                 WatchInstallController.resolveCompleteBoxBodyRes(WearableProfile.OPPO_ONEPLUS_WATCH));
         assertEquals(R.string.watch_complete_box_body,
                 WatchInstallController.resolveCompleteBoxBodyRes(WearableProfile.WATCH_5));
+
+        assertEquals("已安装", WatchInstallController.appendSelfUpdateGrantNote("已安装", false));
+        assertTrue(WatchInstallController.appendSelfUpdateGrantNote("已安装", true)
+                .contains("已同步开启表端应用内自更新权限"));
+
+        String grantedMsg = WatchInstallController.describeSelfUpdateGrantResult(
+                "Galaxy Watch7",
+                new WatchAdb.SelfUpdateGrantResult(
+                        "SM-L310",
+                        new AppUpdate.Installed("1.1.3", 176L),
+                        WatchAdb.SelfUpdateGrantStatus.GRANTED));
+        assertTrue(grantedMsg.contains("SM-L310"));
+        assertTrue(grantedMsg.contains("v1.1.3 (#176)"));
+        assertTrue(grantedMsg.contains("激活表端应用内自更新权限"));
+
+        String oldApkMsg = WatchInstallController.describeSelfUpdateGrantResult(
+                "OPPO Watch X2",
+                new WatchAdb.SelfUpdateGrantResult(
+                        "",
+                        new AppUpdate.Installed("1.1.0", 173L),
+                        WatchAdb.SelfUpdateGrantStatus.OLD_WATCH_APK_MISSING_PERMISSION));
+        assertTrue(oldApkMsg.contains("OPPO Watch X2"));
+        assertTrue(oldApkMsg.contains("暂未包含应用内自更新模块"));
+
+        String missingMsg = WatchInstallController.describeSelfUpdateGrantResult(
+                "Pixel Watch 3",
+                new WatchAdb.SelfUpdateGrantResult(
+                        "Pixel Watch 3",
+                        null,
+                        WatchAdb.SelfUpdateGrantStatus.APP_NOT_INSTALLED));
+        assertTrue(missingMsg.contains("尚未安装腕上车控"));
+
+        String restrictedMsg = WatchInstallController.describeSelfUpdateGrantResult(
+                "HUAWEI WATCH 4",
+                new WatchAdb.SelfUpdateGrantResult(
+                        "HUAWEI WATCH 4",
+                        new AppUpdate.Installed("1.1.3", 176L),
+                        WatchAdb.SelfUpdateGrantStatus.ROM_RESTRICTED));
+        assertTrue(restrictedMsg.contains("允许安装外部来源应用"));
     }
 
     @Test
