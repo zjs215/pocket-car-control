@@ -2,6 +2,24 @@
 -keep class com.xiaomi.xms.wearable.** { *; }
 -dontwarn com.xiaomi.xms.wearable.**
 
+# 保留华为 Wear Engine P2P / Auth / Device / Monitor / AIDL 核心类，允许 R8 裁剪未使用的 sensor / ota / notify 包
+-keep class com.huawei.wearengine.HiWear { *; }
+-keep class com.huawei.wearengine.WearEngine** { *; }
+-keep class com.huawei.wearengine.ClientHubActivity { *; }
+-keep class com.huawei.wearengine.ClientToken { *; }
+-keep class com.huawei.wearengine.Parcelable { *; }
+-keep class com.huawei.wearengine.auth.** { *; }
+-keep class com.huawei.wearengine.client.** { *; }
+-keep class com.huawei.wearengine.common.** { *; }
+-keep class com.huawei.wearengine.connect.** { *; }
+-keep class com.huawei.wearengine.device.** { *; }
+-keep class com.huawei.wearengine.monitor.** { *; }
+-keep class com.huawei.wearengine.p2p.** { *; }
+-keep class com.huawei.wearengine.utils.** { *; }
+-keep class com.huawei.hmf.tasks.** { *; }
+-dontwarn com.huawei.wearengine.**
+-dontwarn com.huawei.hmf.tasks.**
+
 # 保留历史兼容组件别名与通知监听、快捷磁贴子类（Manifest 直接引用）
 -keep public class com.garage.bandcontrol.** { *; }
 -keep public class com.otrong.carcontrol.phone.QuickTiles$* { *; }
