@@ -120,6 +120,7 @@ public final class CircularDialConfigAndStudioTest {
         assertTrue(reply.toString().getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
 
         // Deepal-style EREV widget omitting fuelPercent while providing fuelKm=620 still computes dual ringSubPct
+        // for graphic arc length, while explicitly flagging ringSubEst=true so wearables never print fake fuel % text
         JSONObject deepalNoFuelPct = new JSONObject()
                 .put("electricKm", 110)
                 .put("electricPercent", 58)
@@ -131,6 +132,27 @@ public final class CircularDialConfigAndStudioTest {
         assertEquals(WearDialConfig.RingChannel.DUAL, deepalRing.channel());
         assertEquals(58, deepalRing.primaryPct());
         assertTrue(deepalRing.secondaryPct() >= 70 && deepalRing.secondaryPct() <= 85);
+        assertFalse(deepalRing.primaryEstimated());
+        assertTrue(deepalRing.secondaryEstimated());
+        JSONObject deepalDial = dualSnap.toDialJson(deepalNoFuelPct, 3, VehicleType.CAR);
+        assertFalse(deepalDial.optBoolean("ringEst", false));
+        assertTrue(deepalDial.optBoolean("ringSubEst", false));
+
+        // Voyah PHEV 4x2 (FB-261229-D8KW: tv_widget_battery GONE, progressbar_widget_battery INVISIBLE,
+        // only totalKm/electricKm/fuelKm visible in km) marks both ringEst and ringSubEst true
+        JSONObject voyahPhevKmOnly = new JSONObject()
+                .put("totalKm", 178)
+                .put("electricKm", 170)
+                .put("fuelKm", 8)
+                .put("motion", "CLTC");
+        WearDialConfig.RingTelemetry voyahRing = WearDialConfig.resolveRingTelemetry(
+                voyahPhevKmOnly, dualSnap.brandProfile(), VehicleType.CAR);
+        assertNotNull(voyahRing);
+        assertTrue(voyahRing.primaryEstimated());
+        assertTrue(voyahRing.secondaryEstimated());
+        JSONObject voyahDial = dualSnap.toDialJson(voyahPhevKmOnly, 3, VehicleType.CAR);
+        assertTrue(voyahDial.optBoolean("ringEst", false));
+        assertTrue(voyahDial.optBoolean("ringSubEst", false));
 
         // Single-channel pure-fuel car (86UA: HeroMetric.FUEL_KM) maps outer ring to FUEL channel
         WearDialConfig.BrandProfile singleFuelRingProfile = new WearDialConfig.BrandProfile(

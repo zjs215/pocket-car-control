@@ -252,14 +252,18 @@ export function resolveCircularOuterRingSpec(isRound, isLite, dialConfig, viewSt
   let state = 'normal'
   let primaryLow = false
   let secondaryLow = false
+  let primaryEstimated = false
+  let secondaryEstimated = false
 
   if (typeof dialConfig.ringPct === 'number' && isFinite(dialConfig.ringPct)) {
     hasTelemetry = true
     const rawCh = typeof dialConfig.ringCh === 'string' ? dialConfig.ringCh.trim().toLowerCase() : 'ev'
     channel = twoWheel ? 'ev' : ((rawCh === 'fuel' || rawCh === 'dual') ? rawCh : 'ev')
     primaryPct = clampPct(dialConfig.ringPct)
+    primaryEstimated = dialConfig.ringEst === true
     if (!twoWheel && channel === 'dual' && typeof dialConfig.ringSubPct === 'number' && isFinite(dialConfig.ringSubPct) && dialConfig.ringSubPct >= 0) {
       secondaryPct = clampPct(dialConfig.ringSubPct)
+      secondaryEstimated = dialConfig.ringSubEst === true
     } else if (channel === 'dual') {
       channel = 'ev'
     }
@@ -270,12 +274,20 @@ export function resolveCircularOuterRingSpec(isRound, isLite, dialConfig, viewSt
   } else {
     let evPct = null
     let fuelPct = null
+    let evEst = false
+    let fuelEst = false
     const items = (viewState && Array.isArray(viewState.energyItems)) ? viewState.energyItems : []
     for (let i = 0; i < items.length; i++) {
       const it = items[i]
       if (!it || typeof it !== 'object') continue
-      if (it.id === 'electric' && it.hasBar && typeof it.percent === 'number') evPct = clampPct(it.percent)
-      if (!twoWheel && it.id === 'fuel' && it.hasBar && typeof it.percent === 'number') fuelPct = clampPct(it.percent)
+      if (it.id === 'electric' && it.hasBar && typeof it.percent === 'number') {
+        evPct = clampPct(it.percent)
+        evEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+      if (!twoWheel && it.id === 'fuel' && it.hasBar && typeof it.percent === 'number') {
+        fuelPct = clampPct(it.percent)
+        fuelEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
     }
     if (evPct === null && viewState && viewState.heroUnit === '%' && /^\d+$/.test(String(viewState.heroValue || ''))) {
       evPct = clampPct(Number(viewState.heroValue))
@@ -288,17 +300,21 @@ export function resolveCircularOuterRingSpec(isRound, isLite, dialConfig, viewSt
         channel = 'dual'
         primaryPct = evPct
         secondaryPct = fuelPct
+        primaryEstimated = evEst
+        secondaryEstimated = fuelEst
         primaryLow = evPct < 20
         secondaryLow = fuelPct < 15
         state = charging ? 'charging' : ((primaryLow && secondaryLow) ? 'low' : 'normal')
       } else if (!twoWheel && (dialConfig.ringMetric === 'fuel_pct' || evPct === null) && fuelPct !== null) {
         channel = 'fuel'
         primaryPct = fuelPct
+        primaryEstimated = fuelEst
         primaryLow = fuelPct < 15
         state = charging ? 'charging' : (primaryLow ? 'low' : 'normal')
       } else {
         channel = 'ev'
         primaryPct = evPct !== null ? evPct : fuelPct
+        primaryEstimated = evPct !== null ? evEst : fuelEst
         primaryLow = primaryPct < 20
         state = charging ? 'charging' : (primaryLow ? 'low' : 'normal')
       }
@@ -307,11 +323,14 @@ export function resolveCircularOuterRingSpec(isRound, isLite, dialConfig, viewSt
       channel = twoWheel ? 'ev' : cachedRing.channel
       primaryPct = clampPct(cachedRing.primaryPct)
       secondaryPct = (!twoWheel && cachedRing.secondaryPct >= 0) ? clampPct(cachedRing.secondaryPct) : -1
+      primaryEstimated = cachedRing.primaryEstimated === true
+      secondaryEstimated = cachedRing.secondaryEstimated === true
       if (!twoWheel && style === 'dual_split' && secondaryPct >= 0) {
         channel = 'dual'
       } else if (channel === 'dual' && style !== 'dual_split' && dialConfig.ringMetric !== 'dual_energy') {
         channel = 'ev'
         secondaryPct = -1
+        secondaryEstimated = false
       }
       state = cachedRing.state
       primaryLow = cachedRing.primaryLow
@@ -352,9 +371,23 @@ export function resolveCircularOuterRingSpec(isRound, isLite, dialConfig, viewSt
   let badgeText = ''
   if (enabled && hasTelemetry && style !== 'ticks_360' && roundLayout !== 'orbital_dock') {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = (style === 'dual_split' && channel === 'dual' && secondaryPct >= 0)
-      ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
-      : (prefix + primaryPct + '%')
+    if (style === 'dual_split' && channel === 'dual' && secondaryPct >= 0) {
+      if (!primaryEstimated && !secondaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+      } else if (!primaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else if (!secondaryEstimated) {
+        badgeText = (secondaryLow ? '⚠ ' : '') + '油' + secondaryPct + '%'
+      }
+    } else if (!primaryEstimated) {
+      if (!twoWheel && channel === 'fuel') {
+        badgeText = prefix + '油' + primaryPct + '%'
+      } else if (!twoWheel && style === 'dual_split') {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else {
+        badgeText = prefix + primaryPct + '%'
+      }
+    }
   }
   const badgeColor = style === 'dual_split'
     ? (effectiveDay ? '#365068' : '#b8cde0')
@@ -388,6 +421,8 @@ export function resolveCircularOuterRingSpec(isRound, isLite, dialConfig, viewSt
     state: state,
     primaryLow: primaryLow,
     secondaryLow: secondaryLow,
+    primaryEstimated: primaryEstimated,
+    secondaryEstimated: secondaryEstimated,
     primaryColor: primaryColor,
     secondaryColor: secondaryColor,
     trackColor: trackColor,
@@ -713,13 +748,46 @@ export function resolveSquareWatchDialSpec(isRound, isLite, dialConfig, viewStat
   const secondaryRenderPct = (channel === 'dual' && secondaryPct >= 0) ? secondaryPct : primaryPct
   const isHalo = sqStyle === 'squircle_halo'
 
+  let sqPrimaryEst = dialConfig.ringEst === true
+  let sqSecondaryEst = dialConfig.ringSubEst === true
+  if (typeof dialConfig.ringPct !== 'number' || !isFinite(dialConfig.ringPct)) {
+    const items = (viewState && Array.isArray(viewState.energyItems)) ? viewState.energyItems : []
+    let evEst = false
+    let fuelEst = false
+    let sawEv = false
+    let sawFuel = false
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      if (!it || typeof it !== 'object') continue
+      if (it.id === 'electric' && it.hasBar) {
+        sawEv = true
+        evEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+      if (!twoWheel && it.id === 'fuel' && it.hasBar) {
+        sawFuel = true
+        fuelEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
+      }
+    }
+    if (sawEv || sawFuel) {
+      sqPrimaryEst = channel === 'fuel' ? fuelEst : evEst
+      sqSecondaryEst = fuelEst
+    }
+  }
   const isDualChannel = !twoWheel && channel === 'dual' && secondaryPct >= 0
   let badgeText = ''
   if (perimeterEnabled && hasTelemetry && sqLayout !== 'hud_dock') {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = (perimeterEnabled && isDualChannel)
-      ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
-      : (prefix + primaryPct + '%')
+    if (perimeterEnabled && isDualChannel) {
+      if (!sqPrimaryEst && !sqSecondaryEst) {
+        badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+      } else if (!sqPrimaryEst) {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else if (!sqSecondaryEst) {
+        badgeText = (secondaryLow ? '⚠ ' : '') + '油' + secondaryPct + '%'
+      }
+    } else if (!sqPrimaryEst) {
+      badgeText = (!twoWheel && channel === 'fuel') ? (prefix + '油' + primaryPct + '%') : (prefix + primaryPct + '%')
+    }
   }
   const isDualBadge = perimeterEnabled && isDualChannel
   const badgeColor = isDualBadge ? (effectiveDay ? '#365068' : '#b8cde0') : primaryColor

@@ -69,6 +69,53 @@ public final class WatchCircularRingTest {
         assertFalse(dualSpec.secondaryLow());
         assertTrue(dualSpec.bottomBadgeText().contains("电14% · 油72%"));
 
+        // Honest % badge rules (FB-261229-D8KW): suppress km-estimated % text while keeping visual arc percentages,
+        // and explicitly label single real percentage as 电% or 油%
+        JSONObject deepalDualEstimatedFuel = new JSONObject()
+                .put("ring", "dual_split")
+                .put("ringCh", "dual")
+                .put("ringPct", 53)
+                .put("ringSubPct", 28)
+                .put("ringSubEst", true)
+                .put("ringState", "normal");
+        WatchCircularRingSpec.Spec deepalSpec = WatchCircularRingSpec.resolve(
+                true, deepalDualEstimatedFuel, null, false, null);
+        assertEquals(53, deepalSpec.primaryPct());
+        assertEquals(28, deepalSpec.secondaryPct());
+        assertEquals("电53%", deepalSpec.bottomBadgeText());
+
+        JSONObject voyahBothEstimated = new JSONObject()
+                .put("ring", "dual_split")
+                .put("ringCh", "dual")
+                .put("ringPct", 34)
+                .put("ringEst", true)
+                .put("ringSubPct", 1)
+                .put("ringSubEst", true)
+                .put("ringState", "normal");
+        WatchCircularRingSpec.Spec voyahSpec = WatchCircularRingSpec.resolve(
+                true, voyahBothEstimated, null, false, null);
+        assertEquals(34, voyahSpec.primaryPct());
+        assertEquals(1, voyahSpec.secondaryPct());
+        assertEquals("", voyahSpec.bottomBadgeText());
+
+        JSONObject singleFuelArc = new JSONObject()
+                .put("ring", "arc_270")
+                .put("ringCh", "fuel")
+                .put("ringPct", 71)
+                .put("ringState", "normal");
+        assertEquals("油71%",
+                WatchCircularRingSpec.resolve(true, singleFuelArc, null, false, null).bottomBadgeText());
+
+        JSONObject kmOnlyConfigPush = new JSONObject().put("ring", "dual_split");
+        JSONObject voyahKmOnlyVehicle = new JSONObject()
+                .put("totalKm", 178)
+                .put("electricKm", 170)
+                .put("fuelKm", 8);
+        WatchCircularRingSpec.Spec kmOnlyDerived = WatchCircularRingSpec.resolve(
+                true, kmOnlyConfigPush, voyahKmOnlyVehicle, false, null);
+        assertEquals(34, kmOnlyDerived.primaryPct());
+        assertEquals("", kmOnlyDerived.bottomBadgeText());
+
         WatchCircularRingSpec.RingColors dualColors = WatchCircularRingSpec.resolveColors(
                 dualSpec, false, false, 2.0f, 466);
         assertEquals(0xFFF59E0B, dualColors.primaryColor());

@@ -71,14 +71,18 @@ export function resolveVelaOuterRingSpec(options) {
   let state = 'normal'
   let primaryLow = false
   let secondaryLow = false
+  let primaryEstimated = false
+  let secondaryEstimated = false
 
   if (typeof dial.ringPct === 'number' && isFinite(dial.ringPct)) {
     hasTelemetry = true
     const rawCh = typeof dial.ringCh === 'string' ? dial.ringCh.trim().toLowerCase() : 'ev'
     channel = twoWheel ? 'ev' : ((rawCh === 'fuel' || rawCh === 'dual') ? rawCh : 'ev')
     primaryPct = clampPct(dial.ringPct)
+    primaryEstimated = dial.ringEst === true
     if (!twoWheel && channel === 'dual' && typeof dial.ringSubPct === 'number' && isFinite(dial.ringSubPct) && dial.ringSubPct >= 0) {
       secondaryPct = clampPct(dial.ringSubPct)
+      secondaryEstimated = dial.ringSubEst === true
     } else if (channel === 'dual') {
       channel = 'ev'
     }
@@ -165,12 +169,45 @@ export function resolveVelaOuterRingSpec(options) {
     : ((lite && style === 'ticks_360') ? 'arc_360_lite' : style)
   const secondaryRenderPct = (channel === 'dual' && secondaryPct >= 0) ? secondaryPct : primaryPct
 
+  if (typeof dial.ringPct !== 'number' || !isFinite(dial.ringPct)) {
+    const hasExactEv = (typeof opts.electricPercent === 'number' && isFinite(opts.electricPercent))
+      || (opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || '')))
+    const hasExactFuel = !twoWheel && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent)
+    if (hasExactEv || hasExactFuel || typeof opts.electricBarPercent === 'number' || typeof opts.fuelBarPercent === 'number') {
+      if (channel === 'dual') {
+        primaryEstimated = !hasExactEv
+        secondaryEstimated = !hasExactFuel
+      } else if (channel === 'fuel') {
+        primaryEstimated = !hasExactFuel
+      } else {
+        primaryEstimated = !hasExactEv && !hasExactFuel
+      }
+    } else if (cachedRing && cachedRing.hasTelemetry) {
+      primaryEstimated = cachedRing.primaryEstimated === true
+      secondaryEstimated = channel === 'dual' && cachedRing.secondaryEstimated === true
+    }
+  }
+
   let badgeText = ''
   if (enabled && hasTelemetry && style !== 'ticks_360' && roundLayout !== 'orbital_dock') {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = (style === 'dual_split' && channel === 'dual' && secondaryPct >= 0)
-      ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
-      : (prefix + primaryPct + '%')
+    if (style === 'dual_split' && channel === 'dual' && secondaryPct >= 0) {
+      if (!primaryEstimated && !secondaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+      } else if (!primaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else if (!secondaryEstimated) {
+        badgeText = (secondaryLow ? '⚠ ' : '') + '油' + secondaryPct + '%'
+      }
+    } else if (!primaryEstimated) {
+      if (!twoWheel && channel === 'fuel') {
+        badgeText = prefix + '油' + primaryPct + '%'
+      } else if (!twoWheel && style === 'dual_split') {
+        badgeText = prefix + '电' + primaryPct + '%'
+      } else {
+        badgeText = prefix + primaryPct + '%'
+      }
+    }
   }
   const badgeColor = style === 'dual_split'
     ? (themeDay ? '#365068' : '#b8cde0')
@@ -207,6 +244,8 @@ export function resolveVelaOuterRingSpec(options) {
     primaryColor: primaryColor,
     secondaryColor: secondaryColor,
     trackColor: trackColor,
+    primaryEstimated: primaryEstimated,
+    secondaryEstimated: secondaryEstimated,
     badgeText: badgeText,
     badgeColor: badgeColor,
     activeSegments: activeSegments,

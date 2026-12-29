@@ -371,12 +371,24 @@ final class WearDialConfig {
             int secondaryPct,
             RingState state,
             boolean primaryLow,
-            boolean secondaryLow) {
+            boolean secondaryLow,
+            boolean primaryEstimated,
+            boolean secondaryEstimated) {
         RingTelemetry {
             channel = channel == null ? RingChannel.EV : channel;
             primaryPct = clampPercent(primaryPct);
             secondaryPct = secondaryPct < 0 ? -1 : clampPercent(secondaryPct);
             state = state == null ? RingState.NORMAL : state;
+        }
+
+        RingTelemetry(
+                RingChannel channel,
+                int primaryPct,
+                int secondaryPct,
+                RingState state,
+                boolean primaryLow,
+                boolean secondaryLow) {
+            this(channel, primaryPct, secondaryPct, state, primaryLow, secondaryLow, false, false);
         }
 
         boolean hasSecondary() {
@@ -1073,9 +1085,11 @@ final class WearDialConfig {
                             .put("ringPct", ring.primaryPct())
                             .put("ringState", ring.state().id);
                     if (ring.primaryLow()) dial.put("ringLow", true);
+                    if (ring.primaryEstimated()) dial.put("ringEst", true);
                     if (ring.hasSecondary()) {
                         dial.put("ringSubPct", ring.secondaryPct());
                         if (ring.secondaryLow()) dial.put("ringSubLow", true);
+                        if (ring.secondaryEstimated()) dial.put("ringSubEst", true);
                     }
                 }
             }
@@ -1532,7 +1546,9 @@ final class WearDialConfig {
             boolean overallLow = !charging && ((evLow && fuelLow)
                     || (combinedKm != null && combinedKm < LOW_COMBINED_RANGE_KM_THRESHOLD));
             RingState state = charging ? RingState.CHARGING : (overallLow ? RingState.LOW : RingState.NORMAL);
-            return new RingTelemetry(RingChannel.DUAL, electricPct, fuelPct, state, evLow, fuelLow);
+            return tagEstimatedRingTelemetry(
+                    new RingTelemetry(RingChannel.DUAL, electricPct, fuelPct, state, evLow, fuelLow),
+                    rawVehicle, active, twoWheel);
         }
 
         boolean useFuel = !twoWheel
@@ -1544,7 +1560,9 @@ final class WearDialConfig {
             boolean low = fuelPct < LOW_FUEL_PERCENT_THRESHOLD
                     || (fuelKm != null && electricKm == null && fuelKm < LOW_COMBINED_RANGE_KM_THRESHOLD);
             RingState state = charging ? RingState.CHARGING : (low ? RingState.LOW : RingState.NORMAL);
-            return new RingTelemetry(RingChannel.FUEL, fuelPct, -1, state, low, false);
+            return tagEstimatedRingTelemetry(
+                    new RingTelemetry(RingChannel.FUEL, fuelPct, -1, state, low, false),
+                    rawVehicle, active, twoWheel);
         }
 
         int resolvedEv = electricPct != null ? electricPct : fuelPct;
@@ -1553,7 +1571,50 @@ final class WearDialConfig {
                 || (fuelPct == null && electricKm != null && electricKm < lowKmFloor)
                 || (fuelPct == null && electricKm == null && totalKm != null && totalKm < lowKmFloor);
         RingState state = charging ? RingState.CHARGING : (evLow ? RingState.LOW : RingState.NORMAL);
-        return new RingTelemetry(RingChannel.EV, resolvedEv, -1, state, evLow, false);
+        return tagEstimatedRingTelemetry(
+                new RingTelemetry(RingChannel.EV, resolvedEv, -1, state, evLow, false),
+                rawVehicle, active, twoWheel);
+    }
+
+    private static RingTelemetry tagEstimatedRingTelemetry(
+            RingTelemetry base,
+            JSONObject rawVehicle,
+            BrandProfile active,
+            boolean twoWheel) {
+        if (base == null || rawVehicle == null) return base;
+        Integer exactEv = readValidPercent(rawVehicle, "electricPercent");
+        Integer exactFuel = twoWheel ? null : readValidPercent(rawVehicle, "fuelPercent");
+        Integer rawFuelKm = twoWheel ? null : readNonNegativeInt(rawVehicle, "fuelKm");
+        boolean hasDedicatedFuel = rawFuelKm != null || exactFuel != null;
+        if (!twoWheel && active.heroMetric() == HeroMetric.FUEL_KM && !hasDedicatedFuel) {
+            if (exactFuel == null && exactEv != null) {
+                exactFuel = exactEv;
+            }
+            exactEv = null;
+        }
+        boolean primaryEst;
+        boolean secondaryEst = false;
+        if (base.channel() == RingChannel.DUAL) {
+            primaryEst = exactEv == null;
+            secondaryEst = exactFuel == null;
+        } else if (base.channel() == RingChannel.FUEL) {
+            primaryEst = exactFuel == null;
+        } else {
+            boolean fellBackToExactFuel = exactEv == null
+                    && readNonNegativeInt(rawVehicle, "electricKm") == null
+                    && exactFuel != null;
+            primaryEst = exactEv == null && !fellBackToExactFuel;
+        }
+        if (!primaryEst && !secondaryEst) return base;
+        return new RingTelemetry(
+                base.channel(),
+                base.primaryPct(),
+                base.secondaryPct(),
+                base.state(),
+                base.primaryLow(),
+                base.secondaryLow(),
+                primaryEst,
+                secondaryEst);
     }
 
     static VehicleStatus normalizeStatusForHero(
