@@ -9,10 +9,13 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
+import android.os.BadParcelableException;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFormatException;
+import android.os.RemoteException;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.widget.Toast;
@@ -505,6 +508,96 @@ final class QuickTiles {
         return "「" + actionLabel + "」暂不可用：" + subtitle;
     }
 
+    @FunctionalInterface
+    interface TileIpcCall {
+        void run() throws RemoteException;
+    }
+
+    @FunctionalInterface
+    interface TileIpcQuery<T> {
+        T get() throws RemoteException;
+    }
+
+    /**
+     * Determines whether an exception thrown during {@link Tile#updateTile()} or
+     * {@link TileService#getQsTile()} is an expected Android SystemUI / Binder IPC failure
+     * (such as FB-261229-SEUK on Android API 37 where {@code IQSService.updateQsTile} throws
+     * {@link NullPointerException} on {@code ServiceInfo.getUid()} when a tile component is
+     * disabled or updating, stale tile token {@link IllegalArgumentException}, component/UID
+     * {@link SecurityException}, or {@link RemoteException} / {@link BadParcelableException} /
+     * {@link ParcelFormatException}). Unexpected programming exceptions (e.g.
+     * {@link IllegalStateException}, {@link UnsupportedOperationException},
+     * {@link ClassCastException} without a {@link RemoteException} cause) return {@code false}
+     * so they are never silently swallowed.
+     */
+    static boolean isExpectedTileIpcFailure(Throwable error) {
+        if (error == null) {
+            return false;
+        }
+        if (error instanceof RemoteException
+                || error instanceof NullPointerException
+                || error instanceof IllegalArgumentException
+                || error instanceof SecurityException
+                || error instanceof BadParcelableException
+                || error instanceof ParcelFormatException) {
+            return true;
+        }
+        if (error instanceof RuntimeException) {
+            if ("android.os.DeadSystemRuntimeException".equals(error.getClass().getName())) {
+                return true;
+            }
+            return error.getCause() instanceof RemoteException;
+        }
+        return false;
+    }
+
+    static boolean safeUpdateTile(Tile tile) {
+        if (tile == null) {
+            return false;
+        }
+        return runTileUpdateSafely(tile::updateTile);
+    }
+
+    static boolean runTileUpdateSafely(TileIpcCall call) {
+        if (call == null) {
+            return false;
+        }
+        try {
+            call.run();
+            return true;
+        } catch (RemoteException expectedIpc) {
+            return false;
+        } catch (RuntimeException runtime) {
+            if (isExpectedTileIpcFailure(runtime)) {
+                return false;
+            }
+            throw runtime;
+        }
+    }
+
+    static Tile safeGetQsTile(TileService service) {
+        if (service == null) {
+            return null;
+        }
+        return queryTileIpcSafely(service::getQsTile, null);
+    }
+
+    static <T> T queryTileIpcSafely(TileIpcQuery<T> query, T fallback) {
+        if (query == null) {
+            return fallback;
+        }
+        try {
+            return query.get();
+        } catch (RemoteException expectedIpc) {
+            return fallback;
+        } catch (RuntimeException runtime) {
+            if (isExpectedTileIpcFailure(runtime)) {
+                return fallback;
+            }
+            throw runtime;
+        }
+    }
+
     private static final java.util.Set<CarQuickTileService> listening = new java.util.HashSet<>();
 
     static boolean hasListeningTiles() {
@@ -741,7 +834,7 @@ final class QuickTiles {
         private void refreshTile() {
             if (!listening.contains(this)) return;
             displayedKey = null;
-            Tile tile = getQsTile();
+            Tile tile = safeGetQsTile(this);
             if (tile == null) return;
             GarageApp app = (GarageApp) getApplication();
             if (!app.quickTilesEnabled()) {
@@ -751,7 +844,7 @@ final class QuickTiles {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.setSubtitle("快捷开关已关闭");
                 }
-                tile.updateTile();
+                safeUpdateTile(tile);
                 return;
             }
             BrandAdapter.Control control = app.widgets == null ? null
@@ -769,7 +862,9 @@ final class QuickTiles {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 tile.setSubtitle(feedbackSubtitle.isEmpty() ? presentation.subtitle() : feedbackSubtitle);
             }
-            tile.updateTile();
+            if (!safeUpdateTile(tile)) {
+                displayedKey = null;
+            }
         }
     }
 
