@@ -39,19 +39,24 @@ public final class FengshenBrandPackTest {
     }
 
     @Test
-    public void verifiesSignedFengshenPackAssetsElevenActionsAndReadyCarCollisionGuard() throws Exception {
+    public void verifiesSignedFengshenV2PackAssetsSlotLabelsElevenActionsAndReadyCarCollisionGuard() throws Exception {
         Path dir = brandPacksDir();
-        byte[] iconBytes = Files.readAllBytes(dir.resolve("assets/fengshen/v1/icon.webp"));
+        // Legacy v1 signed pack remains verifiable
+        BrandPack packV1 = BrandPackStore.verified(Files.readAllBytes(dir.resolve("fengshen-v1.brandpack")));
+        assertTrue(packV1.hasVerifiedPayload());
+        assertEquals(1, packV1.version());
+
+        byte[] iconBytes = Files.readAllBytes(dir.resolve("assets/fengshen/v2/icon.webp"));
         assertTrue(iconBytes.length > 0 && iconBytes.length <= BrandIcons.MAX_BYTES);
         assertEquals(256, BrandIcons.header(iconBytes).width());
         assertEquals(256, BrandIcons.header(iconBytes).height());
 
-        byte[] previewBytes = Files.readAllBytes(dir.resolve("assets/fengshen/v1/preview.webp"));
+        byte[] previewBytes = Files.readAllBytes(dir.resolve("assets/fengshen/v2/preview.webp"));
         assertTrue(previewBytes.length > 0 && previewBytes.length <= 128 * 1024);
         assertEquals(512, BrandIcons.header(previewBytes).width());
 
         byte[] rawJson = Files.readAllBytes(dir.resolve("fengshen.json"));
-        byte[] signedBytes = Files.readAllBytes(dir.resolve("fengshen-v1.brandpack"));
+        byte[] signedBytes = Files.readAllBytes(dir.resolve("fengshen-v2.brandpack"));
         JSONObject envelope = new JSONObject(new String(signedBytes, StandardCharsets.UTF_8));
         assertEquals("50d365f3cdc03364", envelope.getString("kid"));
 
@@ -61,7 +66,7 @@ public final class FengshenBrandPackTest {
 
         assertEquals("FENGSHEN", pack.id());
         assertEquals("东风风神", pack.name());
-        assertEquals(1, pack.version());
+        assertEquals(2, pack.version());
         assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("4.8.3", pack.officialVersionName());
         assertEquals("com.dfcyc.app.dffs", pack.packageName());
@@ -86,6 +91,16 @@ public final class FengshenBrandPackTest {
         assertEquals(Collections.singletonList("tvTime"), controls.loading());
         assertEquals("quickcontrol_", controls.iconPrefix());
         assertEquals(4, controls.slots().size());
+        for (int i = 0; i < 4; i++) {
+            BrandConfig.Slot slot = controls.slots().get(i);
+            assertEquals("llButton" + (i + 1), slot.container());
+            assertEquals("iv" + (i + 1), slot.icon());
+            assertEquals("tv" + (i + 1), slot.labelView());
+        }
+        // Static nouns 车锁/后备箱/车窗 must NOT register directional textMatches that would override icon polarity
+        assertNull(controls.matchTextLabel("车锁"));
+        assertNull(controls.matchTextLabel("后备箱"));
+        assertNull(controls.matchTextLabel("车窗"));
 
         Map<String, WidgetIcons.Match> icons = controls.icons();
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK), icons.get("ic_lock"));
@@ -128,16 +143,17 @@ public final class FengshenBrandPackTest {
     }
 
     @Test
-    public void verifiesTelemetryVoiceTaxonomyAndBleKeySupport() throws Exception {
-        byte[] signedBytes = Files.readAllBytes(brandPacksDir().resolve("fengshen-v1.brandpack"));
+    public void verifiesTelemetryControlOnlyDashEnduranceFallbackVoiceTaxonomyAndBleKeySupport() throws Exception {
+        byte[] signedBytes = Files.readAllBytes(brandPacksDir().resolve("fengshen-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signedBytes);
-        long now = LocalDateTime.of(2026, 12, 29, 22, 25, 0).atZone(ZONE).toInstant().toEpochMilli();
+        long now = LocalDateTime.of(2026, 12, 29, 2, 25, 0).atZone(ZONE).toInstant().toEpochMilli();
 
         Map<String, String> texts = new HashMap<String, String>();
-        Set<String> visible = new HashSet<String>(Collections.singletonList("llMiddleBindCar"));
+        Set<String> visible = new HashSet<String>(Arrays.asList(
+                "llMiddleBindCar", "llButton1", "llButton2", "llButton3", "llButton4"));
         texts.put("tvName", "东风风神L7");
         texts.put("tvEndurance", "560");
-        texts.put("tvTime", "更新于 12/29 22:23 ");
+        texts.put("tvTime", "更新于 12/29 02:23 ");
 
         VehicleStatus normal = pack.read(
                 k -> texts.containsKey(k) ? texts.get(k) : "",
@@ -146,8 +162,48 @@ public final class FengshenBrandPackTest {
                 now, ZONE, true);
         assertEquals(Integer.valueOf(560), normal.totalKm());
         assertNull(normal.electricPercent());
-        assertEquals(LocalDateTime.of(2026, 12, 29, 22, 23, 0).atZone(ZONE).toInstant().toEpochMilli(), normal.updatedAt());
+        assertEquals(LocalDateTime.of(2026, 12, 29, 2, 23, 0).atZone(ZONE).toInstant().toEpochMilli(), normal.updatedAt());
 
+        // FB-261228-B6HF / 2NQP / WWAK / 4Q5S: fuel or non-reporting vehicle with tvEndurance="--"
+        texts.put("tvName", "皓瀚");
+        texts.put("tvEndurance", "--");
+        texts.put("tvTime", "更新于 12-29 02:19");
+        texts.put("tv1", "车锁");
+        texts.put("tv2", "后备箱");
+        texts.put("tv3", "车窗");
+        texts.put("tv4", "闪灯鸣笛");
+        VehicleStatus dashControlOnly = pack.read(
+                k -> texts.containsKey(k) ? texts.get(k) : "",
+                visible::contains,
+                names -> null,
+                now, ZONE, true);
+        assertFalse(VehicleStatus.EMPTY.equals(dashControlOnly));
+        assertNull(dashControlOnly.totalKm());
+        assertNull(dashControlOnly.electricPercent());
+        assertEquals("东风风神车控", dashControlOnly.motion());
+        assertEquals(LocalDateTime.of(2026, 12, 29, 2, 19, 0).atZone(ZONE).toInstant().toEpochMilli(), dashControlOnly.updatedAt());
+        assertEquals("", pack.diagnoseEmpty(
+                k -> texts.containsKey(k) ? texts.get(k) : "",
+                visible::contains,
+                names -> null,
+                now, ZONE, true));
+
+        // Transient loading text or placeholder time must NOT produce a false control-only reading
+        texts.put("tvTime", "正在执行车锁指令");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> texts.containsKey(k) ? texts.get(k) : "",
+                visible::contains,
+                names -> null,
+                now, ZONE, true));
+        texts.put("tvTime", "--");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> texts.containsKey(k) ? texts.get(k) : "",
+                visible::contains,
+                names -> null,
+                now, ZONE, true));
+
+        // Charging frame with battery percentage
+        texts.put("tvTime", "更新于 12/29 02:23 ");
         texts.put("tvEndurance", "");
         texts.put("llIsRechargeMiddle", "充电中");
         texts.put("tvMiddleElectricQuantity", "68%");
@@ -161,6 +217,10 @@ public final class FengshenBrandPackTest {
         assertEquals("充电中", charging.motion());
         assertTrue(VehiclePlugState.indicatesPlug(charging.motion()));
 
+        // Logged-out default container must block reading even when buttons exist in hierarchy
+        texts.put("tvEndurance", "--");
+        texts.remove("llIsRechargeMiddle");
+        texts.remove("tvMiddleElectricQuantity");
         visible.add("llMiddleDefault");
         assertEquals(VehicleStatus.EMPTY, pack.read(
                 k -> texts.containsKey(k) ? texts.get(k) : "",
