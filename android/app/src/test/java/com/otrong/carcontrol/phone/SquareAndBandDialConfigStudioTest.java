@@ -10,6 +10,9 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -24,7 +27,7 @@ import static org.junit.Assert.assertTrue;
 public final class SquareAndBandDialConfigStudioTest {
 
     @Test
-    public void defaultProfileEmitsZeroSquareOrBandKeysAndRoundTripsAllFiveNewPresets() throws Exception {
+    public void defaultProfileEmitsZeroSquareOrBandKeysAndRoundTripsAllPresets() throws Exception {
         InMemoryPrefs store = new InMemoryPrefs();
         SharedPreferences prefs = store.asSharedPreferences();
         WearDialConfig config = new WearDialConfig(prefs);
@@ -33,8 +36,10 @@ public final class SquareAndBandDialConfigStudioTest {
         assertTrue(def.isDefault());
         assertEquals(WearDialConfig.SquareStyle.NONE, def.brandProfile().squareStyle());
         assertEquals(WearDialConfig.SquareLayout.CLASSIC, def.brandProfile().squareLayout());
-        assertEquals(WearDialConfig.BandStyle.NONE, def.brandProfile().bandStyle());
-        assertEquals(WearDialConfig.BandCarView.STANDARD, def.brandProfile().bandCarView());
+        assertEquals(WearDialConfig.BandStyle.NONE, def.brandProfile().rectStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, def.brandProfile().rectCarView());
+        assertEquals(WearDialConfig.BandStyle.NONE, def.brandProfile().capsuleStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, def.brandProfile().capsuleCarView());
         assertEquals("none", def.brandProfile().diagnosticGaugeSummary());
 
         JSONObject rawPhev = new JSONObject()
@@ -49,6 +54,8 @@ public final class SquareAndBandDialConfigStudioTest {
         assertFalse(defDial.has("sqLayout"));
         assertFalse(defDial.has("bdStyle"));
         assertFalse(defDial.has("bdCar"));
+        assertFalse(defDial.has("rectStyle"));
+        assertFalse(defDial.has("capStyle"));
         assertFalse(defDial.has("ringPct"));
 
         // 1. Square Preset A: SQUIRCLE_BENTO
@@ -76,29 +83,108 @@ public final class SquareAndBandDialConfigStudioTest {
         assertEquals(84, sqHudDial.getInt("ringPct"));
         assertEquals(62, sqHudDial.getInt("ringSubPct"));
 
-        // 3. Narrow-Rect Pro Band Preset: PRO_TWIN_RAIL
+        // 3. Narrow-Rect Pro Band Presets isolate rectStyle/rectCarView without mutating capsuleStyle/capsuleCarView
         WearDialConfig.Snapshot proBand = def.applyPreset(WearDialConfig.Preset.PRO_TWIN_RAIL);
-        assertEquals(WearDialConfig.BandStyle.TWIN_RAIL, proBand.brandProfile().bandStyle());
-        assertEquals(WearDialConfig.BandCarView.STANDARD, proBand.brandProfile().bandCarView());
+        assertEquals(WearDialConfig.BandStyle.TWIN_RAIL, proBand.brandProfile().rectStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, proBand.brandProfile().rectCarView());
+        assertEquals(WearDialConfig.BandStyle.NONE, proBand.brandProfile().capsuleStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, proBand.brandProfile().capsuleCarView());
         JSONObject proDial = proBand.toDialJson(rawPhev, 4);
+        assertEquals("twin_rail", proDial.getString("rectStyle"));
+        assertEquals("none", proDial.getString("capStyle"));
         assertEquals("twin_rail", proDial.getString("bdStyle"));
         assertEquals("dual", proDial.getString("ringCh"));
         assertEquals(84, proDial.getInt("ringPct"));
         assertEquals(62, proDial.getInt("ringSubPct"));
 
-        // 4. Pill Capsule Band Preset A: CAPSULE_HEADLIGHT
-        WearDialConfig.Snapshot capHead = def.applyPreset(WearDialConfig.Preset.CAPSULE_HEADLIGHT);
-        assertEquals(WearDialConfig.BandStyle.CROWN_ARC, capHead.brandProfile().bandStyle());
-        assertEquals(WearDialConfig.BandCarView.HEADLIGHT_CROP, capHead.brandProfile().bandCarView());
-        assertEquals("bd:crown_arc/headlight_crop", capHead.brandProfile().diagnosticGaugeSummary());
+        // 4. Pill Capsule Band Preset CAPSULE_HEADLIGHT coexists alongside Narrow-Rect config without overwriting it
+        WearDialConfig.Snapshot bothBands = proBand.applyPreset(WearDialConfig.Preset.CAPSULE_HEADLIGHT);
+        assertEquals(WearDialConfig.BandStyle.TWIN_RAIL, bothBands.brandProfile().rectStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, bothBands.brandProfile().rectCarView());
+        assertEquals(WearDialConfig.BandStyle.CROWN_ARC, bothBands.brandProfile().capsuleStyle());
+        assertEquals(WearDialConfig.BandCarView.HEADLIGHT_CROP, bothBands.brandProfile().capsuleCarView());
+        assertTrue(bothBands.brandProfile().diagnosticGaugeSummary().contains("rect:twin_rail/standard"));
+        assertTrue(bothBands.brandProfile().diagnosticGaugeSummary().contains("cap:crown_arc/headlight_crop"));
 
-        // 5. Pill Capsule Band Preset B: CAPSULE_PILLAR
+        config.saveForVehicle("veh_both", "GALAXY", bothBands.textScale(), bothBands.brandProfile(), false);
+        WearDialConfig.Snapshot reloadedBoth = config.loadForVehicle("veh_both", "GALAXY");
+        assertEquals(WearDialConfig.BandStyle.TWIN_RAIL, reloadedBoth.brandProfile().rectStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, reloadedBoth.brandProfile().rectCarView());
+        assertEquals(WearDialConfig.BandStyle.CROWN_ARC, reloadedBoth.brandProfile().capsuleStyle());
+        assertEquals(WearDialConfig.BandCarView.HEADLIGHT_CROP, reloadedBoth.brandProfile().capsuleCarView());
+
+        // 5. Pill Capsule Band Preset CAPSULE_PILLAR
         WearDialConfig.Snapshot capPillar = def.applyPreset(WearDialConfig.Preset.CAPSULE_PILLAR);
-        assertEquals(WearDialConfig.BandStyle.SIDE_PILLAR, capPillar.brandProfile().bandStyle());
+        assertEquals(WearDialConfig.BandStyle.SIDE_PILLAR, capPillar.brandProfile().capsuleStyle());
+        assertEquals(WearDialConfig.BandStyle.NONE, capPillar.brandProfile().rectStyle());
         assertEquals(WearDialConfig.CarMode.OFF, capPillar.brandProfile().carMode());
         assertEquals(WearDialConfig.TextScale.LARGE, capPillar.textScale());
         assertFalse(capPillar.brandProfile().showTitle());
         assertTrue(capPillar.brandProfile().minimalMeta());
+    }
+
+    @Test
+    public void crownArcAndSidePillarAutoResolveDualFuelAndElectricOnPhevWhileHonoringExplicitSingleMetric() throws Exception {
+        JSONObject starship7Phev = new JSONObject()
+                .put("totalKm", 824)
+                .put("electricKm", 145)
+                .put("electricPercent", 84)
+                .put("fuelKm", 679)
+                .put("fuelPercent", 62)
+                .put("motion", "已插枪")
+                .put("updatedAt", 1766920000L);
+
+        // 1. Narrow-Rect PRO_CROWN_AERO under default RingMetric.AUTO emits RingChannel.DUAL (Electric 84% + Fuel 62%)
+        WearDialConfig.Snapshot rectCrown = WearDialConfig.Snapshot.DEFAULT
+                .applyPreset(WearDialConfig.Preset.PRO_CROWN_AERO);
+        JSONObject rectCrownDial = rectCrown.toDialJson(starship7Phev, 4, VehicleType.CAR);
+        assertEquals("crown_arc", rectCrownDial.getString("rectStyle"));
+        assertEquals("topdown_aero", rectCrownDial.getString("rectCar"));
+        assertEquals("dual", rectCrownDial.getString("ringCh"));
+        assertEquals("charging", rectCrownDial.getString("ringState"));
+        assertEquals(84, rectCrownDial.getInt("ringPct"));
+        assertEquals(62, rectCrownDial.getInt("ringSubPct"));
+
+        // 2. Capsule CAPSULE_HEADLIGHT (CROWN_ARC) under default RingMetric.AUTO also emits RingChannel.DUAL
+        WearDialConfig.Snapshot capCrown = WearDialConfig.Snapshot.DEFAULT
+                .applyPreset(WearDialConfig.Preset.CAPSULE_HEADLIGHT);
+        JSONObject capCrownDial = capCrown.toDialJson(starship7Phev, 4, VehicleType.CAR);
+        assertEquals("crown_arc", capCrownDial.getString("capStyle"));
+        assertEquals("dual", capCrownDial.getString("ringCh"));
+        assertEquals(84, capCrownDial.getInt("ringPct"));
+        assertEquals(62, capCrownDial.getInt("ringSubPct"));
+
+        // 3. Narrow-Rect PRO_PILLAR_HUD (SIDE_PILLAR) under default RingMetric.AUTO also emits RingChannel.DUAL
+        WearDialConfig.Snapshot rectPillar = WearDialConfig.Snapshot.DEFAULT
+                .applyPreset(WearDialConfig.Preset.PRO_PILLAR_HUD);
+        JSONObject rectPillarDial = rectPillar.toDialJson(starship7Phev, 4, VehicleType.CAR);
+        assertEquals("side_pillar", rectPillarDial.getString("rectStyle"));
+        assertEquals("dual", rectPillarDial.getString("ringCh"));
+        assertEquals(84, rectPillarDial.getInt("ringPct"));
+        assertEquals(62, rectPillarDial.getInt("ringSubPct"));
+
+        // 4. Explicit RingMetric.ELEC_PCT or RingMetric.FUEL_PCT renders single channel without forcing dual
+        WearDialConfig.BrandProfile explicitEvCrown = rectCrown.brandProfile()
+                .withRectBandDial(WearDialConfig.BandStyle.CROWN_ARC,
+                        WearDialConfig.RingMetric.ELEC_PCT,
+                        WearDialConfig.BandCarView.STANDARD);
+        WearDialConfig.RingTelemetry evOnly = WearDialConfig.resolveRingTelemetry(
+                starship7Phev, explicitEvCrown, VehicleType.CAR);
+        assertNotNull(evOnly);
+        assertEquals(WearDialConfig.RingChannel.EV, evOnly.channel());
+        assertEquals(84, evOnly.primaryPct());
+        assertFalse(evOnly.hasSecondary());
+
+        WearDialConfig.BrandProfile explicitFuelCrown = rectCrown.brandProfile()
+                .withRectBandDial(WearDialConfig.BandStyle.CROWN_ARC,
+                        WearDialConfig.RingMetric.FUEL_PCT,
+                        WearDialConfig.BandCarView.STANDARD);
+        WearDialConfig.RingTelemetry fuelOnly = WearDialConfig.resolveRingTelemetry(
+                starship7Phev, explicitFuelCrown, VehicleType.CAR);
+        assertNotNull(fuelOnly);
+        assertEquals(WearDialConfig.RingChannel.FUEL, fuelOnly.channel());
+        assertEquals(62, fuelOnly.primaryPct());
+        assertFalse(fuelOnly.hasSecondary());
     }
 
     @Test
@@ -133,13 +219,15 @@ public final class SquareAndBandDialConfigStudioTest {
         assertEquals(1, reply.getInt("carCropChunks"));
 
         JSONObject dial = reply.getJSONObject("dial");
-        assertEquals("crown_arc", dial.getString("bdStyle"));
-        assertEquals("headlight_crop", dial.getString("bdCar"));
+        assertEquals("crown_arc", dial.getString("capStyle"));
+        assertEquals("headlight_crop", dial.getString("capCar"));
+        assertEquals("dual", dial.getString("ringCh"));
         assertEquals("charging", dial.getString("ringState"));
         assertEquals(85, dial.getInt("ringPct"));
+        assertEquals(60, dial.getInt("ringSubPct"));
         assertTrue(reply.toString().getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
 
-        // Switching back to STANDARD bandCarView removes carCropHash cleanly
+        // Switching back to STANDARD bandCarView on both band bezels removes carCropHash cleanly
         WearDialConfig.Snapshot standardSnap = WearDialConfig.Snapshot.DEFAULT
                 .applyPreset(WearDialConfig.Preset.PRO_TWIN_RAIL);
         WearDialConfig.applyToWireReply(BrandConfig.GALAXY, standardSnap, reply, false, null, cropCar);
@@ -152,13 +240,11 @@ public final class SquareAndBandDialConfigStudioTest {
     public void cropsFront58PercentHeadlightSilhouetteForBothLeftAndRightFacingVehiclesWithSmoothRearDissolve() {
         int w = 200;
         int h = 80;
-        // 1. Left-facing SUV: front hood on left x in [20..75] (topY = 36), tall SUV roof on right x in [76..179] (topY = 14)
         int[] leftFacing = buildSyntheticSuvSilhouette(w, h, false);
         assertFalse(CarImage.detectFrontOnRight(leftFacing, w, h));
 
         CarImage.NormalizedPixels leftCrop = CarImage.cropCapsuleHeadlightPixels(leftFacing, w, h);
         assertNotNull(leftCrop);
-        // Subject width is 160 (x=20..179); 58% of 160 = 93px
         assertEquals(93, leftCrop.width());
         int midRow = (leftCrop.height() / 2) * leftCrop.width();
         int frontBumperAlpha = (leftCrop.pixels()[midRow + 2] >>> 24) & 0xFF;
@@ -166,7 +252,6 @@ public final class SquareAndBandDialConfigStudioTest {
         assertEquals("Front headlight edge must remain 100% crisp", 255, frontBumperAlpha);
         assertTrue("Trailing rear cut edge must softly dissolve (< 64 alpha)", rearCutAlpha < 64);
 
-        // 2. Right-facing SUV: tall SUV roof on left, low front hood on right
         int[] rightFacing = buildSyntheticSuvSilhouette(w, h, true);
         assertTrue(CarImage.detectFrontOnRight(rightFacing, w, h));
 
@@ -181,7 +266,7 @@ public final class SquareAndBandDialConfigStudioTest {
     }
 
     @Test
-    public void routesFourFormFactorStudioBezelsPresetsAndDualScreenLayoutsDeterministically() {
+    public void separatesRectBandAndCapsuleBandStudioControlsWithZeroCrossBezelJumping() throws Exception {
         assertEquals(
                 Arrays.asList(
                         WearDialStudioModel.PreviewFrame.ROUND,
@@ -211,24 +296,66 @@ public final class SquareAndBandDialConfigStudioTest {
                 WearDialStudioModel.PreviewFrame.resolveWearableBezel(
                         WearDeviceMode.XIAOMI_VELA, Collections.singletonList("Xiaomi Watch S4")));
 
-        assertEquals(
-                WearDialStudioModel.PreviewFrame.SQUARE,
-                WearDialStudioModel.targetBezelForPreset(
-                        WearDialConfig.Preset.SQUIRCLE_BENTO, WearDialStudioModel.PreviewFrame.ROUND));
-        assertEquals(
-                WearDialStudioModel.PreviewFrame.RECT,
-                WearDialStudioModel.targetBezelForPreset(
-                        WearDialConfig.Preset.PRO_TWIN_RAIL, WearDialStudioModel.PreviewFrame.ROUND));
-        assertEquals(
-                WearDialStudioModel.PreviewFrame.CAPSULE,
-                WearDialStudioModel.targetBezelForPreset(
-                        WearDialConfig.Preset.CAPSULE_HEADLIGHT, WearDialStudioModel.PreviewFrame.ROUND));
+        // Narrow-Rect (RECT) and Capsule (CAPSULE) have distinct section headers, card titles, pill labels, and preset lists
+        assertEquals("窄矩手环一键方案",
+                WearDialStudioModel.formFactorPresetSectionTitle(WearDialStudioModel.PreviewFrame.RECT));
+        assertEquals("胶囊手环一键方案",
+                WearDialStudioModel.formFactorPresetSectionTitle(WearDialStudioModel.PreviewFrame.CAPSULE));
+        assertEquals("窄矩手环光轨与车图",
+                WearDialStudioModel.formFactorGaugeCardTitle(WearDialStudioModel.PreviewFrame.RECT));
+        assertEquals("胶囊手环光轨与特写",
+                WearDialStudioModel.formFactorGaugeCardTitle(WearDialStudioModel.PreviewFrame.CAPSULE));
+        assertEquals("窄矩手环车图视角",
+                WearDialStudioModel.bandCarViewSectionTitle(WearDialStudioModel.PreviewFrame.RECT));
+        assertEquals("胶囊手环车图特写",
+                WearDialStudioModel.bandCarViewSectionTitle(WearDialStudioModel.PreviewFrame.CAPSULE));
+        assertEquals("窄矩液态立柱",
+                WearDialStudioModel.bandStylePillLabel(
+                        WearDialStudioModel.PreviewFrame.RECT, WearDialConfig.BandStyle.SIDE_PILLAR));
+        assertEquals("胶囊液态立柱",
+                WearDialStudioModel.bandStylePillLabel(
+                        WearDialStudioModel.PreviewFrame.CAPSULE, WearDialConfig.BandStyle.SIDE_PILLAR));
 
-        // Preserves custom car image when applying SQUIRCLE_BENTO or CAPSULE_HEADLIGHT
+        // Every preset exposed on Narrow-Rect (RECT) stays strictly on PreviewFrame.RECT (never jumps to CAPSULE)
+        List<WearDialConfig.Preset> rectPresets =
+                WearDialStudioModel.formFactorPresetsForBezel(WearDialStudioModel.PreviewFrame.RECT);
+        assertEquals(3, rectPresets.size());
+        for (WearDialConfig.Preset preset : rectPresets) {
+            assertEquals("Narrow-Rect preset " + preset + " must never jump to CAPSULE",
+                    WearDialStudioModel.PreviewFrame.RECT,
+                    WearDialStudioModel.targetBezelForPreset(preset, WearDialStudioModel.PreviewFrame.RECT));
+        }
+
+        // Every preset exposed on Capsule (CAPSULE) stays strictly on PreviewFrame.CAPSULE (never jumps to RECT)
+        List<WearDialConfig.Preset> capPresets =
+                WearDialStudioModel.formFactorPresetsForBezel(WearDialStudioModel.PreviewFrame.CAPSULE);
+        assertEquals(3, capPresets.size());
+        for (WearDialConfig.Preset preset : capPresets) {
+            assertEquals("Capsule preset " + preset + " must never jump to RECT",
+                    WearDialStudioModel.PreviewFrame.CAPSULE,
+                    WearDialStudioModel.targetBezelForPreset(preset, WearDialStudioModel.PreviewFrame.CAPSULE));
+        }
+
+        // Static guard on WearDialStudioDialog.java: dedicated rect handlers stay on PreviewFrame.RECT
+        Path dialogPath = resolveSourcePath("WearDialStudioDialog.java");
+        String dialogSrc = new String(Files.readAllBytes(dialogPath), StandardCharsets.UTF_8);
+        assertTrue(dialogSrc.contains("private void onRectBandStylePillTapped("));
+        assertTrue(dialogSrc.contains("private void onCapsuleBandStylePillTapped("));
+        assertTrue(dialogSrc.contains("private void onRectBandCarViewPillTapped("));
+        assertTrue(dialogSrc.contains("private void onCapsuleBandCarViewPillTapped("));
+        int rectHandlerStart = dialogSrc.indexOf("private void onRectBandStylePillTapped(");
+        int capHandlerStart = dialogSrc.indexOf("private void onCapsuleBandStylePillTapped(");
+        assertTrue(rectHandlerStart > 0 && capHandlerStart > rectHandlerStart);
+        String rectStyleHandlerBody = dialogSrc.substring(rectHandlerStart, capHandlerStart);
+        assertTrue(rectStyleHandlerBody.contains("wearableBezel = WearDialStudioModel.PreviewFrame.RECT;"));
+        assertFalse("Narrow-Rect style pill handler must never jump wearableBezel to CAPSULE",
+                rectStyleHandlerBody.contains("PreviewFrame.CAPSULE"));
+
+        // Preserves custom car image when applying CAPSULE_HEADLIGHT
         WearDialConfig.Snapshot customSaved = WearDialStudioModel.applyPresetPreservingCustomCar(
                 WearDialConfig.Snapshot.DEFAULT, WearDialConfig.Preset.CAPSULE_HEADLIGHT, true);
         assertEquals(WearDialConfig.CarMode.CUSTOM, customSaved.brandProfile().carMode());
-        assertEquals(WearDialConfig.BandCarView.HEADLIGHT_CROP, customSaved.brandProfile().bandCarView());
+        assertEquals(WearDialConfig.BandCarView.HEADLIGHT_CROP, customSaved.brandProfile().capsuleCarView());
 
         // Square Bento 2x2 exposes 4 quick tiles on Screen 1 even when twoPage is true
         List<CarAction> actions = Arrays.asList(
@@ -255,6 +382,14 @@ public final class SquareAndBandDialConfigStudioTest {
         assertTrue(sqBentoSpec.relationCaption().contains("2×2 毛玻璃方格"));
     }
 
+    private static Path resolveSourcePath(String fileName) {
+        Path direct = Paths.get("src/main/java/com/otrong/carcontrol/phone/" + fileName);
+        if (Files.exists(direct)) return direct;
+        Path fromRoot = Paths.get("app/src/main/java/com/otrong/carcontrol/phone/" + fileName);
+        if (Files.exists(fromRoot)) return fromRoot;
+        return Paths.get("android/app/src/main/java/com/otrong/carcontrol/phone/" + fileName);
+    }
+
     private static int[] buildSyntheticSuvSilhouette(int w, int h, boolean frontOnRight) {
         int[] px = new int[w * h];
         int minX = 20;
@@ -263,7 +398,6 @@ public final class SquareAndBandDialConfigStudioTest {
         for (int x = minX; x <= maxX; x++) {
             float rel = (x - minX) / (float) (maxX - minX);
             float fromFront = frontOnRight ? (1f - rel) : rel;
-            // Front hood (0..0.36) sits lower at y=36; windshield slopes up (0.36..0.48) to tall SUV roof y=14
             int topY;
             if (fromFront < 0.36f) {
                 topY = 36;
