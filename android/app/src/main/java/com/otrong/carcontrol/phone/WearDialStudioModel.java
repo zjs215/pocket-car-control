@@ -70,7 +70,9 @@ final class WearDialStudioModel {
         WEAR_SETTINGS,
         REAR_SLOT_0,
         REAR_SLOT_1,
-        REAR_SLOT_2
+        REAR_SLOT_2,
+        REAR_SLOT_3,
+        REAR_LENS_RINGS
     }
 
     enum PreviewSimState {
@@ -229,8 +231,8 @@ final class WearDialStudioModel {
             return StudioTab.VISUAL;
         }
         return switch (target) {
-            case VEHICLE_NAME, CONTROL_SLOTS, REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2 -> StudioTab.CONTROLS;
-            case HERO_METRIC, CAR_IMAGE, OUTER_RING, WEAR_SETTINGS -> StudioTab.VISUAL;
+            case VEHICLE_NAME, CONTROL_SLOTS, REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2, REAR_SLOT_3 -> StudioTab.CONTROLS;
+            case HERO_METRIC, CAR_IMAGE, OUTER_RING, WEAR_SETTINGS, REAR_LENS_RINGS -> StudioTab.VISUAL;
         };
     }
 
@@ -1139,6 +1141,57 @@ final class WearDialStudioModel {
         };
     }
 
+    static WearDeviceMode resolveCarImageTransportFamily(
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices) {
+        if (deviceMode == WearDeviceMode.BLUEOS || deviceMode == WearDeviceMode.ZEPP_OS) {
+            return deviceMode;
+        }
+        if ((deviceMode == null || deviceMode == WearDeviceMode.AUTO)
+                && connectedDevices != null && !connectedDevices.isEmpty()) {
+            boolean sawAny = false;
+            boolean allBlueOs = true;
+            boolean allZepp = true;
+            for (int i = 0; i < connectedDevices.size(); i++) {
+                String raw = connectedDevices.get(i);
+                if (raw == null || raw.trim().isEmpty()) continue;
+                sawAny = true;
+                String lower = raw.toLowerCase(Locale.ROOT);
+                boolean isBlueOs = lower.contains("蓝河")
+                        || lower.contains("blueos")
+                        || lower.contains("vivo watch")
+                        || lower.contains("iqoo watch");
+                boolean isZepp = lower.contains("华米")
+                        || lower.contains("zepp")
+                        || lower.contains("amazfit");
+                if (!isBlueOs) allBlueOs = false;
+                if (!isZepp) allZepp = false;
+            }
+            if (sawAny && allBlueOs) return WearDeviceMode.BLUEOS;
+            if (sawAny && allZepp) return WearDeviceMode.ZEPP_OS;
+        }
+        return deviceMode == null ? WearDeviceMode.AUTO : deviceMode;
+    }
+
+    static boolean supportsWearableCarImage(
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices) {
+        return resolveCarImageTransportFamily(deviceMode, connectedDevices).supportsWearableCarImage();
+    }
+
+    static String phoneToWearSyncHint(
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices) {
+        WearDeviceMode family = resolveCarImageTransportFamily(deviceMode, connectedDevices);
+        if (family == WearDeviceMode.BLUEOS) {
+            return "主指标、外圈能量环与按键排序将同步至蓝河手表（车图仅在手机座舱生效）";
+        }
+        if (family == WearDeviceMode.ZEPP_OS) {
+            return "主指标、外圈能量环与按键排序将同步至华米手表（车图仅在手机座舱生效）";
+        }
+        return PHONE_TO_WEAR_SYNC_HINT;
+    }
+
     static String describeCarModeHint(WearDialConfig.CarMode mode, String brandName, boolean hasCustomImage) {
         String safeBrand = (brandName == null || brandName.isBlank()) ? "当前车型" : brandName.trim();
         WearDialConfig.CarMode active = mode == null ? WearDialConfig.CarMode.AUTO : mode;
@@ -1149,6 +1202,43 @@ final class WearDialStudioModel {
                     : "从相册导入爱车照片（支持透明 PNG 与纯色背景官图自动抠底）。";
             case AUTO -> "自动提取官方小组件车图；若官方原卡无车图，自动回退大数字仪表。";
         };
+    }
+
+    static String describeCarModeHint(
+            StudioScope scope,
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices,
+            WearDialConfig.CarMode mode,
+            String brandName,
+            boolean hasCustomImage) {
+        WearDeviceMode family = resolveCarImageTransportFamily(deviceMode, connectedDevices);
+        if (family.supportsWearableCarImage()) {
+            return describeCarModeHint(mode, brandName, hasCustomImage);
+        }
+        String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前车型" : brandName.trim();
+        WearDialConfig.CarMode active = mode == null ? WearDialConfig.CarMode.AUTO : mode;
+        boolean blueOs = family == WearDeviceMode.BLUEOS;
+        if (scope == StudioScope.WEARABLE_DIAL) {
+            return blueOs
+                    ? "蓝河手表为保障与「vivo 运动健康」20B 低功耗蓝牙稳定双连，表端固定采用大数字与外圈能量环仪表（不下发车图）；此处车图设置仅在手机座舱生效。"
+                    : "华米 Zepp 手表采用轻量本地伴生链路，表端固定采用大数字与外圈能量环仪表（不下发车图）；此处车图设置仅在手机座舱生效。";
+        }
+        if (active == WearDialConfig.CarMode.OFF) {
+            return describeCarModeHint(active, brandName, hasCustomImage);
+        }
+        if (active == WearDialConfig.CarMode.CUSTOM) {
+            if (hasCustomImage) {
+                return blueOs
+                        ? ("已启用「" + safeBrand + "」专属相册抠底车图（手机座舱实时生效；蓝河手表保持纯数字与能量环仪表）。")
+                        : ("已启用「" + safeBrand + "」专属相册抠底车图（手机座舱实时生效；华米手表保持纯数字与能量环仪表）。");
+            }
+            return blueOs
+                    ? "从相册导入爱车照片（支持透明 PNG 与纯色背景官图自动抠底；仅手机座舱展示，蓝河手表保持纯数字仪表）。"
+                    : "从相册导入爱车照片（支持透明 PNG 与纯色背景官图自动抠底；仅手机座舱展示，华米手表保持纯数字仪表）。";
+        }
+        return blueOs
+                ? "自动提取官方小组件车图用于手机座舱（蓝河手表为保障 20B 蓝牙稳定双连，表端固定显示大数字与外圈能量环）。"
+                : "自动提取官方小组件车图用于手机座舱（华米手表固定显示大数字与外圈能量环）。";
     }
 
     static List<WearDialConfig.HeroMetric> availableHeroMetrics(VehicleType vehicleType) {

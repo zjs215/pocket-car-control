@@ -3211,7 +3211,7 @@ public final class GarageApp extends Application {
                 .put("haptics", wearableHaptics)
                 .put("trigger", wearableTriggerMode)
                 .put("theme", wearableThemeReply())
-                .put("brand", wireBrand.id).put("brandName", wireBrand.name).put("available", available).put("vehicle", effectiveReading.json());
+                .put("brand", wireBrand.id).put("brandName", wireBrand.name).put("available", available).put("vehicle", BrandPack.adaptTwoWheelWireVehicleJson(wireBrand, effectiveReading));
         DepartureGuard.Report departure = smartAlerts == null ? null : smartAlerts.currentReport();
         if (departure != null && !departure.wrist().isEmpty() && antiCrossover.allowCacheWrite()) {
             response.put("departureGuard", departure.wrist());

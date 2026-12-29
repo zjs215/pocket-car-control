@@ -712,6 +712,7 @@ final class KeySetupAdvisor {
             case "qiankun" -> List.of("qiankun", "yinwang", "aito", "luxeed", "stelato", "maextro");
             case "bluelink", "kia" -> List.of("hyundai", "bluelink", "kia", "genesis", "elantra", "sonata", "tucson", "ev5", "ev6");
             case "mazda" -> List.of("mazda", "ez-6", "ez6", "ez-60", "ez60", "changan");
+            case "ford", "lincoln" -> List.of("ford", "lincoln", "mustang", "mach-e", "mache", "corsair", "nautilus", "aviator", "zephyr");
             default -> List.of();
         };
     }

@@ -1,0 +1,52 @@
+{
+  "schema": 2,
+  "id": "BENDA",
+  "name": "奔达",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 250,
+  "officialVersionName": "1.9.1",
+  "packageName": "com.benda.motor",
+  "provider": "com.benda.motor.widget.BendaCarWidget4x2Provider",
+  "officialVersion": 10031,
+  "certificate": "36ee46239bc979ca53afe0214145fa5f62158784d4dc6159e7c582c68c88f523",
+  "layout": "widget_current_car_4x2",
+  "icon": {
+    "path": "benda/v1/icon.webp",
+    "sha256": "9a98e665d0fa2d3b0c32a14257a2348250ac60af14a6293424a70bab7f717ae1"
+  },
+  "changeNotes": "新增奔达摩托 1.9.1 4x2 车控小组件（BendaCarWidget4x2Provider，两轮燃油摩托）试装适配（需跳前台）：支持油量百分比与进度条、实车图及刷新时间回读（剔除街道定位地址防隐私外露），支持车辆开关机单键远控。",
+  "fields": {
+    "vehicleImage": "widget_car_image",
+    "login": "widget_empty_container",
+    "fuelPercent": "widget_fuel_value",
+    "fuelBars": [
+      "widget_fuel_progress"
+    ],
+    "motion": "widget_battery_unit",
+    "time": "widget_data_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": true,
+    "vehicleContainer": "widget_content_container",
+    "refresh": "widget_data_time",
+    "iconPrefix": "widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "widget_btn_lock",
+        "icon": "widget_btn_lock"
+      }
+    ],
+    "actions": [
+      {
+        "id": "power_on",
+        "label": "车辆开关机",
+        "tap": [
+          "ic_power"
+        ]
+      }
+    ]
+  }
+}

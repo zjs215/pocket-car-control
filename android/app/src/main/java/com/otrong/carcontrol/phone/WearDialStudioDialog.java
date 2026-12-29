@@ -144,6 +144,10 @@ final class WearDialStudioDialog {
     private Switch rearDoubleTapSwitch;
     private Switch rearAllowLockedSwitch;
     private final List<Button> rearBgButtons = new ArrayList<>(3);
+    private final List<Button> rearLensModeButtons = new ArrayList<>(3);
+    private final List<Button> rearLensScaleButtons = new ArrayList<>(3);
+    private final List<Button> rearLensOffsetButtons = new ArrayList<>(3);
+    private LinearLayout rearLensFineTuneBox;
     private final List<Button> rearSlotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
     private final List<CarAction> draftRearSlots = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
     private boolean draftRearEnabled;
@@ -151,6 +155,9 @@ final class WearDialStudioDialog {
     private boolean draftRearDoubleTap = true;
     private boolean draftRearAllowLocked;
     private XiaomiRearScreenModel.BackgroundStyle draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
+    private XiaomiRearScreenModel.LensRingMode draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
+    private XiaomiRearScreenModel.LensRingScale draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
+    private XiaomiRearScreenModel.LensRingOffset draftRearLensRingOffset = XiaomiRearScreenModel.LensRingOffset.CENTER;
     private LinearLayout wearableBezelRow;
     private final List<Button> wearableBezelButtons = new ArrayList<>(4);
     private MiniDialPreviewView previewView;
@@ -160,6 +167,7 @@ final class WearDialStudioDialog {
     private LinearLayout scrollContent;
 
     private LinearLayout phoneSyncHintCard;
+    private TextView phoneSyncNoteView;
     private LinearLayout wearSpaceCard;
     private Button twoPageSplitButton;
     private Button singlePageScrollButton;
@@ -271,6 +279,9 @@ final class WearDialStudioDialog {
             this.draftRearDoubleTap = rearCfg.doubleTapConfirm();
             this.draftRearAllowLocked = rearCfg.allowWhileLocked();
             this.draftRearBgStyle = rearCfg.backgroundStyle();
+            this.draftRearLensRingMode = rearCfg.lensRingMode();
+            this.draftRearLensRingScale = rearCfg.lensRingScale();
+            this.draftRearLensRingOffset = rearCfg.lensRingOffset();
             this.draftRearSlots.addAll(rearCfg.preferredSlots());
         }
         this.draftCarMode = profile.carMode();
@@ -546,12 +557,13 @@ final class WearDialStudioDialog {
         phoneSyncHintCard = ui.column();
         phoneSyncHintCard.setPadding(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
         ui.bindSurface(phoneSyncHintCard, PhoneUiKit.CONTROL, 12);
-        TextView syncNote = ui.text(
-                "✦ " + WearDialStudioModel.PHONE_TO_WEAR_SYNC_HINT,
+        phoneSyncNoteView = ui.text(
+                "✦ " + WearDialStudioModel.phoneToWearSyncHint(
+                        app.wearDeviceMode(), app.connectedWearDevices()),
                 12,
                 PhoneUiKit.MINT,
                 false);
-        phoneSyncHintCard.addView(syncNote);
+        phoneSyncHintCard.addView(phoneSyncNoteView);
         if (rearScreenSupported) {
             phoneRearPreviewToggleSwitch = ui.styledSwitch("在座舱栏显示小米背屏卡片页");
             ui.add(phoneSyncHintCard, buildInlineSwitchRow(
@@ -601,6 +613,58 @@ final class WearDialStudioDialog {
             rearBgButtons.add(pill);
         }
         ui.add(rearScreenCard, rearBgRow, 6);
+
+        ui.add(rearScreenCard, ui.text("双摄镜头油电百分比光环（上镜头纯电 · 下镜头燃油）", 12, PhoneUiKit.MUTED, false), 8);
+        LinearLayout rearLensModeRow = ui.row();
+        XiaomiRearScreenModel.LensRingMode[] ringModes = XiaomiRearScreenModel.LensRingMode.values();
+        for (int i = 0; i < ringModes.length; i++) {
+            XiaomiRearScreenModel.LensRingMode rm = ringModes[i];
+            Button pill = compactPillButton(rm.label, () -> {
+                draftRearLensRingMode = rm;
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            rearLensModeRow.addView(pill, lp);
+            rearLensModeButtons.add(pill);
+        }
+        ui.add(rearScreenCard, rearLensModeRow, 6);
+
+        rearLensFineTuneBox = ui.column();
+        ui.add(rearLensFineTuneBox, ui.text("镜头光环尺寸与水平对位微调", 11, PhoneUiKit.MUTED, false), 6);
+        LinearLayout rearLensScaleRow = ui.row();
+        XiaomiRearScreenModel.LensRingScale[] rearLensScales = XiaomiRearScreenModel.LensRingScale.values();
+        for (int i = 0; i < rearLensScales.length; i++) {
+            XiaomiRearScreenModel.LensRingScale sc = rearLensScales[i];
+            Button pill = compactPillButton("环径 · " + sc.label, () -> {
+                draftRearLensRingScale = sc;
+                refreshUiState();
+            });
+            pill.setTextSize(11f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(31), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(5));
+            rearLensScaleRow.addView(pill, lp);
+            rearLensScaleButtons.add(pill);
+        }
+        ui.add(rearLensFineTuneBox, rearLensScaleRow, 5);
+
+        LinearLayout rearLensOffsetRow = ui.row();
+        XiaomiRearScreenModel.LensRingOffset[] rearLensOffsets = XiaomiRearScreenModel.LensRingOffset.values();
+        for (int i = 0; i < rearLensOffsets.length; i++) {
+            XiaomiRearScreenModel.LensRingOffset off = rearLensOffsets[i];
+            Button pill = compactPillButton("位置 · " + off.label, () -> {
+                draftRearLensRingOffset = off;
+                refreshUiState();
+            });
+            pill.setTextSize(11f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(31), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(5));
+            rearLensOffsetRow.addView(pill, lp);
+            rearLensOffsetButtons.add(pill);
+        }
+        ui.add(rearLensFineTuneBox, rearLensOffsetRow, 5);
+        ui.add(rearScreenCard, rearLensFineTuneBox, 2);
+
         rearEnvHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
         ui.add(rearScreenCard, rearEnvHintView, 8);
         LinearLayout rearGuideRow = ui.row();
@@ -1026,9 +1090,11 @@ final class WearDialStudioDialog {
         LinearLayout rearSlotsRow = ui.row();
         for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
             final int slotIdx = i;
-            Button slotBtn = compactPillButton("槽" + (i + 1), () -> promptRearSlotPicker(slotIdx));
+            Button slotBtn = compactPillButton((i + 1) + " · 未设", () -> promptRearSlotPicker(slotIdx));
+            slotBtn.setTextSize(11f);
+            slotBtn.setPadding(ui.dp(4), ui.dp(2), ui.dp(4), ui.dp(2));
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
-            if (i > 0) slp.setMarginStart(ui.dp(6));
+            if (i > 0) slp.setMarginStart(ui.dp(5));
             rearSlotsRow.addView(slotBtn, slp);
             rearSlotButtons.add(slotBtn);
         }
@@ -1172,6 +1238,11 @@ final class WearDialStudioDialog {
             promptRearSlotPicker(2);
             return;
         }
+        if (target == WearDialStudioModel.HotspotTarget.REAR_SLOT_3) {
+            previewView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            promptRearSlotPicker(3);
+            return;
+        }
         LinearLayout targetCard = switch (target) {
             case VEHICLE_NAME -> titleCard;
             case HERO_METRIC -> heroMetricCard;
@@ -1179,7 +1250,8 @@ final class WearDialStudioDialog {
             case OUTER_RING -> wearCircularRingCard;
             case CONTROL_SLOTS -> controlSlotsCard;
             case WEAR_SETTINGS -> wearSpaceCard;
-            case REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2 -> rearQuickSlotsCard;
+            case REAR_LENS_RINGS -> rearScreenCard;
+            case REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2, REAR_SLOT_3 -> rearQuickSlotsCard;
         };
         if (targetCard == null || targetCard.getVisibility() != View.VISIBLE) return;
 
@@ -1466,6 +1538,9 @@ final class WearDialStudioDialog {
             draftRearDoubleTap = true;
             draftRearAllowLocked = false;
             draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
+            draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
+            draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
+            draftRearLensRingOffset = XiaomiRearScreenModel.LensRingOffset.CENTER;
             draftRearSlots.clear();
         }
         rebuildSlotRows();
@@ -1523,6 +1598,9 @@ final class WearDialStudioDialog {
             rearCtrl.setDoubleTapConfirm(draftRearDoubleTap);
             rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
             rearCtrl.setBackgroundStyle(draftRearBgStyle);
+            rearCtrl.setLensRingMode(draftRearLensRingMode);
+            rearCtrl.setLensRingScale(draftRearLensRingScale);
+            rearCtrl.setLensRingOffset(draftRearLensRingOffset);
             rearCtrl.setPreferredSlots(draftRearSlots);
             rearCtrl.setEnabled(draftRearEnabled);
         }
@@ -1565,6 +1643,11 @@ final class WearDialStudioDialog {
 
     private boolean hasReadyWearSyncSession() {
         return (app.link != null && app.link.hasConfirmedSessions()) || app.hasActiveWearSession();
+    }
+
+    private boolean wearableSupportsCarImage() {
+        return WearDialStudioModel.supportsWearableCarImage(
+                app.wearDeviceMode(), app.connectedWearDevices());
     }
 
     private String currentWearLinkStatus() {
@@ -1776,8 +1859,9 @@ final class WearDialStudioDialog {
         Bitmap carBmp = resolvePreviewCarBitmap();
         boolean showCar = !draftCarMode.disablesCarImage()
                 && carBmp != null && !carBmp.isRecycled() && carBmp.getWidth() > 0;
+        boolean wearShowCar = showCar && wearableSupportsCarImage();
         int quickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
-                wearableBezel, twoPage, showCar, draftShowBars, draftRingStyle, draftRoundLayout, draftSquareLayout);
+                wearableBezel, twoPage, wearShowCar, draftShowBars, draftRingStyle, draftRoundLayout, draftSquareLayout);
 
         if (slotsHintView != null) {
             slotsHintView.setText(WearDialStudioModel.formatSlotsHint(activeScope, twoPage, quickCap));
@@ -1947,6 +2031,9 @@ final class WearDialStudioDialog {
                 || (draftRearDoubleTap
                 && !draftRearAllowLocked
                 && draftRearBgStyle == XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW
+                && draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.AUTO
+                && draftRearLensRingScale == XiaomiRearScreenModel.LensRingScale.STANDARD
+                && draftRearLensRingOffset == XiaomiRearScreenModel.LensRingOffset.CENTER
                 && draftRearSlots.isEmpty());
         boolean atDefault = WearDialStudioModel.isDraftAtDefault(
                 draftScale,
@@ -2077,19 +2164,30 @@ final class WearDialStudioDialog {
             for (int i = 0; i < rearBgButtons.size() && i < bgStyles.length; i++) {
                 rearBgButtons.get(i).setActivated(bgStyles[i] == draftRearBgStyle);
             }
+            XiaomiRearScreenModel.LensRingMode[] ringModes = XiaomiRearScreenModel.LensRingMode.values();
+            for (int i = 0; i < rearLensModeButtons.size() && i < ringModes.length; i++) {
+                rearLensModeButtons.get(i).setActivated(ringModes[i] == draftRearLensRingMode);
+            }
+            XiaomiRearScreenModel.LensRingScale[] ringScales = XiaomiRearScreenModel.LensRingScale.values();
+            for (int i = 0; i < rearLensScaleButtons.size() && i < ringScales.length; i++) {
+                rearLensScaleButtons.get(i).setActivated(ringScales[i] == draftRearLensRingScale);
+            }
+            XiaomiRearScreenModel.LensRingOffset[] ringOffsets = XiaomiRearScreenModel.LensRingOffset.values();
+            for (int i = 0; i < rearLensOffsetButtons.size() && i < ringOffsets.length; i++) {
+                rearLensOffsetButtons.get(i).setActivated(ringOffsets[i] == draftRearLensRingOffset);
+            }
+            if (rearLensFineTuneBox != null) {
+                rearLensFineTuneBox.setVisibility(
+                        draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.OFF ? View.GONE : View.VISIBLE);
+            }
             if (isRearScope && !rearSlotButtons.isEmpty()) {
                 List<PhoneCockpitCard.TileModel> resolvedRearSlots = resolveDraftRearDisplaySlots();
                 boolean editableSlots = !app.brand.readOnly();
                 for (int i = 0; i < rearSlotButtons.size(); i++) {
                     Button sb = rearSlotButtons.get(i);
-                    if (i < resolvedRearSlots.size()) {
-                        sb.setText("槽" + (i + 1) + " · "
-                                + XiaomiRearScreenModel.formatSlotAssignmentTitle(resolvedRearSlots.get(i)));
-                        sb.setEnabled(editableSlots);
-                    } else {
-                        sb.setText("槽" + (i + 1) + " · 未映射");
-                        sb.setEnabled(editableSlots);
-                    }
+                    PhoneCockpitCard.TileModel mapped = i < resolvedRearSlots.size() ? resolvedRearSlots.get(i) : null;
+                    sb.setText(XiaomiRearScreenModel.formatCompactSlotPillLabel(i, mapped));
+                    sb.setEnabled(editableSlots);
                 }
             }
             if (rearEnvHintView != null && rearEnv != null && app.xiaomiRearCard() != null) {
@@ -2110,9 +2208,14 @@ final class WearDialStudioDialog {
                 }
             }
 
+            if (phoneSyncNoteView != null) {
+                phoneSyncNoteView.setText("✦ " + WearDialStudioModel.phoneToWearSyncHint(
+                        app.wearDeviceMode(), app.connectedWearDevices()));
+            }
             Bitmap previewCar = resolvePreviewCarBitmap();
             boolean showCar = !draftCarMode.disablesCarImage()
                     && previewCar != null && !previewCar.isRecycled() && previewCar.getWidth() > 0;
+            boolean wearShowCar = showCar && wearableSupportsCarImage();
             if (viewportCaptionView != null) {
                 if (isRearScope) {
                     viewportCaptionView.setText("轻点车图、续航或槽位可快捷调整 · 同步应用于小米 17/18 Pro 背屏");
@@ -2122,7 +2225,7 @@ final class WearDialStudioDialog {
                     WearDialStudioModel.DualScreenPreviewSpec dualSpec =
                             WearDialStudioModel.compileDualScreenPreviewSpec(
                                     app.brand, draftOrder, draftHidden, draftLabels, liveControls,
-                                    app.wearDeviceMode(), wearableBezel, draftBandTwoPage, showCar, draftShowBars,
+                                    app.wearDeviceMode(), wearableBezel, draftBandTwoPage, wearShowCar, draftShowBars,
                                     draftRingStyle, draftRoundLayout,
                                     draftSquareStyle, draftSquareLayout,
                                     draftRectStyle, draftRectCarView, draftCapsuleStyle, draftCapsuleCarView);
@@ -2277,7 +2380,12 @@ final class WearDialStudioDialog {
             }
             if (carModeHintView != null) {
                 carModeHintView.setText(WearDialStudioModel.describeCarModeHint(
-                        draftCarMode, app.brand.name, hasCustom));
+                        activeScope,
+                        app.wearDeviceMode(),
+                        app.connectedWearDevices(),
+                        draftCarMode,
+                        app.brand.name,
+                        hasCustom));
             }
 
             // Font scale & Hero metric pills
@@ -2849,7 +2957,9 @@ final class WearDialStudioDialog {
                 drawRearScreenPreview(canvas, w, h, d, reading, previewCarBmp, showCar);
                 return;
             }
-            drawDualScreenWearablePreview(canvas, w, h, d, dayBackdrop, reading, previewCarBmp, showCar);
+            boolean wearSupportsCar = wearableSupportsCarImage();
+            Bitmap wearCarBmp = wearSupportsCar ? previewCarBmp : null;
+            drawDualScreenWearablePreview(canvas, w, h, d, dayBackdrop, reading, wearCarBmp, showCar && wearSupportsCar);
         }
 
         void recycleCachedBitmaps() {
@@ -2947,34 +3057,48 @@ final class WearDialStudioDialog {
                 paint.setShader(null);
             }
 
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.2f * d);
-            paint.setColor(0x3DFFFFFF);
-            canvas.drawRoundRect(rearOuterRect, corner, corner, paint);
-
-            // 2. Left 105/347 Dual-Camera Cutout Zone
+            // 2. Left Dual-Camera Cutouts + Live EV/Fuel Neon Percentage Rings (1:1 with real 976x596 cutout screen)
             float cutoutRight = rearOuterRect.left + rearOuterRect.width()
                     * (XiaomiRearScreenModel.REAR_CUTOUT_LEFT_DP / XiaomiRearScreenModel.REAR_TOTAL_WIDTH_DP);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x6B000000);
-            rearSubRect.set(rearOuterRect.left, rearOuterRect.top, cutoutRight, rearOuterRect.bottom);
-            canvas.drawRoundRect(rearSubRect, corner, corner, paint);
+            XiaomiRearCardController rearCtrlForLens = app.xiaomiRearCard();
+            XiaomiRearScreenModel.LensGeometry previewLensGeo = rearCtrlForLens != null
+                    ? rearCtrlForLens.currentLensGeometry(draftRearLensRingScale, draftRearLensRingOffset)
+                    : XiaomiRearScreenModel.LensGeometry.baseline(draftRearLensRingScale, draftRearLensRingOffset);
 
-            float lensCx = rearOuterRect.left + (cutoutRight - rearOuterRect.left) * 0.46f;
-            float lensR = Math.min((cutoutRight - rearOuterRect.left) * 0.27f, decoH * 0.19f);
-            drawRearCameraLens(canvas, lensCx, rearOuterRect.top + decoH * 0.30f, lensR, d);
-            drawRearCameraLens(canvas, lensCx, rearOuterRect.top + decoH * 0.70f, lensR, d);
+            Integer simEvPct = reading.evPct() > 0 ? reading.evPct() : null;
+            Integer simFuelPct = (!app.brand.isTwoWheel() && reading.fuelPct() > 0) ? reading.fuelPct() : null;
+            if (previewSimState == WearDialStudioModel.PreviewSimState.LOW_BATTERY && simEvPct != null) {
+                simEvPct = 15;
+            }
+            String simMotion = previewSimState == WearDialStudioModel.PreviewSimState.FAST_CHARGE
+                    ? "快充中"
+                    : reading.motion();
+            VehicleStatus syntheticRearStatus = new VehicleStatus(
+                    null, null, null, simEvPct, simFuelPct, simMotion, 1L, "");
+            XiaomiRearScreenModel.LensRingsSpec previewRings = XiaomiRearScreenModel.resolveLensRings(
+                    draftRearLensRingMode, app.brand.vehicleType(), syntheticRearStatus, null);
 
-            float flashCx = lensCx + lensR * 1.42f;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x55FDE68A);
-            canvas.drawCircle(flashCx, rearOuterRect.centerY(), 2.8f * d, paint);
+            float ow = rearOuterRect.width();
+            float oh = rearOuterRect.height();
+            float topLensCx = rearOuterRect.left + ow * previewLensGeo.topCxRatio();
+            float topLensCy = rearOuterRect.top + oh * previewLensGeo.topCyRatio();
+            float botLensCx = rearOuterRect.left + ow * previewLensGeo.botCxRatio();
+            float botLensCy = rearOuterRect.top + oh * previewLensGeo.botCyRatio();
+            float ringR = oh * previewLensGeo.ringRadiusHeightRatio();
+            float physicalLensR = ringR * 0.90f;
+            float ringStroke = Math.max(2.0f * d, oh * 0.014f);
 
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1f * d);
-            paint.setColor(0x22FFFFFF);
-            canvas.drawLine(cutoutRight, rearOuterRect.top + 8f * d, cutoutRight, rearOuterRect.bottom - 8f * d, paint);
+            drawRearCameraLens(canvas, topLensCx, topLensCy, physicalLensR, d);
+            drawRearCameraLens(canvas, botLensCx, botLensCy, physicalLensR, d);
+            if (previewRings.isVisible()) {
+                XiaomiRearCardController.drawLensRingOnCanvas(
+                        canvas, paint, rearSubRect, topLensCx, topLensCy, ringR, ringStroke, previewRings.topRing(), false);
+                XiaomiRearCardController.drawLensRingOnCanvas(
+                        canvas, paint, rearSubRect, botLensCx, botLensCy, ringR, ringStroke, previewRings.bottomRing(), false);
+            }
             paint.setStyle(Paint.Style.FILL);
+            registerHotspot(rearOuterRect.left, rearOuterRect.top, cutoutRight, rearOuterRect.bottom,
+                    WearDialStudioModel.HotspotTarget.REAR_LENS_RINGS);
 
             // 3. Right 242/347 Safe Car Control Area (1:1 with xiaomi_rear_card.xml)
             float pad = 9.5f * d;
@@ -2982,14 +3106,14 @@ final class WearDialStudioDialog {
             float safeRight = rearOuterRect.right - pad;
             float safeTop = rearOuterRect.top + 8.5f * d;
             float safeBottom = rearOuterRect.bottom - 8.5f * d;
-            float btnH = Math.min(36f * d, decoH * 0.245f);
+            float btnH = Math.min(34f * d, decoH * 0.228f);
             float btnTop = safeBottom - btnH;
 
             // Top-right simulated Xiaomi system clock pill
             float clockW = 36f * d;
             float clockH = 15f * d;
             rearSubRect.set(safeRight - clockW, safeTop, safeRight, safeTop + clockH);
-            paint.setColor(0x40FFFFFF);
+            paint.setColor(0x36FFFFFF);
             canvas.drawRoundRect(rearSubRect, clockH * 0.5f, clockH * 0.5f, paint);
             textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             textPaint.setTextSize(8.8f * d);
@@ -3003,10 +3127,10 @@ final class WearDialStudioDialog {
                     textPaint);
 
             // Enlarged right-anchored vehicle showcase (or "+ 车图" hotspot when car image OFF)
-            float stageTop = safeTop + 39f * d;
-            float stageBottom = btnTop - 2.5f * d;
+            float stageTop = safeTop + (draftShowTitle ? 36f * d : 25f * d);
+            float stageBottom = btnTop - 3f * d;
             if (showCar && carBmp != null) {
-                float maxCarW = (safeRight - safeLeft) * 0.70f;
+                float maxCarW = (safeRight - safeLeft) * 0.72f;
                 float maxCarH = Math.max(26f * d, stageBottom - stageTop);
                 float fit = Math.min(maxCarW / carBmp.getWidth(), maxCarH / carBmp.getHeight());
                 float cw = carBmp.getWidth() * fit;
@@ -3029,36 +3153,62 @@ final class WearDialStudioDialog {
                         WearDialStudioModel.HotspotTarget.CAR_IMAGE);
             }
 
-            // Full-width top telemetry stack (title clears clock pill; hero & subtitle span full width)
+            // Top telemetry stack + inline circular refresh chip next to status timestamp
             float titleAvailW = Math.max(36f * d, (safeRight - clockW) - safeLeft - 6f * d);
             float fullAvailW = Math.max(56f * d, safeRight - safeLeft);
 
+            float heroBaseY;
+            float subBaseY;
             if (draftShowTitle) {
                 String displayTitle = resolvePreviewDisplayTitle();
                 textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-                textPaint.setTextSize(10.8f * d);
-                textPaint.setColor(0xE6FFFFFF);
+                textPaint.setTextSize(10.5f * d);
+                textPaint.setColor(0xCCFFFFFF);
                 textPaint.setTextAlign(Paint.Align.LEFT);
                 canvas.drawText(ellipsizeRearText(displayTitle, textPaint, titleAvailW),
-                        safeLeft, safeTop + 10.8f * d, textPaint);
+                        safeLeft, safeTop + 10.5f * d, textPaint);
+                registerHotspot(safeLeft, safeTop, safeLeft + titleAvailW, safeTop + 15f * d,
+                        WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
+                heroBaseY = safeTop + 28.5f * d;
+                subBaseY = safeTop + 41.5f * d;
+            } else {
+                heroBaseY = safeTop + 16.5f * d;
+                subBaseY = safeTop + 30.5f * d;
             }
-            registerHotspot(safeLeft, safeTop, safeLeft + titleAvailW, safeTop + 15f * d,
-                    WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
 
             String rearHero = WearDialStudioModel.formatRearPreviewHeroLine(
                     reading.heroNum(), reading.heroUnit(), draftShowBars, reading.evPct(), reading.fuelPct());
-            drawRearAutoSizedText(canvas, rearHero, safeLeft, safeTop + 28.5f * d,
-                    fullAvailW, 16.5f * d, 11.8f * d, true, 0xFFFFFFFF);
-            registerHotspot(safeLeft, safeTop + 15f * d, safeLeft + fullAvailW * 0.65f, safeTop + 44f * d,
+            drawRearAutoSizedText(canvas, rearHero, safeLeft, heroBaseY,
+                    draftShowTitle ? fullAvailW : titleAvailW, 17f * d, 11.8f * d, true, 0xFFFFFFFF);
+            registerHotspot(safeLeft, heroBaseY - 14f * d, safeLeft + fullAvailW * 0.65f, subBaseY + 3f * d,
                     WearDialStudioModel.HotspotTarget.HERO_METRIC);
 
             String motionPart = reading.motion().isEmpty() ? "已驻车" : reading.motion();
             String tapModePart = draftRearDoubleTap ? "双击防误触" : "单击直发";
             String rearSubtitle = draftMinimalMeta ? tapModePart : (motionPart + " · " + tapModePart);
-            drawRearAutoSizedText(canvas, rearSubtitle, safeLeft, safeTop + 41.5f * d,
-                    fullAvailW, 9.5f * d, 8.0f * d, false, 0xB8FFFFFF);
+            float refR = 8.0f * d;
+            float subMaxW = Math.max(44f * d, fullAvailW - refR * 2f - 7f * d);
+            float subW = drawRearAutoSizedText(canvas, rearSubtitle, safeLeft, subBaseY,
+                    subMaxW, 9.5f * d, 8.0f * d, false, 0xB8FFFFFF);
 
-            // 4. Bottom 3 Quick-Control Squircles + 1 Far-Right Refresh Squircle
+            float refCx = Math.min(safeRight - refR, safeLeft + subW + 5f * d + refR);
+            float refCy = subBaseY - 3.1f * d;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x24FFFFFF);
+            canvas.drawCircle(refCx, refCy, refR, paint);
+            Drawable refDrawable = getContext().getDrawable(R.drawable.ic_rear_refresh);
+            if (refDrawable != null) {
+                Drawable copy = refDrawable.mutate();
+                copy.setColorFilter(new PorterDuffColorFilter(0xE6FFFFFF, PorterDuff.Mode.SRC_IN));
+                int half = Math.round(5.0f * d);
+                int cx = Math.round(refCx);
+                int cy = Math.round(refCy);
+                copy.setBounds(cx - half, cy - half, cx + half, cy + half);
+                copy.draw(canvas);
+            }
+
+            // 4. Bottom 4 Borderless, Caption-Free Pure-Icon Capsules
             List<PhoneCockpitCard.TileModel> slots = resolveDraftRearDisplaySlots();
             XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
             Map<String, Bitmap> officialIcons = rearCtrl == null
@@ -3066,18 +3216,18 @@ final class WearDialStudioDialog {
                     : rearCtrl.currentPreviewOfficialControlIcons();
             boolean modelArmed = !app.brand.readOnly();
 
-            float refreshW = btnH * 0.96f;
-            float gap = 4.2f * d;
-            float slotsTotalW = (safeRight - safeLeft) - refreshW - gap;
-            float slotW = (slotsTotalW - gap * 2f) / 3f;
-            float btnRadius = 10f * d;
+            int slotCount = XiaomiRearScreenModel.MAX_QUICK_SLOTS;
+            float gap = 4.6f * d;
+            float slotW = ((safeRight - safeLeft) - gap * (slotCount - 1)) / slotCount;
+            float btnRadius = 12.5f * d;
             WearDialStudioModel.HotspotTarget[] slotTargets = {
                     WearDialStudioModel.HotspotTarget.REAR_SLOT_0,
                     WearDialStudioModel.HotspotTarget.REAR_SLOT_1,
-                    WearDialStudioModel.HotspotTarget.REAR_SLOT_2
+                    WearDialStudioModel.HotspotTarget.REAR_SLOT_2,
+                    WearDialStudioModel.HotspotTarget.REAR_SLOT_3
             };
 
-            for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
+            for (int i = 0; i < slotCount; i++) {
                 float sl = safeLeft + i * (slotW + gap);
                 rect.set(sl, btnTop, sl + slotW, safeBottom);
                 PhoneCockpitCard.TileModel tile = i < slots.size() ? slots.get(i) : null;
@@ -3090,98 +3240,62 @@ final class WearDialStudioDialog {
                     paint.setColor(0xFFFFFFFF);
                     paint.setAlpha(255);
                     paint.setShader(new LinearGradient(
-                            sl, btnTop, sl, safeBottom, 0xE81E78FF, 0xD90D5BDD, Shader.TileMode.CLAMP));
+                            sl, btnTop, sl, safeBottom, 0xEC2B86FF, 0xD9105BE0, Shader.TileMode.CLAMP));
                 } else if (state == XiaomiRearScreenModel.SlotVisualState.DISABLED) {
-                    paint.setColor(0x18FFFFFF);
+                    paint.setColor(0x12FFFFFF);
                 } else {
-                    paint.setColor(0x30FFFFFF);
+                    paint.setColor(0xFFFFFFFF);
+                    paint.setAlpha(255);
+                    paint.setShader(new LinearGradient(
+                            sl, btnTop, sl, safeBottom, 0x29FFFFFF, 0x1BFFFFFF, Shader.TileMode.CLAMP));
                 }
                 canvas.drawRoundRect(rect, btnRadius, btnRadius, paint);
                 paint.setShader(null);
 
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(1f * d);
-                paint.setColor(state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
-                        ? 0x8C93C5FD
-                        : (state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 0x16FFFFFF : 0x33FFFFFF));
-                canvas.drawRoundRect(rect, btnRadius, btnRadius, paint);
-                paint.setStyle(Paint.Style.FILL);
-
                 if (state == XiaomiRearScreenModel.SlotVisualState.ACTIVE) {
                     paint.setColor(0xFF6EE7B7);
-                    canvas.drawCircle(rect.right - 5f * d, rect.top + 5f * d, 1.9f * d, paint);
+                    canvas.drawCircle(rect.right - 5f * d, rect.top + 5f * d, 1.8f * d, paint);
                 }
 
                 Bitmap slotIcon = (tile != null && rearCtrl != null)
                         ? rearCtrl.renderSlotIconBitmap(tile, officialIcons, state)
                         : null;
-                String btnLabel = tile == null
-                        ? ("+槽" + (i + 1))
-                        : XiaomiRearScreenModel.formatSlotButtonText(tile, false);
 
                 if (slotIcon != null && !slotIcon.isRecycled()) {
-                    float iconSide = Math.min(15.5f * d, btnH * 0.44f);
+                    float iconSide = Math.min(18.0f * d, btnH * 0.54f);
                     float ix = rect.centerX() - iconSide * 0.5f;
-                    float iy = rect.top + 3.0f * d;
+                    float iy = rect.centerY() - iconSide * 0.5f;
                     rearSubRect.set(ix, iy, ix + iconSide, iy + iconSide);
                     bitmapPaint.setAlpha(255);
                     canvas.drawBitmap(slotIcon, null, rearSubRect, bitmapPaint);
-
-                    int lblColor = state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
-                            ? 0xFFFFFFFF
-                            : (state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 0x73FFFFFF : 0xF2FFFFFF);
-                    drawRearCenteredAutoText(
-                            canvas, btnLabel, rect.centerX(),
-                            rect.bottom - 3.8f * d, slotW - 4f * d, 8.2f * d, 6.8f * d, lblColor);
                 } else {
                     drawRearCenteredAutoText(
-                            canvas, btnLabel, rect.centerX(),
-                            rect.centerY() + 2.8f * d, slotW - 4f * d, 8.8f * d, 7.0f * d,
-                            tile == null ? 0x88FFFFFF : 0xF2FFFFFF);
+                            canvas, "+", rect.centerX(),
+                            rect.centerY() + 3.5f * d, slotW - 4f * d, 12f * d, 9.5f * d, 0x66FFFFFF);
                 }
                 registerHotspot(rect.left, rect.top, rect.right, rect.bottom, slotTargets[i]);
-            }
-
-            // Refresh squircle on far right
-            rearSubRect.set(safeRight - refreshW, btnTop, safeRight, safeBottom);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x30FFFFFF);
-            canvas.drawRoundRect(rearSubRect, btnRadius, btnRadius, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1f * d);
-            paint.setColor(0x33FFFFFF);
-            canvas.drawRoundRect(rearSubRect, btnRadius, btnRadius, paint);
-            paint.setStyle(Paint.Style.FILL);
-
-            Drawable refDrawable = getContext().getDrawable(R.drawable.ic_rear_refresh);
-            if (refDrawable != null) {
-                Drawable copy = refDrawable.mutate();
-                copy.setColorFilter(new PorterDuffColorFilter(0xEBFFFFFF, PorterDuff.Mode.SRC_IN));
-                int half = Math.round(7.8f * d);
-                int cx = Math.round(rearSubRect.centerX());
-                int cy = Math.round(rearSubRect.centerY());
-                copy.setBounds(cx - half, cy - half, cx + half, cy + half);
-                copy.draw(canvas);
             }
         }
 
         private void drawRearCameraLens(Canvas canvas, float cx, float cy, float r, float d) {
+            paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF0A0F18);
+            paint.setColor(0xFF06090F);
             canvas.drawCircle(cx, cy, r, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.5f * d);
-            paint.setColor(0x4D94A3B8);
-            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStrokeWidth(1.1f * d);
+            paint.setColor(0x3694A3B8);
+            canvas.drawCircle(cx, cy, r * 0.96f, paint);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF172554);
-            canvas.drawCircle(cx, cy, r * 0.44f, paint);
+            paint.setColor(0xFF0D1526);
+            canvas.drawCircle(cx, cy, r * 0.62f, paint);
+            paint.setColor(0xFF16274C);
+            canvas.drawCircle(cx, cy, r * 0.34f, paint);
             paint.setColor(0x6693C5FD);
-            canvas.drawCircle(cx - r * 0.14f, cy - r * 0.14f, r * 0.13f, paint);
+            canvas.drawCircle(cx - r * 0.12f, cy - r * 0.12f, r * 0.10f, paint);
         }
 
-        private void drawRearAutoSizedText(
+        private float drawRearAutoSizedText(
                 Canvas canvas,
                 String text,
                 float x,
@@ -3191,7 +3305,7 @@ final class WearDialStudioDialog {
                 float minSizePx,
                 boolean bold,
                 int color) {
-            if (text == null || text.isEmpty()) return;
+            if (text == null || text.isEmpty()) return 0f;
             textPaint.setTypeface(bold ? Typeface.create(Typeface.DEFAULT, Typeface.BOLD) : Typeface.DEFAULT);
             textPaint.setColor(color);
             textPaint.setTextAlign(Paint.Align.LEFT);
@@ -3201,7 +3315,9 @@ final class WearDialStudioDialog {
                 size -= 0.75f;
                 textPaint.setTextSize(Math.max(minSizePx, size));
             }
-            canvas.drawText(ellipsizeRearText(text, textPaint, maxWidth), x, baselineY, textPaint);
+            String drawn = ellipsizeRearText(text, textPaint, maxWidth);
+            canvas.drawText(drawn, x, baselineY, textPaint);
+            return textPaint.measureText(drawn);
         }
 
         private void drawRearCenteredAutoText(
@@ -3799,7 +3915,7 @@ final class WearDialStudioDialog {
                     canvas.drawBitmap(activeCarBmp, null, rect, bitmapPaint);
                     registerHotspot(left + innerPadX, cursorY, right - innerPadX, quickStartY,
                             WearDialStudioModel.HotspotTarget.CAR_IMAGE);
-                } else if (!showCar) {
+                } else if (!showCar && wearableSupportsCarImage()) {
                     float pillY = cursorY + Math.max(2 * d, (quickStartY - cursorY - 10.5f * d) / 2f);
                     if (quickStartY - cursorY >= 12.5f * d) {
                         rect.set(cx - 15 * d, pillY, cx + 15 * d, pillY + 10.0f * d);

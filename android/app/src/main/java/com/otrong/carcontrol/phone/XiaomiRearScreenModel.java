@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -18,8 +19,9 @@ import java.util.regex.Pattern;
 
 /**
  * Pure, deterministic JVM policy, configuration store, double-tap anti-mistouch state machine,
- * slot visual-state resolver, Xiaomi 17 Pro / 18 Pro {@code com.xiaomi.subscreencenter} readiness
- * classifier, and {@code miui.rear.*} contract helper for rear-screen car control cards.
+ * slot visual-state resolver, dual-camera cutout EV/Fuel percentage ring solver, Xiaomi 17 Pro /
+ * 18 Pro {@code com.xiaomi.subscreencenter} readiness classifier, and {@code miui.rear.*} contract
+ * helper for rear-screen car control cards.
  *
  * <p>Operates strictly as a read-only telemetry &amp; command-proxy consumer alongside
  * {@link PhoneCockpitCard}:
@@ -38,6 +40,9 @@ final class XiaomiRearScreenModel {
     static final String KEY_DOUBLE_TAP = "rear.card.doubleTapConfirm";
     static final String KEY_ALLOW_LOCKED = "rear.card.allowWhileLocked";
     static final String KEY_BG_STYLE = "rear.card.bgStyle";
+    static final String KEY_LENS_RING_MODE = "rear.card.lensRingMode";
+    static final String KEY_LENS_RING_SCALE = "rear.card.lensRingScale";
+    static final String KEY_LENS_RING_OFFSET = "rear.card.lensRingOffset";
     static final String KEY_SLOTS_PREFIX = "rear.card.slots.";
     static final String KEY_SETUP_GUIDE_SHOWN = "rear.guide.shownOnce";
 
@@ -63,34 +68,13 @@ final class XiaomiRearScreenModel {
             "m1544f",
             "m610bb");
 
-    /**
-     * Minimum {@code com.xiaomi.subscreencenter} numeric versionCode introducing the HyperOS 4
-     * Live Update ({@code live_update_*} + {@code miui.rear.rv}) third-party card pipeline
-     * (2026-09 HyperOS 4 / Xiaomi 18 Pro launch baseline; older Xiaomi 17 Pro HyperOS 3 builds
-     * enforce {@code sub_screen_app_registry.xml} package whitelists and drop custom cards).
-     */
     static final long MIN_SUBSCREEN_LIVE_UPDATE_VERSION_CODE = 426_091_816L;
-
-    /**
-     * Unified 2026-12 {@code com.xiaomi.subscreencenter} release ({@code RELEASE-1.0.2612101509})
-     * bringing full Xiaomi 18 Pro rear-screen capabilities to Xiaomi 17 Pro series.
-     */
     static final long RECOMMENDED_SUBSCREEN_17PRO_VERSION_CODE = 426_121_015L;
 
     private static final int MIN_LIVE_UPDATE_DATE_STAMP_YYMMDD = 260918;
     private static final int RECOMMENDED_17PRO_DATE_STAMP_YYMMDD = 261210;
     private static final Pattern SUBSCREEN_DATE_STAMP_PATTERN = Pattern.compile("(2[5-9][01]\\d[0-3]\\d)\\d{0,4}");
 
-    /**
-     * SubscreenCenter whitelist-exempt business identifier: packages outside
-     * {@code sub_screen_app_registry.xml} pass the whitelist check when business starts with
-     * {@code live_update_}, and attaching {@code miui.rear.rv} renders our custom RemoteViews.
-     *
-     * <p>IMPORTANT: Never attach {@code miui.focus.param} to this notification. In HyperOS,
-     * {@code miui.focus.param} enforces official {@code com.xiaomi.xms.APP_ID} signature
-     * verification and causes SystemUI / SubScreenCenter on Xiaomi 17 Pro to reject or strip
-     * unwhitelisted third-party rear cards that otherwise succeed via pure {@code miui.rear.param}.
-     */
     static final String REAR_BUSINESS_LIVE_UPDATE = "live_update_progress";
     static final String EXTRA_REAR_PARAM = "miui.rear.param";
     static final String EXTRA_REAR_RV = "miui.rear.rv";
@@ -102,19 +86,31 @@ final class XiaomiRearScreenModel {
     static final String ACTION_KEY_MAIN = "miui.rear.action_play_pause";
     static final String ACTION_KEY_NEXT = "miui.rear.action_next";
 
-    static final int MAX_QUICK_SLOTS = 3;
+    static final int MAX_QUICK_SLOTS = 4;
     static final long DOUBLE_TAP_WINDOW_MS = 3_500L;
     static final int MAX_SINGLE_RV_BITMAP_BYTES = 500 * 1024;
 
     /**
-     * Enlarged native CarImage tier ceiling (320x148) feeding the 158x78dp rear-screen vehicle
-     * showcase without lossy downscaling while keeping total RemoteViews bitmaps well below 500 KB.
+     * Enlarged native CarImage tier ceiling (320x148) feeding the 162x82dp rear-screen vehicle
+     * showcase without lossy downscaling while keeping total RemoteViews bitmaps (including the
+     * 136x252 left dual-camera ring strip) well below 500 KB (432,000 B < 512,000 B).
      */
     static final int CAR_THUMB_MAX_W_PX = 320;
     static final int CAR_THUMB_MAX_H_PX = 148;
     static final int SLOT_ICON_SIDE_PX = 64;
     static final int BG_FRAME_W_PX = 128;
     static final int BG_FRAME_H_PX = 78;
+
+    /** DPI-invariant 33.0% left camera strip (weight 330 / 1000) for dual-lens EV/Fuel neon rings. */
+    static final float LENS_RING_STRIP_WIDTH_RATIO = 0.330f;
+    static final int LENS_RING_BMP_W_PX = 136;
+    static final int LENS_RING_BMP_H_PX = 252;
+
+    /** Calibrated baseline normalized dual-camera cutout centers & ring radius on Xiaomi 17/18 Pro (976x596 / 904x572). */
+    static final float DEFAULT_LENS_CX_RATIO = 0.1545f;
+    static final float DEFAULT_TOP_LENS_CY_RATIO = 0.2420f;
+    static final float DEFAULT_BOT_LENS_CY_RATIO = 0.7530f;
+    static final float DEFAULT_LENS_RING_RADIUS_H_RATIO = 0.2245f;
 
     /** Logical rear display proportions on Xiaomi 17/18 Pro Max (976x596 @ 450dpi = 347x212dp, left 105dp cutout). */
     static final float REAR_TOTAL_WIDTH_DP = 347f;
@@ -154,23 +150,174 @@ final class XiaomiRearScreenModel {
     }
 
     /**
-     * Compatibility tier of the installed {@code com.xiaomi.subscreencenter} system package.
+     * Dual-camera cutout energy ring display mode:
+     * <ul>
+     *   <li>{@link #AUTO}: PHEV/EREV lights top lens = EV% (mint neon) &amp; bottom lens = Fuel% (amber neon);
+     *       pure EV lights top lens = EV% &amp; subtle dark bottom ring; pure ICE lights bottom lens = Fuel%;</li>
+     *   <li>{@link #DUAL_MIRROR}: Dual-energy stays top=EV / bottom=Fuel; single-energy vehicles light both
+     *       camera rings with the primary energy percentage for symmetrical visual impact;</li>
+     *   <li>{@link #OFF}: Hides dual-camera energy rings completely (zero bitmap payload).</li>
+     * </ul>
      */
-    enum SubScreenCenterStatus {
-        /** Component absent (non-Xiaomi or non-rear-screen model). */
-        NOT_INSTALLED,
-        /** Pre-HyperOS 4 legacy build (e.g. un-updated Xiaomi 17 Pro on early HyperOS 3) that drops non-whitelist third-party cards. */
-        LEGACY_BLOCKED,
-        /** Early HyperOS 4 build (>= 2026-09, < 2026-12 unified release): works on 18 Pro; 17 Pro users advised to update if card missing. */
-        TRANSITIONAL,
-        /** Modern unified SubScreenCenter (>= RELEASE-1.0.2612101509 / 426121015). */
-        READY
+    enum LensRingMode {
+        AUTO("auto", "智能油电"),
+        DUAL_MIRROR("dual_mirror", "双环同显"),
+        OFF("off", "关闭");
+
+        final String id;
+        final String label;
+
+        LensRingMode(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        static LensRingMode fromId(String raw) {
+            if (raw != null) {
+                for (LensRingMode m : values()) {
+                    if (m.id.equalsIgnoreCase(raw.trim())) {
+                        return m;
+                    }
+                }
+            }
+            return AUTO;
+        }
+
+        LensRingMode next() {
+            LensRingMode[] all = values();
+            return all[(ordinal() + 1) % all.length];
+        }
+    }
+
+    enum LensRingScale {
+        COMPACT("compact", "紧凑", 0.94f),
+        STANDARD("standard", "标准", 1.00f),
+        EXPANDED("expanded", "舒展", 1.06f);
+
+        final String id;
+        final String label;
+        final float multiplier;
+
+        LensRingScale(String id, String label, float multiplier) {
+            this.id = id;
+            this.label = label;
+            this.multiplier = multiplier;
+        }
+
+        static LensRingScale fromId(String raw) {
+            if (raw != null) {
+                for (LensRingScale s : values()) {
+                    if (s.id.equalsIgnoreCase(raw.trim())) {
+                        return s;
+                    }
+                }
+            }
+            return STANDARD;
+        }
+    }
+
+    enum LensRingOffset {
+        LEFT("left", "偏左", -0.0075f),
+        CENTER("center", "居中", 0.0f),
+        RIGHT("right", "偏右", 0.0075f);
+
+        final String id;
+        final String label;
+        final float deltaXRatio;
+
+        LensRingOffset(String id, String label, float deltaXRatio) {
+            this.id = id;
+            this.label = label;
+            this.deltaXRatio = deltaXRatio;
+        }
+
+        static LensRingOffset fromId(String raw) {
+            if (raw != null) {
+                for (LensRingOffset o : values()) {
+                    if (o.id.equalsIgnoreCase(raw.trim())) {
+                        return o;
+                    }
+                }
+            }
+            return CENTER;
+        }
+    }
+
+    enum LensRingTheme {
+        ELECTRIC_MINT,
+        ELECTRIC_CHARGING,
+        FUEL_AMBER,
+        LOW_ALERT
+    }
+
+    record LensRingArc(
+            boolean showTrack,
+            boolean hasProgress,
+            int percent,
+            LensRingTheme theme) {
+
+        static final LensRingArc HIDDEN = new LensRingArc(false, false, 0, LensRingTheme.ELECTRIC_MINT);
+        static final LensRingArc SUBTLE_TRACK_ONLY = new LensRingArc(true, false, 0, LensRingTheme.ELECTRIC_MINT);
+    }
+
+    record LensRingsSpec(
+            LensRingArc topRing,
+            LensRingArc bottomRing) {
+
+        static final LensRingsSpec OFF = new LensRingsSpec(LensRingArc.HIDDEN, LensRingArc.HIDDEN);
+
+        boolean isVisible() {
+            return (topRing != null && (topRing.showTrack() || topRing.hasProgress()))
+                    || (bottomRing != null && (bottomRing.showTrack() || bottomRing.hasProgress()));
+        }
+
+        boolean hasAnyProgress() {
+            return (topRing != null && topRing.hasProgress())
+                    || (bottomRing != null && bottomRing.hasProgress());
+        }
+
+        String signature() {
+            return arcSig(topRing) + "+" + arcSig(bottomRing);
+        }
+
+        private static String arcSig(LensRingArc a) {
+            if (a == null || (!a.showTrack() && !a.hasProgress())) return "off";
+            if (!a.hasProgress()) return "track";
+            return a.theme().name() + ":" + a.percent();
+        }
     }
 
     /**
-     * Visual state of a quick-action control button on the rear card &amp; main-screen preview,
-     * mirroring {@link PhoneCockpitCard}'s active/unlocked/ready states plus 2nd-tap confirmation.
+     * Normalized physical rear-screen coordinates ({@code [0..1]} of total display width/height)
+     * for the top and bottom camera ring centers and ring radius (normalized to display height).
      */
+    record LensGeometry(
+            float topCxRatio,
+            float topCyRatio,
+            float botCxRatio,
+            float botCyRatio,
+            float ringRadiusHeightRatio) {
+
+        static LensGeometry baseline(LensRingScale scale, LensRingOffset offset) {
+            return resolveLensGeometryFromCutoutRects(976, 596, Collections.emptyList(), scale, offset);
+        }
+
+        String signature() {
+            return Math.round(topCxRatio * 10000)
+                    + ":" + Math.round(topCyRatio * 10000)
+                    + ":" + Math.round(botCxRatio * 10000)
+                    + ":" + Math.round(botCyRatio * 10000)
+                    + ":" + Math.round(ringRadiusHeightRatio * 10000);
+        }
+    }
+
+    enum SubScreenCenterStatus {
+        NOT_INSTALLED,
+        LEGACY_BLOCKED,
+        TRANSITIONAL,
+        READY
+    }
+
     enum SlotVisualState {
         CONFIRM_WAIT,
         ACTIVE,
@@ -184,7 +331,29 @@ final class XiaomiRearScreenModel {
             boolean doubleTapConfirm,
             boolean allowWhileLocked,
             BackgroundStyle backgroundStyle,
-            List<CarAction> preferredSlots) {
+            List<CarAction> preferredSlots,
+            LensRingMode lensRingMode,
+            LensRingScale lensRingScale,
+            LensRingOffset lensRingOffset) {
+
+        Config(
+                boolean enabled,
+                boolean previewPageEnabled,
+                boolean doubleTapConfirm,
+                boolean allowWhileLocked,
+                BackgroundStyle backgroundStyle,
+                List<CarAction> preferredSlots) {
+            this(
+                    enabled,
+                    previewPageEnabled,
+                    doubleTapConfirm,
+                    allowWhileLocked,
+                    backgroundStyle,
+                    preferredSlots,
+                    LensRingMode.AUTO,
+                    LensRingScale.STANDARD,
+                    LensRingOffset.CENTER);
+        }
 
         static final Config DEFAULT = new Config(
                 false,
@@ -192,16 +361,12 @@ final class XiaomiRearScreenModel {
                 true,
                 false,
                 BackgroundStyle.HYPER_GLOW,
-                List.of(CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK));
+                List.of(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK),
+                LensRingMode.AUTO,
+                LensRingScale.STANDARD,
+                LensRingOffset.CENTER);
     }
 
-    /**
-     * Heals legacy v1.0.0–v1.0.3 {@code rear.stage.previewEnabled = false} values persisted when
-     * users saved {@link WearDialStudioDialog} while {@link Config#DEFAULT} defaulted the preview
-     * toggle to {@code false} (relying on the old {@code hasHardwareRearDisplay || cardEnabled}
-     * fallback). Runs at most once on supported rear-screen devices so subsequent intentional user
-     * toggles in v1.0.5+ remain respected.
-     */
     static void migrateLegacyPreviewPrefIfNeeded(
             SharedPreferences prefs,
             boolean isSupportedRearScreenDevice) {
@@ -229,7 +394,10 @@ final class XiaomiRearScreenModel {
                     Config.DEFAULT.doubleTapConfirm(),
                     Config.DEFAULT.allowWhileLocked(),
                     Config.DEFAULT.backgroundStyle(),
-                    Config.DEFAULT.preferredSlots());
+                    Config.DEFAULT.preferredSlots(),
+                    Config.DEFAULT.lensRingMode(),
+                    Config.DEFAULT.lensRingScale(),
+                    Config.DEFAULT.lensRingOffset());
         }
         if (defaultPreviewPageEnabled) {
             migrateLegacyPreviewPrefIfNeeded(prefs, true);
@@ -241,9 +409,12 @@ final class XiaomiRearScreenModel {
         boolean doubleTap = prefs.getBoolean(KEY_DOUBLE_TAP, true);
         boolean allowLocked = prefs.getBoolean(KEY_ALLOW_LOCKED, false);
         BackgroundStyle style = BackgroundStyle.fromId(prefs.getString(KEY_BG_STYLE, BackgroundStyle.HYPER_GLOW.id));
+        LensRingMode ringMode = LensRingMode.fromId(prefs.getString(KEY_LENS_RING_MODE, LensRingMode.AUTO.id));
+        LensRingScale ringScale = LensRingScale.fromId(prefs.getString(KEY_LENS_RING_SCALE, LensRingScale.STANDARD.id));
+        LensRingOffset ringOffset = LensRingOffset.fromId(prefs.getString(KEY_LENS_RING_OFFSET, LensRingOffset.CENTER.id));
         String rawSlots = prefs.getString(KEY_SLOTS_PREFIX + sanitizeScope(vehicleScopeKey), "");
         List<CarAction> parsed = parseSlotCsv(rawSlots);
-        return new Config(enabled, preview, doubleTap, allowLocked, style, parsed);
+        return new Config(enabled, preview, doubleTap, allowLocked, style, parsed, ringMode, ringScale, ringOffset);
     }
 
     static void saveEnabled(SharedPreferences prefs, boolean enabled) {
@@ -270,6 +441,24 @@ final class XiaomiRearScreenModel {
     static void saveBackgroundStyle(SharedPreferences prefs, BackgroundStyle style) {
         if (prefs != null && style != null) {
             prefs.edit().putString(KEY_BG_STYLE, style.id).apply();
+        }
+    }
+
+    static void saveLensRingMode(SharedPreferences prefs, LensRingMode mode) {
+        if (prefs != null && mode != null) {
+            prefs.edit().putString(KEY_LENS_RING_MODE, mode.id).apply();
+        }
+    }
+
+    static void saveLensRingScale(SharedPreferences prefs, LensRingScale scale) {
+        if (prefs != null && scale != null) {
+            prefs.edit().putString(KEY_LENS_RING_SCALE, scale.id).apply();
+        }
+    }
+
+    static void saveLensRingOffset(SharedPreferences prefs, LensRingOffset offset) {
+        if (prefs != null && offset != null) {
+            prefs.edit().putString(KEY_LENS_RING_OFFSET, offset.id).apply();
         }
     }
 
@@ -314,6 +503,171 @@ final class XiaomiRearScreenModel {
             }
         }
         return Collections.unmodifiableList(result);
+    }
+
+    /**
+     * Resolves normalized dual-camera ring centers and radius from Android {@code DisplayCutout}
+     * bounding boxes (represented as {@code int[]{left, top, right, bottom}} in landscape display
+     * pixel coordinates) with automatic fallback to calibrated Xiaomi 17/18 Pro hardware ratios.
+     */
+    static LensGeometry resolveLensGeometryFromCutoutRects(
+            int rawDisplayW,
+            int rawDisplayH,
+            List<int[]> cutoutRects,
+            LensRingScale scale,
+            LensRingOffset offset) {
+        int w = rawDisplayW > 0 && rawDisplayH > 0 ? Math.max(rawDisplayW, rawDisplayH) : 976;
+        int h = rawDisplayW > 0 && rawDisplayH > 0 ? Math.min(rawDisplayW, rawDisplayH) : 596;
+        LensRingScale safeScale = scale == null ? LensRingScale.STANDARD : scale;
+        LensRingOffset safeOffset = offset == null ? LensRingOffset.CENTER : offset;
+
+        float topCx = DEFAULT_LENS_CX_RATIO;
+        float topCy = DEFAULT_TOP_LENS_CY_RATIO;
+        float botCx = DEFAULT_LENS_CX_RATIO;
+        float botCy = DEFAULT_BOT_LENS_CY_RATIO;
+        float radiusH = DEFAULT_LENS_RING_RADIUS_H_RATIO;
+
+        if (cutoutRects != null && !cutoutRects.isEmpty()) {
+            List<int[]> leftCutouts = new ArrayList<>();
+            for (int[] r : cutoutRects) {
+                if (r == null || r.length < 4) continue;
+                int rw = r[2] - r[0];
+                int rh = r[3] - r[1];
+                float rcx = (r[0] + r[2]) * 0.5f;
+                if (rw > 20 && rh > 20 && rcx < w * 0.45f) {
+                    leftCutouts.add(r);
+                }
+            }
+            if (leftCutouts.size() >= 2) {
+                leftCutouts.sort(Comparator.comparingInt(a -> (a[1] + a[3])));
+                int[] rTop = leftCutouts.get(0);
+                int[] rBot = leftCutouts.get(leftCutouts.size() - 1);
+                if ((rTop[3] - rTop[1]) < h * 0.55f && (rBot[3] - rBot[1]) < h * 0.55f) {
+                    topCx = ((rTop[0] + rTop[2]) * 0.5f) / w;
+                    topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
+                    botCx = ((rBot[0] + rBot[2]) * 0.5f) / w;
+                    botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
+                    float holeDiamPx = Math.max(
+                            Math.max(rTop[2] - rTop[0], rTop[3] - rTop[1]),
+                            Math.max(rBot[2] - rBot[0], rBot[3] - rBot[1]));
+                    radiusH = (holeDiamPx * 0.5f) / h + 0.015f;
+                }
+            } else if (leftCutouts.size() == 1) {
+                int[] merged = leftCutouts.get(0);
+                int mw = merged[2] - merged[0];
+                int mh = merged[3] - merged[1];
+                if (mh >= h * 0.55f && merged[2] <= w * 0.42f) {
+                    if (merged[0] > 6) {
+                        topCx = ((merged[0] + merged[2]) * 0.5f) / w;
+                        botCx = topCx;
+                        float holeR = (mw * 0.5f) / h;
+                        if (holeR >= 0.16f && holeR <= 0.25f) {
+                            radiusH = holeR + 0.014f;
+                        }
+                    } else {
+                        topCx = (merged[2] * 0.509f) / w;
+                        botCx = topCx;
+                    }
+                }
+            }
+        }
+
+        float aspect = w / (float) h;
+        radiusH = clampFloat(radiusH * safeScale.multiplier, 0.175f, 0.242f);
+        float radiusW = radiusH / aspect;
+        float maxSafeRightRatio = LENS_RING_STRIP_WIDTH_RATIO - 0.014f;
+        float minSafeLeftRatio = 0.010f;
+
+        topCx = clampFloat(topCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
+        botCx = clampFloat(botCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
+        topCy = clampFloat(topCy, radiusH + 0.014f, 0.490f);
+        botCy = clampFloat(botCy, 0.510f, 1.0f - radiusH - 0.014f);
+
+        return new LensGeometry(topCx, topCy, botCx, botCy, radiusH);
+    }
+
+    /**
+     * Resolves top (EV) and bottom (Fuel) camera cutout neon rings strictly from real vehicle
+     * percentages (never fabricating placeholder 50% values when official widgets omit percentages).
+     */
+    static LensRingsSpec resolveLensRings(
+            LensRingMode mode,
+            VehicleType vehicleType,
+            VehicleStatus rawStatus,
+            PhoneCockpitCard.Model cockpitModel) {
+        LensRingMode safeMode = mode == null ? LensRingMode.AUTO : mode;
+        if (safeMode == LensRingMode.OFF) {
+            return LensRingsSpec.OFF;
+        }
+        boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
+        Integer elecPct = rawStatus != null ? sanitizePercent(rawStatus.electricPercent()) : null;
+        Integer fuelPct = (!twoWheel && rawStatus != null) ? sanitizePercent(rawStatus.fuelPercent()) : null;
+
+        if (cockpitModel != null && cockpitModel.energyBars() != null) {
+            for (PhoneCockpitCard.EnergyBarModel bar : cockpitModel.energyBars()) {
+                if (bar == null || !bar.hasPercent()) continue;
+                if (!bar.fuel() && elecPct == null) {
+                    elecPct = sanitizePercent(bar.percent());
+                } else if (bar.fuel() && !twoWheel && fuelPct == null) {
+                    fuelPct = sanitizePercent(bar.percent());
+                }
+            }
+        }
+
+        String motion = "";
+        if (rawStatus != null && rawStatus.motion() != null && !rawStatus.motion().isEmpty()) {
+            motion = rawStatus.motion();
+        } else if (cockpitModel != null && cockpitModel.motionText() != null) {
+            motion = cockpitModel.motionText();
+        }
+        boolean charging = isChargingText(motion);
+
+        if (elecPct != null && fuelPct != null) {
+            LensRingTheme evTheme = charging
+                    ? LensRingTheme.ELECTRIC_CHARGING
+                    : (elecPct <= 15 ? LensRingTheme.LOW_ALERT : LensRingTheme.ELECTRIC_MINT);
+            LensRingTheme fuelTheme = fuelPct <= 12 ? LensRingTheme.LOW_ALERT : LensRingTheme.FUEL_AMBER;
+            return new LensRingsSpec(
+                    new LensRingArc(true, true, elecPct, evTheme),
+                    new LensRingArc(true, true, fuelPct, fuelTheme));
+        }
+
+        if (elecPct != null) {
+            LensRingTheme evTheme = charging
+                    ? LensRingTheme.ELECTRIC_CHARGING
+                    : (elecPct <= 15 ? LensRingTheme.LOW_ALERT : LensRingTheme.ELECTRIC_MINT);
+            LensRingArc primary = new LensRingArc(true, true, elecPct, evTheme);
+            LensRingArc secondary = safeMode == LensRingMode.DUAL_MIRROR
+                    ? primary
+                    : LensRingArc.SUBTLE_TRACK_ONLY;
+            return new LensRingsSpec(primary, secondary);
+        }
+
+        if (fuelPct != null) {
+            LensRingTheme fuelTheme = fuelPct <= 12 ? LensRingTheme.LOW_ALERT : LensRingTheme.FUEL_AMBER;
+            LensRingArc fuelArc = new LensRingArc(true, true, fuelPct, fuelTheme);
+            LensRingArc top = safeMode == LensRingMode.DUAL_MIRROR
+                    ? fuelArc
+                    : LensRingArc.SUBTLE_TRACK_ONLY;
+            return new LensRingsSpec(top, fuelArc);
+        }
+
+        return LensRingsSpec.OFF;
+    }
+
+    static boolean isChargingText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        return text.contains("充电") || text.contains("快充") || text.contains("慢充") || text.contains("补能");
+    }
+
+    private static Integer sanitizePercent(Integer raw) {
+        if (raw == null) return null;
+        return Math.max(0, Math.min(100, raw));
+    }
+
+    private static float clampFloat(float v, float min, float max) {
+        if (min > max) return (min + max) * 0.5f;
+        return Math.max(min, Math.min(max, v));
     }
 
     static boolean isXiaomiManufacturer(String manufacturer, String brand) {
@@ -374,12 +728,6 @@ final class XiaomiRearScreenModel {
         return true;
     }
 
-    /**
-     * Strictly gates Xiaomi 17/18 Pro rear-screen UI &amp; notification card to real Xiaomi
-     * rear-screen models (hardware compact rear display, preinstalled {@code com.xiaomi.subscreencenter},
-     * or verified Xiaomi 17/18 Pro model codes), hiding all rear-screen tabs/switches/pages on
-     * non-Xiaomi phones, regular Xiaomi/Redmi slab phones, and foldables without {@code subscreencenter}.
-     */
     static boolean isSupportedRearScreenDevice(
             boolean isXiaomiRomOrDevice,
             boolean hasHardwareRearDisplay,
@@ -443,7 +791,6 @@ final class XiaomiRearScreenModel {
             if (clean.regionMatches(true, 0, "RELEASE-", 0, "RELEASE-".length())) {
                 clean = clean.substring("RELEASE-".length());
             }
-            // Trim trailing HHMM from e.g. 1.0.2612101509 -> 1.0.261210 for compact pill display
             int lastDot = clean.lastIndexOf('.');
             if (lastDot > 0 && clean.length() - lastDot - 1 >= 10) {
                 String tail = clean.substring(lastDot + 1);
@@ -464,10 +811,6 @@ final class XiaomiRearScreenModel {
         return null;
     }
 
-    /**
-     * Filters out display-1 home/desktop activities (such as {@code com.xiaomi.subscreencenter.SubScreenLauncher})
-     * so main-screen settings jumps never accidentally start the rear-screen desktop shell on display 0.
-     */
     static boolean isSafeSubScreenSettingsActivityName(String className) {
         if (className == null || className.trim().isEmpty()) return false;
         String lower = className.trim().toLowerCase(Locale.ROOT);
@@ -477,10 +820,6 @@ final class XiaomiRearScreenModel {
         return lower.contains("setting") || lower.contains("config") || lower.contains("manage") || lower.contains("preference");
     }
 
-    /**
-     * Matches Xiaomi's built-in secondary rear screen while filtering out virtual displays
-     * (such as {@code scrcpy}, Miracast, or screen recorders).
-     */
     static boolean isMatchingRearBuiltInDisplay(
             int displayId,
             String displayName,
@@ -506,11 +845,6 @@ final class XiaomiRearScreenModel {
         return isSupportedRearScreenDevice;
     }
 
-    /**
-     * Builds the minimal v1.0.0-proven {@code miui.rear.param} JSON contract accepted by
-     * {@code com.xiaomi.subscreencenter} on both Xiaomi 17 Pro and Xiaomi 18 Pro without
-     * triggering HyperOS focus-notification whitelist signature rejection.
-     */
     static String buildRearParamJson() {
         try {
             return new JSONObject()
@@ -522,14 +856,24 @@ final class XiaomiRearScreenModel {
     }
 
     static int estimateSingleRvBitmapBytes(int carW, int carH, boolean includeBgFrame) {
-        return estimateSingleRvBitmapBytes(carW, carH, includeBgFrame, MAX_QUICK_SLOTS);
+        return estimateSingleRvBitmapBytes(carW, carH, includeBgFrame, MAX_QUICK_SLOTS, true);
     }
 
     static int estimateSingleRvBitmapBytes(int carW, int carH, boolean includeBgFrame, int iconSlotCount) {
+        return estimateSingleRvBitmapBytes(carW, carH, includeBgFrame, iconSlotCount, true);
+    }
+
+    static int estimateSingleRvBitmapBytes(
+            int carW,
+            int carH,
+            boolean includeBgFrame,
+            int iconSlotCount,
+            boolean includeLensRings) {
         int carBytes = (carW > 0 && carH > 0) ? (carW * carH * 4) : 0;
         int bgBytes = includeBgFrame ? (BG_FRAME_W_PX * BG_FRAME_H_PX * 4) : 0;
         int iconBytes = Math.max(0, iconSlotCount) * (SLOT_ICON_SIDE_PX * SLOT_ICON_SIDE_PX * 4);
-        return carBytes + bgBytes + iconBytes;
+        int ringBytes = includeLensRings ? (LENS_RING_BMP_W_PX * LENS_RING_BMP_H_PX * 4) : 0;
+        return carBytes + bgBytes + iconBytes + ringBytes;
     }
 
     static List<PhoneCockpitCard.TileModel> resolveDisplaySlots(
@@ -636,11 +980,6 @@ final class XiaomiRearScreenModel {
         return SlotVisualState.READY_IDLE;
     }
 
-    /**
-     * Produces a compact (2-4 Chinese character) micro-caption below the official/vector control icon
-     * that never folds into ellipsis ({@code ...}). Active state is communicated visually via the
-     * HyperOS blue squircle + active status dot rather than appending {@code "·开"} to long names.
-     */
     static String formatSlotButtonText(PhoneCockpitCard.TileModel tile, boolean waitingSecondTap) {
         if (tile == null) return "--";
         if (waitingSecondTap) {
@@ -667,15 +1006,16 @@ final class XiaomiRearScreenModel {
         return compactActionLabel(tile.label());
     }
 
-    /**
-     * Label shown in the main-screen 3-slot picker pills (e.g. {@code 槽1 · 车锁}).
-     */
     static String formatSlotAssignmentTitle(PhoneCockpitCard.TileModel tile) {
-        if (tile == null) return "未映射";
+        if (tile == null) return "未设";
         if (tile.slotAction() == CarAction.LOCK && tile.iconAction() == CarAction.LOCK) {
             return "车锁";
         }
         return compactActionLabel(tile.label());
+    }
+
+    static String formatCompactSlotPillLabel(int zeroBasedIndex, PhoneCockpitCard.TileModel tile) {
+        return (zeroBasedIndex + 1) + " · " + formatSlotAssignmentTitle(tile);
     }
 
     static String compactActionLabel(String rawLabel) {
@@ -699,9 +1039,6 @@ final class XiaomiRearScreenModel {
         EXECUTE_NOW
     }
 
-    /**
-     * Prevents accidental lock/trunk activation when the phone is placed face-down on a table or inside a pocket.
-     */
     static final class DoubleTapGate {
         private CarAction pendingAction;
         private String pendingVehicleScope = "";
@@ -755,7 +1092,29 @@ final class XiaomiRearScreenModel {
             String slotsSignature,
             String carBitmapKey,
             BackgroundStyle bgStyle,
+            String lensRingsKey,
             boolean urgentInteractiveState) {
+
+        CardSnapshotKey(
+                String vehicleScope,
+                String title,
+                String heroLine,
+                String subtitleLine,
+                String slotsSignature,
+                String carBitmapKey,
+                BackgroundStyle bgStyle,
+                boolean urgentInteractiveState) {
+            this(
+                    vehicleScope,
+                    title,
+                    heroLine,
+                    subtitleLine,
+                    slotsSignature,
+                    carBitmapKey,
+                    bgStyle,
+                    "",
+                    urgentInteractiveState);
+        }
 
         static boolean shouldRepost(
                 CardSnapshotKey previous,
@@ -771,7 +1130,8 @@ final class XiaomiRearScreenModel {
                     || !Objects.equals(previous.title, next.title)
                     || !Objects.equals(previous.heroLine, next.heroLine)
                     || !Objects.equals(previous.slotsSignature, next.slotsSignature)
-                    || !Objects.equals(previous.carBitmapKey, next.carBitmapKey);
+                    || !Objects.equals(previous.carBitmapKey, next.carBitmapKey)
+                    || !Objects.equals(previous.lensRingsKey, next.lensRingsKey);
         }
     }
 }

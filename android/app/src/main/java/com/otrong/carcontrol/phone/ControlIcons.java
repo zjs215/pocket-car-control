@@ -9,7 +9,19 @@ final class ControlIcons {
     static final int NIGHT_INK_RGB = 0xEEF7F5;
     static final int DAY_INK_RGB = 0x152C3C;
 
+    private static final int MIN_VISIBLE_ALPHA = 24;
+    private static final int DARK_LUM_MAX = 90;
+    private static final int LIGHT_LUM_MIN = 170;
+    private static final int VIVID_PIXEL_CHROMA_MIN = 68;
+    private static final int MONOCHROME_AVG_CHROMA_MAX = 42;
+    private static final int NIGHT_ADAPT_MAX_LUM = 175;
+    private static final int DAY_ADAPT_MIN_LUM = 125;
+
     private ControlIcons() {}
+
+    static Boolean effectiveWearThemeDay(Boolean themeDay) {
+        return themeDay != null ? themeDay : Boolean.FALSE;
+    }
 
     static CarImage.Packaged extract(View view, Boolean themeDay) {
         if (view == null || view.getWidth() <= 0 || view.getHeight() <= 0) return null;
@@ -21,7 +33,7 @@ final class ControlIcons {
             Bitmap scaled = CarImage.scaleDown(subject, MAX_SIDE, MAX_SIDE);
             if (scaled == null) return null;
             try {
-                Bitmap adapted = adaptContrast(scaled, themeDay);
+                Bitmap adapted = adaptContrast(scaled, effectiveWearThemeDay(themeDay));
                 try {
                     byte[] png = CarImage.toPng(adapted);
                     return CarImage.packagePng(png, MAX_CHUNKS);
@@ -44,31 +56,35 @@ final class ControlIcons {
         long chromaSum = 0;
         long darkAlphaSum = 0;
         long lightAlphaSum = 0;
+        long vividAlphaSum = 0;
         int visible = 0;
         for (int pixel : pixels) {
             int a = (pixel >>> 24) & 0xFF;
-            if (a <= 24) continue;
+            if (a <= MIN_VISIBLE_ALPHA) continue;
             int r = (pixel >>> 16) & 0xFF;
             int g = (pixel >>> 8) & 0xFF;
             int b = pixel & 0xFF;
             int max = Math.max(r, Math.max(g, b));
             int min = Math.min(r, Math.min(g, b));
+            int chroma = max - min;
             int lum = (r * 30 + g * 59 + b * 11) / 100;
             alphaSum += a;
             lumSum += (long) lum * a;
-            chromaSum += (long) (max - min) * a;
-            if (lum <= 90) darkAlphaSum += a;
-            else if (lum >= 170) lightAlphaSum += a;
+            chromaSum += (long) chroma * a;
+            if (lum <= DARK_LUM_MAX) darkAlphaSum += a;
+            else if (lum >= LIGHT_LUM_MIN) lightAlphaSum += a;
+            if (chroma >= VIVID_PIXEL_CHROMA_MIN) vividAlphaSum += a;
             visible++;
         }
         if (visible == 0 || alphaSum == 0) return null;
-        // Self-contained two-tone badges (e.g. dark glyph on light rounded badge) already carry internal contrast.
-        if (darkAlphaSum * 20 >= alphaSum && lightAlphaSum * 20 >= alphaSum) return null;
+        // Self-contained two-tone badges (e.g. >=12.5% dark glyph on >=12.5% light rounded badge) carry internal contrast.
+        if (darkAlphaSum * 8 >= alphaSum && lightAlphaSum * 8 >= alphaSum) return null;
         int avgLum = (int) (lumSum / alphaSum);
         int avgChroma = (int) (chromaSum / alphaSum);
-        if (avgChroma > 24) return null;
-        if (!themeDay && avgLum < 115) return NIGHT_INK_RGB;
-        if (themeDay && avgLum > 165) return DAY_INK_RGB;
+        // Preserve vivid semantic icons (active green/blue/amber/red or >=10% saturated status badge).
+        if (avgChroma > MONOCHROME_AVG_CHROMA_MAX || vividAlphaSum * 10 >= alphaSum) return null;
+        if (!themeDay.booleanValue() && avgLum < NIGHT_ADAPT_MAX_LUM) return Integer.valueOf(NIGHT_INK_RGB);
+        if (themeDay.booleanValue() && avgLum > DAY_ADAPT_MIN_LUM) return Integer.valueOf(DAY_INK_RGB);
         return null;
     }
 

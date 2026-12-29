@@ -32,6 +32,10 @@ final class BrandConfig {
         return vehicleType() == VehicleType.TWO_WHEEL;
     }
 
+    boolean isPureFuelTwoWheel() {
+        return pack != null && pack.isPureFuelTwoWheel();
+    }
+
     LiAuto.DoubleTapConfirm doubleTapConfirm() {
         if (controls == null || !controls.isIconButtons()) return null;
         if (controls.doubleTapConfirm() != null) return controls.doubleTapConfirm();
@@ -398,6 +402,9 @@ final class BrandConfig {
     static final String KIA_NAMESPACE = "KIA_EXTERNAL";
     static final String MAZDA_NAMESPACE = "MAZDA_EXTERNAL";
     static final String JINJIAN_NAMESPACE = "JINJIAN_EXTERNAL";
+    static final String FORD_NAMESPACE = "FORD_EXTERNAL";
+    static final String LINCOLN_NAMESPACE = "LINCOLN_EXTERNAL";
+    static final String BENDA_NAMESPACE = "BENDA_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

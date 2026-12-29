@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
@@ -554,9 +555,9 @@ final class WatchDashboardViews {
 
     void showSyncedConfirmIcon(Bitmap bitmap) {
         if (confirmIconView == null || bitmap == null) return;
-        confirmIconView.setTag(Boolean.TRUE);
-        confirmIconView.clearColorFilter();
+        confirmIconView.setTag(WatchIconContrast.inspect(bitmap));
         confirmIconView.setImageBitmap(bitmap);
+        applyIconColorFilter(confirmIconView, themeStyles.isDay() ? ThemeStyles.DAY : ThemeStyles.NIGHT);
     }
 
     void showToastView(String message) {
@@ -966,14 +967,13 @@ final class WatchDashboardViews {
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         Bitmap syncedIcon = unverified ? null : assetCache.controlIconBitmap(state.brand(), action);
         if (syncedIcon != null) {
-            icon.setTag(Boolean.TRUE);
-            icon.clearColorFilter();
+            icon.setTag(WatchIconContrast.inspect(syncedIcon));
             icon.setImageBitmap(syncedIcon);
         } else {
             icon.setTag(Boolean.FALSE);
             icon.setImageBitmap(assetCache.assetBitmap(WatchProtocol.iconAsset(action, direction, label, dedicatedUnlock)));
-            tintIcon(icon);
         }
+        tintIcon(icon);
         icon.setAlpha(isAvailable ? 1f : 0.62f);
         orb.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
         int compactOrb = Math.max(iconSize, orbSize);
@@ -2225,11 +2225,26 @@ final class WatchDashboardViews {
     }
 
     private void tintIcon(ImageView view) {
-        themeStyles.bind(view, (target, palette) -> {
-            ImageView image = (ImageView) target;
-            if (!Boolean.TRUE.equals(image.getTag()) && palette == ThemeStyles.DAY) image.setColorFilter(palette.ink());
-            else image.clearColorFilter();
-        });
+        themeStyles.bind(view, (target, palette) -> applyIconColorFilter((ImageView) target, palette));
+    }
+
+    private static void applyIconColorFilter(ImageView image, ThemeStyles.Palette palette) {
+        Object tag = image.getTag();
+        boolean day = palette == ThemeStyles.DAY;
+        if (tag instanceof WatchIconContrast.Profile) {
+            Integer tint = ((WatchIconContrast.Profile) tag).targetInkArgb(day, ThemeStyles.DAY.ink());
+            if (tint != null) {
+                image.setColorFilter(tint.intValue(), PorterDuff.Mode.SRC_IN);
+            } else {
+                image.clearColorFilter();
+            }
+            return;
+        }
+        if (!Boolean.TRUE.equals(tag) && day) {
+            image.setColorFilter(palette.ink());
+        } else {
+            image.clearColorFilter();
+        }
     }
 
     private static int foreground(int color, ThemeStyles.Palette palette) {
@@ -2395,15 +2410,14 @@ final class WatchDashboardViews {
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             Bitmap syncedIcon = unverified ? null : assetCache.controlIconBitmap(state.brand(), action);
             if (syncedIcon != null) {
-                icon.setTag(Boolean.TRUE);
-                icon.clearColorFilter();
+                icon.setTag(WatchIconContrast.inspect(syncedIcon));
                 icon.setImageBitmap(syncedIcon);
             } else {
                 icon.setTag(Boolean.FALSE);
                 icon.setImageBitmap(assetCache.assetBitmap(
                         WatchProtocol.iconAsset(action, direction, label, dedicatedUnlock)));
-                tintIcon(icon);
             }
+            tintIcon(icon);
             icon.setAlpha(isAvailable ? 1f : 0.58f);
             orbBtn.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
 
@@ -2546,15 +2560,14 @@ final class WatchDashboardViews {
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             Bitmap syncedIcon = unverified ? null : assetCache.controlIconBitmap(state.brand(), action);
             if (syncedIcon != null) {
-                icon.setTag(Boolean.TRUE);
-                icon.clearColorFilter();
+                icon.setTag(WatchIconContrast.inspect(syncedIcon));
                 icon.setImageBitmap(syncedIcon);
             } else {
                 icon.setTag(Boolean.FALSE);
                 icon.setImageBitmap(assetCache.assetBitmap(
                         WatchProtocol.iconAsset(action, direction, label, dedicatedUnlock)));
-                tintIcon(icon);
             }
+            tintIcon(icon);
             icon.setAlpha(isAvailable ? 1f : 0.58f);
             pill.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
 
