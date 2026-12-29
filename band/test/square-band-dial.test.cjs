@@ -18,10 +18,10 @@ function loadSquareBandModule() {
   return ctx.__exports
 }
 
-function bootCompiledPage(bundlePath, deviceInfo) {
+function bootCompiledPage(bundlePath, deviceInfo, initialStorage) {
   const bundleSource = readFileSync(bundlePath, 'utf8').trim().replace(/^export default /, '')
   const sent = []
-  const stored = new Map()
+  const stored = new Map(Object.entries(initialStorage || {}))
   const connection = {
     send(message) { sent.push(message) },
     getReadyState({ success }) { success({ status: 1 }) }
@@ -56,10 +56,17 @@ function bootCompiledPage(bundlePath, deviceInfo) {
   const runtime = {
     aiot: {
       __ce__(tag, { __opts__: opts }, children) {
+        const rawAttrs = opts.attrs || {}
+        const attrs = {}
+        for (const [k, v] of Object.entries(rawAttrs)) attrs[k] = evaluate(v)
         return {
           tag,
           id: opts.id,
           show: opts.show === undefined ? true : Boolean(evaluate(opts.show)),
+          attrs,
+          percent: opts.percent !== undefined ? evaluate(opts.percent) : attrs.percent,
+          type: opts.type !== undefined ? evaluate(opts.type) : attrs.type,
+          text: evaluate(opts.value),
           classes: evaluate(opts.classList) || [],
           style: evaluate(opts.style) || {},
           children
@@ -92,6 +99,10 @@ function bootCompiledPage(bundlePath, deviceInfo) {
     }
     clock = end
   }
+  function walkVisible(nodes) {
+    return nodes.flat(Infinity).filter(node => node && node.show !== false)
+      .flatMap(node => [node, ...walkVisible(node.children || [])])
+  }
   const exports = {}
   vm.runInNewContext('(' + bundleSource + ')', runtime)(runtime, runtime, runtime, exports, null)
   const component = {}
@@ -106,7 +117,13 @@ function bootCompiledPage(bundlePath, deviceInfo) {
   page.onShow()
   page.onReady()
   advance(200)
-  return { page, sent, connection, advance }
+  return {
+    page,
+    sent,
+    connection,
+    advance,
+    renderVisible: () => walkVisible([page.template(page)])
+  }
 }
 
 test('resolveVelaSquareBandSpec stays disabled on circular profile or default dial', () => {
@@ -179,42 +196,98 @@ test('Square Watch resolves squircle_halo + bento_2x2 and dual_rail + hud_dock s
   assert.deepEqual(hudSlots.map(s => s.id), ['lock', 'climate', 'trunk', 'find'])
 })
 
-test('Narrow-Rect and Capsule Band resolve twin_rail, crown_arc, side_pillar, and fetch carCropHash in compiled runtime', () => {
+test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <progress type="arc"> crown skyline arcs, and split Electric + Fuel dual energy', () => {
   const { resolveVelaSquareBandSpec } = loadSquareBandModule()
 
+  // 1. Form-factor isolation: simultaneous rectStyle/rectCar and capStyle/capCar never cross-contaminate
+  const mixedDial = {
+    rectStyle: 'twin_rail',
+    rectCar: 'topdown_aero',
+    capStyle: 'crown_arc',
+    capCar: 'headlight_crop',
+    bdStyle: 'crown_arc',
+    bdCar: 'headlight_crop',
+    ringCh: 'dual',
+    ringPct: 16,
+    ringSubPct: 54,
+    ringLow: true
+  }
   const rectSpec = resolveVelaSquareBandSpec({
     profile: 'rect',
     lite: false,
-    dial: {
-      bdStyle: 'twin_rail',
-      bdCar: 'topdown_aero',
-      ringCh: 'dual',
-      ringPct: 16,
-      ringSubPct: 54,
-      ringLow: true
-    }
+    dial: mixedDial
   })
+  assert.equal(rectSpec.bdStyle, 'twin_rail')
+  assert.equal(rectSpec.bdCar, 'topdown_aero')
   assert.equal(rectSpec.isDualRail, true)
+  assert.equal(rectSpec.isCrownArc, false)
   assert.equal(rectSpec.primaryTone, 'low')
   assert.equal(rectSpec.secondaryTone, 'fuel')
   assert.equal(rectSpec.flatCarClass, ' flat-car-aero')
   assert.equal(rectSpec.prefersCropCar, false)
 
-  const capsuleSpec = resolveVelaSquareBandSpec({
+  const capsuleFromMixed = resolveVelaSquareBandSpec({
     profile: 'capsule',
     lite: true,
-    dial: {
-      bdStyle: 'crown_arc',
-      bdCar: 'headlight_crop',
-      ringPct: 68,
-      ringCh: 'ev'
-    }
+    dial: mixedDial
   })
-  assert.equal(capsuleSpec.isCrownArc, true)
-  assert.equal(capsuleSpec.showWatchBar, true)
-  assert.equal(capsuleSpec.prefersCropCar, true)
-  assert.equal(capsuleSpec.scrollCarClass, ' vehicle-image-headlight')
-  assert.equal(capsuleSpec.watchCarClass, ' watch-car-headlight')
+  assert.equal(capsuleFromMixed.bdStyle, 'crown_arc')
+  assert.equal(capsuleFromMixed.bdCar, 'headlight_crop')
+  assert.equal(capsuleFromMixed.isCrownArc, true)
+  assert.equal(capsuleFromMixed.showWatchBar, false)
+  assert.equal(capsuleFromMixed.isDualChannel, true)
+  assert.equal(capsuleFromMixed.crownDualShow, true)
+  assert.equal(capsuleFromMixed.crownSingleShow, false)
+  assert.equal(capsuleFromMixed.crownLeftShapeClass, 'sb-crown-cap-left')
+  assert.equal(capsuleFromMixed.crownRightShapeClass, 'sb-crown-cap-right')
+  assert.equal(capsuleFromMixed.prefersCropCar, true)
+  assert.equal(capsuleFromMixed.scrollCarClass, ' vehicle-image-headlight')
+  assert.equal(capsuleFromMixed.watchCarClass, ' watch-car-headlight')
+  assert.equal(capsuleFromMixed.badgeText, '⚠ 电16% · 油54%')
+
+  // 2. Crown arc & side pillar auto-resolve Electric + Fuel dual energy on PHEV/EREV, while honoring explicit single metric
+  const rectDualCrown = resolveVelaSquareBandSpec({
+    profile: 'rect',
+    lite: false,
+    dial: {
+      rectStyle: 'crown_arc',
+      rectCar: 'standard'
+    },
+    electricPercent: 84,
+    fuelPercent: 62,
+    motion: '已驻车'
+  })
+  assert.equal(rectDualCrown.isCrownArc, true)
+  assert.equal(rectDualCrown.channel, 'dual')
+  assert.equal(rectDualCrown.isDualChannel, true)
+  assert.equal(rectDualCrown.crownDualShow, true)
+  assert.equal(rectDualCrown.crownSingleShow, false)
+  assert.equal(rectDualCrown.crownLeftShapeClass, 'sb-crown-rect-left')
+  assert.equal(rectDualCrown.crownRightShapeClass, 'sb-crown-rect-right')
+  assert.equal(rectDualCrown.leftPct, 84)
+  assert.equal(rectDualCrown.rightPct, 62)
+  assert.equal(rectDualCrown.primaryColor, '#34d399')
+  assert.equal(rectDualCrown.secondaryColor, '#60a5fa')
+  assert.equal(rectDualCrown.badgeText, '电84% · 油62%')
+
+  const rectExplicitFuelCrown = resolveVelaSquareBandSpec({
+    profile: 'rect',
+    lite: false,
+    dial: {
+      rectStyle: 'crown_arc',
+      ringMetric: 'fuel_pct'
+    },
+    electricPercent: 84,
+    fuelPercent: 62,
+    motion: '已驻车'
+  })
+  assert.equal(rectExplicitFuelCrown.channel, 'fuel')
+  assert.equal(rectExplicitFuelCrown.isDualChannel, false)
+  assert.equal(rectExplicitFuelCrown.crownSingleShow, true)
+  assert.equal(rectExplicitFuelCrown.crownDualShow, false)
+  assert.equal(rectExplicitFuelCrown.primaryPct, 62)
+  assert.equal(rectExplicitFuelCrown.primaryColor, '#60a5fa')
+  assert.equal(rectExplicitFuelCrown.badgeText, '62%')
 
   const liteSquareFallback = resolveVelaSquareBandSpec({
     profile: 'rect',
@@ -229,6 +302,7 @@ test('Narrow-Rect and Capsule Band resolve twin_rail, crown_arc, side_pillar, an
   assert.equal(liteSquareFallback.primaryTone, 'critical')
   assert.match(liteSquareFallback.watchMileageClass, /sb-halo-critical/)
 
+  // 3. Compiled Lite Capsule runtime renders split dual curved <progress type="arc"> crown skyline arcs + carCropHash
   const liteBundlePath = path.join(__dirname, '../build-lite/pages/garage/index.js')
   const runtime = bootCompiledPage(liteBundlePath, {
     screenWidth: 192,
@@ -250,10 +324,13 @@ test('Narrow-Rect and Capsule Band resolve twin_rail, crown_arc, side_pillar, an
       features: ['confirm', 'cancel', 'refresh', 'car_image', 'car_image_v1', 'control_icon', 'control_icons', 'compact_execute_ack'],
       dial: {
         rev: 3,
-        bdStyle: 'crown_arc',
-        bdCar: 'headlight_crop',
-        ringCh: 'ev',
-        ringPct: 79
+        rectStyle: 'twin_rail',
+        rectCar: 'standard',
+        capStyle: 'crown_arc',
+        capCar: 'headlight_crop',
+        ringCh: 'dual',
+        ringPct: 79,
+        ringSubPct: 61
       }
     })
   })
@@ -272,7 +349,10 @@ test('Narrow-Rect and Capsule Band resolve twin_rail, crown_arc, side_pillar, an
       vehicleName: '星舰7',
       vehicle: {
         totalKm: 824,
+        electricKm: 135,
         electricPercent: 79,
+        fuelKm: 689,
+        fuelPercent: 61,
         motion: '已驻车',
         updatedLabel: '刚刚',
         updatedAt: 1795482900000
@@ -285,10 +365,13 @@ test('Narrow-Rect and Capsule Band resolve twin_rail, crown_arc, side_pillar, an
       carCropChunks: 18,
       dial: {
         rev: 3,
-        bdStyle: 'crown_arc',
-        bdCar: 'headlight_crop',
-        ringCh: 'ev',
-        ringPct: 79
+        rectStyle: 'twin_rail',
+        rectCar: 'standard',
+        capStyle: 'crown_arc',
+        capCar: 'headlight_crop',
+        ringCh: 'dual',
+        ringPct: 79,
+        ringSubPct: 61
       }
     })
   })
@@ -298,7 +381,97 @@ test('Narrow-Rect and Capsule Band resolve twin_rail, crown_arc, side_pillar, an
   assert.equal(carImgReq.data.hash, 'cropfront58a')
   assert.equal(runtime.page.carImageCacheKey(), 'GALAXY#v_starship7:crop')
   assert.equal(runtime.page.squareBandDial.isCrownArc, true)
+  assert.equal(runtime.page.squareBandDial.isDualChannel, true)
   assert.equal(runtime.page.squareBandDial.scrollCarClass, ' vehicle-image-headlight')
+
+  const capsuleVisible = runtime.renderVisible()
+  const capsuleArcs = capsuleVisible.filter(n => n.tag === 'progress')
+  assert.equal(capsuleArcs.length, 2, 'PHEV capsule crown_arc must mount 2 split <progress type="arc"> nodes')
+  assert.ok(capsuleArcs[0].classes.includes('sb-crown-cap-left'))
+  assert.ok(capsuleArcs[1].classes.includes('sb-crown-cap-right'))
+  assert.equal(Number(capsuleArcs[0].percent), 79)
+  assert.equal(Number(capsuleArcs[1].percent), 61)
+  assert.ok(capsuleVisible.some(n => n.text === '电79% · 油61%'))
+
+  // 4. Compiled Standard Narrow-Rect two-page shell mounts curved <progress type="arc"> crown skyline arcs at Child 0 below watchSwiper
+  const fullBundlePath = path.join(__dirname, '../build/pages/garage/index.js')
+  const rectRuntime = bootCompiledPage(
+    fullBundlePath,
+    { screenWidth: 336, screenHeight: 480, screenShape: 'rect' },
+    { 'tall-two-page': 'on' }
+  )
+  assert.equal(rectRuntime.page.layoutProfile, 'rect')
+  const rectHello = rectRuntime.sent.find(m => m.data && m.data.type === 'hello')
+  rectRuntime.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: rectHello.data.id,
+      type: 'hello-reply',
+      protocol: 1,
+      phoneApp: '1.1.2',
+      brand: 'GALAXY',
+      vehicleId: 'v_starship7',
+      bandDisplay: { twoPage: true, revision: 2 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image', 'car_image_v1'],
+      dial: {
+        rev: 4,
+        rectStyle: 'crown_arc',
+        rectCar: 'topdown_aero',
+        capStyle: 'side_pillar',
+        capCar: 'standard',
+        ringCh: 'dual',
+        ringPct: 84,
+        ringSubPct: 62
+      }
+    })
+  })
+  rectRuntime.advance(300)
+  const rectStatus = rectRuntime.sent.filter(m => m.data && m.data.type === 'status').pop()
+  rectRuntime.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: rectStatus.data.id,
+      type: 'reply',
+      mode: 'live',
+      status: 'ready',
+      brand: 'GALAXY',
+      vehicleId: 'v_starship7',
+      vehicleName: '星舰7',
+      vehicle: {
+        totalKm: 824,
+        electricKm: 145,
+        electricPercent: 84,
+        fuelKm: 679,
+        fuelPercent: 62,
+        motion: '已插枪',
+        updatedLabel: '刚刚',
+        updatedAt: 1795483000000
+      },
+      mapped: ['lock', 'climate', 'trunk', 'find'],
+      available: ['lock', 'climate', 'trunk', 'find'],
+      dial: {
+        rev: 4,
+        rectStyle: 'crown_arc',
+        rectCar: 'topdown_aero',
+        capStyle: 'side_pillar',
+        capCar: 'standard',
+        ringCh: 'dual',
+        ringPct: 84,
+        ringSubPct: 62,
+        ringState: 'charging'
+      }
+    })
+  })
+  rectRuntime.advance(300)
+  assert.equal(rectRuntime.page.useTwoPageShell, true)
+  const rectVisible = rectRuntime.renderVisible()
+  const rectArcs = rectVisible.filter(n => n.tag === 'progress')
+  assert.equal(rectArcs.length, 2, 'PHEV narrow-rect crown_arc must mount 2 split <progress type="arc"> nodes')
+  assert.ok(rectArcs[0].classes.includes('sb-crown-rect-left'))
+  assert.ok(rectArcs[1].classes.includes('sb-crown-rect-right'))
+  assert.equal(Number(rectArcs[0].percent), 84)
+  assert.equal(Number(rectArcs[1].percent), 62)
+  assert.ok(rectVisible.some(n => n.text === '⚡ 电84% · 油62%'))
 })
 
 test('Vela Standard and Lite templates mount non-clickable Child 0 square/band perimeter underlays and obey Lite CSS guards', () => {
@@ -313,6 +486,10 @@ test('Vela Standard and Lite templates mount non-clickable Child 0 square/band p
   assert.ok(flatStackIdx > 0 && flatUnderlayIdx > flatStackIdx && flatBodyIdx > flatUnderlayIdx)
   assert.match(indexUx, /isSquareHudLayout/)
   assert.match(indexUx, /isSquareBentoLayout/)
+
+  // Verify zero legacy straight horizontal crown bars remain in templates
+  assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(indexUx), false)
+  assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(liteUx), false)
 
   assert.match(garagePage, /reply\.carCropHash/)
   assert.match(garagePage, /reply\.carCropChunks/)

@@ -1603,86 +1603,196 @@
   border-radius: 34px;
 }
 
+.watch-mileage-sb-clear {
+  background-color: rgba(0, 0, 0, 0);
+}
+
 .watch-mileage-sb-inset {
   padding-left: 16px;
   padding-right: 16px;
 }
 
-.sb-scroll-crown {
-  width: 256px;
-  height: 6px;
-  margin-bottom: 4px;
-  border-radius: 3px;
-  background-color: #223349;
+.watch-mileage-sb-crown {
+  padding-top: 24px;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.sb-watch-underlay {
+  width: 100%;
+  height: 100%;
+}
+
+.sb-crown-stage {
+  width: 100%;
+  height: 100%;
+  padding-top: 5px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.sb-crown-arc-box {
+  width: 318px;
+  height: 318px;
+}
+
+.sb-crown-arc {
+  width: 318px;
+  height: 318px;
+  stroke-width: 9px;
+}
+
+.sb-crown-cap-single {
+  start-angle: 288deg;
+  total-angle: 144deg;
+}
+
+.sb-crown-cap-left {
+  start-angle: 288deg;
+  total-angle: 67deg;
+}
+
+.sb-crown-cap-right {
+  start-angle: 72deg;
+  total-angle: -67deg;
+}
+
+.sb-crown-rect-single {
+  start-angle: 308deg;
+  total-angle: 104deg;
+}
+
+.sb-crown-rect-left {
+  start-angle: 308deg;
+  total-angle: 47deg;
+}
+
+.sb-crown-rect-right {
+  start-angle: 52deg;
+  total-angle: -47deg;
+}
+
+.sb-watch-rails-row {
+  width: 100%;
+  height: 100%;
+  padding: 46px 5px;
   flex-direction: row;
+  justify-content: space-between;
   align-items: center;
 }
 
-.sb-scroll-crown-day {
-  background-color: #c6d5e6;
-}
-
-.sb-scroll-crown-dual {
-  justify-content: space-between;
-  background-color: rgba(0, 0, 0, 0);
-}
-
-.sb-scroll-full-track {
-  width: 256px;
-  height: 6px;
-  border-radius: 3px;
-  flex-direction: row;
-}
-
-.sb-scroll-half-track {
-  width: 123px;
-  height: 6px;
+.sb-watch-rail-track {
+  width: 5px;
+  height: 100%;
   border-radius: 3px;
   background-color: #223349;
-  flex-direction: row;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 
-.sb-scroll-half-track-day {
-  background-color: #c6d5e6;
-}
-
-.sb-bar-fill {
-  height: 6px;
+.sb-watch-rail-fill {
+  width: 5px;
   border-radius: 3px;
 }
 
-.sb-watch-bar-row {
+.sb-watch-pillars-row {
+  width: 100%;
+  height: 100%;
+  padding: 56px 7px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sb-watch-pillar-track {
+  width: 8px;
+  height: 100%;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sb-watch-pillar-fill {
+  width: 8px;
+  border-radius: 4px;
+}
+
+.sb-watch-badge-row {
   width: 252px;
-  height: 18px;
+  height: 20px;
   margin-top: 2px;
   margin-bottom: 2px;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
 }
 
-.sb-watch-track {
-  width: 176px;
-  height: 6px;
-  border-radius: 3px;
-  background-color: #223349;
+.sb-range-stack {
+  width: 300px;
+  border-radius: 22px;
+  background-color: #18262c;
+}
+
+.sb-range-stack-capsule {
+  width: 298px;
+  border-radius: 30px;
+}
+
+.sb-range-underlay {
+  width: 100%;
+  height: 100%;
+}
+
+.sb-range-crown-stage {
+  width: 100%;
+  height: 100%;
+  padding-top: 3px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.sb-range-crown-box {
+  width: 288px;
+  height: 288px;
+}
+
+.sb-range-crown-arc {
+  width: 288px;
+  height: 288px;
+  stroke-width: 8px;
+}
+
+.sb-range-rails-row {
+  width: 100%;
+  height: 100%;
+  padding: 20px 4px;
   flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
 }
 
-.sb-watch-track-wide {
-  width: 252px;
+.sb-range-pillars-row {
+  width: 100%;
+  height: 100%;
+  padding: 22px 5px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.range-sb-clear {
+  background-color: rgba(0, 0, 0, 0);
+}
+
+.range-sb-crown-pad {
+  padding-top: 18px;
 }
 
 .sb-watch-track-day {
   background-color: #c6d5e6;
-}
-
-.sb-watch-half-track {
-  width: 121px;
-  height: 6px;
-  border-radius: 3px;
-  background-color: #223349;
-  flex-direction: row;
 }
 
 .sb-watch-badge {

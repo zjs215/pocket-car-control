@@ -3166,7 +3166,7 @@ public final class GarageApp extends Application {
                         dialSnapshot.brandProfile().carMode(), velaLiteSession);
         boolean wantsHeadlightCrop = includeRasterAssets
                 && dialSnapshot != null
-                && dialSnapshot.brandProfile().bandCarView() == WearDialConfig.BandCarView.HEADLIGHT_CROP
+                && dialSnapshot.brandProfile().hasHeadlightCropEnabled()
                 && !dialSnapshot.brandProfile().carMode().disablesCarImage();
         CarImage.Packaged headlightCropCarImage = null;
         if (wantsHeadlightCrop) {

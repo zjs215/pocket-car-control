@@ -16,15 +16,36 @@
     </div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + (squareBandDial.isHalo ? (' range-sb-halo sb-halo-' + squareBandDial.primaryTone + (themeDay ? '-day' : '')) : '') + themePanelClass }}" @click="toggleRange">
-          <div class="{{ (squareBandDial.isDualRail ? 'sb-scroll-crown sb-scroll-crown-dual' : 'sb-scroll-crown') + (themeDay && !squareBandDial.isDualRail ? ' sb-scroll-crown-day' : '') }}" show="{{ squareBandDial.showWatchBar }}">
-            <div class="{{ squareBandDial.isDualRail ? ('sb-scroll-half-track' + (themeDay ? ' sb-scroll-half-track-day' : '')) : 'sb-scroll-full-track' }}">
-              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.leftPct }}%"></div>
+        <stack class="{{ (layoutProfile === 'capsule' ? 'sb-range-stack sb-range-stack-capsule' : 'sb-range-stack') + (squareBandDial.isHalo ? (' range-sb-halo sb-halo-' + squareBandDial.primaryTone + (themeDay ? '-day' : '')) : '') + themePanelClass }}">
+          <stack class="sb-range-underlay" show="{{ squareBandDial.perimeterEnabled }}">
+            <div class="sb-range-crown-stage" show="{{ squareBandDial.isCrownArc }}">
+              <stack class="sb-range-crown-box">
+                <progress class="{{ 'sb-range-crown-arc ' + squareBandDial.crownSingleShapeClass }}" show="{{ squareBandDial.crownSingleShow }}" type="arc" percent="{{ squareBandDial.primaryPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+                <progress class="{{ 'sb-range-crown-arc ' + squareBandDial.crownLeftShapeClass }}" show="{{ squareBandDial.crownDualShow }}" type="arc" percent="{{ squareBandDial.leftPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+                <progress class="{{ 'sb-range-crown-arc ' + squareBandDial.crownRightShapeClass }}" show="{{ squareBandDial.crownDualShow }}" type="arc" percent="{{ squareBandDial.rightPct }}" style="color: {{ squareBandDial.secondaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+              </stack>
             </div>
-            <div class="{{ 'sb-scroll-half-track' + (themeDay ? ' sb-scroll-half-track-day' : '') }}" if="{{ squareBandDial.isDualRail }}">
-              <div class="{{ 'sb-bar-fill ' + squareBandDial.secondaryFillClass }}" style="width: {{ squareBandDial.rightPct }}%"></div>
+            <div class="sb-range-rails-row" show="{{ squareBandDial.isDualRail }}">
+              <div class="{{ 'sb-watch-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+                <div class="{{ 'sb-watch-rail-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+              </div>
+              <div class="{{ 'sb-watch-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+                <div class="{{ 'sb-watch-rail-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+              </div>
             </div>
-          </div>
+            <div class="sb-range-pillars-row" show="{{ squareBandDial.isSidePillar }}">
+              <div class="{{ 'sb-watch-pillar-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+                <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+              </div>
+              <div class="{{ 'sb-watch-pillar-track' + (themeDay ? ' sb-watch-track-day' : '') }}" show="{{ squareBandDial.isDualChannel }}">
+                <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+              </div>
+            </div>
+          </stack>
+          <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + ' range-sb-clear' + (squareBandDial.isCrownArc ? ' range-sb-crown-pad' : '') }}" @click="toggleRange">
+            <div class="sb-watch-badge-row" show="{{ !!squareBandDial.badgeText }}">
+              <text class="{{ 'sb-watch-badge ' + squareBandDial.badgeToneClass }}">{{ squareBandDial.badgeText }}</text>
+            </div>
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="vehicle-motion-tag" if="{{ hasDisplayMotion }}">
@@ -66,7 +87,8 @@
             <div class="{{ showTotalRange ? ui.rangeDot : ui.activeRangeDot }}"></div>
             <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
           </div>
-        </div>
+          </div>
+        </stack>
         <div class="{{ ui.vehicleMeta + themePanelClass }}">
           <div class="{{ ui.refresh }}" @click="refresh">
             <image class="{{ ui.refreshIcon }}" src="{{ themeIconPath + 'refresh.png' }}"></image>
@@ -200,14 +222,19 @@
               <div class="{{ 'sb-flat-rail-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
             </div>
           </div>
-          <div class="sb-flat-crown-wrap" show="{{ squareBandDial.isCrownArc }}">
-            <div class="{{ 'sb-flat-crown-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
-              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.primaryPct }}%"></div>
-            </div>
+          <div class="sb-crown-stage" show="{{ squareBandDial.isCrownArc }}">
+            <stack class="sb-crown-arc-box">
+              <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownSingleShapeClass }}" show="{{ squareBandDial.crownSingleShow }}" type="arc" percent="{{ squareBandDial.primaryPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+              <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownLeftShapeClass }}" show="{{ squareBandDial.crownDualShow }}" type="arc" percent="{{ squareBandDial.leftPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+              <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownRightShapeClass }}" show="{{ squareBandDial.crownDualShow }}" type="arc" percent="{{ squareBandDial.rightPct }}" style="color: {{ squareBandDial.secondaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+            </stack>
           </div>
-          <div class="sb-flat-pillar-wrap" show="{{ squareBandDial.isSidePillar }}">
-            <div class="{{ 'sb-flat-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
-              <div class="{{ 'sb-flat-rail-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.primaryPct }}%"></div>
+          <div class="sb-watch-pillars-row" show="{{ squareBandDial.isSidePillar }}">
+            <div class="{{ 'sb-watch-pillar-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+              <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+            </div>
+            <div class="{{ 'sb-watch-pillar-track' + (themeDay ? ' sb-watch-track-day' : '') }}" show="{{ squareBandDial.isDualChannel }}">
+              <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
             </div>
           </div>
         </stack>
@@ -308,16 +335,41 @@
       </stack>
     </div>
     <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
-      <stack class="round-ring-underlay" show="{{ layoutProfile === 'circle' && outerRing.enabled && watchPage === 0 }}">
-        <progress class="round-ring-arc ring-arc-270" show="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-        <progress class="round-ring-arc ring-arc-dual-left" show="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-        <progress class="round-ring-arc ring-arc-dual-right" show="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-        <stack class="round-ring-ticks-wrap" show="{{ outerRing.renderStyle === 'ticks_360' }}">
+      <stack class="round-ring-underlay" show="{{ ((layoutProfile === 'circle' && outerRing.enabled) || (layoutProfile !== 'circle' && squareBandDial.perimeterEnabled)) && watchPage === 0 }}">
+        <progress class="round-ring-arc ring-arc-270" show="{{ layoutProfile === 'circle' && outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-dual-left" show="{{ layoutProfile === 'circle' && outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-dual-right" show="{{ layoutProfile === 'circle' && outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <stack class="round-ring-ticks-wrap" show="{{ layoutProfile === 'circle' && outerRing.renderStyle === 'ticks_360' }}">
           <progress class="{{ $item.tickClass }}" for="{{ outerRing.ticks }}" tid="id" type="arc" percent="100" style="color: {{ $item.color }}; layer-color: {{ $item.color }}"></progress>
+        </stack>
+        <stack class="sb-watch-underlay" show="{{ layoutProfile !== 'circle' && squareBandDial.perimeterEnabled }}">
+        <div class="sb-crown-stage" show="{{ squareBandDial.isCrownArc }}">
+          <stack class="sb-crown-arc-box">
+            <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownSingleShapeClass }}" show="{{ squareBandDial.crownSingleShow }}" type="arc" percent="{{ squareBandDial.primaryPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+            <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownLeftShapeClass }}" show="{{ squareBandDial.crownDualShow }}" type="arc" percent="{{ squareBandDial.leftPct }}" style="color: {{ squareBandDial.primaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+            <progress class="{{ 'sb-crown-arc ' + squareBandDial.crownRightShapeClass }}" show="{{ squareBandDial.crownDualShow }}" type="arc" percent="{{ squareBandDial.rightPct }}" style="color: {{ squareBandDial.secondaryColor }}; layer-color: {{ squareBandDial.trackColor }}"></progress>
+          </stack>
+        </div>
+        <div class="sb-watch-rails-row" show="{{ squareBandDial.isDualRail }}">
+          <div class="{{ 'sb-watch-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+            <div class="{{ 'sb-watch-rail-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+          </div>
+          <div class="{{ 'sb-watch-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+            <div class="{{ 'sb-watch-rail-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+          </div>
+        </div>
+        <div class="sb-watch-pillars-row" show="{{ squareBandDial.isSidePillar }}">
+          <div class="{{ 'sb-watch-pillar-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+            <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+          </div>
+          <div class="{{ 'sb-watch-pillar-track' + (themeDay ? ' sb-watch-track-day' : '') }}" show="{{ squareBandDial.isDualChannel }}">
+            <div class="{{ 'sb-watch-pillar-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+          </div>
+        </div>
         </stack>
       </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
-        <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : (outerRing.enabled ? ' watch-mileage-ring-clear' : ' watch-mileage-page-classic')) + (outerRing.enabled ? ' watch-mileage-ring-inset' : '') }}" @click="onBackdropAbsorb">
+        <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ((outerRing.enabled || squareBandDial.perimeterEnabled) ? ' watch-mileage-ring-clear' : ' watch-mileage-page-classic')) + (outerRing.enabled ? ' watch-mileage-ring-inset' : '') }}" @click="onBackdropAbsorb">
           <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-connection-row-rect' : '')) }}">
             <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' || layoutProfile === 'square' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="watch-connection" @click="refresh">
@@ -325,14 +377,8 @@
               <text class="watch-connection-text">{{ modeLabel }}</text>
             </div>
           </div>
-          <div class="sb-watch-bar-row" show="{{ squareBandDial.showWatchBar }}">
-            <div class="{{ (squareBandDial.isDualRail ? 'sb-watch-half-track' : 'sb-watch-track') + ((squareBandDial.badgeText && !squareBandDial.isDualRail) ? '' : ' sb-watch-track-wide') + (themeDay ? ' sb-watch-track-day' : '') }}">
-              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.leftPct }}%"></div>
-            </div>
-            <div class="{{ 'sb-watch-half-track' + (themeDay ? ' sb-watch-track-day' : '') }}" if="{{ squareBandDial.isDualRail }}">
-              <div class="{{ 'sb-bar-fill ' + squareBandDial.secondaryFillClass }}" style="width: {{ squareBandDial.rightPct }}%"></div>
-            </div>
-            <text class="{{ 'sb-watch-badge ' + squareBandDial.badgeToneClass }}" if="{{ squareBandDial.badgeText && !squareBandDial.isDualRail }}">{{ squareBandDial.badgeText }}</text>
+          <div class="sb-watch-badge-row" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgeText }}">
+            <text class="{{ 'sb-watch-badge ' + squareBandDial.badgeToneClass }}">{{ squareBandDial.badgeText }}</text>
           </div>
           <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
             <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
@@ -2731,29 +2777,6 @@ export default createGaragePage({ lite: false })
   .sb-flat-rail-fill {
     width: 5px;
     border-radius: 3px;
-  }
-  .sb-flat-crown-wrap {
-    width: 100%;
-    height: 100%;
-    padding: 4px 36px 0;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-  }
-  .sb-flat-crown-track {
-    width: 100%;
-    height: 5px;
-    border-radius: 3px;
-    background-color: #223349;
-    flex-direction: row;
-  }
-  .sb-flat-pillar-wrap {
-    width: 100%;
-    height: 100%;
-    padding: 42px 0 42px 4px;
-    flex-direction: row;
-    justify-content: flex-start;
-    align-items: center;
   }
   .square-header-bento {
     height: 78px;

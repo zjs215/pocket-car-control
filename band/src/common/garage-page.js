@@ -1052,8 +1052,16 @@ export function createGaragePage(options = {}) {
 
   prefersCropCarImage(dialOverride) {
     const d = dialOverride !== undefined ? dialOverride : (this.dialRingCfg || this.dial)
-    return (this.layoutProfile === 'capsule' || this.layoutProfile === 'rect')
-      && !!(d && d.bdCar === 'headlight_crop')
+    if (!d || typeof d !== 'object') return false
+    if (this.layoutProfile === 'capsule') {
+      const capCar = typeof d.capCar === 'string' ? d.capCar : d.bdCar
+      return capCar === 'headlight_crop'
+    }
+    if (this.layoutProfile === 'rect') {
+      const rectCar = typeof d.rectCar === 'string' ? d.rectCar : d.bdCar
+      return rectCar === 'headlight_crop'
+    }
+    return false
   },
 
   carImageCacheKey() {

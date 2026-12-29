@@ -1,6 +1,7 @@
 // Pure ES2015 square watch ('square'), narrow-rect smart band ('rect'),
 // and pill capsule smart band ('capsule') dial spec resolver for Xiaomi Vela (Standard + Lite).
-// Exposes static solid-color CSS classes so Vela Lite avoids dynamic inline background-color bindings.
+// Separates 'rect' (rectStyle / rectCar) from 'capsule' (capStyle / capCar) with legacy bdStyle / bdCar fallback,
+// renders true curved <progress type="arc"> crown skyline arcs, and distinguishes Electric + Fuel dual energy.
 
 import { isChargingMotionText } from './circular-ring.js'
 
@@ -12,6 +13,12 @@ const BAND_CAR_VIEWS = ['standard', 'headlight_crop', 'topdown_aero']
 function clampPct(val) {
   if (typeof val !== 'number' || !isFinite(val)) return 0
   return Math.max(0, Math.min(100, Math.round(val)))
+}
+
+function normalizeChoice(raw, allowed, fallback) {
+  if (typeof raw !== 'string') return fallback
+  const cleaned = raw.trim().toLowerCase()
+  return allowed.indexOf(cleaned) !== -1 ? cleaned : fallback
 }
 
 export function createDisabledSquareBandSpec() {
@@ -29,6 +36,12 @@ export function createDisabledSquareBandSpec() {
     isDualRail: false,
     isCrownArc: false,
     isSidePillar: false,
+    isDualChannel: false,
+    crownSingleShow: false,
+    crownDualShow: false,
+    crownSingleShapeClass: 'sb-crown-rect-single',
+    crownLeftShapeClass: 'sb-crown-rect-left',
+    crownRightShapeClass: 'sb-crown-rect-right',
     showWatchBar: false,
     channel: 'ev',
     primaryPct: 0,
@@ -65,40 +78,61 @@ export function resolveVelaSquareBandSpec(options) {
   if (profile !== 'square' && profile !== 'rect' && profile !== 'capsule') {
     return disabled
   }
+  const isCapsule = profile === 'capsule'
+  disabled.profile = profile
+  disabled.crownSingleShapeClass = isCapsule ? 'sb-crown-cap-single' : 'sb-crown-rect-single'
+  disabled.crownLeftShapeClass = isCapsule ? 'sb-crown-cap-left' : 'sb-crown-rect-left'
+  disabled.crownRightShapeClass = isCapsule ? 'sb-crown-cap-right' : 'sb-crown-rect-right'
+
   const dial = opts.dial
   if (!dial || typeof dial !== 'object') {
-    disabled.profile = profile
     return disabled
   }
 
   const lite = !!opts.lite
   const isSquare = profile === 'square'
-  const rawSqStyle = typeof dial.sqStyle === 'string' ? dial.sqStyle.trim().toLowerCase() : 'none'
-  const validSqStyle = SQUARE_STYLES.indexOf(rawSqStyle) !== -1 ? rawSqStyle : 'none'
+  const validSqStyle = normalizeChoice(dial.sqStyle, SQUARE_STYLES, 'none')
   const sqStyle = isSquare ? validSqStyle : 'none'
-  const rawSqLayout = typeof dial.sqLayout === 'string' ? dial.sqLayout.trim().toLowerCase() : 'classic'
-  const sqLayout = isSquare && SQUARE_LAYOUTS.indexOf(rawSqLayout) !== -1 ? rawSqLayout : 'classic'
+  const sqLayout = isSquare ? normalizeChoice(dial.sqLayout, SQUARE_LAYOUTS, 'classic') : 'classic'
 
-  const rawBdStyle = typeof dial.bdStyle === 'string' ? dial.bdStyle.trim().toLowerCase() : 'none'
-  const bdStyle = !isSquare && BAND_STYLES.indexOf(rawBdStyle) !== -1 ? rawBdStyle : 'none'
-  const rawBdCar = typeof dial.bdCar === 'string' ? dial.bdCar.trim().toLowerCase() : 'standard'
-  const bdCar = !isSquare && BAND_CAR_VIEWS.indexOf(rawBdCar) !== -1 ? rawBdCar : 'standard'
+  // Resolve form-factor isolated band style & car view ('rect' vs 'capsule'), falling back to legacy bdStyle/bdCar
+  let rawProfileStyle
+  let rawProfileCar
+  if (isCapsule) {
+    rawProfileStyle = typeof dial.capStyle === 'string' ? dial.capStyle : dial.bdStyle
+    rawProfileCar = typeof dial.capCar === 'string' ? dial.capCar : dial.bdCar
+  } else if (profile === 'rect') {
+    rawProfileStyle = typeof dial.rectStyle === 'string' ? dial.rectStyle : dial.bdStyle
+    rawProfileCar = typeof dial.rectCar === 'string' ? dial.rectCar : dial.bdCar
+  } else {
+    rawProfileStyle = 'none'
+    rawProfileCar = 'standard'
+  }
+  const bdStyle = !isSquare ? normalizeChoice(rawProfileStyle, BAND_STYLES, 'none') : 'none'
+  const bdCar = !isSquare ? normalizeChoice(rawProfileCar, BAND_CAR_VIEWS, 'standard') : 'standard'
 
-  // On Vela Lite, square watches map layoutProfile to 'rect'; honor sqStyle when bdStyle is unset.
+  // On Vela Lite, square watches map layoutProfile to 'rect'; honor sqStyle when rect/band style is unset.
+  const hasExplicitRectBandOverride = typeof dial.rectStyle === 'string' && bdStyle !== 'none'
   const renderStyle = isSquare
     ? sqStyle
-    : ((lite && profile === 'rect' && bdStyle === 'none' && validSqStyle !== 'none') ? validSqStyle : bdStyle)
+    : ((lite && profile === 'rect' && !hasExplicitRectBandOverride && bdStyle === 'none' && validSqStyle !== 'none')
+      ? validSqStyle
+      : bdStyle)
   const perimeterEnabled = renderStyle !== 'none'
   const enabled = perimeterEnabled || sqLayout !== 'classic' || bdCar !== 'standard'
   if (!enabled) {
-    disabled.profile = profile
     return disabled
   }
 
   const themeDay = !lite && !!opts.themeDay
   const twoWheel = opts.vehicleType === 'two_wheel'
   const cached = opts.cachedSpec || null
-  const wantsDualStyle = renderStyle === 'dual_rail' || renderStyle === 'twin_rail'
+  const rawMetric = typeof dial.ringMetric === 'string' ? dial.ringMetric.trim().toLowerCase() : 'auto'
+  const explicitSingleMetric = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+  const styleSupportsDual = renderStyle === 'dual_rail'
+    || renderStyle === 'twin_rail'
+    || renderStyle === 'crown_arc'
+    || renderStyle === 'side_pillar'
 
   let hasTelemetry = false
   let channel = 'ev'
@@ -115,6 +149,10 @@ export function resolveVelaSquareBandSpec(options) {
     primaryPct = clampPct(dial.ringPct)
     if (!twoWheel && channel === 'dual' && typeof dial.ringSubPct === 'number' && isFinite(dial.ringSubPct) && dial.ringSubPct >= 0) {
       secondaryPct = clampPct(dial.ringSubPct)
+    } else if (!twoWheel && !explicitSingleMetric && styleSupportsDual && channel === 'ev'
+        && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent)) {
+      channel = 'dual'
+      secondaryPct = clampPct(opts.fuelPercent)
     } else if (channel === 'dual') {
       channel = 'ev'
     }
@@ -135,7 +173,11 @@ export function resolveVelaSquareBandSpec(options) {
     if (evPct !== null || fuelPct !== null) {
       hasTelemetry = true
       const chargingNow = isChargingMotionText(opts.motion)
-      const wantsDual = !twoWheel && (wantsDualStyle || dial.ringMetric === 'dual_energy') && evPct !== null && fuelPct !== null
+      const wantsDual = !twoWheel
+        && !explicitSingleMetric
+        && (styleSupportsDual || rawMetric === 'dual_energy')
+        && evPct !== null
+        && fuelPct !== null
       if (wantsDual) {
         channel = 'dual'
         primaryPct = evPct
@@ -143,7 +185,7 @@ export function resolveVelaSquareBandSpec(options) {
         primaryLow = evPct < 20
         secondaryLow = fuelPct < 15
         state = chargingNow ? 'charging' : ((primaryLow && secondaryLow) ? 'low' : 'normal')
-      } else if (!twoWheel && (dial.ringMetric === 'fuel_pct' || evPct === null) && fuelPct !== null) {
+      } else if (!twoWheel && (rawMetric === 'fuel_pct' || evPct === null) && fuelPct !== null) {
         channel = 'fuel'
         primaryPct = fuelPct
         primaryLow = fuelPct < 15
@@ -159,10 +201,10 @@ export function resolveVelaSquareBandSpec(options) {
       channel = twoWheel ? 'ev' : cached.channel
       primaryPct = clampPct(cached.primaryPct)
       secondaryPct = (!twoWheel && cached.secondaryPct >= 0) ? clampPct(cached.secondaryPct) : -1
-      if (!twoWheel && wantsDualStyle && secondaryPct >= 0) {
+      if (!twoWheel && !explicitSingleMetric && styleSupportsDual && secondaryPct >= 0) {
         channel = 'dual'
-      } else if (channel === 'dual' && !wantsDualStyle && dial.ringMetric !== 'dual_energy') {
-        channel = 'ev'
+      } else if (channel === 'dual' && (explicitSingleMetric || (!styleSupportsDual && rawMetric !== 'dual_energy'))) {
+        channel = rawMetric === 'fuel_pct' ? 'fuel' : 'ev'
         secondaryPct = -1
       }
       state = cached.state
@@ -193,6 +235,7 @@ export function resolveVelaSquareBandSpec(options) {
     primaryColor = themeDay ? '#0d9488' : '#34d399'
   }
 
+  const isDualChannel = !twoWheel && channel === 'dual' && secondaryPct >= 0
   let secondaryTone
   let secondaryColor
   if (charging) {
@@ -201,7 +244,7 @@ export function resolveVelaSquareBandSpec(options) {
   } else if (secondaryLow) {
     secondaryTone = 'low'
     secondaryColor = '#f59e0b'
-  } else if (channel === 'dual' && secondaryPct >= 0) {
+  } else if (isDualChannel) {
     secondaryTone = 'fuel'
     secondaryColor = themeDay ? '#2563eb' : '#60a5fa'
   } else {
@@ -211,28 +254,32 @@ export function resolveVelaSquareBandSpec(options) {
 
   const daySuffix = themeDay ? '-day' : ''
   const trackColor = themeDay ? '#c6d5e6' : '#223349'
-  const secondaryRenderPct = (channel === 'dual' && secondaryPct >= 0) ? secondaryPct : primaryPct
+  const secondaryRenderPct = isDualChannel ? secondaryPct : primaryPct
   const isHalo = renderStyle === 'squircle_halo'
-  const isDualRail = wantsDualStyle
+  const isDualRail = renderStyle === 'dual_rail' || renderStyle === 'twin_rail'
   const isCrownArc = renderStyle === 'crown_arc'
   const isSidePillar = renderStyle === 'side_pillar'
-  const showWatchBar = isCrownArc || isDualRail || isSidePillar
 
   let badgeText = ''
+  const isDualBadge = isDualChannel && (isDualRail || isCrownArc || isSidePillar)
   if (perimeterEnabled && hasTelemetry) {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = (isDualRail && channel === 'dual' && secondaryPct >= 0)
+    badgeText = isDualBadge
       ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
       : (prefix + primaryPct + '%')
   }
-  const isDualBadge = isDualRail && channel === 'dual' && secondaryPct >= 0
   const badgeColor = isDualBadge ? (themeDay ? '#365068' : '#b8cde0') : primaryColor
   const badgeToneClass = 'sb-badge-' + (isDualBadge ? 'dual' : primaryTone) + daySuffix
 
   const haloFrameClass = isHalo ? (' sb-halo-frame sb-halo-' + primaryTone + daySuffix) : ''
-  const watchMileageClass = isHalo
-    ? (' watch-mileage-sb-halo sb-halo-' + primaryTone + daySuffix)
-    : (perimeterEnabled ? ' watch-mileage-sb-inset' : '')
+  let watchMileageClass = ''
+  if (isHalo) {
+    watchMileageClass = ' watch-mileage-sb-halo sb-halo-' + primaryTone + daySuffix
+  } else if (isCrownArc) {
+    watchMileageClass = ' watch-mileage-sb-clear watch-mileage-sb-crown'
+  } else if (perimeterEnabled) {
+    watchMileageClass = ' watch-mileage-sb-clear watch-mileage-sb-inset'
+  }
 
   const prefersCropCar = !isSquare && bdCar === 'headlight_crop'
   const scrollCarClass = bdCar === 'headlight_crop'
@@ -259,7 +306,13 @@ export function resolveVelaSquareBandSpec(options) {
     isDualRail: isDualRail,
     isCrownArc: isCrownArc,
     isSidePillar: isSidePillar,
-    showWatchBar: showWatchBar,
+    isDualChannel: isDualChannel,
+    crownSingleShow: isCrownArc && !isDualChannel,
+    crownDualShow: isCrownArc && isDualChannel,
+    crownSingleShapeClass: isCapsule ? 'sb-crown-cap-single' : 'sb-crown-rect-single',
+    crownLeftShapeClass: isCapsule ? 'sb-crown-cap-left' : 'sb-crown-rect-left',
+    crownRightShapeClass: isCapsule ? 'sb-crown-cap-right' : 'sb-crown-rect-right',
+    showWatchBar: false,
     channel: channel,
     primaryPct: primaryPct,
     secondaryPct: secondaryPct,
