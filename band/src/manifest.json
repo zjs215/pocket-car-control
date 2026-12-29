@@ -1,18 +1,30 @@
 {
   "package": "com.otrong.carcontrol.phone",
   "name": "腕上车控",
-  "versionName": "1.1.0",
-  "versionCode": 173,
+  "versionName": "1.1.3",
+  "versionCode": 178,
   "minPlatformVersion": 1000,
   "minAPILevel": 1,
   "icon": "/common/icon.png",
-  "deviceTypeList": ["watch"],
+  "deviceTypeList": [
+    "watch"
+  ],
   "features": [
-    { "name": "system.interconnect" },
-    { "name": "system.storage" },
-    { "name": "system.vibrator" },
-    { "name": "system.device" },
-    { "name": "system.file" }
+    {
+      "name": "system.interconnect"
+    },
+    {
+      "name": "system.storage"
+    },
+    {
+      "name": "system.vibrator"
+    },
+    {
+      "name": "system.device"
+    },
+    {
+      "name": "system.file"
+    }
   ],
   "config": {
     "designWidth": 336,
@@ -24,7 +36,10 @@
   "router": {
     "entry": "pages/garage",
     "pages": {
-      "pages/garage": { "component": "index", "path": "/garage" }
+      "pages/garage": {
+        "component": "index",
+        "path": "/garage"
+      }
     }
   }
 }
