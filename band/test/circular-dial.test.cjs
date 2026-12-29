@@ -539,4 +539,75 @@ test('Vela RPK two-page car image resets no-car marginTop to 0px in bytecode and
   assert.equal(sqLink.page.layoutProfile, 'square')
   assert.equal(sqLink.page.squareBandDial.watchCarClass, ' watch-car-sq-framed')
   assert.ok(px(fullStyles.get('watch-car-sq-framed').height) <= 84)
+
+  // 5. Round dual_split single-screen & two-page (FB-261229-589F):
+  //    (a) single-screen no-car -> with-car resets sticky LvGL padding/margins via explicit -with-car classes;
+  //    (b) hidden/empty vehicleTitleDisplay (dial.title=false) collapses 30px/21px header box so upper half never looks empty;
+  //    (c) Lite Round two-page outerRing applies watch-home-footer-ring (bottom: 14px) matching Standard edition.
+  for (const [label, styles] of [['full', fullStyles], ['lite-round', liteRoundStyles]]) {
+    assert.equal(styles.get('round-dial-with-car').paddingTop, '30px', `${label} round-dial-with-car must reset paddingTop`)
+    assert.equal(styles.get('round-summary-with-car').height, '25px', `${label} round-summary-with-car must reset height`)
+    assert.ok(styles.get('round-meta-with-car').marginBottom, `${label} round-meta-with-car must reset marginBottom`)
+    assert.equal(styles.get('round-tile-with-car').height, '44px', `${label} round-tile-with-car must reset height`)
+    assert.ok(styles.get('watch-home-footer-ring').bottom === '14px' || styles.get('watch-home-footer-ring').paddingBottom === '2px', `${label} watch-home-footer-ring must lift above bottom ring notch`)
+  }
+
+  for (const [bundle] of [[compiledFull], [compiledLiteRound]]) {
+    const dualSingle = bootBundle(bundle, {
+      deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+      stored: { 'circle-two-page': 'off' }
+    })
+    dualSingle.hello({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      bandDisplay: { twoPage: false, revision: 2 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image']
+    })
+    dualSingle.reply({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      vehicleId: 'veh_deepal_589f',
+      vehicleName: '深蓝L07',
+      carImageHash: 'deepal589f_hash',
+      carImageChunks: 1,
+      dial: { rev: 5, title: false, bars: false, ring: 'dual_split', ringCh: 'dual', ringPct: 53, ringSubPct: 28, ringSubEst: true },
+      vehicle: { electricKm: 125, electricPercent: 53, fuelKm: 225, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1800000030000 }
+    })
+    const beforeSingle = dualSingle.renderVisible()
+    assert.ok(beforeSingle.some(n => n.classes.includes('round-dial-no-car')))
+    assert.equal(beforeSingle.some(n => n.classes.includes('round-name')), false, 'hidden title must collapse round-name node')
+
+    const singleCarReq = dualSingle.sent.find(m => m.data && m.data.type === 'car_image')
+    assert.ok(singleCarReq)
+    dualSingle.receive({ v: 1, id: singleCarReq.data.id, type: 'car_image_reply', hash: 'deepal589f_hash', index: 0, total: 1, data: 'YWJj' })
+    const afterSingle = dualSingle.renderVisible()
+    assert.equal(afterSingle.some(n => n.classes.includes('round-dial-no-car')), false)
+    assert.ok(afterSingle.some(n => n.classes.includes('round-dial-with-car')))
+    assert.ok(afterSingle.some(n => n.classes.includes('round-dial-ring-inset')))
+    assert.ok(afterSingle.some(n => n.classes.includes('round-summary-with-car')))
+    assert.ok(afterSingle.some(n => n.classes.includes('round-meta-with-car')))
+
+    // Switch to two-page dual_split with title=false -> watch-model node collapses cleanly & footer uses watch-home-footer-ring
+    const dualTwoPage = bootBundle(bundle, {
+      deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+      stored: { 'circle-two-page': 'on' }
+    })
+    dualTwoPage.hello({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      bandDisplay: { twoPage: true, revision: 3 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image']
+    })
+    dualTwoPage.reply({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      vehicleId: 'veh_deepal_589f',
+      vehicleName: '深蓝L07',
+      dial: { rev: 6, title: false, bars: false, ring: 'dual_split', ringCh: 'dual', ringPct: 53, ringSubPct: 28, ringSubEst: true },
+      vehicle: { electricKm: 125, electricPercent: 53, fuelKm: 225, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1800000031000 }
+    })
+    const twoPageNodes = dualTwoPage.renderVisible()
+    assert.equal(twoPageNodes.some(n => n.classes.includes('watch-model')), false, 'hidden title must collapse 30px watch-model box')
+    assert.ok(twoPageNodes.some(n => n.classes.includes('watch-home-footer-ring')))
+  }
 })

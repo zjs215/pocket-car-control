@@ -73,9 +73,13 @@ public final class PhoneCockpitCardTest {
         assertEquals(2, deepalModel.energyBars().size());
         assertTrue(deepalModel.energyBars().get(0).hasPercent());
         assertEquals(27, deepalModel.energyBars().get(0).percent());
-        assertFalse("Missing fuelPercent must hide fuel progress bar instead of fabricating range-share %",
+        assertFalse("Missing fuelPercent keeps exact hasPercent false so no % text is fabricated",
                 deepalModel.energyBars().get(1).hasPercent());
         assertEquals(0, deepalModel.energyBars().get(1).percent());
+        assertEquals("620 km", deepalModel.energyBars().get(1).valueLabel());
+        assertTrue("Phone cockpit renders 800km-span estimated fuel bar track matching watch #616",
+                deepalModel.energyBars().get(1).hasTrack());
+        assertEquals(78, deepalModel.energyBars().get(1).trackPercent());
 
         // Switch to ELEC_PCT hero + CarMode.OFF + TextScale.LARGE + minimalMeta
         WearDialConfig.Snapshot bigPctDial = new WearDialConfig.Snapshot(
