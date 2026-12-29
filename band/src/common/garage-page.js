@@ -737,6 +737,7 @@ export function createGaragePage(options = {}) {
       return resolveVelaSquareBandSpec({
         profile: this.layoutProfile,
         lite: LITE,
+        twoPage: this.useTwoPageShell,
         dial: this.dialRingCfg || this.dial,
         electricPercent: this.electricPercent,
         fuelPercent: this.fuelPercent,
@@ -2134,6 +2135,7 @@ export function createGaragePage(options = {}) {
         this.watchPage = 0
       }
       this.updateRows()
+      this.syncSquareBandDialState()
     }
     this.updateHomeLayoutReady()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
@@ -2182,6 +2184,7 @@ export function createGaragePage(options = {}) {
       this.watchPage = 0
     }
     this.updateRows()
+    this.syncSquareBandDialState()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
   },

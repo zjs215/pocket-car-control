@@ -299,13 +299,44 @@ final class WearDialStudioModel {
             WearDeviceMode mode,
             PreviewFrame bezel,
             boolean bandTwoPage) {
-        if (bezel == PreviewFrame.CAPSULE) {
-            return true;
-        }
         if (mode == WearDeviceMode.ANDROID_WATCH) {
             return true;
         }
         return bandTwoPage;
+    }
+
+    static boolean presetRequiresTwoPageLayout(WearDialConfig.Preset preset) {
+        if (preset == null) {
+            return false;
+        }
+        return preset.group != WearDialConfig.PresetGroup.UNIVERSAL;
+    }
+
+    static boolean isSquareOrBandPerimeterSuppressedOnSinglePage(
+            PreviewFrame bezel,
+            boolean twoPageLayout,
+            WearDialConfig.SquareStyle squareStyle,
+            WearDialConfig.BandStyle rectStyle,
+            WearDialConfig.BandStyle capsuleStyle) {
+        if (twoPageLayout || bezel == null) {
+            return false;
+        }
+        return switch (bezel) {
+            case SQUARE -> squareStyle != null && squareStyle.isEnabled();
+            case RECT -> rectStyle != null && rectStyle.isEnabled();
+            case CAPSULE -> capsuleStyle != null && capsuleStyle.isEnabled();
+            default -> false;
+        };
+    }
+
+    static String formatWearPageLayoutHint(boolean twoPage, boolean singlePageSuppressesGauge) {
+        if (twoPage) {
+            return "第 1 屏清爽展示续航、外圈光轨与车图，上下滑切到第 2 屏集中控车（与手环/手表实时同步）";
+        }
+        if (singlePageSuppressesGauge) {
+            return "当前为单屏滚动模式：新增贴边外圈、上下天际弧、双翼侧轨与液态立柱仅在「双屏分页」生效，单屏已自动隐藏以防遮挡按键";
+        }
+        return "车况与快捷按键同屏上下滚动浏览，前排按键在首屏即可触达";
     }
 
     static int firstScreenQuickSlotCapacity(
@@ -522,19 +553,25 @@ final class WearDialStudioModel {
                     rest);
         }
 
+        boolean singlePageSuppressed = isSquareOrBandPerimeterSuppressedOnSinglePage(
+                safeBezel, twoPage, safeSqStyle, safeRectStyle, safeCapStyle);
+
         // 2. Square Watch 2x2 Frosted Bento or Panoramic HUD Dock
         if (safeBezel == PreviewFrame.SQUARE && safeSqLayout != WearDialConfig.SquareLayout.CLASSIC) {
             int cap = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
                     ? MAX_SQUARE_BENTO_BUTTONS : MAX_SQUARE_HUD_DOCK_BUTTONS;
             int shown = Math.min(cap, fullWearButtons.size());
             List<String> sqQuick = List.copyOf(fullWearButtons.subList(0, shown));
-            String sqPrefix = safeSqStyle.isEnabled() ? (safeSqStyle.shortLabel + " · ") : "";
+            String sqPrefix = (twoPage && safeSqStyle.isEnabled()) ? (safeSqStyle.shortLabel + " · ") : "";
             String s1Title = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
                     ? "第 1 屏 · 毛玻璃方格"
                     : "第 1 屏 · 全景 HUD";
-            String caption = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
+            String baseCaption = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
                     ? (sqPrefix + "2×2 毛玻璃方格 · 首屏车况与四键直控同屏触达")
                     : (sqPrefix + "全景车图 HUD · 居中大车图配底部快捷控车坞");
+            String caption = singlePageSuppressed
+                    ? (baseCaption + "（单屏已自动隐藏外圈框）")
+                    : baseCaption;
             return new DualScreenPreviewSpec(
                     twoPage,
                     s1Title,
@@ -548,12 +585,12 @@ final class WearDialStudioModel {
         String stylePrefix = "";
         if (safeBezel == PreviewFrame.ROUND && safeRing.isEnabled()) {
             stylePrefix = safeRing.shortLabel + "外圈 · ";
-        } else if (safeBezel == PreviewFrame.SQUARE && safeSqStyle.isEnabled()) {
+        } else if (safeBezel == PreviewFrame.SQUARE && twoPage && safeSqStyle.isEnabled()) {
             stylePrefix = safeSqStyle.shortLabel + " · ";
         } else if (safeBezel == PreviewFrame.RECT || safeBezel == PreviewFrame.CAPSULE) {
             List<String> bandTags = new ArrayList<>(3);
             bandTags.add(safeBezel == PreviewFrame.CAPSULE ? "胶囊手环" : "窄矩手环");
-            if (safeBandStyle.isEnabled()) bandTags.add(safeBandStyle.shortLabel);
+            if (twoPage && safeBandStyle.isEnabled()) bandTags.add(safeBandStyle.shortLabel);
             if (safeBandCar != WearDialConfig.BandCarView.STANDARD && showCar) {
                 bandTags.add(safeBandCar.shortLabel);
             }
@@ -584,11 +621,14 @@ final class WearDialStudioModel {
         List<String> screen2Controls = splitIndex < fullWearButtons.size()
                 ? List.copyOf(fullWearButtons.subList(splitIndex, fullWearButtons.size()))
                 : fullWearButtons;
+        String singleCaption = singlePageSuppressed
+                ? (stylePrefix + "单屏滚动 · 外圈光轨已自动隐藏（双屏分页生效）")
+                : (stylePrefix + "单屏滚动 · 首屏看车况与快捷，下滑展开副屏按键");
         return new DualScreenPreviewSpec(
                 false,
                 "第 1 屏 · 首屏快捷",
                 "第 2 屏 · 下滑控车",
-                stylePrefix + "单屏滚动 · 首屏看车况与快捷，下滑展开副屏按键",
+                singleCaption,
                 screen1Quick,
                 screen2Controls);
     }

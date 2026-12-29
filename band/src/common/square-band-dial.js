@@ -236,8 +236,10 @@ export function createDisabledSquareBandSpec() {
     badgeToneClass: 'sb-badge-ev',
     badgePrimaryText: '',
     badgeSecondaryText: '',
+    badgeBottomText: '',
     badgePrimaryClass: 'sb-pill-ev',
     badgeSecondaryClass: '',
+    badgeBottomClass: '',
     perim: emptyPerim,
     cardPerim: emptyPerim
   }
@@ -266,12 +268,15 @@ export function resolveVelaSquareBandSpec(options) {
   }
 
   const lite = !!opts.lite
+  const twoPage = opts.twoPage !== false
   const isSquare = profile === 'square'
-  const validSqStyle = normalizeChoice(dial.sqStyle, SQUARE_STYLES, 'none')
+  const validSqStyle = twoPage ? normalizeChoice(dial.sqStyle, SQUARE_STYLES, 'none') : 'none'
   const sqStyle = isSquare ? validSqStyle : 'none'
   const sqLayout = isSquare ? normalizeChoice(dial.sqLayout, SQUARE_LAYOUTS, 'classic') : 'classic'
 
-  // Resolve form-factor isolated band style & car view ('rect' vs 'capsule'), falling back to legacy bdStyle/bdCar
+  // Resolve form-factor isolated band style & car view ('rect' vs 'capsule'), falling back to legacy bdStyle/bdCar.
+  // Outer perimeter gauges (perimeter_ring / crown_arc / twin_rail / side_pillar / squircle_halo / dual_rail)
+  // are strictly gated to Two-Page mode so Single-Page scroll & flat dashboards never collide or overflow.
   let rawProfileStyle
   let rawProfileCar
   if (isCapsule) {
@@ -284,16 +289,18 @@ export function resolveVelaSquareBandSpec(options) {
     rawProfileStyle = 'none'
     rawProfileCar = 'standard'
   }
-  const bdStyle = !isSquare ? normalizeChoice(rawProfileStyle, BAND_STYLES, 'none') : 'none'
+  const bdStyle = (!isSquare && twoPage) ? normalizeChoice(rawProfileStyle, BAND_STYLES, 'none') : 'none'
   const bdCar = !isSquare ? normalizeChoice(rawProfileCar, BAND_CAR_VIEWS, 'standard') : 'standard'
 
   // On Vela Lite, square watches map layoutProfile to 'rect'; honor sqStyle when rect/band style is unset.
   const hasExplicitRectBandOverride = typeof dial.rectStyle === 'string' && bdStyle !== 'none'
-  const renderStyle = isSquare
-    ? sqStyle
-    : ((lite && profile === 'rect' && !hasExplicitRectBandOverride && bdStyle === 'none' && validSqStyle !== 'none')
-      ? validSqStyle
-      : bdStyle)
+  const renderStyle = !twoPage
+    ? 'none'
+    : (isSquare
+      ? sqStyle
+      : ((lite && profile === 'rect' && !hasExplicitRectBandOverride && bdStyle === 'none' && validSqStyle !== 'none')
+        ? validSqStyle
+        : bdStyle))
   const perimeterEnabled = renderStyle !== 'none'
   const enabled = perimeterEnabled || sqLayout !== 'classic' || bdCar !== 'standard'
   if (!enabled) {
@@ -444,19 +451,33 @@ export function resolveVelaSquareBandSpec(options) {
   let badgeText = ''
   let badgePrimaryText = ''
   let badgeSecondaryText = ''
+  let badgeBottomText = ''
   let badgePrimaryClass = 'sb-pill-ev'
   let badgeSecondaryClass = ''
+  let badgeBottomClass = ''
   const isDualBadge = isDualChannel && (isPerimeterRing || isDualRail || isCrownArc || isSidePillar)
   if (perimeterEnabled && hasTelemetry) {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
     if (isDualBadge) {
       badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
-      badgePrimaryText = (charging ? '⚡ 电 ' : (primaryLow ? '⚠ 电 ' : '电 ')) + primaryPct + '%'
-      badgeSecondaryText = (secondaryLow ? '⚠ 油 ' : '油 ') + secondaryPct + '%'
-      badgePrimaryClass = (primaryLow || state === 'low')
+      const evLabel = (charging ? '⚡ 电 ' : (primaryLow ? '⚠ 电 ' : '电 ')) + primaryPct + '%'
+      const fuelLabel = (secondaryLow ? '⚠ 油 ' : '油 ') + secondaryPct + '%'
+      const evClass = (primaryLow || state === 'low')
         ? (primaryPct <= 8 ? 'sb-pill-critical' : 'sb-pill-low')
         : 'sb-pill-ev'
-      badgeSecondaryClass = secondaryLow ? 'sb-pill-low' : 'sb-pill-fuel'
+      const fuelClass = secondaryLow ? 'sb-pill-low' : 'sb-pill-fuel'
+      if (isCrownArc) {
+        // Pair top pill with Top Electric Skyline Arc and bottom pill with Bottom Fuel Skyline Arc
+        badgePrimaryText = evLabel
+        badgePrimaryClass = evClass
+        badgeBottomText = fuelLabel
+        badgeBottomClass = fuelClass
+      } else {
+        badgePrimaryText = evLabel
+        badgeSecondaryText = fuelLabel
+        badgePrimaryClass = evClass
+        badgeSecondaryClass = fuelClass
+      }
     } else {
       badgeText = prefix + primaryPct + '%'
       const singleLabel = charging
@@ -584,8 +605,10 @@ export function resolveVelaSquareBandSpec(options) {
     badgeToneClass: badgeToneClass,
     badgePrimaryText: badgePrimaryText,
     badgeSecondaryText: badgeSecondaryText,
+    badgeBottomText: badgeBottomText,
     badgePrimaryClass: badgePrimaryClass,
     badgeSecondaryClass: badgeSecondaryClass,
+    badgeBottomClass: badgeBottomClass,
     perim: perim,
     cardPerim: cardPerim
   }

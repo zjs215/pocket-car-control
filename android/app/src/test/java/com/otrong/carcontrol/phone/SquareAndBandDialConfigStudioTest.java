@@ -487,6 +487,84 @@ public final class SquareAndBandDialConfigStudioTest {
         assertTrue(dialogSrc.contains("WearDialConfig.BandStyle.PERIMETER_RING"));
     }
 
+    @Test
+    public void isolatesPerimeterGaugesToTwoPageAndRendersBottomFuelReadoutOnSkylineArc() throws Exception {
+        // 1. All form-factor bezel presets require two-page layout, whereas universal presets do not
+        assertFalse(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.CLASSIC));
+        assertFalse(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.BIG_NUMERAL));
+        assertFalse(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.COMPACT_KEYS));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.PRO_PERIMETER_RING));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.PRO_CROWN_AERO));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.PRO_TWIN_RAIL));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.PRO_PILLAR_HUD));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.CAPSULE_PERIMETER_RING));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.SQUIRCLE_BENTO));
+        assertTrue(WearDialStudioModel.presetRequiresTwoPageLayout(WearDialConfig.Preset.STAR_RING));
+
+        // 2. Single-page mode suppresses square/band outer gauges and communicates auto-hide clearly
+        assertTrue(WearDialStudioModel.isSquareOrBandPerimeterSuppressedOnSinglePage(
+                WearDialStudioModel.PreviewFrame.RECT,
+                false,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.BandStyle.PERIMETER_RING,
+                WearDialConfig.BandStyle.NONE));
+        assertFalse(WearDialStudioModel.isSquareOrBandPerimeterSuppressedOnSinglePage(
+                WearDialStudioModel.PreviewFrame.RECT,
+                true,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.BandStyle.PERIMETER_RING,
+                WearDialConfig.BandStyle.NONE));
+        assertTrue(WearDialStudioModel.isSquareOrBandPerimeterSuppressedOnSinglePage(
+                WearDialStudioModel.PreviewFrame.CAPSULE,
+                false,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.BandStyle.NONE,
+                WearDialConfig.BandStyle.CROWN_ARC));
+        assertTrue(WearDialStudioModel.isSquareOrBandPerimeterSuppressedOnSinglePage(
+                WearDialStudioModel.PreviewFrame.SQUARE,
+                false,
+                WearDialConfig.SquareStyle.SQUIRCLE_HALO,
+                WearDialConfig.BandStyle.NONE,
+                WearDialConfig.BandStyle.NONE));
+        assertTrue(WearDialStudioModel.formatWearPageLayoutHint(false, true).contains("仅在「双屏分页」生效"));
+
+        List<CarAction> actions = Arrays.asList(
+                CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK);
+        WearDialStudioModel.DualScreenPreviewSpec singleRectWithGauge =
+                WearDialStudioModel.compileDualScreenPreviewSpec(
+                        BrandConfig.GALAXY,
+                        actions,
+                        Collections.<String>emptySet(),
+                        Collections.<String, String>emptyMap(),
+                        Collections.<CarAction, BrandAdapter.Control>emptyMap(),
+                        WearDeviceMode.XIAOMI_VELA,
+                        WearDialStudioModel.PreviewFrame.RECT,
+                        false,
+                        true,
+                        false,
+                        WearDialConfig.RingStyle.NONE,
+                        WearDialConfig.RoundLayout.CLASSIC_STACK,
+                        WearDialConfig.SquareStyle.NONE,
+                        WearDialConfig.SquareLayout.CLASSIC,
+                        WearDialConfig.BandStyle.CROWN_ARC,
+                        WearDialConfig.BandCarView.STANDARD,
+                        WearDialConfig.BandStyle.NONE,
+                        WearDialConfig.BandCarView.STANDARD);
+        assertFalse(singleRectWithGauge.twoPageLayout());
+        assertEquals(Arrays.asList("车锁", "寻车"), singleRectWithGauge.screen1QuickButtons());
+        assertTrue(singleRectWithGauge.relationCaption().contains("外圈光轨已自动隐藏"));
+        assertFalse(singleRectWithGauge.relationCaption().contains("顶冠弧"));
+
+        // 3. Static guards on WearDialStudioDialog.java: single-page preview hides square/band gauges & crown_arc splits top EV + bottom Fuel pills
+        Path dialogPath = resolveSourcePath("WearDialStudioDialog.java");
+        String dialogSrc = new String(Files.readAllBytes(dialogPath), StandardCharsets.UTF_8);
+        assertTrue(dialogSrc.contains("boolean squareGaugeOn = spec.twoPageLayout() && square && draftSquareStyle.isEnabled();"));
+        assertTrue(dialogSrc.contains("boolean bandGaugeOn = spec.twoPageLayout() && band && activeBandStyle.isEnabled();"));
+        assertTrue(dialogSrc.contains("WearDialStudioModel.presetRequiresTwoPageLayout(preset)"));
+        assertTrue(dialogSrc.contains("crownDualSplitPills"));
+        assertTrue(dialogSrc.contains("drawSingleChannelEnergyPill("));
+    }
+
     private static Path resolveSourcePath(String fileName) {
         Path direct = Paths.get("src/main/java/com/otrong/carcontrol/phone/" + fileName);
         if (Files.exists(direct)) return direct;

@@ -38,7 +38,7 @@
     </stack>
     <stack
       class="sq-perim-underlay"
-      show="{{!isRound && squareHaloEnabled && !needsSetupCard && !vehiclePickerOpen && (!useTwoPage || watchPage === 0)}}"
+      show="{{!isRound && squareHaloEnabled && !needsSetupCard && !vehiclePickerOpen && useTwoPage && watchPage === 0}}"
     >
       <div class="sq-perim-corners-col">
         <div class="sq-perim-corners-row">
@@ -79,7 +79,7 @@
     </stack>
 
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
-    <div class="{{'square-shell' + squareHaloClass}}" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <div class="square-header">
         <div class="square-identity">
           <text class="{{'square-model' + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
@@ -100,7 +100,7 @@
         </div>
       </div>
 
-      <div class="sq-rail-strip" show="{{squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
+      <div class="sq-rail-strip" show="{{useTwoPage && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
         <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
           <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
         </div>
@@ -277,7 +277,7 @@
     </div>
 
     <!-- 3. Two-Page Vertical Swiper Lite Shell (synced from phone "双屏显示") -->
-    <div class="{{(outerRingEnabled && watchPage === 0) ? 'twopage-shell' : 'twopage-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && useTwoPage}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="{{((outerRingEnabled || squareHaloEnabled) && watchPage === 0) ? ('twopage-shell' + squareHaloClass) : 'twopage-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && useTwoPage}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <swiper
         class="watch-swiper"
         vertical="true"

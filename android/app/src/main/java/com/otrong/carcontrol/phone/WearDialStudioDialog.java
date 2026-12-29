@@ -1322,6 +1322,9 @@ final class WearDialStudioDialog {
             previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
         } else {
             wearableBezel = WearDialStudioModel.PreviewFrame.ROUND;
+            if (WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
+                draftBandTwoPage = true;
+            }
             if (wasDisabled) {
                 draftShowBars = false;
             }
@@ -1394,6 +1397,9 @@ final class WearDialStudioDialog {
                 previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
             }
         } else {
+            if (WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
+                draftBandTwoPage = true;
+            }
             if (wasDisabled) {
                 draftShowBars = false;
             }
@@ -1432,8 +1438,13 @@ final class WearDialStudioDialog {
             if (!draftRingStyle.isEnabled() && !draftSquareStyle.isEnabled() && !draftCapsuleStyle.isEnabled()) {
                 previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
             }
-        } else if (wasDisabled) {
-            draftShowBars = false;
+        } else {
+            if (WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
+                draftBandTwoPage = true;
+            }
+            if (wasDisabled) {
+                draftShowBars = false;
+            }
         }
         rebuildFormFactorPresetButtons();
         rebuildSlotRows();
@@ -1450,6 +1461,9 @@ final class WearDialStudioDialog {
                 previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
             }
         } else {
+            if (WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
+                draftBandTwoPage = true;
+            }
             if (wasDisabled) {
                 draftShowBars = false;
             }
@@ -1799,6 +1813,10 @@ final class WearDialStudioDialog {
         draftCapsuleStyle = updated.brandProfile().capsuleStyle();
         draftCapsuleCarView = updated.brandProfile().capsuleCarView();
         wearableBezel = WearDialStudioModel.targetBezelForPreset(preset, wearableBezel);
+        if (WearDialStudioModel.presetRequiresTwoPageLayout(preset)
+                && WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
+            draftBandTwoPage = true;
+        }
         rebuildFormFactorPresetButtons();
         rebuildSlotRows();
         refreshUiState();
@@ -2198,13 +2216,16 @@ final class WearDialStudioDialog {
                         : banner);
             }
 
+            boolean effectiveTwoPage = WearDialStudioModel.effectiveWearTwoPageLayout(
+                    app.wearDeviceMode(), wearableBezel, draftBandTwoPage);
+            boolean singlePageSuppressesGauge = WearDialStudioModel.isSquareOrBandPerimeterSuppressedOnSinglePage(
+                    wearableBezel, effectiveTwoPage, draftSquareStyle, draftRectStyle, draftCapsuleStyle);
             if (twoPageSplitButton != null && singlePageScrollButton != null) {
                 twoPageSplitButton.setActivated(draftBandTwoPage);
                 singlePageScrollButton.setActivated(!draftBandTwoPage);
                 if (wearPageLayoutHintView != null) {
-                    wearPageLayoutHintView.setText(draftBandTwoPage
-                            ? "第 1 屏清爽展示续航与车图，上下滑切到第 2 屏集中控车（与手环/手表实时同步）"
-                            : "车况与快捷按键同屏上下滚动浏览，前排按键在首屏即可触达");
+                    wearPageLayoutHintView.setText(WearDialStudioModel.formatWearPageLayoutHint(
+                            draftBandTwoPage, singlePageSuppressesGauge));
                 }
             }
 
@@ -2307,10 +2328,14 @@ final class WearDialStudioDialog {
                         : draftRingStyle.shortLabel);
                 String idleText = isRectBandBezel ? "窄矩默认关闭"
                         : (isCapsuleBandBezel ? "胶囊默认关闭" : "默认关闭");
-                circularRingStatusView.setText(detailActive ? (activeBadge + " · " + formScopeTag) : idleText);
+                String statusText = singlePageSuppressesGauge
+                        ? "单屏自动隐藏 · 双屏生效"
+                        : (detailActive ? (activeBadge + " · " + formScopeTag) : idleText);
+                boolean highlightStatus = detailActive && !singlePageSuppressesGauge;
+                circularRingStatusView.setText(statusText);
                 ui.themeStyles().bind(circularRingStatusView, (v, palette) ->
                         ((TextView) v).setTextColor(PhoneUiKit.foreground(
-                                detailActive ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
+                                highlightStatus ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
             }
             if (circularRingDetailBox != null) {
                 circularRingDetailBox.setVisibility((detailActive || isSquareBezel || isBandBezel) ? View.VISIBLE : View.GONE);
@@ -2343,7 +2368,7 @@ final class WearDialStudioDialog {
                 previewSimStateButtons.get(i).setActivated(simStates[i] == previewSimState);
             }
             if (circularRingHintView != null) {
-                String hint = isSquareBezel
+                String baseHint = isSquareBezel
                         ? WearDialStudioModel.describeSquareDialHint(
                                 draftSquareStyle, draftSquareLayout, app.brand.vehicleType())
                         : (isBandBezel
@@ -2351,6 +2376,9 @@ final class WearDialStudioDialog {
                                 wearableBezel, activeBandStyle, activeBandCarView, app.brand.vehicleType())
                         : WearDialStudioModel.describeCircularRingHint(
                                 wearableBezel, draftRingStyle, draftRoundLayout, app.brand.vehicleType()));
+                String hint = singlePageSuppressesGauge
+                        ? ("【当前为单屏滚动，外圈/光轨已自动隐藏以防重叠；点选光轨或切回「双屏分页」即生效】" + baseHint)
+                        : baseHint;
                 circularRingHintView.setText(hint);
             }
 
@@ -3711,13 +3739,13 @@ final class WearDialStudioDialog {
             WearDialConfig.BandStyle activeBandStyle = capsule ? draftCapsuleStyle : draftRectStyle;
             WearDialConfig.BandCarView activeBandCarView = capsule ? draftCapsuleCarView : draftRectCarView;
             boolean outerRingOn = round && draftRingStyle.isEnabled();
-            boolean squareGaugeOn = square && draftSquareStyle.isEnabled();
-            boolean bandGaugeOn = band && activeBandStyle.isEnabled();
+            boolean squareGaugeOn = spec.twoPageLayout() && square && draftSquareStyle.isEnabled();
+            boolean bandGaugeOn = spec.twoPageLayout() && band && activeBandStyle.isEnabled();
             boolean anyGaugeOn = outerRingOn || squareGaugeOn || bandGaugeOn;
             boolean orbitalDock = round && draftRoundLayout == WearDialConfig.RoundLayout.ORBITAL_DOCK;
             boolean squareBento = square && draftSquareLayout == WearDialConfig.SquareLayout.BENTO_2X2;
             boolean squareHud = square && draftSquareLayout == WearDialConfig.SquareLayout.HUD_DOCK;
-            boolean sidePillar = band && activeBandStyle == WearDialConfig.BandStyle.SIDE_PILLAR;
+            boolean sidePillar = bandGaugeOn && activeBandStyle == WearDialConfig.BandStyle.SIDE_PILLAR;
             float scale = draftScale.factor;
 
             if (outerRingOn) {
@@ -3730,7 +3758,7 @@ final class WearDialStudioDialog {
 
             float ringInsetTop = outerRingOn ? 6.5f * d
                     : (squareGaugeOn ? 4.5f * d
-                    : (band && (activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC
+                    : (bandGaugeOn && (activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC
                             || activeBandStyle == WearDialConfig.BandStyle.PERIMETER_RING) ? 6.8f * d : 0f));
             float innerPadX = outerRingOn ? 8 * d : ((squareGaugeOn || bandGaugeOn) ? 8.0f * d : 4 * d);
 
@@ -3811,8 +3839,18 @@ final class WearDialStudioDialog {
             canvas.drawText(reading.heroNum() + reading.heroUnit(), cx, heroBaseline, textPaint);
             cursorY = heroBaseline + 3.0f * d;
 
+            boolean crownDualSplitPills = bandGaugeOn
+                    && activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC
+                    && ringTel != null
+                    && ringTel.hasSecondary();
             if ((bandGaugeOn || squareGaugeOn) && !(sidePillar && !showCar)) {
-                cursorY = drawHighContrastEnergyPill(canvas, cx, cursorY, bezelW - innerPadX * 1.4f, capsule, d, ringTel);
+                if (crownDualSplitPills) {
+                    cursorY = drawSingleChannelEnergyPill(
+                            canvas, cx, cursorY, bezelW - innerPadX * 1.4f, capsule, d, ringTel, false);
+                } else {
+                    cursorY = drawHighContrastEnergyPill(
+                            canvas, cx, cursorY, bezelW - innerPadX * 1.4f, capsule, d, ringTel);
+                }
             }
 
             if (draftShowBars && (!reading.evText().isEmpty() || !reading.fuelText().isEmpty())) {
@@ -3879,8 +3917,10 @@ final class WearDialStudioDialog {
                         WearDialStudioModel.HotspotTarget.OUTER_RING);
             } else {
                 float footerBottomReserve = spec.twoPageLayout()
-                        ? (round ? (outerRingOn ? 16 * d : 13 * d) : ((squareGaugeOn || bandGaugeOn) ? 13.5f * d : 11 * d))
-                        : (outerRingOn ? 11 * d : ((squareGaugeOn || bandGaugeOn) ? 9.5f * d : 7 * d));
+                        ? (round ? (outerRingOn ? 16 * d : 13 * d)
+                        : (crownDualSplitPills ? (capsule ? 18.0f * d : 19.5f * d)
+                        : ((squareGaugeOn || bandGaugeOn) ? 13.5f * d : 11 * d)))
+                        : (outerRingOn ? 11 * d : 7 * d);
                 if (squareHud) {
                     footerBottomReserve = squareGaugeOn ? 9.5f * d : 7.0f * d;
                 }
@@ -3945,6 +3985,11 @@ final class WearDialStudioDialog {
                     }
                     registerHotspot(left + innerPadX, quickStartY - 2 * d, right - innerPadX, bottom - 4 * d,
                             WearDialStudioModel.HotspotTarget.CONTROL_SLOTS);
+                } else if (crownDualSplitPills) {
+                    float botPillH = (capsule ? 8.8f : 9.6f) * d;
+                    float botPillTop = bottom - (capsule ? 6.6f : 7.4f) * d - botPillH;
+                    drawSingleChannelEnergyPill(
+                            canvas, cx, botPillTop, bezelW - innerPadX * 1.4f, capsule, d, ringTel, true);
                 } else if (!anyGaugeOn || (outerRingOn && draftRingStyle == WearDialConfig.RingStyle.TICKS_360)) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(1.3f * d);
@@ -4318,6 +4363,48 @@ final class WearDialStudioDialog {
                 }
             }
             paint.setStyle(Paint.Style.FILL);
+        }
+
+        private float drawSingleChannelEnergyPill(
+                Canvas canvas,
+                float cx,
+                float topY,
+                float maxPillW,
+                boolean capsule,
+                float d,
+                WearDialConfig.RingTelemetry ring,
+                boolean secondaryFuel) {
+            boolean hasDual = ring != null && ring.hasSecondary();
+            int pct = ring == null ? 82 : (secondaryFuel && hasDual ? ring.secondaryPct() : ring.primaryPct());
+            boolean charging = !secondaryFuel && ring != null && ring.state() == WearDialConfig.RingState.CHARGING;
+            boolean low = ring != null && (secondaryFuel
+                    ? ring.secondaryLow()
+                    : (ring.primaryLow() || ring.state() == WearDialConfig.RingState.LOW));
+            boolean isFuel = secondaryFuel || (ring != null && ring.channel() == WearDialConfig.RingChannel.FUEL);
+            int textCol = low ? 0xFFFBBF24 : (isFuel ? 0xFF7DD3FC : 0xFF4ADE80);
+
+            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            textPaint.setTextSize((capsule ? 5.6f : 6.5f) * d);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            String label = (charging ? "⚡" : "") + (isFuel ? "油 " : "电 ") + pct + "%";
+            float textW = textPaint.measureText(label);
+            float padX = (capsule ? 4.0f : 5.2f) * d;
+            float pillW = Math.min(maxPillW, textW + padX * 2f);
+            float pillH = (capsule ? 8.8f : 9.6f) * d;
+
+            rect.set(cx - pillW * 0.5f, topY, cx + pillW * 0.5f, topY + pillH);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xDC0A1626);
+            canvas.drawRoundRect(rect, pillH * 0.5f, pillH * 0.5f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(0.75f * d);
+            paint.setColor(0x88335172);
+            canvas.drawRoundRect(rect, pillH * 0.5f, pillH * 0.5f, paint);
+            paint.setStyle(Paint.Style.FILL);
+
+            textPaint.setColor(textCol);
+            canvas.drawText(label, cx, topY + pillH * 0.72f, textPaint);
+            return topY + pillH + 2.4f * d;
         }
 
         private float drawHighContrastEnergyPill(
