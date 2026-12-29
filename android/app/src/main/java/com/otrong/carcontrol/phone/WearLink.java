@@ -48,19 +48,11 @@ final class WearLink {
     private final WearSessionRegistry sessionRegistry = new WearSessionRegistry();
     private final Runnable reconcileDiscovery = this::reconcileDiscovery;
     private final Runnable finishDiscovery = this::finishDiscovery;
-    private final Runnable debouncedTopologyReeval = () -> refreshAutoResolution(true);
-    private BroadcastReceiver btTopologyReceiver;
     private XiaomiLink xiaomiTransport;
     private long connectionGeneration;
     private long sessionGeneration;
     private WearDiscovery discovery;
     private boolean discoveringVela;
-    private boolean phoneVisibleHint;
-    private WearAutoModeResolver.Resolution cachedResolution;
-    private WearConnectionDiagnostics.AutoEnvironmentProbe lastEnvironmentProbe =
-            new WearConnectionDiagnostics.AutoEnvironmentProbe(
-                    Collections.<WearAutoModeResolver.Peer>emptyList(), false, false, false, false);
-    private boolean environmentProbedOnce;
     private String lastStatus = "通信服务未启动";
     private XiaomiNodeDiscovery.Result lastNodeResult = XiaomiNodeDiscovery.Result.INACTIVE;
     private String lastBlueOsStatus = "";
@@ -71,6 +63,14 @@ final class WearLink {
     private List<String> connectedDevices = List.of();
     private boolean lastCanAuthorize;
     private boolean lastAuthorizing;
+    private final Runnable debouncedTopologyReeval = () -> refreshAutoResolution(true);
+    private BroadcastReceiver btTopologyReceiver;
+    private boolean phoneVisibleHint;
+    private WearAutoModeResolver.Resolution cachedResolution;
+    private WearConnectionDiagnostics.AutoEnvironmentProbe lastEnvironmentProbe =
+            new WearConnectionDiagnostics.AutoEnvironmentProbe(
+                    Collections.<WearAutoModeResolver.Peer>emptyList(), false, false, false, false);
+    private boolean environmentProbedOnce;
 
     WearLink(Context context, SharedPreferences prefs, Handler main, BiConsumer<WearTransport.Session, byte[]> receiver,
              Consumer<WearTransport.Session> onDisconnect, Runnable onChange, WearTransport.DiagnosticSink diagnostics) {
@@ -729,7 +729,6 @@ final class WearLink {
         if (active.get(session.transport()) instanceof BlueOsWatchLink blueOs) {
             blueOs.confirmApplication(session.node());
         }
-        refreshAutoResolution(false);
         if (discovery != null) queueDiscoveryUpdate();
     }
 
@@ -865,11 +864,7 @@ final class WearLink {
 
     private void disconnect(WearTransport.Session session) {
         sessionRegistry.onDisconnected(session);
-        boolean wasConfirmed = confirmedSessions.remove(session);
-        if (wasConfirmed) {
-            refreshAutoResolution(false);
-            if (discovery != null) queueDiscoveryUpdate();
-        }
+        if (confirmedSessions.remove(session) && discovery != null) queueDiscoveryUpdate();
         onDisconnect.accept(session);
     }
 

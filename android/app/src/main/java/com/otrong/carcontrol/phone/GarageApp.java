@@ -2434,6 +2434,7 @@ public final class GarageApp extends Application {
         if (watchSelfUpdate != null) watchSelfUpdate.onWatchSppDisconnected(session);
         actions.disconnect(session);
         link.sessions().onDisconnected(session);
+        link.refreshAutoResolution(false);
         if (themeSync.disconnected(session)) {
             scheduleThemeSyncExpiry();
             if (!wearableTheme.isClassic()) changed();
@@ -2914,8 +2915,9 @@ public final class GarageApp extends Application {
                             request.lite(),
                             request.screenForm(),
                             helloNowMs);
-                    link.sessions().recordHello(
-                            session, request.bandApp(), request.lite(), request.screenForm(), helloNowMs);
+                    link.sessions().recordHello(session, request.bandApp(), request.lite(), helloNowMs);
+                    link.sessions().recordScreenForm(session, request.screenForm());
+                    link.refreshAutoResolution(false);
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
                         updateThemeSyncLite(session, versionChanged);
                     } else if (versionChanged || session.transport() == ModuleRegistry.Wear.VELA
