@@ -179,6 +179,30 @@ public class LedgerAnalyticsTest {
     }
 
     @Test
+    public void expandingTheTimelineDoesNotChangeTheLastVisibleDaysTotal() {
+        var newest = new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 12, 2, 9, 0),
+                LedgerEntry.Category.PARKING, 100L, null, null, null, "", false, false);
+        var older = new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 11, 30, 9, 0),
+                LedgerEntry.Category.PARKING, 2500L, null, null, null, "", false, false);
+        var entries = new java.util.ArrayList<LedgerEntry>();
+        entries.add(newest);
+        for (int i = 0; i < 125; i++) entries.add(expense(LedgerEntry.Category.PARKING, 123));
+        entries.add(older);
+        LocalDate today = newest.when().toLocalDate();
+        var preview = LedgerAnalytics.timelineDays(entries, today, 120);
+        assertEquals(2, preview.size());
+        assertEquals(125, preview.get(1).count());
+        assertEquals(119, preview.get(1).entries().size());
+        assertEquals(15375L, preview.get(1).dayCents());
+        var full = LedgerAnalytics.timelineDays(entries, today, entries.size());
+        assertEquals(3, full.size());
+        assertEquals(125, full.get(1).entries().size());
+        assertEquals(full.get(1).dayCents(), preview.get(1).dayCents());
+        assertEquals(List.of(preview.get(0)), LedgerAnalytics.timelineDays(entries, today, 1));
+        assertTrue(LedgerAnalytics.timelineDays(List.of(), today, 120).isEmpty());
+    }
+
+    @Test
     public void percentageRemainderGoesToTheLargestFractionRegardlessOfInputOrder() {
         var a = expense(LedgerEntry.Category.PARKING, 1);
         var b = expense(LedgerEntry.Category.FUEL, 2);

@@ -249,6 +249,25 @@ final class LedgerAnalytics {
         return shares;
     }
 
+    /** LedgerStore returns newest first. Limit rendered rows without cutting the last day's totals. */
+    static List<DayGroup> timelineDays(List<LedgerEntry> entries, LocalDate today, int limit) {
+        if (limit <= 0 || entries.isEmpty()) return List.of();
+        if (entries.size() <= limit) return groupByDay(entries, today);
+        List<DayGroup> groups = groupByDay(entries.subList(0, limit), today);
+        int last = groups.size() - 1;
+        DayGroup day = groups.get(last);
+        long cents = day.dayCents();
+        int count = day.count();
+        for (int i = limit; i < entries.size(); i++) {
+            LedgerEntry entry = entries.get(i);
+            if (!day.date().equals(entry.when().toLocalDate())) break;
+            cents += entry.cents();
+            count++;
+        }
+        groups.set(last, new DayGroup(day.date(), day.headerLabel(), cents, count, day.entries()));
+        return groups;
+    }
+
     static List<DayGroup> groupByDay(List<LedgerEntry> entries, LocalDate today) {
         if (entries == null || entries.isEmpty()) {
             return List.of();
