@@ -248,7 +248,9 @@ final class ForegroundLaunchPolicy {
                 + "完整前置步骤：\n"
                 + "1. 开启「允许跳转官方 App 执行」；\n"
                 + "2. 安装并启动 Shizuku 服务（无线调试 / ADB 模式）；\n"
-                + "3. 在 Shizuku 中授权「口袋车控」，开启「Shizuku 增强模式」并点击保存。\n\n"
+                + "3. 在 Shizuku 中授权「口袋车控」，开启「Shizuku 增强模式」并点击保存；\n"
+                + "4. 为「口袋车控」与「" + name + "」同时开启系统「锁屏显示」和「后台弹出界面」（及悬浮窗、后台无限制/允许自启动；"
+                + "ColorOS 路径：设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 锁屏显示 / 后台弹出界面）。\n\n"
                 + "是否现在同步勾选「允许跳转官方 App 执行」？（点击授权确认页「保存」后正式生效）";
     }
 
@@ -425,11 +427,14 @@ final class ForegroundLaunchPolicy {
         if (state == ShizukuJump.State.READY) {
             return "该操作需跳转" + name + "前台执行（当前允许跳转：未开启；Shizuku：已就绪，增强模式：" + jumpToggleLabel + "）。"
                     + "请在「授权确认」开启「允许跳转官方 App 执行」"
-                    + (shizuku.jumpSwitchEnabled() ? "并保存" : "（如需锁屏息屏跳转，请同时开启「Shizuku 增强模式」并保存）");
+                    + (shizuku.jumpSwitchEnabled()
+                            ? "并保存（锁屏跳转请同时确认口袋车控与" + name + "已开启「锁屏显示」和「后台弹出界面」）"
+                            : "（如需锁屏息屏跳转，请同时开启「Shizuku 增强模式」并确认口袋车控与" + name + "已开启「锁屏显示」和「后台弹出界面」）");
         }
         return "该操作需跳转" + name + "前台执行（当前允许跳转：未开启；Shizuku：" + state.shortLabel()
                 + "，增强模式：" + jumpToggleLabel + "）。前置步骤：1.在「授权确认」开启「允许跳转官方 App 执行」；"
-                + "2.如需锁屏息屏跳转，请" + state.actionHint() + "并开启「Shizuku 增强模式」";
+                + "2.如需锁屏息屏跳转，请" + state.actionHint() + "并开启「Shizuku 增强模式」；"
+                + "3.为口袋车控与" + name + "开启「锁屏显示」「后台弹出界面」及后台无限制";
     }
 
     static String wearBlockedHint(Readiness readiness, String appName) {
