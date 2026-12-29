@@ -548,7 +548,7 @@ export function resolveVelaSquareBandSpec(options) {
   } else if (bdCar === 'topdown_aero') {
     watchCarClass = ' watch-car-aero'
   } else if (perimeterEnabled) {
-    watchCarClass = ' watch-car-sb-framed'
+    watchCarClass = isSquare ? ' watch-car-sq-framed' : ' watch-car-sb-framed'
   }
   const flatCarClass = bdCar === 'headlight_crop'
     ? ' flat-car-headlight'

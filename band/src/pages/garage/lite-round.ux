@@ -76,21 +76,21 @@
       </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (outerRing.enabled ? ' watch-mileage-ring-clear watch-mileage-ring-inset' : ' watch-mileage-page-classic') }}" @click="onBackdropAbsorb">
-          <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
+          <div class="{{ 'watch-home-top' + (hasRealCarImage ? ' watch-home-top-with-car' : ' watch-home-top-no-car') }}">
             <div class="watch-connection-row watch-connection-row-circle">
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
-            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
+            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? ' watch-hero-header-with-car' : ' watch-hero-header-no-car') }}">
               <text class="{{ watchHomeUi.model + dialWatchModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
                 <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car') + dialWatchHeroScale }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
-              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
+              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? ' watch-energy-summary-with-car' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -102,7 +102,7 @@
                 </div>
               </div>
             </div>
-            <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+            <image class="{{ watchHomeUi.car + (outerRing.enabled ? (rangeBreakdown.length ? ' watch-car-ring' : ' watch-car-ring-nobars') : (!rangeBreakdown.length ? ' watch-car-circle-nobars' : '')) }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
@@ -254,14 +254,19 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 }
 
   .watch-mileage-page {
-  padding: 15px 14px 8px;
+  padding: 14px 14px 8px;
   justify-content: space-between;
 }
 
   .watch-home-top {
   width: 100%;
+  padding-top: 0px;
   flex-direction: column;
   align-items: center;
+}
+
+  .watch-home-top-with-car {
+  padding-top: 0px;
 }
 
   .watch-home-top-no-car {
@@ -273,7 +278,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 }
 
   .watch-mileage-page-large {
-  padding: 17px 14px 8px;
+  padding: 16px 14px 8px;
 }
 
   .watch-hero-unit, .watch-hero-unit-ghost {
@@ -287,8 +292,8 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 
   .watch-energy-summary {
   width: 100%;
-  height: 36px;
-  margin-top: 3px;
+  height: 35px;
+  margin-top: 2px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -303,6 +308,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .watch-connection-row {
   width: 100%;
   height: 22px;
+  margin-bottom: 0px;
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
@@ -466,7 +472,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .watch-motion-group {
   width: 176px;
   height: 22px;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -482,7 +488,30 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .watch-car-circle {
   width: 248px;
   height: 94px;
-  margin-top: 4px;
+  margin-top: 2px;
+}
+
+  .watch-car-circle-nobars {
+  width: 256px;
+  height: 98px;
+  margin-top: 10px;
+}
+
+  .watch-car-ring {
+  width: 236px;
+  height: 88px;
+  margin-top: 1px;
+}
+
+  .watch-car-ring-nobars {
+  width: 248px;
+  height: 96px;
+  margin-top: 10px;
+}
+
+  .watch-hero-header-with-car {
+  margin-top: 0px;
+  justify-content: flex-start;
 }
 
   .watch-hero-header-no-car {
@@ -492,6 +521,10 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 
   .watch-hero-no-car {
   font-size: 58px;
+}
+
+  .watch-energy-summary-with-car {
+  margin-top: 2px;
 }
 
   .watch-energy-summary-no-car {
@@ -517,6 +550,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   width: 100%;
   height: 100%;
   padding-top: 30px;
+  padding-bottom: 0px;
   flex-direction: column;
   align-items: center;
 }
@@ -936,7 +970,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
     background-color: rgba(0, 0, 0, 0);
   }
   .watch-mileage-ring-inset {
-    padding: 16px 20px 18px;
+    padding: 15px 20px 16px;
   }
   .round-orbital-dock {
     width: 280px;
