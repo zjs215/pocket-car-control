@@ -775,7 +775,7 @@ test('Zepp auto-executes when confirmationRequired === false (preserving gate on
   }
 })
 
-test('Zepp left-swipe opens pre-focused vehicle picker on multi-car fleets, jumps to settings via drawer or single-car fallback, and respects back navigation', async () => {
+test('Zepp reserves horizontal navigation for system back and switches via the multi-car title', async () => {
   let vehiclesPayload = []
   const ctrl = createZeppGarageController({
     isRound: true,
@@ -832,13 +832,11 @@ test('Zepp left-swipe opens pre-focused vehicle picker on multi-car fleets, jump
 
   ctrl.onShow()
   await new Promise(resolve => setTimeout(resolve, 20))
-  // Single vehicle: left-swipe opens settings directly even when dial.settings=false
-  assert.equal(ctrl.handleHomeLeftSwipe(), true)
-  assert.equal(ctrl.getState().settingsOpen, true)
-  ctrl.closeSettings()
+  const page = fs.readFileSync(path.join(__dirname, '..', 'pages', 'index.js'), 'utf8')
+  assert.equal(page.includes('GESTURE_LEFT'), false)
+  assert.equal(ctrl.getState().vehicleTitleDisplay, '星舰7')
   assert.equal(ctrl.getState().settingsOpen, false)
 
-  // Multi-vehicle: left-swipe opens picker pre-focused on next vehicle (+1)
   vehiclesPayload = [
     { id: 'veh_1', name: '星舰7', type: 'car', metric: '620 km' },
     { id: 'veh_2', name: '极氪 007', type: 'car', metric: '540 km' }
@@ -846,7 +844,8 @@ test('Zepp left-swipe opens pre-focused vehicle picker on multi-car fleets, jump
   ctrl.tapRefresh()
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(ctrl.getState().canSwitchVehicles, true)
-  assert.equal(ctrl.handleHomeLeftSwipe(), true)
+  assert.equal(ctrl.getState().vehicleTitleDisplay, '星舰7 ▾')
+  assert.equal(ctrl.openVehiclePicker(), true)
   assert.equal(ctrl.getState().vehiclePickerOpen, true)
   assert.equal(ctrl.getState().pickerFocusId, 'veh_2')
   assert.equal(ctrl.getState().vehicles[1].focused, true)

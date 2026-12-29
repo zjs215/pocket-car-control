@@ -612,7 +612,6 @@ export function createGarageController(options) {
     closeVehiclePicker: session.closeVehiclePicker,
     stepPickerFocus: session.stepPickerFocus,
     openSettingsFromPicker: session.openSettingsFromPicker,
-    handleHomeLeftSwipe: session.handleHomeLeftSwipe,
     handleSinglePageVerticalSwipe: session.handleSinglePageVerticalSwipe,
     onHomeTouchStart: session.onHomeTouchStart,
     onHomeTouchEnd: session.onHomeTouchEnd,

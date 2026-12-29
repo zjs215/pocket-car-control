@@ -11,7 +11,7 @@ export const HOLD_STEPS = 5
 export const TIER3_CONFIRM_TOKEN = '__tier3_confirm_vehicle_switch__'
 export const TIER3_CONFIRM_ACTION = '__confirm_vehicle_switch__'
 export const GESTURE_HOLD_LOCK_PROGRESS = 35
-export const HOME_LEFT_SWIPE_MIN_PX = 64
+export const HOME_HORIZONTAL_DRAG_PX = 64
 export const HOME_VERTICAL_SWIPE_MIN_PX = 60
 export const HOME_EDGE_BACK_GUARD_PX = 40
 export const HOME_SWIPE_MAX_DURATION_MS = 700
@@ -441,6 +441,7 @@ export function createWearGarageSession(options) {
   let vehicleType = normalizeVehicleType(view.vehicleType)
   let vehicleGuard = normalizeVehicleGuard(view.vehicleGuard)
   let vehicles = view.vehicles
+  let showVehicleSwitcher = false
   let pickerFocusId = view.pickerFocusId || ''
   let gestureSettingsOverride = false
   let switchingVehicleId = ''
@@ -484,6 +485,12 @@ export function createWearGarageSession(options) {
     const id = prefix + '_' + String(seq) + '_' + String(clock() % 1000000)
     seq = seq >= 99999 ? 1 : seq + 1
     return id
+  }
+
+  function updateVehicleList(raw) {
+    vehicles = parseWearVehicleList(raw, vehicleId, switchingVehicleId)
+    view.vehicles = vehicles
+    showVehicleSwitcher = vehicles.length >= 2
   }
 
   function syncVehiclesActiveState() {
@@ -532,7 +539,7 @@ export function createWearGarageSession(options) {
     view.activeThemeId = activeTheme.themeId
     view.activeThemeMode = activeTheme.mode
     view.activeThemeVariant = activeTheme.variant
-    view.showTitle = !(dialConfig && dialConfig.title === false)
+    view.showTitle = showVehicleSwitcher || !(dialConfig && dialConfig.title === false)
     view.showSettings = !(dialConfig && dialConfig.settings === false)
     if (!view.showSettings && view.settingsOpen && !view.needsPairingCard && !gestureSettingsOverride) {
       view.settingsOpen = false
@@ -542,7 +549,8 @@ export function createWearGarageSession(options) {
     view.hapticsEnabled = hapticsEnabled
     view.longPressEnabled = triggerMode === 'long_press'
 
-    const canSwitch = vehicles.length >= 2
+    const canSwitch = vehicles.length >= 2 && handshakeDone && isTransportOnline()
+    view.showVehicleSwitcher = showVehicleSwitcher
     view.vehicleId = vehicleId
     view.vehicleType = vehicleType
     view.vehicleGuard = vehicleGuard
@@ -552,7 +560,7 @@ export function createWearGarageSession(options) {
       view.vehiclePickerOpen = false
     }
     const baseTitle = view.vehicleName || '我的座驾'
-    view.vehicleTitleDisplay = canSwitch
+    view.vehicleTitleDisplay = showVehicleSwitcher
       ? (switchingVehicleId ? (baseTitle + ' · 切换中') : (baseTitle + ' ▾'))
       : baseTitle
     view.vehicleSwitchSummary = canSwitch
@@ -648,6 +656,8 @@ export function createWearGarageSession(options) {
     const formatted = formatVehicleDisplay(parsed.vehicle, brand, dialConfig, vehicleType)
     parking = parkingCard(parsed.vehicle, parsed.vehicleId)
     if (!formatted.hasReading && !parking) return false
+    // Only the indicator is cached. Never hydrate actionable targets from storage.
+    showVehicleSwitcher = parsed.multiVehicle === true
     hasVehicleReading = formatted.hasReading
     view.heroValue = formatted.heroValue
     view.heroUnit = formatted.heroUnit
@@ -663,6 +673,7 @@ export function createWearGarageSession(options) {
     const record = {
       brand: brand,
       vehicleName: view.vehicleName,
+      multiVehicle: showVehicleSwitcher,
       vehicleType: vehicleType,
       mapped: mappedActions,
       controlLabels: lynkLabels,
@@ -1043,12 +1054,8 @@ export function createWearGarageSession(options) {
       view.vehicleGuard = ''
     }
 
-    if (Array.isArray(msg.vehicles)) {
-      vehicles = parseWearVehicleList(msg.vehicles, vehicleId, switchingVehicleId)
-      view.vehicles = vehicles
-    } else if (hasStateSnapshot) {
-      vehicles = []
-      view.vehicles = vehicles
+    if (Array.isArray(msg.vehicles) || hasStateSnapshot) {
+      updateVehicleList(msg.vehicles)
     } else {
       syncVehiclesActiveState()
     }
@@ -1259,9 +1266,8 @@ export function createWearGarageSession(options) {
         vehicleType = normalizeVehicleType(msg.vehicleType)
         view.vehicleType = vehicleType
       }
-      if (Array.isArray(msg.vehicles)) {
-        vehicles = parseWearVehicleList(msg.vehicles, vehicleId, switchingVehicleId)
-        view.vehicles = vehicles
+      if (Array.isArray(msg.vehicles) || brandChanged || vehicleChanged) {
+        updateVehicleList(msg.vehicles)
       } else {
         syncVehiclesActiveState()
       }
@@ -1418,8 +1424,7 @@ export function createWearGarageSession(options) {
         view.vehicleType = vehicleType
       }
       if (Array.isArray(msg.vehicles)) {
-        vehicles = parseWearVehicleList(msg.vehicles, vehicleId, switchingVehicleId)
-        view.vehicles = vehicles
+        updateVehicleList(msg.vehicles)
       }
       if (Array.isArray(msg.features)) features = msg.features.slice()
       applyRemoteSettings(msg)
@@ -1572,6 +1577,8 @@ export function createWearGarageSession(options) {
     stopStatusPoll()
     clearPendingRequest()
     handshakeDone = false
+    vehicles = []
+    view.vehicles = vehicles
     view.connectionOnline = false
     view.vehiclePickerOpen = false
     if (switchingVehicleId) {
@@ -1663,6 +1670,12 @@ export function createWearGarageSession(options) {
   }
 
   function openVehiclePicker(focusOffset) {
+    if (view.confirmVisible || view.executing) return false
+    if (focusOffset == null && suppressTapSlotUntil > 0 && clock() <= suppressTapSlotUntil) return false
+    if (showVehicleSwitcher && vehicles.length < 2) {
+      showToast('等待手机同步车辆')
+      return false
+    }
     renewKeepScreenOn()
     clearHold()
     if (vehicles.length < 2) return false
@@ -1736,30 +1749,6 @@ export function createWearGarageSession(options) {
     return false
   }
 
-  function handleHomeLeftSwipe() {
-    renewKeepScreenOn()
-    homeTouchSession = null
-    if (isHomeGestureBlocked()) return false
-    clearHold()
-    if (vehicles.length >= 2 && isTransportOnline() && handshakeDone) {
-      suppressTapSlotUntil = clock() + 500
-      pulseShort()
-      return openVehiclePicker(1)
-    }
-    if (!isLite) {
-      suppressTapSlotUntil = clock() + 500
-      gestureSettingsOverride = true
-      pulseShort()
-      openSettings()
-      return true
-    }
-    if (vehicles.length >= 2) {
-      suppressTapSlotUntil = clock() + 500
-      return openVehiclePicker(1)
-    }
-    return false
-  }
-
   function handleSinglePageVerticalSwipe(direction) {
     renewKeepScreenOn()
     homeTouchSession = null
@@ -1789,8 +1778,6 @@ export function createWearGarageSession(options) {
     const sessionTouch = homeTouchSession
     homeTouchSession = null
     if (!sessionTouch || isHomeGestureBlocked()) return false
-    const elapsed = clock() - sessionTouch.startedAt
-    if (elapsed > HOME_SWIPE_MAX_DURATION_MS) return false
     const touch = extractWearTouchPoint(evt, sessionTouch.id, true)
     const pt = readWearTouchXY(touch)
     if (!pt) return false
@@ -1798,9 +1785,12 @@ export function createWearGarageSession(options) {
     const dy = pt.y - sessionTouch.startY
     const absDx = Math.abs(dx)
     const absDy = Math.abs(dy)
-    if (dx <= -HOME_LEFT_SWIPE_MIN_PX && absDx >= absDy * HOME_SWIPE_AXIS_RATIO) {
-      return handleHomeLeftSwipe()
+    if (absDx >= HOME_HORIZONTAL_DRAG_PX && absDx >= absDy * HOME_SWIPE_AXIS_RATIO) {
+      // Leave horizontal navigation to the OS and swallow only a trailing control tap.
+      suppressTapSlotUntil = clock() + 500
+      return false
     }
+    if (clock() - sessionTouch.startedAt > HOME_SWIPE_MAX_DURATION_MS) return false
     if (!twoPage && absDy >= HOME_VERTICAL_SWIPE_MIN_PX && absDy >= absDx * HOME_SWIPE_AXIS_RATIO) {
       return handleSinglePageVerticalSwipe(dy < 0 ? 'up' : 'down')
     }
@@ -1838,7 +1828,7 @@ export function createWearGarageSession(options) {
         break
       }
     }
-    if (vehicles.length > 0 && !found) return false
+    if (!found || view.confirmVisible) return false
 
     view.vehiclePickerOpen = false
     clearConfirmOverlay()
@@ -1858,6 +1848,7 @@ export function createWearGarageSession(options) {
   }
 
   function cycleNextVehicle() {
+    if (view.confirmVisible || (suppressTapSlotUntil > 0 && clock() <= suppressTapSlotUntil)) return false
     renewKeepScreenOn()
     clearHold()
     if (vehicles.length < 2) return false
@@ -2160,7 +2151,6 @@ export function createWearGarageSession(options) {
     closeVehiclePicker: closeVehiclePicker,
     stepPickerFocus: stepPickerFocus,
     openSettingsFromPicker: openSettingsFromPicker,
-    handleHomeLeftSwipe: handleHomeLeftSwipe,
     handleSinglePageVerticalSwipe: handleSinglePageVerticalSwipe,
     onHomeTouchStart: onHomeTouchStart,
     onHomeTouchEnd: onHomeTouchEnd,

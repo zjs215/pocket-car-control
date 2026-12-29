@@ -4,7 +4,7 @@ import { localStorage } from '@zos/storage'
 import { Vibrator, VIBRATOR_SCENE_SHORT_LIGHT } from '@zos/sensor'
 import { setPageBrightTime, resetPageBrightTime } from '@zos/display'
 import { px } from '@zos/utils'
-import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
+import { onGesture, offGesture, GESTURE_RIGHT } from '@zos/interaction'
 import { computeOrbitalButtonCenters, createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
 
 function safeDeviceInfo() {
@@ -147,9 +147,6 @@ Page({
           const ctrl = self.state.controller
           const v = self.state.lastView
           if (!ctrl || !v) return false
-          if (evt === GESTURE_LEFT) {
-            return !!ctrl.handleHomeLeftSwipe()
-          }
           if (evt === GESTURE_RIGHT) {
             if (v.confirmVisible) {
               ctrl.dismissConfirm()
@@ -293,15 +290,17 @@ Page({
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
-      if (v.canSwitchVehicles) {
-        let titleDownAt = 0
-        titleWidget.addEventListener(event.CLICK_DOWN, function () {
-          titleDownAt = Date.now()
+      if (v.showVehicleSwitcher) {
+        let titleDown = null
+        titleWidget.addEventListener(event.CLICK_DOWN, function (e) {
+          titleDown = { x: e && e.x, y: e && e.y, at: Date.now() }
         })
-        titleWidget.addEventListener(event.CLICK_UP, function () {
-          const heldMs = titleDownAt > 0 ? (Date.now() - titleDownAt) : 0
-          titleDownAt = 0
-          if (heldMs >= 520) ctrl.cycleNextVehicle()
+        titleWidget.addEventListener(event.CLICK_UP, function (e) {
+          const start = titleDown
+          titleDown = null
+          if (!start || (e && (Math.abs(e.x - start.x) > px(20) || Math.abs(e.y - start.y) > px(20)))) return
+          const heldMs = Date.now() - start.at
+          if (heldMs >= 520 && v.canSwitchVehicles) ctrl.cycleNextVehicle()
           else ctrl.openVehiclePicker()
         })
       }

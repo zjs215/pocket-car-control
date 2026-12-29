@@ -117,6 +117,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private String vehicleId = "";
     private String vehicleType = "car";
     private String vehicleGuard = "";
+    private boolean showVehicleSwitcher;
     private List<WatchProtocol.VehicleOption> vehicles = List.of();
     private String switchingVehicleId = "";
     private String brand = "GALAXY";
@@ -236,8 +237,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         @Override public String localTextScaleOverride() { return localTextScale; }
         @Override public List<WatchProtocol.VehicleOption> availableVehicles() { return vehicles; }
         @Override public String activeVehicleId() { return vehicleId; }
+        @Override public boolean showVehicleSwitcher() { return showVehicleSwitcher; }
         @Override public boolean canSwitchVehicles() {
-            return linked && vehicles.size() >= 2 && supportsRequest(WatchProtocol.SWITCH_VEHICLE_FEATURE);
+            return linked && handshakeComplete && showVehicleSwitcher && vehicles.size() >= 2;
         }
         @Override public void onSwitchVehicleRequested(String targetVehicleId, String targetName) {
             requestSwitchVehicle(targetVehicleId, targetName);
@@ -433,7 +435,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void openVehiclePicker(int focusOffset, boolean fromSettings) {
-        if (!dashboardHost.canSwitchVehicles() || !confirmTitle.isEmpty()) return;
+        if (!confirmTitle.isEmpty() || controlPending || !switchingVehicleId.isEmpty()) return;
+        if (!dashboardHost.canSwitchVehicles()) {
+            if (showVehicleSwitcher) showToast("等待手机同步车辆");
+            return;
+        }
         views.cancelActiveHold();
         pickerOpenedFromSettings = fromSettings;
         if (fromSettings) {
@@ -562,26 +568,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 }
             } else {
                 boolean homeVisible = vehicleReady && views.isHomeShellVisible();
-                int leftThreshold = Math.max(views.scalePx(48), Math.round(views.rootWidth() * 0.22f));
-                if (dx < -leftThreshold && Math.abs(dx) > dy * 1.8f) {
-                    WatchProtocol.HomeGestureAction leftAction = WatchProtocol.resolveHomeLeftSwipe(
-                            homeVisible, !confirmTitle.isEmpty(), vehiclePickerOpen, settingsOpen,
-                            isBusy(), controlPending, !switchingVehicleId.isEmpty(),
-                            views.activeHoldProgressPercent(),
-                            dashboardHost.canSwitchVehicles() && handshakeComplete);
-                    if (leftAction != WatchProtocol.HomeGestureAction.NONE) {
-                        swipeTriggered = true;
-                        swipeTracking = false;
-                        dispatchCancelToSuper(event);
-                        views.cancelActiveHold();
-                        if (leftAction == WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT) {
-                            vibrateShort();
-                            openVehiclePicker(1, false);
-                        } else if (leftAction == WatchProtocol.HomeGestureAction.OPEN_SETTINGS) {
-                            openSettingsFromGestureOrPicker();
-                        }
-                        return true;
-                    }
+                // A drag can end inside a wide title. Cancel the child click without opening
+                // an overlay or stealing the left-edge back gesture.
+                if (homeVisible && WatchProtocol.isHomeHorizontalDrag(
+                        swipeStartX, dx, dy, views.scalePx(36), views.scalePx(20))) {
+                    swipeTracking = false;
+                    dispatchCancelToSuper(event);
+                    return false;
                 }
                 int vertThreshold = Math.max(views.scalePx(46), Math.round(views.rootHeight() * 0.20f));
                 if (!views.useTwoPageShell() && dy > vertThreshold && dy > Math.abs(dx) * 1.7f) {
@@ -589,7 +582,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                             homeVisible, views.useTwoPageShell(), !confirmTitle.isEmpty(),
                             vehiclePickerOpen, settingsOpen, isBusy(), controlPending,
                             !switchingVehicleId.isEmpty(), views.activeHoldProgressPercent(),
-                            dashboardHost.canSwitchVehicles() && handshakeComplete, rawDy);
+                            dashboardHost.canSwitchVehicles(), rawDy);
                     if (vertAction != WatchProtocol.HomeGestureAction.NONE) {
                         swipeTriggered = true;
                         swipeTracking = false;
@@ -687,6 +680,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         pendingShortcutSafety = WatchShortcuts.SafetyTier.HIGH_SENSITIVITY;
         clearPendingShortcutRequest();
         assetCache.pauseImageSync();
+        vehicles = List.of();
         handshakeComplete = false;
         linked = false;
         recovery.statusReceived();
@@ -702,6 +696,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         cancelReconnect();
         connectionError = "";
         recordEvent("bt_connected", null, "SPP");
+        vehicles = List.of();
         handshakeComplete = false;
         sendRequest("hello", null, null, null);
     }
@@ -1170,7 +1165,6 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if (!replyVid.isEmpty()) vehicleId = replyVid;
         vehicleType = "two_wheel".equals(reply.optString("vehicleType")) ? "two_wheel" : "car";
         vehicleGuard = reply.optString("vehicleGuard", "").trim();
-        vehicles = WatchProtocol.parseVehicles(reply.optJSONArray("vehicles"));
         switchingVehicleId = "";
         if (sameBrandVidChanged) {
             applyVehicleSwitchReset(reply.optString("brand"), reply.optString("brandName"));
@@ -1187,6 +1181,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         WatchShortcuts.SafetyTier shortcutSafety = pendingShortcutSafety;
         clearPending();
         if ("status".equals(request.type())) recovery.statusReceived();
+        vehicles = WatchProtocol.parseVehicles(reply.optJSONArray("vehicles"));
+        showVehicleSwitcher = vehicles.size() >= 2 && supportsRequest(WatchProtocol.SWITCH_VEHICLE_FEATURE);
         linked = true;
         hasReply = true;
         mode = replyMode;
@@ -1277,7 +1273,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 if ("LYNKCO".equals(brand)) {
                     snapshot.put("controlStates", controlStates == null ? new JSONObject() : controlStates);
                 }
-                snapshot.put("vehicleName", vehicleName);
+                snapshot.put("vehicleName", vehicleName).put("multiVehicle", showVehicleSwitcher);
                 String text = snapshot.toString();
                 if (!text.equals(storedSnapshot)) {
                     storedSnapshot = text;
@@ -1544,7 +1540,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void requestSwitchVehicle(String targetVehicleId, String targetName) {
-        if (targetVehicleId == null || targetVehicleId.isEmpty() || isBusy() || !confirmTitle.isEmpty()) return;
+        if (targetVehicleId == null || targetVehicleId.isEmpty() || isBusy() || controlPending
+                || !switchingVehicleId.isEmpty() || !confirmTitle.isEmpty()) return;
         if (vehiclePickerOpen || settingsOpen) {
             vehiclePickerOpen = false;
             pickerOpenedFromSettings = false;
@@ -1558,6 +1555,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             vibrateFailure();
             return;
         }
+        if (!dashboardHost.canSwitchVehicles() || vehicles.stream().noneMatch(v -> v.id().equals(targetVehicleId))) return;
         if (targetVehicleId.equals(vehicleId)) {
             showToast("当前已是「" + (targetName == null || targetName.isEmpty() ? vehicleName : targetName) + "」");
             return;
@@ -1708,6 +1706,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         clearPending();
         clearConfirmationState();
         assetCache.clearSessionQueues();
+        vehicles = List.of();
         handshakeComplete = false;
         features = null;
         compatibilityNotice = "";
@@ -1857,6 +1856,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         dialConfig = null;
         assetCache.resetForBrandSwitch();
         views.showCarBitmap(assetCache.loadCachedCarImage(brand, vehicleId));
+        vehicles = List.of();
+        showVehicleSwitcher = false;
         storedSnapshot = "";
         prefs.edit().putString(SNAPSHOT_KEY, "").apply();
         setParking(null);
@@ -1890,6 +1891,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             } else {
                 lynkControlLabels = snapshot.optJSONObject("controlLabels");
             }
+            // The snapshot restores the title only. Switch targets come from the current session.
+            showVehicleSwitcher = snapshot.optBoolean("multiVehicle", false);
             storedSnapshot = raw;
             String savedName = snapshot.optString("vehicleName").trim();
             if (!savedName.isEmpty()) vehicleName = savedName;

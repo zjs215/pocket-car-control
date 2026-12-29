@@ -611,6 +611,7 @@ export default {
     squareHudSlots: [],
     vehicles: [],
     canSwitchVehicles: false,
+    showVehicleSwitcher: false,
     vehicleName: '我的座驾',
     vehicleTitleDisplay: '我的座驾',
     vehicleSwitchSummary: '我的座驾',
@@ -722,6 +723,7 @@ export default {
         if (page.isSquareHudLayout !== state.isSquareHudLayout) page.isSquareHudLayout = state.isSquareHudLayout
         syncArray('squareHudSlots', state.squareHudSlots)
         syncArray('vehicles', state.vehicles)
+        if (page.showVehicleSwitcher !== state.showVehicleSwitcher) page.showVehicleSwitcher = state.showVehicleSwitcher
         if (page.canSwitchVehicles !== state.canSwitchVehicles) page.canSwitchVehicles = state.canSwitchVehicles
         if (page.vehicleName !== state.vehicleName) page.vehicleName = state.vehicleName
         if (page.vehicleTitleDisplay !== state.vehicleTitleDisplay) page.vehicleTitleDisplay = state.vehicleTitleDisplay
@@ -800,7 +802,7 @@ export default {
   },
 
   onTapVehicleTitle() {
-    if (this._session && this.canSwitchVehicles) this._session.openVehiclePicker()
+    if (this._session && this.showVehicleSwitcher) this._session.openVehiclePicker()
   },
 
   onLongPressVehicleTitle() {

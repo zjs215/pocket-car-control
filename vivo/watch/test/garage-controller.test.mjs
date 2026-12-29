@@ -1514,7 +1514,7 @@ test('tapping setup refresh while offline triggers pulseReconnect wakeup adverti
   assert.ok(h.getRender().toastText.includes('连接蓝河手表'))
 })
 
-test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage drawer, jump to settings under hidden gear, and obey 35% hold lock', () => {
+test('BlueOS title tap and single-page vertical swipe open picker with focus and preserve hold lock', () => {
   const h = createHarness()
   h.controller.onShow()
   h.controller.onConnectionChange(true)
@@ -1529,7 +1529,7 @@ test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage d
     features: ['confirm', 'cancel', 'refresh', 'switch_vehicle', 'confirm_vehicle_switch']
   })
 
-  // Single-vehicle + hidden settings gear: left-swipe opens Settings directly and survives background status poll
+  // Single vehicle with hidden gear has no switch indicator
   h.controller.onPhoneMessage({
     v: 1,
     id: h.outbound[1].id,
@@ -1546,29 +1546,9 @@ test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage d
     vehicle: { totalKm: 480, updatedAt: 1700005000000, updatedLabel: '刚刚' }
   })
   assert.equal(h.getRender().showSettings, false)
-  assert.equal(h.controller.handleHomeLeftSwipe(), true)
-  assert.equal(h.getRender().settingsOpen, true)
-  // Background status poll with dial.settings=false must not auto-close gesture-opened Settings
-  h.controller.onPhoneMessage({
-    v: 1,
-    id: 'poll_1',
-    type: 'reply',
-    status: 'ready',
-    brand: 'DEEPAL',
-    brandName: '深蓝汽车',
-    vehicleId: 'veh_1',
-    vehicleName: '深蓝 S07',
-    dial: { rev: 1, settings: false },
-    mapped: ['lock', 'climate'],
-    available: ['lock', 'climate'],
-    controlDirections: { lock: 'unlock', climate: 'open' },
-    vehicle: { totalKm: 480, updatedAt: 1700005005000, updatedLabel: '刚刚' }
-  })
-  assert.equal(h.getRender().settingsOpen, true)
-  h.controller.closeSettings()
+  assert.equal(h.getRender().vehicleTitleDisplay, '深蓝 S07')
   assert.equal(h.getRender().settingsOpen, false)
 
-  // Multi-vehicle: left-swipe opens pre-focused drawer (+1), stepPickerFocus cycles, openSettingsFromPicker enters Settings
   const fleet = [
     { id: 'veh_1', name: '深蓝 S07', type: 'car', metric: '480 km' },
     { id: 'veh_2', name: '九号 M95c', type: 'two_wheel', metric: '68 km' },
@@ -1590,7 +1570,29 @@ test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage d
     controlDirections: { lock: 'unlock', climate: 'open' },
     vehicle: { totalKm: 480, updatedAt: 1700005010000, updatedLabel: '刚刚' }
   })
-  assert.equal(h.controller.handleHomeLeftSwipe(), true)
+  const stored = h.store.get(SNAPSHOT_STORAGE_KEY)
+  assert.equal(JSON.parse(stored).multiVehicle, true)
+  assert.equal(JSON.parse(stored).vehicles, undefined)
+  const cold = createHarness({ initialStorage: { [SNAPSHOT_STORAGE_KEY]: stored } })
+  cold.controller.onShow()
+  assert.equal(cold.getRender().vehicleTitleDisplay, '深蓝 S07 ▾')
+  assert.equal(cold.getRender().canSwitchVehicles, false)
+  assert.equal(cold.controller.openVehiclePicker(), false)
+  cold.controller.onConnectionChange(true)
+  cold.controller.onPhoneMessage({
+    v: 1, id: cold.outbound[0].id, type: 'hello-reply', protocol: 1, phoneApp: '1.0.0',
+    brand: 'DEEPAL', features: ['confirm', 'cancel', 'refresh', 'switch_vehicle']
+  })
+  assert.equal(cold.getRender().vehicleTitleDisplay, '深蓝 S07 ▾')
+  assert.equal(cold.controller.openVehiclePicker(), false)
+  cold.controller.onPhoneMessage({
+    v: 1, id: cold.outbound[1].id, type: 'reply', status: 'ready',
+    vehicleId: 'veh_1', vehicleName: '深蓝 S07', vehicle: { totalKm: 480, updatedAt: 1700005010000 }
+  })
+  assert.equal(cold.getRender().vehicleTitleDisplay, '深蓝 S07')
+  assert.equal(JSON.parse(cold.store.get(SNAPSHOT_STORAGE_KEY)).multiVehicle, false)
+
+  assert.equal(h.controller.openVehiclePicker(), true)
   assert.equal(h.getRender().vehiclePickerOpen, true)
   assert.equal(h.getRender().pickerFocusId, 'veh_2')
   assert.equal(h.getRender().vehicles[1].focused, true)
@@ -1631,14 +1633,14 @@ test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage d
   h.controller.holdStart('lock')
   h.advance(300)
   assert.ok(h.getRender().holdProgress >= 35)
-  assert.equal(h.controller.handleHomeLeftSwipe(), false)
+  assert.equal(h.controller.handleSinglePageVerticalSwipe('up'), false)
   assert.equal(h.getRender().vehiclePickerOpen, false)
   h.controller.holdCancel()
 
   h.controller.holdStart('lock')
   h.advance(40)
   assert.ok(h.getRender().holdProgress < 35)
-  assert.equal(h.controller.handleHomeLeftSwipe(), true)
+  assert.equal(h.controller.handleSinglePageVerticalSwipe('up'), true)
   assert.equal(h.getRender().holdingAction, '')
   assert.equal(h.getRender().vehiclePickerOpen, true)
 })
@@ -1791,15 +1793,16 @@ test('BlueOS touch-based home gesture recognizer preserves right-swipe exit, gua
   assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 1, clientX: 280, clientY: 225 }] }), false)
   assert.equal(h.getRender().vehiclePickerOpen, false)
 
-  // 2) Left-swipe via touchstart + touchend opens drawer and suppresses trailing tapSlot
+  // Horizontal drags must not open overlays or dispatch a trailing control click.
   const outboundBefore = h.outbound.length
   assert.equal(h.controller.onHomeTouchStart({ touches: [{ identifier: 2, clientX: 340, clientY: 230 }] }), true)
-  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 2, clientX: 210, clientY: 236 }] }), true)
-  assert.equal(h.getRender().vehiclePickerOpen, true)
-  assert.equal(h.getRender().pickerFocusId, 'veh_2')
+  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 2, clientX: 210, clientY: 236 }] }), false)
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+  assert.equal(h.getRender().settingsOpen, false)
+  assert.equal(h.controller.openVehiclePicker(), false)
+  assert.equal(h.controller.cycleNextVehicle(), false)
   h.controller.tapSlot('lock')
   assert.equal(h.outbound.length, outboundBefore, 'trailing click after swipe must not dispatch prepare')
-  h.controller.closeVehiclePicker()
 
   // 3) Single-page vertical touch swipe selects prev/next vehicle; two-page mode ignores vertical touch swipe
   h.controller.setTwoPageEnabled(false)

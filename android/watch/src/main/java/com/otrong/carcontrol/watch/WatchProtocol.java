@@ -147,8 +147,7 @@ final class WatchProtocol {
     enum HomeGestureAction {
         NONE,
         OPEN_VEHICLE_PICKER_NEXT,
-        OPEN_VEHICLE_PICKER_PREV,
-        OPEN_SETTINGS
+        OPEN_VEHICLE_PICKER_PREV
     }
 
     static int holdProgressLevel(long elapsedMs) {
@@ -172,18 +171,9 @@ final class WatchProtocol {
                 || holdProgressPercent >= GESTURE_HOLD_LOCK_PROGRESS;
     }
 
-    static HomeGestureAction resolveHomeLeftSwipe(boolean homeVisible, boolean hasConfirm,
-                                                  boolean vehiclePickerOpen, boolean settingsOpen,
-                                                  boolean busy, boolean controlPending,
-                                                  boolean switchingVehicle, int holdProgressPercent,
-                                                  boolean canSwitchVehicles) {
-        if (isHomeGestureBlocked(homeVisible, hasConfirm, vehiclePickerOpen, settingsOpen,
-                busy, controlPending, switchingVehicle, holdProgressPercent)) {
-            return HomeGestureAction.NONE;
-        }
-        return canSwitchVehicles
-                ? HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT
-                : HomeGestureAction.OPEN_SETTINGS;
+    static boolean isHomeHorizontalDrag(float startX, float dx, float absDy, int edgeLimitPx, int slopPx) {
+        if (dx > 0 && startX <= edgeLimitPx) return false;
+        return Math.abs(dx) > slopPx && Math.abs(dx) > absDy * 1.8f;
     }
 
     static HomeGestureAction resolveSinglePageVerticalSwipe(boolean homeVisible, boolean twoPageShell,

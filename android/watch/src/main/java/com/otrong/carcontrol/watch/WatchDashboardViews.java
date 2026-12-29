@@ -86,6 +86,7 @@ final class WatchDashboardViews {
         default void onLocalTextScaleChanged(String scaleToken) {}
         default List<WatchProtocol.VehicleOption> availableVehicles() { return List.of(); }
         default String activeVehicleId() { return ""; }
+        default boolean showVehicleSwitcher() { return canSwitchVehicles(); }
         default boolean canSwitchVehicles() { return false; }
         default void onSwitchVehicleRequested(String targetVehicleId, String targetName) {}
         default void onCycleNextVehicleRequested() {}
@@ -355,12 +356,6 @@ final class WatchDashboardViews {
         return WatchProtocol.holdProgressPercent(current.cardFill.getLevel());
     }
 
-    int rootWidth() {
-        return watchRoot != null && watchRoot.getWidth() > 0
-                ? watchRoot.getWidth()
-                : activity.getResources().getDisplayMetrics().widthPixels;
-    }
-
     int rootHeight() {
         return watchRoot != null && watchRoot.getHeight() > 0
                 ? watchRoot.getHeight()
@@ -469,11 +464,11 @@ final class WatchDashboardViews {
             singleSettingsPill.setVisibility(showSettings ? View.VISIBLE : View.GONE);
         }
         if (vehicleNameView != null) {
-            vehicleNameView.setVisibility(showTitle ? View.VISIBLE : View.GONE);
+            vehicleNameView.setVisibility(showTitle || host.showVehicleSwitcher() ? View.VISIBLE : View.GONE);
             if (scaleChanged) applyTextSize(vehicleNameView, lastHasCarBitmap ? 20 : 22, lastHasCarBitmap ? 14 : 16);
         }
         if (singleVehicleNameView != null) {
-            boolean showSingleTitle = showTitle && (!lastHasCarBitmap || host.canSwitchVehicles());
+            boolean showSingleTitle = host.showVehicleSwitcher() || (showTitle && !lastHasCarBitmap);
             singleVehicleNameView.setVisibility(showSingleTitle ? View.VISIBLE : View.GONE);
             if (scaleChanged) applyTextSize(singleVehicleNameView, lastHasCarBitmap ? 15 : 17, lastHasCarBitmap ? 13 : 15);
         }
@@ -530,10 +525,10 @@ final class WatchDashboardViews {
             singleCarView.setVisibility(hasCar ? View.VISIBLE : View.GONE);
         }
         if (vehicleNameView != null) {
-            vehicleNameView.setVisibility(showTitle ? View.VISIBLE : View.GONE);
+            vehicleNameView.setVisibility(showTitle || host.showVehicleSwitcher() ? View.VISIBLE : View.GONE);
         }
         if (singleVehicleNameView != null) {
-            boolean showSingleTitle = showTitle && (!hasCar || host.canSwitchVehicles());
+            boolean showSingleTitle = host.showVehicleSwitcher() || (showTitle && !hasCar);
             singleVehicleNameView.setVisibility(showSingleTitle ? View.VISIBLE : View.GONE);
             applyTextSize(singleVehicleNameView, hasCar ? 15 : 17, hasCar ? 13 : 15);
         }
@@ -768,15 +763,17 @@ final class WatchDashboardViews {
     void renderMeta(MetaState state) {
         currentMotionLabel = state.motionLabel();
         boolean switchable = host.canSwitchVehicles();
-        String titleDisplay = WatchProtocol.formatDisplayTitle(state.vehicleName(), switchable);
+        boolean showSwitcher = host.showVehicleSwitcher();
+        String titleDisplay = WatchProtocol.formatDisplayTitle(state.vehicleName(), showSwitcher);
+        vehicleNameView.setVisibility(showTitle || showSwitcher ? View.VISIBLE : View.GONE);
         vehicleNameView.setText(titleDisplay);
-        vehicleNameView.setClickable(switchable);
+        vehicleNameView.setClickable(showSwitcher);
         vehicleNameView.setLongClickable(switchable);
         if (singleVehicleNameView != null) {
             singleVehicleNameView.setText(titleDisplay);
-            singleVehicleNameView.setClickable(switchable);
+            singleVehicleNameView.setClickable(showSwitcher);
             singleVehicleNameView.setLongClickable(switchable);
-            boolean showSingleTitle = showTitle && (!lastHasCarBitmap || switchable);
+            boolean showSingleTitle = host.showVehicleSwitcher() || (showTitle && !lastHasCarBitmap);
             singleVehicleNameView.setVisibility(showSingleTitle ? View.VISIBLE : View.GONE);
         }
         if (vehicleSwitchBox != null && vehicleSwitchSummaryView != null) {
@@ -1308,11 +1305,7 @@ final class WatchDashboardViews {
     }
 
     private void bindVehicleTitleSwitchInteractions(TextView titleView) {
-        titleView.setOnClickListener(v -> {
-            if (host.canSwitchVehicles()) {
-                chooseVehicleDialog();
-            }
-        });
+        titleView.setOnClickListener(v -> host.onOpenVehiclePickerRequested(1));
         titleView.setOnLongClickListener(v -> {
             if (!host.canSwitchVehicles()) return false;
             host.onCycleNextVehicleRequested();
@@ -1784,7 +1777,7 @@ final class WatchDashboardViews {
 
         vehicleNameView = photoText("我的座驾", 20, 14, Color.rgb(238, 244, 255), true);
         vehicleNameView.setSingleLine(true);
-        vehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
+        vehicleNameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         vehicleNameView.setGravity(Gravity.CENTER);
         vehicleNameView.setMinimumHeight(u(34, 36));
         vehicleNameView.setPadding(r(12), r(4), r(12), r(4));
@@ -2018,7 +2011,7 @@ final class WatchDashboardViews {
 
         singleVehicleNameView = photoText("我的座驾", 17, 15, INK, true);
         singleVehicleNameView.setSingleLine(true);
-        singleVehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
+        singleVehicleNameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         singleVehicleNameView.setGravity(Gravity.CENTER);
         singleVehicleNameView.setMinimumHeight(u(32, 34));
         singleVehicleNameView.setPadding(r(12), r(3), r(12), r(3));

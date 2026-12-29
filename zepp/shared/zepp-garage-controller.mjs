@@ -537,7 +537,6 @@ export function createZeppGarageController(options) {
     closeVehiclePicker: session.closeVehiclePicker,
     stepPickerFocus: session.stepPickerFocus,
     openSettingsFromPicker: session.openSettingsFromPicker,
-    handleHomeLeftSwipe: session.handleHomeLeftSwipe,
     handleSinglePageVerticalSwipe: session.handleSinglePageVerticalSwipe,
     selectVehicle: session.selectVehicle,
     cycleNextVehicle: session.cycleNextVehicle,

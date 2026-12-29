@@ -71,7 +71,7 @@ test('BlueOS resolveSquareWatchDialSpec isolates round watches and resolves squi
   assert.equal(hud.length, 4)
 })
 
-test('BlueOS watch-square controller projects squareDial state and Garage/{index,lite}.ux obey 100% opaque Lite rule', () => {
+test('BlueOS watch-square controller projects squareDial state and Garage/{index,lite}.ux obey 100% opaque Lite rule', t => {
   const outbound = []
   const renders = []
   const ctrl = createGarageController({
@@ -90,6 +90,7 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
     onRender(s) { renders.push(s) }
   })
 
+  t.after(() => ctrl.onDestroy())
   ctrl.onShow()
   ctrl.onConnectionChange(true)
   const hello = outbound[0]
@@ -101,9 +102,10 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
     phoneApp: '1.1.2',
     brand: 'GALAXY',
     vehicleId: 'v_gt',
-    features: ['confirm', 'cancel', 'refresh'],
+    features: ['confirm', 'cancel', 'refresh', 'switch_vehicle'],
     dial: {
       rev: 2,
+      title: false,
       sqStyle: 'squircle_halo',
       sqLayout: 'hud_dock',
       ringCh: 'ev',
@@ -120,6 +122,7 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
     brand: 'GALAXY',
     vehicleId: 'v_gt',
     vehicleName: '星舰7',
+    vehicles: [{ id: 'v_gt', name: '星舰7' }, { id: 'v_e5', name: '银河 E5' }],
     mapped: ['lock', 'climate', 'trunk', 'find'],
     available: ['lock', 'climate', 'trunk', 'find'],
     vehicle: {
@@ -131,6 +134,7 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
     },
     dial: {
       rev: 2,
+      title: false,
       sqStyle: 'squircle_halo',
       sqLayout: 'hud_dock',
       ringCh: 'ev',
@@ -139,6 +143,8 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
   })
 
   const latest = renders[renders.length - 1]
+  assert.equal(latest.showTitle, true)
+  assert.equal(latest.vehicleTitleDisplay, '星舰7 ▾')
   assert.equal(latest.isRound, false)
   assert.equal(latest.squareDialEnabled, true)
   assert.equal(latest.squareHaloEnabled, true)

@@ -4160,9 +4160,37 @@ test('regular confirmation overlay shows phone auth disable hint and clears it o
   }
 })
 
-test('home left-swipe and fixed single-page vertical swipe route multi-car drawer, pre-focus next/prev vehicle, reach settings under hidden gear, and obey 35% hold lock', () => {
+test('multi-car title survives cold start and hello without restoring targets, then follows the live fleet', () => {
+  const values = new Map()
+  const first = start(hapticsFixture(values))
+  const status = {
+    vehicleName: '星耀8', vehicleId: 'veh_a', dial: { rev: 1, title: false },
+    vehicle: { totalKm: 500, updatedAt: 1700000000000 },
+    vehicles: [{ id: 'veh_a', name: '星耀8' }, { id: 'veh_b', name: 'E5' }]
+  }
+  first.hello({ features: ['confirm', 'cancel', 'refresh', 'switch_vehicle'] })
+  first.reply(status)
+  assert.equal(first.page.vehicleTitleDisplay, '星耀8 ▾')
+  const snapshot = JSON.parse(values.get('vehicle-snapshot'))
+  assert.equal(snapshot.multiVehicle, true)
+  assert.equal(snapshot.vehicles, undefined)
+  const next = start(hapticsFixture(values))
+  assert.equal(next.page.vehicleTitleDisplay, '星耀8 ▾')
+  assert.equal(next.page.canSwitchVehicles, false)
+  next.page.onVehicleTitleClick()
+  assert.equal(next.page.vehiclePickerOpen, false)
+  next.hello({ features: ['confirm', 'cancel', 'refresh', 'switch_vehicle'] })
+  assert.equal(next.page.vehicleTitleDisplay, '星耀8 ▾')
+  next.reply({ ...status, vehicles: undefined, dial: { rev: 2, title: true } })
+  assert.equal(next.page.vehicleTitleDisplay, '星耀8')
+  assert.equal(JSON.parse(values.get('vehicle-snapshot')).multiVehicle, false)
+  assert.equal(start(hapticsFixture(values)).page.vehicleTitleDisplay, '星耀8')
+})
+
+test('horizontal drags leave navigation to the system, title tap and single-page vertical swipe open the picker', () => {
   // 1) Round two-page shell (Watch S3 / Watch 4): left-swipe on Page 0 & Page 1
   const roundDual = start({
+    now: 1700001500000,
     native: {
       '@app-module/system.device': {
         getInfo({ success }) { success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' }) }
@@ -4173,7 +4201,7 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
     phoneApp: '0.10.9',
     features: ['confirm', 'cancel', 'refresh', 'switch_vehicle', 'confirm_vehicle_switch']
   })
-  // Single-vehicle + minimalist dial (settings: false): left-swipe opens Settings directly and survives background status poll
+  // Single vehicle with hidden gear: horizontal drags do not open settings
   roundDual.reply({
     brand: 'GALAXY',
     brandName: '吉利银河',
@@ -4201,30 +4229,10 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
   assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 1, clientX: 240, clientY: 224 }] }), false)
   assert.equal(roundDual.page.settingsOpen, false)
 
-  // Left-swipe via touchstart/touchend opens Settings directly under minimalist dial
   roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 2, clientX: 320, clientY: 220 }] })
-  assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 2, clientX: 180, clientY: 226 }] }), true)
-  assert.equal(roundDual.page.settingsOpen, true)
-  assert.equal(roundDual.page.gestureSettingsOverride, true)
-  // Background status poll with dial.settings=false must NOT kick user out of gesture-opened Settings
-  roundDual.page.syncStatus()
-  roundDual.reply({
-    brand: 'GALAXY',
-    brandName: '吉利银河',
-    vehicleId: 'veh_1',
-    vehicleName: '星耀8',
-    dial: { rev: 1, settings: false },
-    mapped: ['lock', 'climate'],
-    available: ['lock', 'climate'],
-    controlDirections: { lock: 'lock', climate: 'open' },
-    vehicle: { totalKm: 1308, updatedAt: 1700001405000, updatedLabel: '10:01' }
-  })
-  assert.equal(roundDual.page.settingsOpen, true)
-  roundDual.page.onOverlaySwipe({ direction: 'right' })
+  assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 2, clientX: 180, clientY: 226 }] }), false)
   assert.equal(roundDual.page.settingsOpen, false)
-  assert.equal(roundDual.page.gestureSettingsOverride, false)
 
-  // Upgrade fleet to 3 vehicles: left-swipe opens Quick Garage Drawer pre-focused on next vehicle (+1)
   const fleet = [
     { id: 'veh_1', name: '星耀8', type: 'car', metric: '1308 km' },
     { id: 'veh_2', name: '小米 SU7', type: 'car', metric: '680 km' },
@@ -4247,7 +4255,12 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
   roundDual.page.onWatchPageChange({ index: 1 })
   assert.equal(roundDual.page.watchPage, 1)
   roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 3, clientX: 320, clientY: 230 }] })
-  roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 170, clientY: 234 }] })
+  assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 170, clientY: 234 }] }), false)
+  roundDual.page.onVehicleTitleClick() // synthetic click after dragging
+  assert.equal(roundDual.page.vehiclePickerOpen, false)
+  assert.equal(roundDual.page.settingsOpen, false)
+  roundDual.advance(550)
+  roundDual.page.onVehicleTitleClick()
   assert.equal(roundDual.page.vehiclePickerOpen, true)
   assert.equal(roundDual.page.pickerFocusId, 'veh_2')
   assert.equal(roundDual.page.vehicles[0].badgeText, '当前')
@@ -4266,28 +4279,21 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
   // Reopen drawer on Page 0 -> tap '进入设置' reaches Settings in 2 steps even when dial.settings=false
   roundDual.page.onWatchPageChange({ index: 0 })
   roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 3, clientX: 320, clientY: 230 }] })
-  roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 170, clientY: 234 }] })
+  assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 170, clientY: 234 }] }), false)
+  roundDual.page.onVehicleTitleClick() // synthetic click after dragging
+  assert.equal(roundDual.page.vehiclePickerOpen, false)
+  assert.equal(roundDual.page.settingsOpen, false)
+  roundDual.advance(550)
+  roundDual.page.onVehicleTitleClick()
   assert.equal(roundDual.page.vehiclePickerOpen, true)
   roundDual.page.openSettingsFromPicker()
   assert.equal(roundDual.page.vehiclePickerOpen, false)
   assert.equal(roundDual.page.settingsOpen, true)
   roundDual.page.closeSettings()
 
-  // Hold-lock gate: >= 35% hold blocks left-swipe; < 35% hold cancels active hold and opens drawer
-  roundDual.page.holdingAction = 'lock'
-  roundDual.page.holdProgress = 40
-  assert.equal(roundDual.page.handleHomeLeftSwipe(), false)
-  assert.equal(roundDual.page.vehiclePickerOpen, false)
-
-  roundDual.page.holdProgress = 20
-  assert.equal(roundDual.page.handleHomeLeftSwipe(), true)
-  assert.equal(roundDual.page.holdingAction, '')
-  assert.equal(roundDual.page.vehiclePickerOpen, true)
-  roundDual.page.closeVehiclePicker()
-
-  // Busy / confirmation gate blocks left-swipe
   roundDual.page.confirmTitle = '解锁车辆'
-  assert.equal(roundDual.page.handleHomeLeftSwipe(), false)
+  roundDual.page.onVehicleTitleClick()
+  assert.equal(roundDual.page.vehiclePickerOpen, false)
   roundDual.page.confirmTitle = ''
 
   // 2) Fixed single-page round shell (circle-two-page = off): up/down swipes pre-focus next (+1) and prev (-1)

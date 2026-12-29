@@ -1294,8 +1294,9 @@ test('Lite applies bandDisplay, vehicleName, and in-flight status preemption on 
   assert.equal(entries.includes('common/images/back.png'), false)
 })
 
-test('Lite left-swipe opens pre-focused vehicle picker for multi-car fleets and ignores settings fallback on single-car fleets', () => {
+test('Lite leaves horizontal navigation to the system and opens multi-car picker on title tap', () => {
   const link = startLite({
+    now: 1700001500000,
     deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' }
   })
   link.hello({ features: ['confirm', 'cancel', 'refresh', 'switch_vehicle'] })
@@ -1309,8 +1310,7 @@ test('Lite left-swipe opens pre-focused vehicle picker for multi-car fleets and 
     controlDirections: { lock: 'lock', climate: 'open' },
     vehicle: { totalKm: 1200, updatedAt: 1700001500000 }
   })
-  // Single car in Lite: no settings screen exists -> left swipe safely returns false
-  assert.equal(link.page.handleHomeLeftSwipe(), false)
+  link.page.onVehicleTitleClick()
   assert.equal(link.page.vehiclePickerOpen, false)
 
   link.page.syncStatus()
@@ -1340,9 +1340,13 @@ test('Lite left-swipe opens pre-focused vehicle picker for multi-car fleets and 
   assert.equal(link.page.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 220, clientY: 204 }] }), false)
   assert.equal(link.page.vehiclePickerOpen, false)
 
-  // Left-swipe via touchstart + touchend opens pre-focused vehicle picker
+  // A left drag and trailing click must not open the picker.
   link.page.onHomeScrollTouchStart({ touches: [{ identifier: 0, clientX: 260, clientY: 200 }] })
-  assert.equal(link.page.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 140, clientY: 205 }] }), true)
+  assert.equal(link.page.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 140, clientY: 205 }] }), false)
+  link.page.onVehicleTitleClick()
+  assert.equal(link.page.vehiclePickerOpen, false)
+  link.advance(550)
+  link.page.onVehicleTitleClick()
   assert.equal(link.page.vehiclePickerOpen, true)
   assert.equal(link.page.pickerFocusId, 'veh_2')
   assert.equal(link.page.vehicles[1].badgeText, '下一辆')

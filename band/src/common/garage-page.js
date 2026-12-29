@@ -85,7 +85,7 @@ const TRIGGER_LONG_PRESS = 'long_press'
 const HOLD_STEP_MS = 140
 const HOLD_STEPS = 5
 const HOLD_SLOP_PX = 12
-const HOME_LEFT_SWIPE_MIN_PX = 48
+const HOME_HORIZONTAL_DRAG_PX = 48
 const HOME_VERTICAL_SWIPE_MIN_PX = 46
 const HOME_EDGE_BACK_GUARD_PX = 32
 const HOME_SWIPE_MAX_DURATION_MS = 700
@@ -459,6 +459,7 @@ export function createGaragePage(options = {}) {
     vehicleType: 'car',
     vehicleGuard: '',
     vehicles: [],
+    showVehicleSwitcher: false,
     vehiclePickerOpen: false,
     pickerFocusId: '',
     switchingVehicleId: '',
@@ -529,12 +530,12 @@ export function createGaragePage(options = {}) {
       return '当前版本 ' + manifest.versionName + '（#' + manifest.versionCode + '）'
     },
     canSwitchVehicles() {
-      return !!(this.linked && Array.isArray(this.vehicles) && this.vehicles.length >= 2
+      return !!(this.linked && this.handshakeComplete && Array.isArray(this.vehicles) && this.vehicles.length >= 2
         && this.supportsRequest(SWITCH_VEHICLE_FEATURE))
     },
     vehicleTitleDisplay() {
       if (!this.vehicleName) return ''
-      return this.canSwitchVehicles ? (this.vehicleName + ' ▾') : this.vehicleName
+      return this.showVehicleSwitcher ? (this.vehicleName + ' ▾') : this.vehicleName
     },
     vehicleSwitchSummary() {
       const count = Array.isArray(this.vehicles) ? this.vehicles.length : 0
@@ -835,6 +836,8 @@ export function createGaragePage(options = {}) {
     this.linkOpenState = 0
     this.linkGeneration = 0
     this.handshakeComplete = false
+    this.vehicles = []
+    this.vehiclePickerOpen = false
     this.timedOutHelloId = ''
     this.phoneApp = ''
     this.protocol = null
@@ -1399,6 +1402,8 @@ export function createGaragePage(options = {}) {
     readSnapshot((snapshot, value) => {
       if (this.destroyed || this.hasReply || this.compatibilityNotice) return
       if (this.vehicleId && snapshot.vehicleId && snapshot.vehicleId !== this.vehicleId) return
+      // Only restore the indicator. Switch targets require a fresh reply.
+      this.showVehicleSwitcher = snapshot.multiVehicle === true
       const brand = this.normalizeBrand(snapshot.brand)
       if (typeof snapshot.vehicleId === 'string' && snapshot.vehicleId.trim()) {
         this.vehicleId = snapshot.vehicleId.trim()
@@ -1419,7 +1424,7 @@ export function createGaragePage(options = {}) {
         this.dialScale = snapshot.dial.scale === 'S' || snapshot.dial.scale === 'L' ? snapshot.dial.scale : 'M'
         this.showSettings = snapshot.dial.settings !== false
       }
-      if (this.dial && this.dial.title === false) {
+      if (!this.showVehicleSwitcher && this.dial && this.dial.title === false) {
         this.vehicleName = ''
       } else if (typeof snapshot.vehicleName === 'string' && snapshot.vehicleName.trim()) {
         this.vehicleName = normalizeVehicleName(snapshot.vehicleName)
@@ -2659,14 +2664,20 @@ export function createGaragePage(options = {}) {
   },
 
   onVehicleTitleClick(event) {
-    if (!this.canSwitchVehicles || this.confirmTitle) return
+    if (!this.showVehicleSwitcher || this.confirmTitle || this.controlPending || this.switchingVehicleId) return
+    if (Date.now() <= this.suppressTileClickUntil) return
     if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
     this.suppressRangeToggleUntil = Date.now() + 450
+    if (!this.canSwitchVehicles) {
+      this.showToast('等待手机同步车辆')
+      return
+    }
     this.openVehiclePicker()
   },
 
   onVehicleTitleLongPress(event) {
-    if (!this.canSwitchVehicles || this.confirmTitle || this.busy || this.switchingVehicleId) return
+    if (!this.canSwitchVehicles || this.confirmTitle || this.busy || this.controlPending || this.switchingVehicleId) return
+    if (Date.now() <= this.suppressTileClickUntil) return
     if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
     this.suppressRangeToggleUntil = Date.now() + 600
     const list = this.vehicles || []
@@ -2752,27 +2763,6 @@ export function createGaragePage(options = {}) {
     return false
   },
 
-  handleHomeLeftSwipe() {
-    this.homeTouchGesture = null
-    if (this.homePhase !== 'ready' || this.isHomeGestureBlocked()) return false
-    this.cancelHold()
-    this.clearControlsPull()
-    this.suppressTileClickUntil = Date.now() + 500
-    this.suppressRangeToggleUntil = Date.now() + 500
-    if (this.canSwitchVehicles && this.handshakeComplete) {
-      this.vibrateShort()
-      return this.openVehiclePicker(1)
-    }
-    if (!LITE) {
-      this.gestureSettingsOverride = true
-      this.vibrateShort()
-      this.openSettings()
-      if (!this.settingsOpen) this.gestureSettingsOverride = false
-      return !!this.settingsOpen
-    }
-    return false
-  },
-
   handleSinglePageVerticalSwipe(direction) {
     this.homeTouchGesture = null
     if (this.homePhase !== 'ready' || this.useTwoPageShell || this.isHomeGestureBlocked()) return false
@@ -2837,7 +2827,6 @@ export function createGaragePage(options = {}) {
     const gesture = this.homeTouchGesture
     this.homeTouchGesture = null
     if (!gesture || this.homePhase !== 'ready' || this.isHomeGestureBlocked()) return false
-    if (Date.now() - gesture.startedAt > HOME_SWIPE_MAX_DURATION_MS) return false
     const touch = this.extractEndTouchPoint(event, gesture.id)
     const pt = this.readTouchCoordinates(touch)
     if (!pt) return false
@@ -2845,9 +2834,13 @@ export function createGaragePage(options = {}) {
     const dy = pt.y - gesture.startY
     const absDx = Math.abs(dx)
     const absDy = Math.abs(dy)
-    if (dx <= -HOME_LEFT_SWIPE_MIN_PX && absDx >= absDy * HOME_SWIPE_AXIS_RATIO) {
-      return this.handleHomeLeftSwipe()
+    if (absDx >= HOME_HORIZONTAL_DRAG_PX && absDx >= absDy * HOME_SWIPE_AXIS_RATIO) {
+      // Leave navigation to the system, but ignore a synthetic click after a drag.
+      this.suppressTileClickUntil = Date.now() + 500
+      this.suppressRangeToggleUntil = Date.now() + 500
+      return false
     }
+    if (Date.now() - gesture.startedAt > HOME_SWIPE_MAX_DURATION_MS) return false
     if (gesture.allowVertical && !this.useTwoPageShell && absDy >= HOME_VERTICAL_SWIPE_MIN_PX && absDy >= absDx * HOME_SWIPE_AXIS_RATIO) {
       return this.handleSinglePageVerticalSwipe(dy < 0 ? 'up' : 'down')
     }
@@ -2873,12 +2866,13 @@ export function createGaragePage(options = {}) {
   },
 
   requestSwitchVehicle(targetId, targetName) {
-    if (!targetId || this.busy || this.confirmTitle) return
+    if (!targetId || this.busy || this.confirmTitle || this.controlPending || this.switchingVehicleId) return
     if (!this.linked || !this.handshakeComplete) {
       this.showToast('请先连接手机后切换车辆')
       this.vibrateFailure()
       return
     }
+    if (!this.canSwitchVehicles || !this.vehicles.some(item => item.id === targetId)) return
     if (targetId === this.vehicleId) {
       this.showToast('当前已是「' + (targetName || this.vehicleName) + '」')
       return
@@ -3411,6 +3405,9 @@ export function createGaragePage(options = {}) {
     this.iconSyncTargets = {}
     this.iconSyncQueue = []
     this.iconSync = null
+    this.vehicles = []
+    this.showVehicleSwitcher = false
+    this.vehiclePickerOpen = false
     this.storedSnapshot = null
     writeSnapshot("", () => {})
     this.displayParking(null, '')
@@ -3475,7 +3472,7 @@ export function createGaragePage(options = {}) {
         this.receiveDial(reply.dial)
         dialChanged = reply.dial.rev !== prevRev
       }
-      if (this.dial && this.dial.title === false) {
+      if (!this.showVehicleSwitcher && this.dial && this.dial.title === false) {
         this.vehicleName = ''
       } else if (typeof reply.vehicleName === 'string' && reply.vehicleName.trim()) {
         this.vehicleName = normalizeVehicleName(reply.vehicleName)
@@ -3671,9 +3668,11 @@ export function createGaragePage(options = {}) {
     if (nextVid) this.vehicleId = nextVid
     this.vehicleType = reply.vehicleType === 'two_wheel' ? 'two_wheel' : 'car'
     this.vehicleGuard = typeof reply.vehicleGuard === 'string' ? reply.vehicleGuard.trim() : ''
-    this.vehicles = parseWireVehicles(reply.vehicles, this.vehicleId)
     this.switchingVehicleId = ''
     this.applyBrand(reply.brand, reply.brandName, sameBrandVidChanged)
+    this.vehicles = parseWireVehicles(reply.vehicles, this.vehicleId)
+    this.showVehicleSwitcher = this.vehicles.length >= 2 && this.supportsRequest(SWITCH_VEHICLE_FEATURE)
+    if (!this.showVehicleSwitcher && this.vehiclePickerOpen) this.closeVehiclePicker()
     this.refreshBeforePrepare = typeof reply.refreshBeforePrepare === 'boolean'
       ? reply.refreshBeforePrepare : ['LIXIANG', 'CHANGAN'].includes(this.brand)
     this.receiveTheme(reply.theme)
@@ -3741,7 +3740,7 @@ export function createGaragePage(options = {}) {
     this.emptyLabel = externalBrand && reply.brandControls !== true ? '当前品牌仅支持读取车况' : '请在手机「口袋车控」添加' + this.brandName() + '组件'
     this.syncActionIconMetadata(reply.actionIcons)
     this.updateRows()
-    if (this.dial && this.dial.title === false) {
+    if (!this.showVehicleSwitcher && this.dial && this.dial.title === false) {
       this.vehicleName = ''
     } else if (typeof reply.vehicleName === 'string') {
       this.vehicleName = normalizeVehicleName(reply.vehicleName)
@@ -3763,7 +3762,7 @@ export function createGaragePage(options = {}) {
       const snapshot = vehicle.updatedAt > 0 || this.parkingSpot
         ? JSON.stringify(Object.assign({}, cacheReading, { brand: this.brand, brandName: this.externalBrandName,
           vehicleId: this.vehicleId, vehicleType: this.vehicleType, mapped: this.mapped,
-          vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels },
+          vehicleName: this.vehicleName, multiVehicle: this.showVehicleSwitcher, controlLabels: this.lynkControlLabels },
         this.dial ? { dial: this.dial } : {},
         this.brand === 'LYNKCO' ? { controlStates: this.controlStates } : {}))
         : ''
@@ -4109,7 +4108,7 @@ export function createGaragePage(options = {}) {
         this.carImageFromCache = false
       }
     }
-    if (dial.title === false && this.vehicleName) {
+    if (!this.showVehicleSwitcher && dial.title === false && this.vehicleName) {
       this.vehicleName = ''
     }
     this.syncOuterRingCache()
@@ -4243,6 +4242,8 @@ export function createGaragePage(options = {}) {
     this.openTimer = null
     if (!replyError) this.linkOpenState = 0
     this.handshakeComplete = false
+    this.vehicles = []
+    this.vehiclePickerOpen = false
     this.timedOutHelloId = ''
     this.phoneApp = ''
     this.protocol = null

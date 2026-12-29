@@ -114,14 +114,16 @@ public final class WatchVehicleSwitchTest {
     }
 
     @Test
-    public void routesHomeLeftSwipeAndSinglePageVerticalSwipeWithStrictHoldAndBusyGates() {
-        // Multi-vehicle home left swipe -> pre-focused Quick Garage Drawer
-        assertEquals(WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, false, 0, true));
-        // Single-vehicle home left swipe -> direct Settings entry (even when gear button is hidden)
-        assertEquals(WatchProtocol.HomeGestureAction.OPEN_SETTINGS,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, false, 34, false));
+    public void horizontalDragsCancelTitleClicksButLeaveEdgeBackAndVerticalScrollAlone() {
+        assertTrue(WatchProtocol.isHomeHorizontalDrag(220, -85, 4, 36, 20));
+        assertTrue(WatchProtocol.isHomeHorizontalDrag(100, 85, 4, 36, 20));
+        assertFalse(WatchProtocol.isHomeHorizontalDrag(24, 85, 4, 36, 20));
+        assertFalse(WatchProtocol.isHomeHorizontalDrag(220, -5, 2, 36, 20));
+        assertFalse(WatchProtocol.isHomeHorizontalDrag(220, -40, 90, 36, 20));
+    }
 
+    @Test
+    public void routesSinglePageVerticalSwipeWithStrictHoldAndBusyGates() {
         // 35% hold lock gate & busy / overlay gates block accidental cross-car gestures
         assertEquals(0, WatchProtocol.holdProgressPercent(0));
         assertEquals(15, WatchProtocol.holdProgressPercent(1500));
@@ -130,21 +132,21 @@ public final class WatchVehicleSwitchTest {
         assertEquals(100, WatchProtocol.holdProgressPercent(10_000));
 
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, false, 35, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, false, false, 35, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(false, false, false, false, false, false, false, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(false, false, false, false, false, false, false, false, 0, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, true, false, false, false, false, false, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, true, false, false, false, false, false, 0, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, true, false, false, false, false, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, true, false, false, false, false, 0, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, true, false, false, false, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, true, false, false, false, 0, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, true, false, false, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, true, false, false, 0, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, true, false, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, true, false, 0, true, -80f));
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
-                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, true, 0, true));
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, false, true, 0, true, -80f));
 
         // Single-page vertical swipe: blocked on two-page shell, opens next (+1) on up-swipe and prev (-1) on down-swipe
         assertEquals(WatchProtocol.HomeGestureAction.NONE,
@@ -164,6 +166,8 @@ public final class WatchVehicleSwitchTest {
         assertTrue(WatchProtocol.shouldInterceptBack(false, true, false, false, 0));
 
         // Left-edge right-swipe exits on Page 0 / Single-Page, navigates back on Page 1, and ignores non-edge or diagonal drags
+        assertEquals(WatchProtocol.EdgeRightSwipeOutcome.NONE,
+                WatchProtocol.resolveHomeEdgeRightSwipe(false, 240f, -128f, 4f, 36, 72));
         assertEquals(WatchProtocol.EdgeRightSwipeOutcome.EXIT_ACTIVITY,
                 WatchProtocol.resolveHomeEdgeRightSwipe(false, 24f, 96f, 18f, 36, 72));
         assertEquals(WatchProtocol.EdgeRightSwipeOutcome.NAVIGATE_BACK,
