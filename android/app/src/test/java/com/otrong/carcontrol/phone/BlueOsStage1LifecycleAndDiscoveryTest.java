@@ -66,19 +66,25 @@ public final class BlueOsStage1LifecycleAndDiscoveryTest {
 
         List<BlueOsWatchLink.WakeFilterSpec> extendedSpecs = BlueOsWatchLink.buildExtendedWakeScanFilterSpecs(
                 "C4:12:34:56:CD:03", "6A:11:22:33:44:55", "vivo WATCH 6 C5F");
-        assertEquals(6, extendedSpecs.size());
+        assertEquals(8, extendedSpecs.size());
 
         boolean foundFullName = false;
         boolean foundShortName = false;
+        boolean foundBleTransportName = false;
+        boolean found10CharPrefix = false;
         for (BlueOsWatchLink.WakeFilterSpec spec : extendedSpecs) {
             assertFalse(spec.isWildcard());
             if (spec.kind() == BlueOsWatchLink.WakeFilterKind.DEVICE_NAME) {
                 if ("vivo WATCH 6 C5F".equals(spec.value())) foundFullName = true;
                 if ("vivo WATCH 6".equals(spec.value())) foundShortName = true;
+                if ("vivo WATCH 6-BLE".equals(spec.value())) foundBleTransportName = true;
+                if ("vivo WATCH".equals(spec.value())) found10CharPrefix = true;
             }
         }
         assertTrue(foundFullName);
         assertTrue(foundShortName);
+        assertTrue(foundBleTransportName);
+        assertTrue(found10CharPrefix);
     }
 
     @Test

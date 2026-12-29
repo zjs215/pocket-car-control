@@ -423,6 +423,60 @@ final class BlueOsWatchLink implements WearTransport {
         return !viaScan && passiveWakeScanRunning && !willEscalateToActiveScan;
     }
 
+    static final int STALE_CACHED_BLE_DEMOTE_FAILURE_THRESHOLD = 2;
+    static final int STALE_CACHED_BLE_EVICT_FAILURE_THRESHOLD = 3;
+
+    static boolean shouldTreatCachedBleRpaAsStale(String cachedBleAddress,
+                                                  String boundAddress,
+                                                  boolean cachedBleGattConnected,
+                                                  boolean boundBleGattConnected,
+                                                  int consecutiveFailures) {
+        String cached = cachedBleAddress == null ? "" : cachedBleAddress.trim();
+        if (cached.isEmpty() || cachedBleGattConnected || boundBleGattConnected) {
+            return false;
+        }
+        String bound = boundAddress == null ? "" : boundAddress.trim();
+        if (!bound.isEmpty() && cached.equalsIgnoreCase(bound)) {
+            return false;
+        }
+        return consecutiveFailures >= STALE_CACHED_BLE_DEMOTE_FAILURE_THRESHOLD;
+    }
+
+    static boolean shouldEvictStaleCachedBleRpa(String cachedBleAddress,
+                                                String boundAddress,
+                                                boolean cachedBleGattConnected,
+                                                boolean boundBleGattConnected,
+                                                int consecutiveFailures) {
+        return consecutiveFailures >= STALE_CACHED_BLE_EVICT_FAILURE_THRESHOLD
+                && shouldTreatCachedBleRpaAsStale(
+                        cachedBleAddress, boundAddress,
+                        cachedBleGattConnected, boundBleGattConnected, consecutiveFailures);
+    }
+
+    static boolean shouldPreferImmediateActiveScanOverStaleDirectConnect(int consecutiveFailures,
+                                                                         boolean boundBleGattConnected,
+                                                                         boolean cachedBleGattConnected,
+                                                                         boolean canEscalateToActiveScan) {
+        return consecutiveFailures >= STALE_CACHED_BLE_DEMOTE_FAILURE_THRESHOLD
+                && !boundBleGattConnected
+                && !cachedBleGattConnected
+                && canEscalateToActiveScan;
+    }
+
+    static boolean isFreshRotatedRpaNameWake(ScanMatchKind match,
+                                             String boundAddress,
+                                             String cachedBleAddress,
+                                             String scannedAddress) {
+        if (match != ScanMatchKind.BOUND_ADDRESS_ONLY) return false;
+        String scanned = scannedAddress == null ? "" : scannedAddress.trim();
+        if (scanned.isEmpty()) return false;
+        String bound = boundAddress == null ? "" : boundAddress.trim();
+        if (!bound.isEmpty() && bound.equalsIgnoreCase(scanned)) return false;
+        String cached = cachedBleAddress == null ? "" : cachedBleAddress.trim();
+        if (!cached.isEmpty() && cached.equalsIgnoreCase(scanned)) return false;
+        return true;
+    }
+
     static boolean shouldResetRetryOnInteractiveWake(boolean wasScreenInteractive,
                                                      boolean gattIdle,
                                                      boolean activeConnectScanRunning,
@@ -1572,8 +1626,16 @@ final class BlueOsWatchLink implements WearTransport {
         boolean cachedBleConnected = !cachedBle.isEmpty()
                 && ((!liveBlePeer.isEmpty() && liveBlePeer.equalsIgnoreCase(cachedBle))
                         || isAddressBleGattConnected(cachedBle));
+        if (shouldEvictStaleCachedBleRpa(
+                cachedBle, bound, cachedBleConnected, boundBleConnected, consecutiveConnectFailures)) {
+            lastConnectedBleAddress = "";
+            prefs.edit().remove(PREF_BLE_ADDRESS).apply();
+            cachedBle = "";
+            logEvent("evict_stale_ble_rpa", false);
+        }
         if (!boundBleConnected && !cachedBleConnected) {
-            UnnamedProbeSelection unnamedProbe = pickUnnamedConnectedBleProbeCandidate(SystemClock.elapsedRealtime());
+            long probeNow = SystemClock.elapsedRealtime();
+            UnnamedProbeSelection unnamedProbe = pickUnnamedConnectedBleProbeCandidate(probeNow);
             if (!unnamedProbe.address().isEmpty()) {
                 try {
                     BluetoothDevice unnamedDevice = adapter.getRemoteDevice(unnamedProbe.address());
@@ -1585,6 +1647,26 @@ final class BlueOsWatchLink implements WearTransport {
                     }
                 } catch (IllegalArgumentException ignored) {
                 }
+            }
+        }
+        if (!boundBleConnected && !cachedBleConnected) {
+            long scanNow = SystemClock.elapsedRealtime();
+            boolean staleCached = shouldTreatCachedBleRpaAsStale(
+                    cachedBle, bound, false, false, consecutiveConnectFailures);
+            boolean hasFreshCached = !cachedBle.isEmpty() && !staleCached;
+            boolean canEscalateNow = shouldEscalateToActiveRpaScan(
+                    false,
+                    hasScanPermission(),
+                    false,
+                    scanNow,
+                    lastActiveScanEndMs,
+                    canStartBleScan(scanNow, recentScanStartsMs),
+                    screenInteractive,
+                    hasFreshCached);
+            if (shouldPreferImmediateActiveScanOverStaleDirectConnect(
+                    consecutiveConnectFailures, false, false, canEscalateNow)) {
+                startActiveConnectScan();
+                return;
             }
         }
         String dialAddress = selectPreferredDirectAddress(
@@ -1667,6 +1749,10 @@ final class BlueOsWatchLink implements WearTransport {
                                         String connectingStatus) {
         long now = SystemClock.elapsedRealtime();
         boolean passiveWakeRunning = activeScanner != null && !activeConnectScanRunning;
+        String activeCachedBle = effectiveCachedBleAddress();
+        boolean hasFreshCachedBle = !activeCachedBle.isEmpty()
+                && !shouldTreatCachedBleRpaAsStale(
+                        activeCachedBle, targetAddress(), targetBleConnected, false, consecutiveConnectFailures);
         boolean willEscalate = shouldEscalateToActiveRpaScan(
                 viaScan,
                 hasScanPermission(),
@@ -1675,7 +1761,7 @@ final class BlueOsWatchLink implements WearTransport {
                 lastActiveScanEndMs,
                 canStartBleScan(now, recentScanStartsMs),
                 screenInteractive,
-                !effectiveCachedBleAddress().isEmpty());
+                hasFreshCachedBle);
         if (!shouldKeepPassiveWakeScanDuringDirectConnect(viaScan, passiveWakeRunning, willEscalate)) {
             stopBleScan();
         }
@@ -1729,6 +1815,10 @@ final class BlueOsWatchLink implements WearTransport {
             boolean liveBleNow = currentAttemptTargetBleConnected
                     || isAddressBleGattConnected(currentAttemptAddress);
             long now = SystemClock.elapsedRealtime();
+            String wdCachedBle = effectiveCachedBleAddress();
+            boolean wdFreshCachedBle = !wdCachedBle.isEmpty()
+                    && !shouldTreatCachedBleRpaAsStale(
+                            wdCachedBle, targetAddress(), liveBleNow, false, consecutiveConnectFailures);
             if (shouldEscalateToActiveRpaScan(
                     connectingViaScanDevice,
                     hasScanPermission(),
@@ -1737,7 +1827,7 @@ final class BlueOsWatchLink implements WearTransport {
                     lastActiveScanEndMs,
                     canStartBleScan(now, recentScanStartsMs),
                     screenInteractive,
-                    !effectiveCachedBleAddress().isEmpty())) {
+                    wdFreshCachedBle)) {
                 boolean initialAttempt = consecutiveConnectFailures == 0;
                 teardownGatt("direct_connect_watchdog", false);
                 if (initialAttempt) {
@@ -1895,6 +1985,10 @@ final class BlueOsWatchLink implements WearTransport {
                             boolean liveBleNow = currentAttemptTargetBleConnected
                                     || isAddressBleGattConnected(currentAttemptAddress);
                             long now = SystemClock.elapsedRealtime();
+                            String errCachedBle = effectiveCachedBleAddress();
+                            boolean errFreshCachedBle = !errCachedBle.isEmpty()
+                                    && !shouldTreatCachedBleRpaAsStale(
+                                            errCachedBle, targetAddress(), liveBleNow, false, consecutiveConnectFailures);
                             if (shouldEscalateToActiveRpaScan(
                                     connectingViaScanDevice,
                                     hasScanPermission(),
@@ -1903,7 +1997,7 @@ final class BlueOsWatchLink implements WearTransport {
                                     lastActiveScanEndMs,
                                     canStartBleScan(now, recentScanStartsMs),
                                     screenInteractive,
-                                    !effectiveCachedBleAddress().isEmpty())) {
+                                    errFreshCachedBle)) {
                                 teardownGatt("conn_status_" + status, false);
                                 logEvent("conn_fallback_scan_" + status, false);
                                 startActiveConnectScan();
@@ -2586,13 +2680,15 @@ final class BlueOsWatchLink implements WearTransport {
                                                                  String boundName) {
         List<WakeFilterSpec> base = buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
         String normalizedBound = boundName == null ? "" : boundName.trim();
-        String normalizedCached = cachedBleAddress == null ? "" : cachedBleAddress.trim();
         String shortened = shortenedBleAdvWatchName(boundName);
         String altFull = alternateSpacingWatchModelName(normalizedBound);
         String altShort = alternateSpacingWatchModelName(!shortened.isEmpty() ? shortened : boundName);
-        boolean uncachedDualMode = normalizedCached.isEmpty()
-                && BlueOsBleFrames.isLikelyBlueOsWatchName(normalizedBound);
-        if (shortened.isEmpty() && altFull.isEmpty() && altShort.isEmpty() && !uncachedDualMode) {
+        // Keep -BLE and 10-char prefix ("vivo WATCH" / "iQOO WATCH") hardware ScanFilters active even
+        // after Session 1 caches an initial BLE RPA: when vivo Health is restricted (gatt=false) and
+        // the user re-enters 腕上车控 a 2nd time, BlueOS rotates to a new BLE RPA whose 31-byte ADV
+        // omits custom 128-bit SERVICE_UUIDs and relies on dual-mode BLE name filters to wake!
+        boolean dualModeWatch = BlueOsBleFrames.isLikelyBlueOsWatchName(normalizedBound);
+        if (shortened.isEmpty() && altFull.isEmpty() && altShort.isEmpty() && !dualModeWatch) {
             return base;
         }
         List<WakeFilterSpec> extended = new ArrayList<>(base.size() + 6);
@@ -2600,7 +2696,7 @@ final class BlueOsWatchLink implements WearTransport {
         addUniqueDeviceNameFilterSpec(extended, shortened);
         addUniqueDeviceNameFilterSpec(extended, altShort);
         addUniqueDeviceNameFilterSpec(extended, altFull);
-        if (uncachedDualMode) {
+        if (dualModeWatch) {
             String stem = !shortened.isEmpty() ? shortened : normalizedBound;
             if (!stem.toLowerCase(Locale.ROOT).endsWith("-ble")
                     && !stem.toLowerCase(Locale.ROOT).endsWith("_ble")
@@ -2845,9 +2941,12 @@ final class BlueOsWatchLink implements WearTransport {
                         requireServiceSignalForPassiveWake = false;
                     }
                     ScanMatchKind match = evaluateScanResult(result);
-                    if (!shouldConnectOnScanMatch(match, false, suppressBoundOnly)) return;
                     String scannedAddr = result != null && result.getDevice() != null
                             ? result.getDevice().getAddress() : "";
+                    boolean effectiveSuppressBoundOnly = suppressBoundOnly
+                            && !isFreshRotatedRpaNameWake(
+                                    match, targetAddress(), effectiveCachedBleAddress(), scannedAddr);
+                    if (!shouldConnectOnScanMatch(match, false, effectiveSuppressBoundOnly)) return;
                     if (gatt != null && !shouldPreemptInFlightConnectOnWakeScan(
                             handshake,
                             connectingViaScanDevice,
