@@ -77,6 +77,7 @@ android {
         }
     }
 
+    sourceSets.main.java.srcDir '../shared-wear/src/main/java'
     sourceSets.main.assets.srcDir assetsDir
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
