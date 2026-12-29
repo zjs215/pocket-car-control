@@ -689,6 +689,9 @@ final class WearDialStudioModel {
 
     static String bandStylePillLabel(PreviewFrame bezel, WearDialConfig.BandStyle style) {
         if (style == null) return "";
+        if (style == WearDialConfig.BandStyle.PERIMETER_RING) {
+            return bezel == PreviewFrame.CAPSULE ? "跑道外圈环" : "贴边外圈环";
+        }
         if (style == WearDialConfig.BandStyle.SIDE_PILLAR) {
             return bezel == PreviewFrame.RECT ? "窄矩液态立柱" : "胶囊液态立柱";
         }
@@ -852,6 +855,15 @@ final class WearDialStudioModel {
         }
 
         if (activeBezel == PreviewFrame.RECT) {
+            if (safeRectStyle == WearDialConfig.BandStyle.PERIMETER_RING
+                    && safeRectCar == WearDialConfig.BandCarView.STANDARD
+                    && s == WearDialConfig.TextScale.MEDIUM
+                    && !car.disablesCarImage()
+                    && !showBars
+                    && showTitle
+                    && !minimalMeta) {
+                return WearDialConfig.Preset.PRO_PERIMETER_RING;
+            }
             if (safeRectStyle == WearDialConfig.BandStyle.TWIN_RAIL
                     && safeRectCar == WearDialConfig.BandCarView.STANDARD
                     && s == WearDialConfig.TextScale.MEDIUM
@@ -882,6 +894,15 @@ final class WearDialStudioModel {
         }
 
         if (activeBezel == PreviewFrame.CAPSULE) {
+            if (safeCapStyle == WearDialConfig.BandStyle.PERIMETER_RING
+                    && safeCapCar == WearDialConfig.BandCarView.HEADLIGHT_CROP
+                    && s == WearDialConfig.TextScale.MEDIUM
+                    && !car.disablesCarImage()
+                    && !showBars
+                    && showTitle
+                    && !minimalMeta) {
+                return WearDialConfig.Preset.CAPSULE_PERIMETER_RING;
+            }
             if (safeCapStyle == WearDialConfig.BandStyle.CROWN_ARC
                     && safeCapCar == WearDialConfig.BandCarView.HEADLIGHT_CROP
                     && s == WearDialConfig.TextScale.MEDIUM
@@ -1051,7 +1072,9 @@ final class WearDialStudioModel {
         }
         boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
         String stylePart = switch (safeStyle) {
-            case SQUIRCLE_HALO -> "澎湃 G2 超椭圆连续曲率能量环贴合方表四边，Wear OS 息屏自动降为 1.5dp 防烧屏细框；";
+            case SQUIRCLE_HALO -> twoWheel
+                    ? "澎湃 G2 圆角贴边外圈进度环按真实电量%顺时针环绕四边，Wear OS 息屏自动降为 1.5dp 防烧屏细框；"
+                    : "澎湃 G2 圆角贴边外圈进度环（油电双能自动左电右油双 C 贴边环抱，纯电/纯油 360° 顺时针环绕），Wear OS 息屏降为 1.5dp 细框；";
             case DUAL_RAIL -> twoWheel
                     ? "左右对称双侧能量立轨映射实时电量%，低电量自动切换琥珀预警色；"
                     : "左翼翡翠绿纯电轨 + 右翼冰晶蓝燃油轨对称夹持，一眼读清增程/插混双能余量；";
@@ -1076,11 +1099,18 @@ final class WearDialStudioModel {
         String scopePrefix = capsule ? "【胶囊手环独立配置】" : "【窄矩手环独立配置】";
         if (!safeStyle.isEnabled() && safeCar == WearDialConfig.BandCarView.STANDARD) {
             return capsule
-                    ? scopePrefix + "默认标准胶囊布局；推荐「上下天际弧 + 前脸大灯特写」解决 192×490 跑道屏整车偏小痛点（与窄矩手环配置互不干扰）。"
-                    : scopePrefix + "默认标准窄矩布局；推荐「双翼能量侧轨」或「上下天际弧」释放 336×480 手环 Pro 纵向视野（与胶囊手环配置互不干扰）。";
+                    ? scopePrefix + "默认标准胶囊布局；推荐「跑道外圈环」或「上下天际弧」搭配前脸大灯特写（与窄矩手环配置互不干扰）。"
+                    : scopePrefix + "默认标准窄矩布局；推荐「贴边外圈环」、「双翼能量侧轨」或「上下天际弧」（与胶囊手环配置互不干扰）。";
         }
         boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
         String stylePart = switch (safeStyle) {
+            case PERIMETER_RING -> capsule
+                    ? (twoWheel
+                            ? "贴合跑道屏上下半圆穹顶与双侧直轨的 360° 跑道外圈进度条展示实时电量%；"
+                            : "贴合跑道屏上下半圆穹顶与双侧直轨的外圈进度条（油电双能自动左电右油双 C 跑道环抱，纯电/纯油 360° 顺时针环绕）；")
+                    : (twoWheel
+                            ? "贴合窄矩四角的 360° 圆角贴边外圈进度条展示实时电量%；"
+                            : "贴合窄矩四角的圆角贴边外圈进度条（油电双能自动左电右油双 C 贴边环抱，纯电/纯油 360° 顺时针环绕）；");
             case TWIN_RAIL -> twoWheel
                     ? "加宽左右双翼纵向光轨同步映射电量%，搭配居中车名与高对比胶囊读数；"
                     : "加宽左右双翼纵向光轨（左翡翠绿纯电 + 右冰晶蓝燃油），搭配居中车名与高对比分色油电胶囊；";

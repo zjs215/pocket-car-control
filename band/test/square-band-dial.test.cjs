@@ -12,7 +12,7 @@ function loadSquareBandModule() {
     .replace(/export\s+function\s+/g, 'function ')
   const ctx = {}
   vm.runInNewContext(
-    ringSrc + '\n' + sbSrc + '\nthis.__exports = { createDisabledSquareBandSpec, resolveVelaSquareBandSpec, buildVelaSquareHudSlots };',
+    ringSrc + '\n' + sbSrc + '\nthis.__exports = { computePerimeterRingSegments, createDisabledSquareBandSpec, resolveVelaSquareBandSpec, buildVelaSquareHudSlots };',
     ctx
   )
   return ctx.__exports
@@ -525,4 +525,142 @@ test('Vela Standard and Lite templates mount non-clickable Child 0 square/band p
   assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:|background-color:\s*\{\{/.test(liteUx), false)
   assert.equal(/circleSingleShell|round-dial|\.round-|-circle/.test(liteUx), false)
   assert.equal(/position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:/.test(baseCss), false)
+})
+
+test('Outer perimeter progress ring supports Square (squircle_halo), Narrow-Rect (perimeter_ring), and Capsule Stadium (perimeter_ring) in single-360 and PHEV dual C-ring modes', () => {
+  const { computePerimeterRingSegments, resolveVelaSquareBandSpec } = loadSquareBandModule()
+
+  // 1. Single-channel 360-deg clockwise rounded-rect at 50%: entire right half filled, left half 0%
+  const cw50 = computePerimeterRingSegments({
+    stadium: false,
+    isDual: false,
+    primaryPct: 50
+  })
+  assert.equal(cw50.isStadium, false)
+  assert.equal(cw50.hasHorizBars, true)
+  assert.equal(cw50.topRightPct, 100)
+  assert.equal(cw50.cornerTrPct, 100)
+  assert.equal(cw50.rightEdgePct, 100)
+  assert.equal(cw50.cornerBrPct, 100)
+  assert.equal(cw50.bottomRightPct, 100)
+  assert.equal(cw50.bottomLeftPct, 0)
+  assert.equal(cw50.leftEdgePct, 0)
+  assert.equal(cw50.topLeftPct, 0)
+
+  // 2. Square Watch squircle_halo on PHEV (电 58% · 油 88%): Left Electric C-ring + Right Fuel C-ring
+  const sqDualHalo = resolveVelaSquareBandSpec({
+    profile: 'square',
+    lite: false,
+    dial: { sqStyle: 'squircle_halo', sqLayout: 'bento_2x2' },
+    electricPercent: 58,
+    fuelPercent: 88,
+    motion: '已驻车'
+  })
+  assert.equal(sqDualHalo.isHalo, true)
+  assert.equal(sqDualHalo.isPerimeterRing, true)
+  assert.equal(sqDualHalo.isDualChannel, true)
+  assert.equal(sqDualHalo.perim.isDual, true)
+  assert.equal(sqDualHalo.perim.bottomLeftPct, 100)
+  assert.equal(sqDualHalo.perim.cornerBlPct, 100)
+  assert.ok(sqDualHalo.perim.leftEdgePct > 40 && sqDualHalo.perim.leftEdgePct < 90)
+  assert.equal(sqDualHalo.perim.cornerTlPct, 0)
+  assert.equal(sqDualHalo.perim.bottomRightPct, 100)
+  assert.equal(sqDualHalo.perim.cornerBrPct, 100)
+  assert.equal(sqDualHalo.perim.rightEdgePct, 100)
+  assert.equal(sqDualHalo.perim.cornerTrPct, 100)
+  assert.ok(sqDualHalo.perim.topRightPct > 0)
+  assert.equal(sqDualHalo.badgePrimaryText, '电 58%')
+  assert.equal(sqDualHalo.badgeSecondaryText, '油 88%')
+
+  // 3. Narrow-Rect Band perimeter_ring + Capsule Stadium perimeter_ring (180-deg top/bottom domes + vertical rails)
+  const rectPerim = resolveVelaSquareBandSpec({
+    profile: 'rect',
+    lite: false,
+    dial: { rectStyle: 'perimeter_ring', capStyle: 'crown_arc', ringCh: 'dual', ringPct: 58, ringSubPct: 88 }
+  })
+  assert.equal(rectPerim.isPerimeterRing, true)
+  assert.equal(rectPerim.perim.isStadium, false)
+  assert.equal(rectPerim.perim.hasHorizBars, true)
+  assert.equal(rectPerim.perim.trArcClass, 'sb-parc-tr-ccw')
+
+  const capStadium = resolveVelaSquareBandSpec({
+    profile: 'capsule',
+    lite: true,
+    dial: { rectStyle: 'twin_rail', capStyle: 'perimeter_ring', capCar: 'headlight_crop', ringCh: 'dual', ringPct: 58, ringSubPct: 88 }
+  })
+  assert.equal(capStadium.isPerimeterRing, true)
+  assert.equal(capStadium.perim.isStadium, true)
+  assert.equal(capStadium.perim.hasHorizBars, false)
+  assert.equal(capStadium.perim.tlArcClass, 'sb-parc-cap-tl-dual')
+  assert.equal(capStadium.perim.trArcClass, 'sb-parc-cap-tr-dual')
+  assert.equal(capStadium.perim.blArcClass, 'sb-parc-cap-bl-dual')
+  assert.equal(capStadium.perim.brArcClass, 'sb-parc-cap-br-dual')
+  assert.equal(capStadium.cardPerim.hasHorizBars, true)
+
+  // 4. Boot compiled Standard Capsule Two-Page runtime with perimeter_ring and verify 4 stadium dome arcs mount cleanly
+  const fullBundlePath = path.join(__dirname, '../build/pages/garage/index.js')
+  const capTwoPage = bootCompiledPage(
+    fullBundlePath,
+    { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' },
+    { 'tall-two-page': 'on' }
+  )
+  const capHello = capTwoPage.sent.find(m => m.data && m.data.type === 'hello')
+  capTwoPage.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: capHello.data.id,
+      type: 'hello-reply',
+      protocol: 1,
+      phoneApp: '1.1.2',
+      brand: 'GALAXY',
+      vehicleId: 'v_yao8',
+      bandDisplay: { twoPage: true, revision: 2 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image', 'car_image_v1'],
+      dial: {
+        rev: 6,
+        capStyle: 'perimeter_ring',
+        capCar: 'headlight_crop',
+        ringCh: 'dual',
+        ringPct: 58,
+        ringSubPct: 88
+      }
+    })
+  })
+  capTwoPage.advance(300)
+  const capStatus = capTwoPage.sent.filter(m => m.data && m.data.type === 'status').pop()
+  capTwoPage.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: capStatus.data.id,
+      type: 'reply',
+      mode: 'live',
+      status: 'ready',
+      brand: 'GALAXY',
+      vehicleId: 'v_yao8',
+      vehicleName: '星耀8',
+      vehicle: {
+        totalKm: 1303,
+        electricPercent: 58,
+        fuelPercent: 88,
+        motion: '已驻车',
+        updatedLabel: '刚刚',
+        updatedAt: 1795482900000
+      },
+      mapped: ['lock', 'find', 'climate', 'trunk'],
+      available: ['lock', 'find', 'climate', 'trunk'],
+      dial: {
+        rev: 6,
+        capStyle: 'perimeter_ring',
+        capCar: 'headlight_crop',
+        ringCh: 'dual',
+        ringPct: 58,
+        ringSubPct: 88
+      }
+    })
+  })
+  capTwoPage.advance(300)
+  const visibleNodes = capTwoPage.renderVisible()
+  const stadiumArcs = visibleNodes.filter(n => n.tag === 'progress' && n.classes.includes('sb-parc-cap'))
+  assert.equal(stadiumArcs.length, 4, 'Capsule two-page perimeter_ring must mount 4 semicircular dome quadrant arcs')
+  assert.ok(visibleNodes.some(n => n.classes.includes('sb-perim-cap-vbars-row')))
 })

@@ -69,6 +69,27 @@ test('BlueOS resolveSquareWatchDialSpec isolates round watches and resolves squi
     { id: 'vent', label: '窗微开', icon: '/common/images/window_vent.png', ready: true }
   ])
   assert.equal(hud.length, 4)
+
+  const phevHalo = resolveSquareWatchDialSpec(
+    false,
+    false,
+    { sqStyle: 'squircle_halo', sqLayout: 'bento_2x2' },
+    {
+      vehicleType: 'car',
+      motion: '已驻车',
+      energyItems: [
+        { id: 'electric', hasBar: true, percent: 58 },
+        { id: 'fuel', hasBar: true, percent: 88 }
+      ]
+    },
+    null,
+    false
+  )
+  assert.equal(phevHalo.channel, 'dual')
+  assert.equal(phevHalo.perim.isDual, true)
+  assert.equal(phevHalo.perim.bottomLeftPct, 100)
+  assert.equal(phevHalo.perim.rightEdgePct, 100)
+  assert.equal(phevHalo.badgeText, '电58% · 油88%')
 })
 
 test('BlueOS watch-square controller projects squareDial state and Garage/{index,lite}.ux obey 100% opaque Lite rule', () => {

@@ -1,14 +1,15 @@
 // Pure ES2015 square watch ('square'), narrow-rect smart band ('rect'),
 // and pill capsule smart band ('capsule') dial spec resolver for Xiaomi Vela (Standard + Lite).
-// Separates 'rect' (rectStyle / rectCar) from 'capsule' (capStyle / capCar) with legacy bdStyle / bdCar fallback,
-// renders symmetric Top (Electric) + Bottom (Fuel) curved <progress type="arc"> skyline arcs,
-// thickened dual rails, and a high-contrast color-coded Electric + Fuel capsule readout pill.
+// Supports form-factor isolated styles ('rectStyle'/'capStyle'), tangent-continuous outer perimeter
+// progress rings ('squircle_halo' on square + 'perimeter_ring' on rect & capsule stadium) in both
+// single-channel 360-deg clockwise mode and PHEV/EREV Left-Electric + Right-Fuel dual C-ring mode,
+// symmetric Top (Electric) + Bottom (Fuel) skyline arcs, thickened dual rails, and frosted energy pills.
 
 import { isChargingMotionText } from './circular-ring.js'
 
 const SQUARE_STYLES = ['none', 'squircle_halo', 'dual_rail']
 const SQUARE_LAYOUTS = ['classic', 'bento_2x2', 'hud_dock']
-const BAND_STYLES = ['none', 'twin_rail', 'crown_arc', 'side_pillar']
+const BAND_STYLES = ['none', 'perimeter_ring', 'twin_rail', 'crown_arc', 'side_pillar']
 const BAND_CAR_VIEWS = ['standard', 'headlight_crop', 'topdown_aero']
 
 function clampPct(val) {
@@ -22,7 +23,166 @@ function normalizeChoice(raw, allowed, fallback) {
   return allowed.indexOf(cleaned) !== -1 ? cleaned : fallback
 }
 
+function splitPerimeterChain(pct, lengths) {
+  const clamped = clampPct(pct)
+  const out = []
+  let total = 0
+  for (let i = 0; i < lengths.length; i++) {
+    total += lengths[i]
+  }
+  if (clamped <= 0 || total <= 0) {
+    for (let i = 0; i < lengths.length; i++) out.push(0)
+    return out
+  }
+  if (clamped >= 100) {
+    for (let i = 0; i < lengths.length; i++) out.push(lengths[i] > 0 ? 100 : 0)
+    return out
+  }
+  let rem = total * (clamped / 100)
+  for (let i = 0; i < lengths.length; i++) {
+    const segLen = lengths[i]
+    if (segLen <= 0 || rem <= 0) {
+      out.push(0)
+    } else if (rem >= segLen) {
+      out.push(100)
+      rem -= segLen
+    } else {
+      out.push(Math.max(1, Math.min(100, Math.round((rem / segLen) * 100))))
+      rem = 0
+    }
+  }
+  return out
+}
+
+export function computePerimeterRingSegments(options) {
+  const opts = options || {}
+  const stadium = !!opts.stadium
+  const isDual = !!opts.isDual
+  const primaryPct = clampPct(opts.primaryPct)
+  const secondaryPct = isDual ? clampPct(opts.secondaryPct) : primaryPct
+  const primaryColor = opts.primaryColor || '#34d399'
+  const secondaryColor = isDual ? (opts.secondaryColor || '#38bdf8') : primaryColor
+  const trackColor = opts.trackColor || '#192b40'
+  const primaryFillClass = opts.primaryFillClass || 'sb-fill-ev'
+  const rightFillClass = isDual ? (opts.secondaryFillClass || 'sb-fill-fuel') : primaryFillClass
+
+  let topHalfLen
+  let cornerLen
+  let sideLen
+  let botHalfLen
+  if (stadium) {
+    const r = 162
+    const quadDeg = isDual ? 76 : 90
+    topHalfLen = 0
+    botHalfLen = 0
+    cornerLen = (Math.PI / 180) * quadDeg * r
+    sideLen = 520
+  } else {
+    const boxW = typeof opts.boxW === 'number' && opts.boxW > 80 ? opts.boxW : 324
+    const boxH = typeof opts.boxH === 'number' && opts.boxH > 80 ? opts.boxH : 440
+    const r = typeof opts.cornerR === 'number' && opts.cornerR > 8 ? opts.cornerR : 44
+    const halfSpan = Math.max(12, (boxW * 0.5) - r - (isDual ? 8 : 0))
+    topHalfLen = halfSpan
+    botHalfLen = halfSpan
+    cornerLen = 0.5 * Math.PI * r
+    sideLen = Math.max(24, boxH - (2 * r))
+  }
+
+  let topLeftPct = 0
+  let topRightPct = 0
+  let cornerTlPct = 0
+  let cornerTrPct = 0
+  let cornerBrPct = 0
+  let cornerBlPct = 0
+  let leftEdgePct = 0
+  let rightEdgePct = 0
+  let bottomLeftPct = 0
+  let bottomRightPct = 0
+
+  if (isDual) {
+    const leftSegs = splitPerimeterChain(primaryPct, [
+      botHalfLen, cornerLen, sideLen, cornerLen, topHalfLen
+    ])
+    bottomLeftPct = leftSegs[0]
+    cornerBlPct = leftSegs[1]
+    leftEdgePct = leftSegs[2]
+    cornerTlPct = leftSegs[3]
+    topLeftPct = leftSegs[4]
+
+    const rightSegs = splitPerimeterChain(secondaryPct, [
+      botHalfLen, cornerLen, sideLen, cornerLen, topHalfLen
+    ])
+    bottomRightPct = rightSegs[0]
+    cornerBrPct = rightSegs[1]
+    rightEdgePct = rightSegs[2]
+    cornerTrPct = rightSegs[3]
+    topRightPct = rightSegs[4]
+  } else {
+    const cwSegs = splitPerimeterChain(primaryPct, [
+      topHalfLen, cornerLen, sideLen, cornerLen, botHalfLen,
+      botHalfLen, cornerLen, sideLen, cornerLen, topHalfLen
+    ])
+    topRightPct = cwSegs[0]
+    cornerTrPct = cwSegs[1]
+    rightEdgePct = cwSegs[2]
+    cornerBrPct = cwSegs[3]
+    bottomRightPct = cwSegs[4]
+    bottomLeftPct = cwSegs[5]
+    cornerBlPct = cwSegs[6]
+    leftEdgePct = cwSegs[7]
+    cornerTlPct = cwSegs[8]
+    topLeftPct = cwSegs[9]
+  }
+
+  const tlArcClass = stadium
+    ? (isDual ? 'sb-parc-cap-tl-dual' : 'sb-parc-tl')
+    : 'sb-parc-tl'
+  const trArcClass = stadium
+    ? (isDual ? 'sb-parc-cap-tr-dual' : 'sb-parc-tr-cw')
+    : (isDual ? 'sb-parc-tr-ccw' : 'sb-parc-tr-cw')
+  const brArcClass = stadium
+    ? (isDual ? 'sb-parc-cap-br-dual' : 'sb-parc-br-cw')
+    : (isDual ? 'sb-parc-br-ccw' : 'sb-parc-br-cw')
+  const blArcClass = stadium
+    ? (isDual ? 'sb-parc-cap-bl-dual' : 'sb-parc-bl')
+    : 'sb-parc-bl'
+
+  return {
+    isStadium: stadium,
+    hasHorizBars: !stadium,
+    isDual: isDual,
+    halfBarWidthClass: isDual ? 'sb-perim-half-dual' : 'sb-perim-half-full',
+    topRightDirClass: isDual ? 'sb-perim-hbar-end' : 'sb-perim-hbar-start',
+    bottomRightDirClass: isDual ? 'sb-perim-hbar-start' : 'sb-perim-hbar-end',
+    rightEdgeDirClass: isDual ? 'sb-perim-vbar-up' : 'sb-perim-vbar-down',
+    tlArcClass: tlArcClass,
+    trArcClass: trArcClass,
+    brArcClass: brArcClass,
+    blArcClass: blArcClass,
+    topLeftPct: topLeftPct,
+    topRightPct: topRightPct,
+    cornerTlPct: cornerTlPct,
+    cornerTrPct: cornerTrPct,
+    cornerBrPct: cornerBrPct,
+    cornerBlPct: cornerBlPct,
+    leftEdgePct: leftEdgePct,
+    rightEdgePct: rightEdgePct,
+    bottomLeftPct: bottomLeftPct,
+    bottomRightPct: bottomRightPct,
+    leftColor: primaryColor,
+    rightColor: secondaryColor,
+    trackColor: trackColor,
+    leftFillClass: primaryFillClass,
+    rightFillClass: rightFillClass
+  }
+}
+
 export function createDisabledSquareBandSpec() {
+  const emptyPerim = computePerimeterRingSegments({
+    stadium: false,
+    isDual: false,
+    primaryPct: 0
+  })
   return {
     enabled: false,
     perimeterEnabled: false,
@@ -34,6 +194,7 @@ export function createDisabledSquareBandSpec() {
     bdCar: 'standard',
     renderStyle: 'none',
     isHalo: false,
+    isPerimeterRing: false,
     isDualRail: false,
     isCrownArc: false,
     isSidePillar: false,
@@ -76,7 +237,9 @@ export function createDisabledSquareBandSpec() {
     badgePrimaryText: '',
     badgeSecondaryText: '',
     badgePrimaryClass: 'sb-pill-ev',
-    badgeSecondaryClass: ''
+    badgeSecondaryClass: '',
+    perim: emptyPerim,
+    cardPerim: emptyPerim
   }
 }
 
@@ -142,7 +305,9 @@ export function resolveVelaSquareBandSpec(options) {
   const cached = opts.cachedSpec || null
   const rawMetric = typeof dial.ringMetric === 'string' ? dial.ringMetric.trim().toLowerCase() : 'auto'
   const explicitSingleMetric = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
-  const styleSupportsDual = renderStyle === 'dual_rail'
+  const styleSupportsDual = renderStyle === 'squircle_halo'
+    || renderStyle === 'perimeter_ring'
+    || renderStyle === 'dual_rail'
     || renderStyle === 'twin_rail'
     || renderStyle === 'crown_arc'
     || renderStyle === 'side_pillar'
@@ -269,16 +434,19 @@ export function resolveVelaSquareBandSpec(options) {
   const trackColor = themeDay ? '#9fb5cc' : '#192b40'
   const secondaryRenderPct = isDualChannel ? secondaryPct : primaryPct
   const isHalo = renderStyle === 'squircle_halo'
+  const isPerimeterRing = isHalo || renderStyle === 'perimeter_ring'
   const isDualRail = renderStyle === 'dual_rail' || renderStyle === 'twin_rail'
   const isCrownArc = renderStyle === 'crown_arc'
   const isSidePillar = renderStyle === 'side_pillar'
+  const primaryFillClass = 'sb-fill-' + primaryTone + daySuffix
+  const secondaryFillClass = 'sb-fill-' + secondaryTone + daySuffix
 
   let badgeText = ''
   let badgePrimaryText = ''
   let badgeSecondaryText = ''
   let badgePrimaryClass = 'sb-pill-ev'
   let badgeSecondaryClass = ''
-  const isDualBadge = isDualChannel && (isDualRail || isCrownArc || isSidePillar)
+  const isDualBadge = isDualChannel && (isPerimeterRing || isDualRail || isCrownArc || isSidePillar)
   if (perimeterEnabled && hasTelemetry) {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
     if (isDualBadge) {
@@ -306,8 +474,8 @@ export function resolveVelaSquareBandSpec(options) {
   const haloFrameClass = isHalo ? (' sb-halo-frame sb-halo-' + primaryTone + daySuffix) : ''
   let watchMileageClass = ''
   if (isHalo) {
-    watchMileageClass = ' watch-mileage-sb-halo sb-halo-' + primaryTone + daySuffix
-  } else if (isCrownArc) {
+    watchMileageClass = ' watch-mileage-sb-clear watch-mileage-sb-crown watch-mileage-sb-halo sb-halo-' + primaryTone + daySuffix
+  } else if (isPerimeterRing || isCrownArc) {
     watchMileageClass = ' watch-mileage-sb-clear watch-mileage-sb-crown'
   } else if (perimeterEnabled) {
     watchMileageClass = ' watch-mileage-sb-clear watch-mileage-sb-inset'
@@ -329,6 +497,40 @@ export function resolveVelaSquareBandSpec(options) {
     ? ' flat-car-headlight'
     : (bdCar === 'topdown_aero' ? ' flat-car-aero' : '')
 
+  const perim = isPerimeterRing
+    ? computePerimeterRingSegments({
+      stadium: isCapsule,
+      isDual: isDualChannel,
+      boxW: 324,
+      boxH: isSquare ? 390 : 468,
+      cornerR: 44,
+      primaryPct: primaryPct,
+      secondaryPct: secondaryRenderPct,
+      primaryColor: primaryColor,
+      secondaryColor: secondaryColor,
+      trackColor: trackColor,
+      primaryFillClass: primaryFillClass,
+      secondaryFillClass: secondaryFillClass
+    })
+    : disabled.perim
+
+  const cardPerim = isPerimeterRing
+    ? computePerimeterRingSegments({
+      stadium: false,
+      isDual: isDualChannel,
+      boxW: 290,
+      boxH: 210,
+      cornerR: 30,
+      primaryPct: primaryPct,
+      secondaryPct: secondaryRenderPct,
+      primaryColor: primaryColor,
+      secondaryColor: secondaryColor,
+      trackColor: trackColor,
+      primaryFillClass: primaryFillClass,
+      secondaryFillClass: secondaryFillClass
+    })
+    : disabled.cardPerim
+
   return {
     enabled: enabled,
     perimeterEnabled: perimeterEnabled,
@@ -340,6 +542,7 @@ export function resolveVelaSquareBandSpec(options) {
     bdCar: bdCar,
     renderStyle: renderStyle,
     isHalo: isHalo,
+    isPerimeterRing: isPerimeterRing,
     isDualRail: isDualRail,
     isCrownArc: isCrownArc,
     isSidePillar: isSidePillar,
@@ -368,8 +571,8 @@ export function resolveVelaSquareBandSpec(options) {
     primaryColor: primaryColor,
     secondaryColor: secondaryColor,
     trackColor: trackColor,
-    primaryFillClass: 'sb-fill-' + primaryTone + daySuffix,
-    secondaryFillClass: 'sb-fill-' + secondaryTone + daySuffix,
+    primaryFillClass: primaryFillClass,
+    secondaryFillClass: secondaryFillClass,
     haloFrameClass: haloFrameClass,
     watchMileageClass: watchMileageClass,
     prefersCropCar: prefersCropCar,
@@ -382,7 +585,9 @@ export function resolveVelaSquareBandSpec(options) {
     badgePrimaryText: badgePrimaryText,
     badgeSecondaryText: badgeSecondaryText,
     badgePrimaryClass: badgePrimaryClass,
-    badgeSecondaryClass: badgeSecondaryClass
+    badgeSecondaryClass: badgeSecondaryClass,
+    perim: perim,
+    cardPerim: cardPerim
   }
 }
 

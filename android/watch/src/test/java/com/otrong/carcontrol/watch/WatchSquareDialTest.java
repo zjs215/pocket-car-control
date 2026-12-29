@@ -96,5 +96,20 @@ public final class WatchSquareDialTest {
         assertTrue(content.contains("setFocusable(false);"));
         assertTrue(content.contains("public boolean onTouchEvent(MotionEvent event)"));
         assertTrue(content.contains("return false;"));
+        assertTrue(content.contains("buildDualFlankRoundRect("));
+
+        JSONObject phevHaloDial = new JSONObject()
+                .put("sqStyle", "squircle_halo")
+                .put("sqLayout", "bento_2x2");
+        JSONObject phevVehicle = new JSONObject()
+                .put("electricPercent", 58)
+                .put("fuelPercent", 88)
+                .put("motion", "已驻车");
+        WatchSquareDialSpec.Spec phevHalo = WatchSquareDialSpec.resolve(
+                false, false, phevHaloDial, phevVehicle, false, null);
+        assertTrue(phevHalo.hasSecondary());
+        assertEquals(58, phevHalo.primaryPct());
+        assertEquals(88, phevHalo.secondaryPct());
+        assertEquals("电58% · 油88%", phevHalo.badgeText());
     }
 }

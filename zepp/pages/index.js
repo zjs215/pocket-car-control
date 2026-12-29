@@ -1348,6 +1348,9 @@ Page({
       const boxW = W - pad * 2
       const boxH = H - pad * 2
       const cornerR = px(32)
+      const cornerD = cornerR * 2
+      const arcLen = Math.round(0.5 * Math.PI * cornerR)
+      const isDual = sq.channel === 'dual' && sq.secondaryPct >= 0
       if (widget.STROKE_RECT) {
         this.track(createWidget(widget.STROKE_RECT, {
           x: pad,
@@ -1360,75 +1363,181 @@ Page({
           enable: false
         }))
       }
-      if (pPct > 0) {
-        const topHalf = Math.max(px(12), Math.floor((boxW - cornerR * 2) / 2))
-        const sideSpan = Math.max(px(16), boxH - cornerR * 2)
-        const botSpan = Math.max(px(24), boxW - cornerR * 2)
-        const totalPerim = topHalf * 2 + sideSpan * 2 + botSpan
+      if (isDual) {
+        const gapHalf = px(8)
+        const halfSpan = Math.max(px(10), Math.floor(W / 2) - gapHalf - (pad + cornerR))
+        const sideSpan = Math.max(px(16), boxH - cornerD)
+        const cPerim = halfSpan * 2 + sideSpan + arcLen * 2
+
+        if (pPct > 0) {
+          let remL = Math.round(cPerim * (pPct / 100))
+          const bL = Math.min(remL, halfSpan)
+          if (bL > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: Math.floor(W / 2) - gapHalf - bL, y: H - pad - lineW, w: bL, h: lineW,
+              radius: px(2), color: sq.primaryColor, enable: false
+            }))
+            remL -= bL
+          }
+          const aBL = Math.min(remL, arcLen)
+          if (aBL > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aBL / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: pad, y: H - pad - cornerD, w: cornerD, h: cornerD,
+              start_angle: 90, end_angle: 90 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+            }))
+            remL -= aBL
+          }
+          const sL = Math.min(remL, sideSpan)
+          if (sL > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: pad, y: H - pad - cornerR - sL, w: lineW, h: sL,
+              radius: px(2), color: sq.primaryColor, enable: false
+            }))
+            remL -= sL
+          }
+          const aTL = Math.min(remL, arcLen)
+          if (aTL > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aTL / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: pad, y: pad, w: cornerD, h: cornerD,
+              start_angle: 180, end_angle: 180 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+            }))
+            remL -= aTL
+          }
+          const tL = Math.min(remL, halfSpan)
+          if (tL > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: pad + cornerR, y: pad, w: tL, h: lineW,
+              radius: px(2), color: sq.primaryColor, enable: false
+            }))
+          }
+        }
+
+        if (sPct > 0) {
+          let remR = Math.round(cPerim * (sPct / 100))
+          const bR = Math.min(remR, halfSpan)
+          if (bR > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: Math.floor(W / 2) + gapHalf, y: H - pad - lineW, w: bR, h: lineW,
+              radius: px(2), color: sq.secondaryColor, enable: false
+            }))
+            remR -= bR
+          }
+          const aBR = Math.min(remR, arcLen)
+          if (aBR > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aBR / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: W - pad - cornerD, y: H - pad - cornerD, w: cornerD, h: cornerD,
+              start_angle: 90 - deg, end_angle: 90, line_width: lineW, color: sq.secondaryColor, enable: false
+            }))
+            remR -= aBR
+          }
+          const sR = Math.min(remR, sideSpan)
+          if (sR > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: W - pad - lineW, y: H - pad - cornerR - sR, w: lineW, h: sR,
+              radius: px(2), color: sq.secondaryColor, enable: false
+            }))
+            remR -= sR
+          }
+          const aTR = Math.min(remR, arcLen)
+          if (aTR > 0 && widget.ARC) {
+            const deg = Math.max(6, Math.round(90 * (aTR / arcLen)))
+            this.track(createWidget(widget.ARC, {
+              x: W - pad - cornerD, y: pad, w: cornerD, h: cornerD,
+              start_angle: 360 - deg, end_angle: 360, line_width: lineW, color: sq.secondaryColor, enable: false
+            }))
+            remR -= aTR
+          }
+          const tR = Math.min(remR, halfSpan)
+          if (tR > 0) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: W - pad - cornerR - tR, y: pad, w: tR, h: lineW,
+              radius: px(2), color: sq.secondaryColor, enable: false
+            }))
+          }
+        }
+      } else if (pPct > 0) {
+        const topHalf = Math.max(px(12), Math.floor((boxW - cornerD) / 2))
+        const sideSpan = Math.max(px(16), boxH - cornerD)
+        const botSpan = Math.max(px(24), boxW - cornerD)
+        const totalPerim = topHalf * 2 + sideSpan * 2 + botSpan + arcLen * 4
         let rem = Math.round(totalPerim * (pPct / 100))
 
         const seg1 = Math.min(rem, topHalf)
         if (seg1 > 0) {
           this.track(createWidget(widget.FILL_RECT, {
-            x: Math.floor(W / 2),
-            y: pad,
-            w: seg1,
-            h: lineW,
-            radius: px(2),
-            color: sq.primaryColor,
-            enable: false
+            x: Math.floor(W / 2), y: pad, w: seg1, h: lineW,
+            radius: px(2), color: sq.primaryColor, enable: false
           }))
           rem -= seg1
+        }
+        const aTR = Math.min(rem, arcLen)
+        if (aTR > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aTR / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: W - pad - cornerD, y: pad, w: cornerD, h: cornerD,
+            start_angle: 270, end_angle: 270 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aTR
         }
         const seg2 = Math.min(rem, sideSpan)
         if (seg2 > 0) {
           this.track(createWidget(widget.FILL_RECT, {
-            x: W - pad - lineW,
-            y: pad + cornerR,
-            w: lineW,
-            h: seg2,
-            radius: px(2),
-            color: sq.primaryColor,
-            enable: false
+            x: W - pad - lineW, y: pad + cornerR, w: lineW, h: seg2,
+            radius: px(2), color: sq.primaryColor, enable: false
           }))
           rem -= seg2
+        }
+        const aBR = Math.min(rem, arcLen)
+        if (aBR > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aBR / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: W - pad - cornerD, y: H - pad - cornerD, w: cornerD, h: cornerD,
+            start_angle: 0, end_angle: deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aBR
         }
         const seg3 = Math.min(rem, botSpan)
         if (seg3 > 0) {
           this.track(createWidget(widget.FILL_RECT, {
-            x: W - pad - cornerR - seg3,
-            y: H - pad - lineW,
-            w: seg3,
-            h: lineW,
-            radius: px(2),
-            color: sq.primaryColor,
-            enable: false
+            x: W - pad - cornerR - seg3, y: H - pad - lineW, w: seg3, h: lineW,
+            radius: px(2), color: sq.primaryColor, enable: false
           }))
           rem -= seg3
+        }
+        const aBL = Math.min(rem, arcLen)
+        if (aBL > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aBL / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: pad, y: H - pad - cornerD, w: cornerD, h: cornerD,
+            start_angle: 90, end_angle: 90 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aBL
         }
         const seg4 = Math.min(rem, sideSpan)
         if (seg4 > 0) {
           this.track(createWidget(widget.FILL_RECT, {
-            x: pad,
-            y: H - pad - cornerR - seg4,
-            w: lineW,
-            h: seg4,
-            radius: px(2),
-            color: sq.primaryColor,
-            enable: false
+            x: pad, y: H - pad - cornerR - seg4, w: lineW, h: seg4,
+            radius: px(2), color: sq.primaryColor, enable: false
           }))
           rem -= seg4
+        }
+        const aTL = Math.min(rem, arcLen)
+        if (aTL > 0 && widget.ARC) {
+          const deg = Math.max(6, Math.round(90 * (aTL / arcLen)))
+          this.track(createWidget(widget.ARC, {
+            x: pad, y: pad, w: cornerD, h: cornerD,
+            start_angle: 180, end_angle: 180 + deg, line_width: lineW, color: sq.primaryColor, enable: false
+          }))
+          rem -= aTL
         }
         const seg5 = Math.min(rem, topHalf)
         if (seg5 > 0) {
           this.track(createWidget(widget.FILL_RECT, {
-            x: pad + cornerR,
-            y: pad,
-            w: seg5,
-            h: lineW,
-            radius: px(2),
-            color: sq.primaryColor,
-            enable: false
+            x: pad + cornerR, y: pad, w: seg5, h: lineW,
+            radius: px(2), color: sq.primaryColor, enable: false
           }))
         }
       }

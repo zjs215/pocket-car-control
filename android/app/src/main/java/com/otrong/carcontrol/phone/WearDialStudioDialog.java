@@ -171,9 +171,9 @@ final class WearDialStudioDialog {
     private TextView presetStatusView;
     private TextView formFactorPresetHeaderTitleView;
     private LinearLayout formFactorPresetRow;
-    private final List<WearDialConfig.Preset> activeFormFactorPresets = new ArrayList<>(3);
+    private final List<WearDialConfig.Preset> activeFormFactorPresets = new ArrayList<>(4);
     private final List<Button> presetButtons = new ArrayList<>(3);
-    private final List<Button> circularPresetButtons = new ArrayList<>(3);
+    private final List<Button> circularPresetButtons = new ArrayList<>(4);
     private final List<Button> scaleButtons = new ArrayList<>(3);
 
     private LinearLayout wearCircularRingCard;
@@ -196,16 +196,18 @@ final class WearDialStudioDialog {
     private final List<Button> squareLayoutButtons = new ArrayList<>(3);
     private final List<WearDialConfig.BandStyle> rectStyleOrder = List.of(
             WearDialConfig.BandStyle.NONE,
+            WearDialConfig.BandStyle.PERIMETER_RING,
             WearDialConfig.BandStyle.TWIN_RAIL,
             WearDialConfig.BandStyle.CROWN_ARC,
             WearDialConfig.BandStyle.SIDE_PILLAR);
     private final List<WearDialConfig.BandStyle> capsuleStyleOrder = List.of(
             WearDialConfig.BandStyle.NONE,
+            WearDialConfig.BandStyle.PERIMETER_RING,
             WearDialConfig.BandStyle.CROWN_ARC,
             WearDialConfig.BandStyle.TWIN_RAIL,
             WearDialConfig.BandStyle.SIDE_PILLAR);
-    private final List<Button> rectStyleButtons = new ArrayList<>(4);
-    private final List<Button> capsuleStyleButtons = new ArrayList<>(4);
+    private final List<Button> rectStyleButtons = new ArrayList<>(5);
+    private final List<Button> capsuleStyleButtons = new ArrayList<>(5);
     private final List<Button> rectCarViewButtons = new ArrayList<>(3);
     private final List<Button> capsuleCarViewButtons = new ArrayList<>(3);
     private final List<Button> previewSimStateButtons = new ArrayList<>(3);
@@ -647,7 +649,7 @@ final class WearDialStudioDialog {
         circularPresetHeader.addView(ui.text("预览版通道抢先", 10, PhoneUiKit.MINT, false));
         ui.add(wearTypographyPresetCard, circularPresetHeader, 7);
 
-        formFactorPresetRow = ui.row();
+        formFactorPresetRow = ui.column();
         rebuildFormFactorPresetButtons();
         ui.add(wearTypographyPresetCard, formFactorPresetRow, 4);
 
@@ -711,44 +713,44 @@ final class WearDialStudioDialog {
         ui.add(squareGaugeBox, sqRow, 0);
         ui.add(wearCircularRingCard, squareGaugeBox, 6);
 
-        // (C1) Narrow-Rect Pro Smart Band (336x480) Dedicated Light Rail / Crown Arc / Liquid Pillar Pills
+        // (C1) Narrow-Rect Pro Smart Band (336x480) Dedicated Perimeter Ring / Light Rail / Crown Arc / Liquid Pillar Pills
         rectGaugeBox = ui.column();
-        LinearLayout rectRow1 = ui.row();
-        LinearLayout rectRow2 = ui.row();
+        LinearLayout activeRectRow = null;
         for (int i = 0; i < rectStyleOrder.size(); i++) {
+            int col = i % 2;
+            if (col == 0) {
+                activeRectRow = ui.row();
+                ui.add(rectGaugeBox, activeRectRow, i == 0 ? 0 : 6);
+            }
             WearDialConfig.BandStyle bs = rectStyleOrder.get(i);
             String label = WearDialStudioModel.bandStylePillLabel(
                     WearDialStudioModel.PreviewFrame.RECT, bs);
             Button pill = compactPillButton(label, () -> onRectBandStylePillTapped(bs));
-            LinearLayout targetRow = i < 2 ? rectRow1 : rectRow2;
-            int col = i % 2;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
             if (col > 0) lp.setMarginStart(ui.dp(6));
-            targetRow.addView(pill, lp);
+            activeRectRow.addView(pill, lp);
             rectStyleButtons.add(pill);
         }
-        ui.add(rectGaugeBox, rectRow1, 0);
-        ui.add(rectGaugeBox, rectRow2, 6);
         ui.add(wearCircularRingCard, rectGaugeBox, 6);
 
-        // (C2) Pill Capsule Smart Band (192x490) Dedicated Crown Arc / Twin Rail / Liquid Pillar Pills
+        // (C2) Pill Capsule Smart Band (192x490) Dedicated Stadium Perimeter Ring / Crown Arc / Twin Rail / Liquid Pillar Pills
         capsuleGaugeBox = ui.column();
-        LinearLayout capRow1 = ui.row();
-        LinearLayout capRow2 = ui.row();
+        LinearLayout activeCapRow = null;
         for (int i = 0; i < capsuleStyleOrder.size(); i++) {
+            int col = i % 2;
+            if (col == 0) {
+                activeCapRow = ui.row();
+                ui.add(capsuleGaugeBox, activeCapRow, i == 0 ? 0 : 6);
+            }
             WearDialConfig.BandStyle bs = capsuleStyleOrder.get(i);
             String label = WearDialStudioModel.bandStylePillLabel(
                     WearDialStudioModel.PreviewFrame.CAPSULE, bs);
             Button pill = compactPillButton(label, () -> onCapsuleBandStylePillTapped(bs));
-            LinearLayout targetRow = i < 2 ? capRow1 : capRow2;
-            int col = i % 2;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
             if (col > 0) lp.setMarginStart(ui.dp(6));
-            targetRow.addView(pill, lp);
+            activeCapRow.addView(pill, lp);
             capsuleStyleButtons.add(pill);
         }
-        ui.add(capsuleGaugeBox, capRow1, 0);
-        ui.add(capsuleGaugeBox, capRow2, 6);
         ui.add(wearCircularRingCard, capsuleGaugeBox, 6);
 
         // Shared Energy Data Source + Form-Factor Specific Inner Layout / Car View + 3-State Rehearsal
@@ -1281,12 +1283,19 @@ final class WearDialStudioDialog {
         activeFormFactorPresets.addAll(wanted);
         circularPresetButtons.clear();
         formFactorPresetRow.removeAllViews();
+        int perRow = wanted.size() >= 4 ? 2 : Math.max(1, wanted.size());
+        LinearLayout currentRow = null;
         for (int i = 0; i < wanted.size(); i++) {
+            int col = i % perRow;
+            if (col == 0) {
+                currentRow = ui.row();
+                ui.add(formFactorPresetRow, currentRow, i == 0 ? 0 : 6);
+            }
             WearDialConfig.Preset preset = wanted.get(i);
             Button btn = compactPillButton(preset.title, () -> applyPreset(preset));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
-            if (i > 0) lp.setMarginStart(ui.dp(6));
-            formFactorPresetRow.addView(btn, lp);
+            if (col > 0) lp.setMarginStart(ui.dp(6));
+            currentRow.addView(btn, lp);
             circularPresetButtons.add(btn);
         }
     }
@@ -1372,7 +1381,8 @@ final class WearDialStudioDialog {
             if (wasDisabled) {
                 draftShowBars = false;
             }
-            if (chosen == WearDialConfig.BandStyle.CROWN_ARC
+            if ((chosen == WearDialConfig.BandStyle.CROWN_ARC
+                    || chosen == WearDialConfig.BandStyle.PERIMETER_RING)
                     && draftCapsuleCarView == WearDialConfig.BandCarView.STANDARD
                     && !draftCarMode.disablesCarImage()) {
                 draftCapsuleCarView = WearDialConfig.BandCarView.HEADLIGHT_CROP;
@@ -3604,7 +3614,8 @@ final class WearDialStudioDialog {
 
             float ringInsetTop = outerRingOn ? 6.5f * d
                     : (squareGaugeOn ? 4.5f * d
-                    : (band && activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC ? 6.8f * d : 0f));
+                    : (band && (activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC
+                            || activeBandStyle == WearDialConfig.BandStyle.PERIMETER_RING) ? 6.8f * d : 0f));
             float innerPadX = outerRingOn ? 8 * d : ((squareGaugeOn || bandGaugeOn) ? 8.0f * d : 4 * d);
 
             // Classic rect/square two-page mode without perimeter gauge puts vehicle title top-left & status top-right;
@@ -3976,47 +3987,24 @@ final class WearDialStudioDialog {
             float r = Math.max(8 * d, bezelRadius - inset);
             float cx = (left + right) * 0.5f;
 
+            boolean hasDual = ring != null && ring.hasSecondary();
             if (draftSquareStyle == WearDialConfig.SquareStyle.SQUIRCLE_HALO) {
-                rect.set(left + inset, top + inset, right - inset, bottom - inset);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setStrokeWidth(3.1f * d);
-                paint.setColor(trackColor);
-                canvas.drawRoundRect(rect, r, r, paint);
-
-                // Build clockwise rounded-rect path starting at 12 o'clock top center
-                haloPath.reset();
-                haloPath.moveTo(cx, rect.top);
-                haloPath.lineTo(rect.right - r, rect.top);
-                rearSubRect.set(rect.right - 2 * r, rect.top, rect.right, rect.top + 2 * r);
-                haloPath.arcTo(rearSubRect, -90f, 90f, false);
-                haloPath.lineTo(rect.right, rect.bottom - r);
-                rearSubRect.set(rect.right - 2 * r, rect.bottom - 2 * r, rect.right, rect.bottom);
-                haloPath.arcTo(rearSubRect, 0f, 90f, false);
-                haloPath.lineTo(rect.left + r, rect.bottom);
-                rearSubRect.set(rect.left, rect.bottom - 2 * r, rect.left + 2 * r, rect.bottom);
-                haloPath.arcTo(rearSubRect, 90f, 90f, false);
-                haloPath.lineTo(rect.left, rect.top + r);
-                rearSubRect.set(rect.left, rect.top, rect.left + 2 * r, rect.top + 2 * r);
-                haloPath.arcTo(rearSubRect, 180f, 90f, false);
-                haloPath.lineTo(cx, rect.top);
-
-                PathMeasure pm = new PathMeasure(haloPath, false);
-                float len = pm.getLength();
-                float stop = len * Math.max(0.04f, Math.min(1f, primaryPct / 100f));
-                haloSegmentPath.reset();
-                pm.getSegment(0f, stop, haloSegmentPath, true);
-                paint.setColor(primaryColor);
-                canvas.drawPath(haloSegmentPath, paint);
-                paint.setStyle(Paint.Style.FILL);
-
-                float[] tipPos = new float[2];
-                if (pm.getPosTan(stop, tipPos, null)) {
-                    paint.setColor(0x55FFFFFF & (primaryColor | 0xFF000000));
-                    canvas.drawCircle(tipPos[0], tipPos[1], 2.7f * d, paint);
-                    paint.setColor(Color.WHITE);
-                    canvas.drawCircle(tipPos[0], tipPos[1], 1.3f * d, paint);
-                }
+                drawRoundedPerimeterProgressRing(
+                        canvas,
+                        left + inset,
+                        top + inset,
+                        right - inset,
+                        bottom - inset,
+                        r,
+                        false,
+                        3.3f * d,
+                        trackColor,
+                        primaryColor,
+                        secondaryColor == 0xFF60A5FA ? 0xFF38BDF8 : secondaryColor,
+                        hasDual,
+                        primaryPct,
+                        secondaryPct,
+                        d);
             } else if (draftSquareStyle == WearDialConfig.SquareStyle.DUAL_RAIL) {
                 float railXPad = 5.2f * d;
                 float railTop = top + Math.max(13 * d, bezelRadius * 0.72f);
@@ -4040,6 +4028,180 @@ final class WearDialStudioDialog {
                 canvas.drawLine(right - railXPad, railBot - rightFillH, right - railXPad, railBot, paint);
                 paint.setStyle(Paint.Style.FILL);
             }
+        }
+
+        private void drawRoundedPerimeterProgressRing(
+                Canvas canvas,
+                float boxL,
+                float boxT,
+                float boxR,
+                float boxB,
+                float cornerR,
+                boolean stadiumCapsule,
+                float strokeW,
+                int trackColor,
+                int primaryColor,
+                int secondaryColor,
+                boolean hasDual,
+                int primaryPct,
+                int secondaryPct,
+                float d) {
+            float boxW = boxR - boxL;
+            float boxH = boxB - boxT;
+            if (boxW <= 4f || boxH <= 4f) return;
+            float r = stadiumCapsule
+                    ? boxW * 0.5f
+                    : Math.min(cornerR, Math.min(boxW, boxH) * 0.46f);
+            float cx = (boxL + boxR) * 0.5f;
+
+            if (hasDual) {
+                float[] tipPos = new float[2];
+                boolean pureDome = stadiumCapsule || (boxW * 0.5f - r) <= 3.5f * d;
+
+                // 1. Left Electric C-Ring (6 o'clock gap -> left bezel -> 12 o'clock gap)
+                haloPath.reset();
+                if (pureDome) {
+                    float domeR = boxW * 0.5f;
+                    float gapDeg = 14f;
+                    rearSubRect.set(boxL, boxB - 2f * domeR, boxR, boxB);
+                    haloPath.arcTo(rearSubRect, 90f + gapDeg, 90f - gapDeg, true);
+                    haloPath.lineTo(boxL, boxT + domeR);
+                    rearSubRect.set(boxL, boxT, boxR, boxT + 2f * domeR);
+                    haloPath.arcTo(rearSubRect, 180f, 90f - gapDeg, false);
+                } else {
+                    float gapHalf = Math.min(5.2f * d, Math.max(2.4f * d, (boxW * 0.5f - r) * 0.30f));
+                    haloPath.moveTo(cx - gapHalf, boxB);
+                    haloPath.lineTo(boxL + r, boxB);
+                    rearSubRect.set(boxL, boxB - 2f * r, boxL + 2f * r, boxB);
+                    haloPath.arcTo(rearSubRect, 90f, 90f, false);
+                    haloPath.lineTo(boxL, boxT + r);
+                    rearSubRect.set(boxL, boxT, boxL + 2f * r, boxT + 2f * r);
+                    haloPath.arcTo(rearSubRect, 180f, 90f, false);
+                    haloPath.lineTo(cx - gapHalf, boxT);
+                }
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setStrokeWidth(strokeW);
+                paint.setColor(trackColor);
+                canvas.drawPath(haloPath, paint);
+
+                PathMeasure leftPm = new PathMeasure(haloPath, false);
+                float leftLen = leftPm.getLength();
+                if (leftLen > 0f && primaryPct > 0) {
+                    float leftStop = leftLen * Math.max(0.04f, Math.min(1f, primaryPct / 100f));
+                    haloSegmentPath.reset();
+                    leftPm.getSegment(0f, leftStop, haloSegmentPath, true);
+                    paint.setColor(primaryColor);
+                    canvas.drawPath(haloSegmentPath, paint);
+                    if (leftPm.getPosTan(leftStop, tipPos, null)) {
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(Color.WHITE);
+                        canvas.drawCircle(tipPos[0], tipPos[1], 1.25f * d, paint);
+                    }
+                }
+
+                // 2. Right Fuel C-Ring (6 o'clock gap -> right bezel -> 12 o'clock gap)
+                haloPath.reset();
+                if (pureDome) {
+                    float domeR = boxW * 0.5f;
+                    float gapDeg = 14f;
+                    rearSubRect.set(boxL, boxB - 2f * domeR, boxR, boxB);
+                    haloPath.arcTo(rearSubRect, 90f - gapDeg, -(90f - gapDeg), true);
+                    haloPath.lineTo(boxR, boxT + domeR);
+                    rearSubRect.set(boxL, boxT, boxR, boxT + 2f * domeR);
+                    haloPath.arcTo(rearSubRect, 0f, -(90f - gapDeg), false);
+                } else {
+                    float gapHalf = Math.min(5.2f * d, Math.max(2.4f * d, (boxW * 0.5f - r) * 0.30f));
+                    haloPath.moveTo(cx + gapHalf, boxB);
+                    haloPath.lineTo(boxR - r, boxB);
+                    rearSubRect.set(boxR - 2f * r, boxB - 2f * r, boxR, boxB);
+                    haloPath.arcTo(rearSubRect, 90f, -90f, false);
+                    haloPath.lineTo(boxR, boxT + r);
+                    rearSubRect.set(boxR - 2f * r, boxT, boxR, boxT + 2f * r);
+                    haloPath.arcTo(rearSubRect, 0f, -90f, false);
+                    haloPath.lineTo(cx + gapHalf, boxT);
+                }
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setStrokeWidth(strokeW);
+                paint.setColor(trackColor);
+                canvas.drawPath(haloPath, paint);
+
+                PathMeasure rightPm = new PathMeasure(haloPath, false);
+                float rightLen = rightPm.getLength();
+                if (rightLen > 0f && secondaryPct > 0) {
+                    float rightStop = rightLen * Math.max(0.04f, Math.min(1f, secondaryPct / 100f));
+                    haloSegmentPath.reset();
+                    rightPm.getSegment(0f, rightStop, haloSegmentPath, true);
+                    paint.setColor(secondaryColor);
+                    canvas.drawPath(haloSegmentPath, paint);
+                    if (rightPm.getPosTan(rightStop, tipPos, null)) {
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(Color.WHITE);
+                        canvas.drawCircle(tipPos[0], tipPos[1], 1.25f * d, paint);
+                    }
+                }
+                paint.setStyle(Paint.Style.FILL);
+                return;
+            }
+
+            // Single-channel 360° clockwise rounded-rect / stadium perimeter progress starting at 12 o'clock
+            rect.set(boxL, boxT, boxR, boxB);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(strokeW);
+            paint.setColor(trackColor);
+            canvas.drawRoundRect(rect, r, r, paint);
+
+            haloPath.reset();
+            if (stadiumCapsule) {
+                float domeR = boxW * 0.5f;
+                rearSubRect.set(boxL, boxT, boxR, boxT + 2f * domeR);
+                haloPath.arcTo(rearSubRect, -90f, 90f, true);
+                haloPath.lineTo(boxR, boxB - domeR);
+                rearSubRect.set(boxL, boxB - 2f * domeR, boxR, boxB);
+                haloPath.arcTo(rearSubRect, 0f, 180f, false);
+                haloPath.lineTo(boxL, boxT + domeR);
+                rearSubRect.set(boxL, boxT, boxR, boxT + 2f * domeR);
+                haloPath.arcTo(rearSubRect, 180f, 90f, false);
+            } else {
+                haloPath.moveTo(cx, boxT);
+                haloPath.lineTo(boxR - r, boxT);
+                rearSubRect.set(boxR - 2f * r, boxT, boxR, boxT + 2f * r);
+                haloPath.arcTo(rearSubRect, -90f, 90f, false);
+                haloPath.lineTo(boxR, boxB - r);
+                rearSubRect.set(boxR - 2f * r, boxB - 2f * r, boxR, boxB);
+                haloPath.arcTo(rearSubRect, 0f, 90f, false);
+                haloPath.lineTo(boxL + r, boxB);
+                rearSubRect.set(boxL, boxB - 2f * r, boxL + 2f * r, boxB);
+                haloPath.arcTo(rearSubRect, 90f, 90f, false);
+                haloPath.lineTo(boxL, boxT + r);
+                rearSubRect.set(boxL, boxT, boxL + 2f * r, boxT + 2f * r);
+                haloPath.arcTo(rearSubRect, 180f, 90f, false);
+                haloPath.lineTo(cx, boxT);
+            }
+
+            PathMeasure pm = new PathMeasure(haloPath, false);
+            float len = pm.getLength();
+            if (len > 0f && primaryPct > 0) {
+                float stop = len * Math.max(0.04f, Math.min(1f, primaryPct / 100f));
+                haloSegmentPath.reset();
+                pm.getSegment(0f, stop, haloSegmentPath, true);
+                paint.setColor(primaryColor);
+                canvas.drawPath(haloSegmentPath, paint);
+                paint.setStyle(Paint.Style.FILL);
+                float[] tipPos = new float[2];
+                if (pm.getPosTan(stop, tipPos, null)) {
+                    paint.setColor(0x55FFFFFF & (primaryColor | 0xFF000000));
+                    canvas.drawCircle(tipPos[0], tipPos[1], 2.5f * d, paint);
+                    paint.setColor(Color.WHITE);
+                    canvas.drawCircle(tipPos[0], tipPos[1], 1.25f * d, paint);
+                }
+            }
+            paint.setStyle(Paint.Style.FILL);
         }
 
         private float drawHighContrastEnergyPill(
@@ -4126,7 +4288,32 @@ final class WearDialStudioDialog {
             int trackColor = 0x8816283D;
             float cx = (left + right) * 0.5f;
 
-            if (activeBandStyle == WearDialConfig.BandStyle.TWIN_RAIL) {
+            if (activeBandStyle == WearDialConfig.BandStyle.PERIMETER_RING) {
+                float inset = (capsule ? 3.5f : 3.9f) * d;
+                float boxL = left + inset;
+                float boxT = top + inset;
+                float boxR = right - inset;
+                float boxB = bottom - inset;
+                float cornerR = capsule
+                        ? Math.max(8 * d, (boxR - boxL) * 0.5f)
+                        : Math.max(8 * d, Math.min(bezelRadius - inset, (boxR - boxL) * 0.34f));
+                drawRoundedPerimeterProgressRing(
+                        canvas,
+                        boxL,
+                        boxT,
+                        boxR,
+                        boxB,
+                        cornerR,
+                        capsule,
+                        (capsule ? 3.2f : 3.5f) * d,
+                        trackColor,
+                        primaryColor,
+                        secondaryColor,
+                        hasDual,
+                        primaryPct,
+                        secondaryPct,
+                        d);
+            } else if (activeBandStyle == WearDialConfig.BandStyle.TWIN_RAIL) {
                 float xPad = (capsule ? 4.4f : 5.2f) * d;
                 float railTop = top + (capsule ? bezelRadius * 0.82f : 14 * d);
                 float railBot = bottom - (capsule ? bezelRadius * 0.82f : 14 * d);
