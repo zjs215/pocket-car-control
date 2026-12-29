@@ -310,18 +310,28 @@ export function formatVehicleDisplay(rawVehicle, brand, dial, vehicleType) {
     heroUnit = '%'
   }
 
+  function estimateRangeBarPct(km, refSpan) {
+    if (typeof km !== 'number' || !Number.isFinite(km) || km < 0) return null
+    if (km === 0) return 0
+    const span = Math.max(km, refSpan)
+    return Math.max(1, Math.min(100, Math.round((km * 100) / span)))
+  }
+
   const energyItems = []
   if (showBars && (electricKm !== null || electricPercent !== null)) {
     const label = electricKm !== null
       ? ('电 ' + electricKm + ' km' + (electricPercent !== null ? ' · ' + electricPercent + '%' : ''))
       : ('电量 ' + electricPercent + '%')
     const compactValue = electricKm !== null ? (electricKm + ' km') : (electricPercent + '%')
+    const evBarPct = electricPercent !== null
+      ? electricPercent
+      : estimateRangeBarPct(electricKm, isTwoWheel ? 100 : 500)
     energyItems.push({
       id: 'electric',
       text: label,
       compactValue: compactValue,
-      percent: electricPercent !== null ? electricPercent : 0,
-      hasBar: electricPercent !== null
+      percent: evBarPct !== null ? evBarPct : 0,
+      hasBar: evBarPct !== null
     })
   }
   if (showBars && !isTwoWheel && (fuelKm !== null || fuelPercent !== null)) {
@@ -329,12 +339,15 @@ export function formatVehicleDisplay(rawVehicle, brand, dial, vehicleType) {
       ? ('油 ' + fuelKm + ' km' + (fuelPercent !== null ? ' · ' + fuelPercent + '%' : ''))
       : ('油量 ' + fuelPercent + '%')
     const compactValue = fuelKm !== null ? (fuelKm + ' km') : (fuelPercent + '%')
+    const fuelBarPct = fuelPercent !== null
+      ? fuelPercent
+      : estimateRangeBarPct(fuelKm, 800)
     energyItems.push({
       id: 'fuel',
       text: label,
       compactValue: compactValue,
-      percent: fuelPercent !== null ? fuelPercent : 0,
-      hasBar: fuelPercent !== null
+      percent: fuelBarPct !== null ? fuelBarPct : 0,
+      hasBar: fuelBarPct !== null
     })
   }
 
