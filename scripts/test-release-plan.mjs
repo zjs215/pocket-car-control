@@ -9,10 +9,15 @@ import {
   COMPANION_ASSET_NAMES,
   buildReleasePlan,
   compareSemver,
+  decideReleasePrCiAction,
+  evaluateReleasePrChecks,
+  formatBeijingTime,
+  orchestrateReleasePrChecks,
   parseChannels,
   parseGradleVersion,
   parseSemver,
   readRepoReleaseState,
+  redactTokens,
   resolveVersionCode,
   selectRootAndShownAssets,
   validateBrandPackInputs,
@@ -330,6 +335,18 @@ test('buildReleasePlan handles dry-run warnings vs live errors cleanly', () => {
   assert.equal(dry.errors.length, 0);
   assert.equal(dry.warnings.length, 3);
   assert.equal(dry.githubOutputs.run_wear, 'false');
+  assert.match(dry.summaryMarkdown, /显式 `workflow_dispatch` 触发 `build\.yml`/);
+
+  const withPat = buildReleasePlan({
+    version: '0.8.2',
+    channelsRaw: 'phone',
+    dryRun: true,
+    hasReleaseTrainToken: true,
+    currentVersions: baseVersions,
+    mainCiOk: true,
+  });
+  assert.equal(withPat.hasReleaseTrainToken, true);
+  assert.match(withPat.summaryMarkdown, /RELEASE_TRAIN_TOKEN/);
 
   const live = buildReleasePlan({
     version: '0.8.2',
@@ -422,4 +439,288 @@ test('release-cf.yml and publish-cf-pages.ps1 guard against oversized historical
   assert.match(ps, /throw\s+"Active release asset \$ReleaseTag\/\$name exceeds Cloudflare Pages single-file limit/);
   assert.match(ps, /-AllowOversizedSkip:\(-not \$isActiveArchive\)/);
   assert.match(ps, /Remove-Item\s+-LiteralPath\s+\$versionDir\s+-Recurse\s+-Force/);
+});
+
+test('formatBeijingTime and redactTokens enforce UTC+8 timestamps and token scrubbing', () => {
+  const ts = Date.UTC(2026, 11, 29, 6, 42, 23); // 2026-12-29T06:42:23Z -> 14:42:23 UTC+8
+  assert.equal(formatBeijingTime(ts), '2026-12-29 14:42:23 UTC+8');
+
+  const sample = 'err with ghp_1234567890abcdefABCDEF and ghs_secretToken99 and github_pat_11AABB_xyz';
+  const scrubbed = redactTokens(sample);
+  assert.equal(scrubbed.includes('ghp_'), false);
+  assert.equal(scrubbed.includes('ghs_'), false);
+  assert.equal(scrubbed.includes('github_pat_'), false);
+  assert.match(scrubbed, /\[REDACTED_TOKEN\]/);
+});
+
+test('decideReleasePrCiAction handles GITHUB_TOKEN zero-run, action_required, PAT approval, and real failure', () => {
+  const sha = 'a14687f7cb968596323bdcf04f4f78beaf831baf';
+
+  // 1. No runs and no check-runs triggered by GITHUB_TOKEN
+  const noCi = decideReleasePrCiAction({ workflowRuns: [], checkRuns: [], headSha: sha });
+  assert.equal(noCi.action, 'dispatch_workflow');
+  assert.equal(noCi.reason, 'no_ci_triggered_by_pr_token');
+
+  // 2. Exact 1.1.3 PR #615 state: pull_request run in action_required with 0 check-runs under GITHUB_TOKEN
+  const actionReqDefault = decideReleasePrCiAction({
+    workflowRuns: [{ id: 52466544630, head_sha: sha, status: 'completed', conclusion: 'action_required' }],
+    checkRuns: [],
+    headSha: sha,
+    canApproveRuns: false,
+  });
+  assert.equal(actionReqDefault.action, 'dispatch_workflow');
+  assert.equal(actionReqDefault.reason, 'pull_request_run_action_required_fallback_dispatch');
+  assert.equal(actionReqDefault.blockedRunId, 52466544630);
+
+  // 3. PAT / App token can try approving once, then fall back to dispatch if already attempted
+  const actionReqPat = decideReleasePrCiAction({
+    workflowRuns: [{ id: 52466544630, head_sha: sha, status: 'completed', conclusion: 'action_required' }],
+    checkRuns: [],
+    headSha: sha,
+    canApproveRuns: true,
+    attemptedApprovalRunIds: new Set(),
+  });
+  assert.equal(actionReqPat.action, 'approve_run');
+  assert.equal(actionReqPat.runId, 52466544630);
+
+  const actionReqAfterAttempt = decideReleasePrCiAction({
+    workflowRuns: [{ id: 52466544630, head_sha: sha, status: 'completed', conclusion: 'action_required' }],
+    checkRuns: [],
+    headSha: sha,
+    canApproveRuns: true,
+    attemptedApprovalRunIds: new Set([52466544630]),
+  });
+  assert.equal(actionReqAfterAttempt.action, 'dispatch_workflow');
+
+  // 4. Active native pull_request run -> reuse without duplicate dispatch
+  const active = decideReleasePrCiAction({
+    workflowRuns: [{ id: 1001, head_sha: sha, status: 'in_progress', conclusion: null }],
+    checkRuns: [],
+    headSha: sha,
+  });
+  assert.equal(active.action, 'none');
+  assert.equal(active.runId, 1001);
+
+  // 5. Real failed 'build' check-run -> do not re-dispatch infinitely
+  const failed = decideReleasePrCiAction({
+    workflowRuns: [{ id: 1002, head_sha: sha, status: 'completed', conclusion: 'failure' }],
+    checkRuns: [{ id: 2002, name: 'build', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }],
+    headSha: sha,
+  });
+  assert.equal(failed.action, 'none');
+  assert.equal(failed.reason, 'existing_required_check_completed_non_success');
+});
+
+test('evaluateReleasePrChecks waits cleanly on 0 check-runs, ignores 3rd-party ghost apps, and catches tracked workflow failure', () => {
+  // 0 check-runs right after dispatch (fixes `gh pr checks --watch` exit code 1!)
+  const waitingJob = evaluateReleasePrChecks({
+    checkRuns: [],
+    trackedRun: { id: 52466694241, status: 'queued', conclusion: null, html_url: 'https://example.com/run/1' },
+  });
+  assert.equal(waitingJob.state, 'pending');
+  assert.match(waitingJob.summaryLine, /waiting_for_job_registration/);
+
+  // Tracked workflow failed before creating check-run -> fail fast
+  const startupFail = evaluateReleasePrChecks({
+    checkRuns: [],
+    trackedRun: { id: 52466694241, status: 'completed', conclusion: 'startup_failure', html_url: 'https://example.com/run/1' },
+  });
+  assert.equal(startupFail.state, 'failed');
+  assert.match(startupFail.failureReason, /tracked_workflow_startup_failure/);
+
+  // Non-GitHub-Actions queued check-runs (e.g. vercel / travis-ci) do NOT block when required 'build' passes
+  const passedWithThirdParty = evaluateReleasePrChecks({
+    checkRuns: [
+      { id: 10, name: 'Vercel Preview', status: 'queued', conclusion: null, app: { slug: 'vercel' } },
+      { id: 11, name: 'Stacked dry-run merge check', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+      { id: 12, name: 'build', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+    ],
+  });
+  assert.equal(passedWithThirdParty.state, 'passed');
+  assert.match(passedWithThirdParty.summaryLine, /Stacked dry-run merge check:completed\/success/);
+});
+
+test('orchestrateReleasePrChecks reproduces 1.1.3 GITHUB_TOKEN scenario and passes via explicit workflow_dispatch', async () => {
+  const sha = 'a14687f7cb968596323bdcf04f4f78beaf831baf';
+  let fakeNow = Date.UTC(2026, 11, 29, 6, 42, 23);
+  const dispatched = [];
+  const logs = [];
+  const summaries = [];
+
+  let wfStage = 0;
+  let checkStage = 0;
+
+  const result = await orchestrateReleasePrChecks({
+    repo: 'zjs215/pocket-car-control',
+    prNumber: 615,
+    prUrl: 'https://github.com/zjs215/pocket-car-control/pull/615',
+    branch: 'release/v1.1.3',
+    headSha: sha,
+    tokenSource: 'GITHUB_TOKEN',
+    timeoutMs: 600_000,
+    pollIntervalMs: 20_000,
+    io: {
+      now: () => fakeNow,
+      sleep: async (ms) => { fakeNow += ms; },
+      log: (msg) => logs.push(msg),
+      writeSummary: (md) => summaries.push(md),
+      dispatchWorkflow: async (wf, ref) => {
+        dispatched.push({ wf, ref });
+        if (wf === 'build.yml') wfStage = 1;
+      },
+      listWorkflowRuns: async () => {
+        if (wfStage === 0) {
+          return [{
+            id: 52466544630,
+            event: 'pull_request',
+            head_sha: sha,
+            status: 'completed',
+            conclusion: 'action_required',
+            html_url: 'https://github.com/zjs215/pocket-car-control/actions/runs/52466544630',
+          }];
+        }
+        return [
+          {
+            id: 52466694241,
+            event: 'workflow_dispatch',
+            head_sha: sha,
+            status: checkStage >= 2 ? 'completed' : 'in_progress',
+            conclusion: checkStage >= 2 ? 'success' : null,
+            html_url: 'https://github.com/zjs215/pocket-car-control/actions/runs/52466694241',
+          },
+          {
+            id: 52466544630,
+            event: 'pull_request',
+            head_sha: sha,
+            status: 'completed',
+            conclusion: 'action_required',
+          },
+        ];
+      },
+      listCheckRuns: async () => {
+        checkStage += 1;
+        if (checkStage <= 2) return []; // 0 check-runs initially!
+        if (checkStage === 3) {
+          return [{
+            id: 162308320194,
+            name: 'build',
+            status: 'in_progress',
+            conclusion: null,
+            app: { slug: 'github-actions' },
+          }];
+        }
+        return [{
+          id: 162308320194,
+          name: 'build',
+          status: 'completed',
+          conclusion: 'success',
+          app: { slug: 'github-actions' },
+          html_url: 'https://github.com/zjs215/pocket-car-control/actions/runs/52466694241/job/162308320194',
+        }];
+      },
+    },
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.dispatched, true);
+  assert.equal(result.trackedRunId, 52466694241);
+  assert.deepEqual(dispatched, [
+    { wf: 'build.yml', ref: 'release/v1.1.3' },
+    { wf: 'train-conflict-check.yml', ref: 'release/v1.1.3' },
+  ]);
+  assert.ok(logs.every((l) => l.includes('UTC+8')));
+  assert.ok(summaries.some((s) => s.includes('升号 PR 必选检查已通过')));
+});
+
+test('orchestrateReleasePrChecks reuses native PAT pull_request checks and enforces timeout/failure diagnostics', async () => {
+  const sha = '0c38c6e76ce08ba592bb5767c71b2cdf505992ce';
+  let fakeNow = Date.UTC(2026, 11, 29, 6, 50, 0);
+  let dispatchCalls = 0;
+
+  // Native PAT run passes without dispatching workflow_dispatch
+  const patOk = await orchestrateReleasePrChecks({
+    repo: 'zjs215/pocket-car-control',
+    prNumber: 615,
+    branch: 'release/v1.1.3',
+    headSha: sha,
+    tokenSource: 'RELEASE_TRAIN_TOKEN',
+    io: {
+      now: () => fakeNow,
+      sleep: async (ms) => { fakeNow += ms; },
+      log: () => {},
+      dispatchWorkflow: async () => { dispatchCalls += 1; },
+      listWorkflowRuns: async () => [{
+        id: 52467618886,
+        event: 'pull_request',
+        head_sha: sha,
+        status: 'completed',
+        conclusion: 'success',
+      }],
+      listCheckRuns: async () => [{
+        id: 162311349134,
+        name: 'build',
+        status: 'completed',
+        conclusion: 'success',
+        app: { slug: 'github-actions' },
+      }],
+    },
+  });
+  assert.equal(patOk.ok, true);
+  assert.equal(patOk.dispatched, false);
+  assert.equal(dispatchCalls, 0);
+
+  // Timeout scenario produces structured UTC+8 summary and throws instead of hanging silently
+  let timeoutClock = Date.UTC(2026, 11, 29, 7, 0, 0);
+  const timeoutSummaries = [];
+  await assert.rejects(
+    () => orchestrateReleasePrChecks({
+      repo: 'zjs215/pocket-car-control',
+      prNumber: 615,
+      branch: 'release/v1.1.3',
+      headSha: sha,
+      tokenSource: 'GITHUB_TOKEN',
+      timeoutMs: 60_000,
+      pollIntervalMs: 20_000,
+      io: {
+        now: () => timeoutClock,
+        sleep: async (ms) => { timeoutClock += ms; },
+        log: () => {},
+        writeSummary: (md) => timeoutSummaries.push(md),
+        dispatchWorkflow: async () => {},
+        listWorkflowRuns: async () => [{
+          id: 9999,
+          event: 'workflow_dispatch',
+          head_sha: sha,
+          status: 'in_progress',
+          conclusion: null,
+        }],
+        listCheckRuns: async () => [{
+          id: 8888,
+          name: 'build',
+          status: 'in_progress',
+          conclusion: null,
+          app: { slug: 'github-actions' },
+        }],
+      },
+    }),
+    /等待升号 PR #615.*超时/,
+  );
+  assert.equal(timeoutSummaries.length, 1);
+  assert.match(timeoutSummaries[0], /等待必选检查超时/);
+  assert.match(timeoutSummaries[0], /UTC\+8/);
+});
+
+test('release-train.yml and sign-brand-pack.yml eliminate fragile gh pr checks --watch and wire safe CI dispatch', () => {
+  const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8');
+  assert.equal(trainYml.includes('gh pr checks'), false, 'release-train.yml must not use fragile gh pr checks --watch');
+  assert.match(trainYml, /node scripts\/lib\/release-plan\.mjs wait-pr-checks/);
+  assert.match(trainYml, /secrets\.RELEASE_TRAIN_TOKEN \|\| github\.token/);
+  assert.match(trainYml, /ACTIONS_DISPATCH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+  assert.match(trainYml, /--match-head-commit "\$\{HEAD_SHA\}"/);
+  assert.equal(/gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}/.test(trainYml), false);
+
+  const signYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/sign-brand-pack.yml'), 'utf8');
+  assert.match(signYml, /actions:\s*write/);
+  assert.match(signYml, /gh workflow run build\.yml --repo "\$\{GITHUB_REPOSITORY\}" --ref "\$BRANCH"/);
+  assert.equal(/gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}/.test(signYml), false);
 });

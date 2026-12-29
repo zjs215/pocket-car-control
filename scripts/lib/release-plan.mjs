@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const ALLOWED_CHANNELS = Object.freeze(['phone', 'wear', 'vivo']);
 export const DEFAULT_MAX_BRANDS = 128;
+export const DEFAULT_REQUIRED_PR_CHECKS = Object.freeze(['build']);
 
 export const COMPANION_ASSET_NAMES = Object.freeze([
   'pocket-car-control.apk',
@@ -26,6 +28,10 @@ export const TAG_PATTERNS = Object.freeze({
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const POSITIVE_INT_RE = /^\d+$/;
 const CHECKSUM_LINE_RE = /^([a-fA-F0-9]{64})\s+([a-zA-Z0-9][a-zA-Z0-9_.-]+\.(apk|rpk|zip|brandpack|zab))$/;
+const SAFE_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SAFE_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const SAFE_SHA_RE = /^[a-fA-F0-9]{7,64}$/;
+const SECRET_TOKEN_REDACT_RE = /\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g;
 
 export const DEFAULT_LIVE_CHECKS = Object.freeze([
   Object.freeze({ name: 'main latest.json', url: 'https://car.otrong.com/latest.json', forbidLeak: true }),
@@ -35,6 +41,25 @@ export const DEFAULT_LIVE_CHECKS = Object.freeze([
   Object.freeze({ name: 'website api/releases', url: 'https://otrong.com/api/releases', forbidLeak: false }),
   Object.freeze({ name: 'brand catalog.json', url: 'https://otrong.com/brands/catalog.json', forbidLeak: false }),
 ]);
+
+/**
+ * Redact any accidental GitHub token patterns from diagnostic strings.
+ */
+export function redactTokens(text) {
+  return String(text ?? '').replace(SECRET_TOKEN_REDACT_RE, '[REDACTED_TOKEN]');
+}
+
+/**
+ * Format a timestamp (epoch ms or Date) in Beijing Time (UTC+8) deterministically.
+ */
+export function formatBeijingTime(input = Date.now()) {
+  const ms = input instanceof Date ? input.getTime() : Number(input);
+  const safeMs = Number.isFinite(ms) ? ms : Date.now();
+  const cst = new Date(safeMs + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${cst.getUTCFullYear()}-${pad(cst.getUTCMonth() + 1)}-${pad(cst.getUTCDate())} `
+    + `${pad(cst.getUTCHours())}:${pad(cst.getUTCMinutes())}:${pad(cst.getUTCSeconds())} UTC+8`;
+}
 
 /**
  * Parse and validate a strict X.Y.Z SemVer string.
@@ -223,6 +248,7 @@ export function buildReleasePlan({
   dryRun = true,
   hasBrandpackKey = false,
   hasVivoCreds = false,
+  hasReleaseTrainToken = false,
   existingBrandPackFiles = [],
   existingTags = [],
   currentVersions,
@@ -288,6 +314,10 @@ export function buildReleasePlan({
     bpNote = '未检测到 `BRANDPACK_SIGN_KEY_PEM`；已复用 `sign-brand-pack.yml` 接口，本次跳过。';
   }
 
+  const prCiStrategyNote = hasReleaseTrainToken
+    ? '已配置 `RELEASE_TRAIN_TOKEN`（优先原生触发 `pull_request` CI，若未注册检查则自动 `workflow_dispatch` 兜底 `build.yml`）'
+    : '使用默认 `GITHUB_TOKEN` 创建升号 PR + 显式 `workflow_dispatch` 触发 `build.yml` 必选检查并轮询回读';
+
   const rows = [];
   if (runPhone) {
     rows.push(`| phone | \`${currentVersions.phone.versionName}\` (${currentVersions.phone.versionCode}) | \`${targetVersion}\` (${phoneCode}) | \`phone-v${targetVersion}\` | \`publish-release.yml\` (APK v3.1 双签) |`);
@@ -306,6 +336,7 @@ export function buildReleasePlan({
     `- **目标版本**：\`${targetVersion}\``,
     `- **执行通道（严格顺序）**：\`${channels.join(', ')}\``,
     `- **分支保护兼容**：发版改动通过 \`release/v${targetVersion}\` PR 合入 \`main\`（等待 \`build\` 通过后合并）`,
+    `- **升号 PR CI 触发策略**：${prCiStrategyNote}`,
     `- **品牌包签名（复用 PR #215）**：${bpNote}`,
     `- **标签冲突**：\`${tagConflicts.length > 0 ? tagConflicts.join(', ') : '无'}\``,
     '',
@@ -343,6 +374,7 @@ export function buildReleasePlan({
     runSignBrandPacks: bp.runSignBrandPacks,
     brandPacks: bp.brandPacks,
     minPhoneVersionCode: bp.minPhoneVersionCode,
+    hasReleaseTrainToken: Boolean(hasReleaseTrainToken),
     tagConflicts,
     warnings,
     errors,
@@ -350,6 +382,528 @@ export function buildReleasePlan({
     summaryMarkdown,
     githubOutputs,
   };
+}
+
+function isGithubActionsCheckRun(checkRun) {
+  const slug = checkRun?.app?.slug;
+  return !slug || slug === 'github-actions';
+}
+
+function matchesCommitSha(candidateSha, targetSha) {
+  const a = String(candidateSha ?? '').trim().toLowerCase();
+  const b = String(targetSha ?? '').trim().toLowerCase();
+  if (!a || !b) return false;
+  return a === b || a.startsWith(b) || b.startsWith(a);
+}
+
+/**
+ * Pure decision helper for whether `release-train` needs to approve an
+ * `action_required` run or explicitly trigger `workflow_dispatch` for `build.yml`
+ * when a PR created with `GITHUB_TOKEN` suppresses `pull_request` CI events.
+ */
+export function decideReleasePrCiAction({
+  workflowRuns = [],
+  checkRuns = [],
+  headSha,
+  requiredContexts = DEFAULT_REQUIRED_PR_CHECKS,
+  canApproveRuns = false,
+  attemptedApprovalRunIds = new Set(),
+}) {
+  const normalizedSha = String(headSha ?? '').trim().toLowerCase();
+  if (!SAFE_SHA_RE.test(normalizedSha)) {
+    throw new Error(`非法 headSha '${headSha}'：无法判定升号 PR 检查触发策略。`);
+  }
+
+  const shaRuns = (Array.isArray(workflowRuns) ? workflowRuns : [])
+    .filter((run) => matchesCommitSha(run?.head_sha, normalizedSha));
+  const ghaChecks = (Array.isArray(checkRuns) ? checkRuns : [])
+    .filter((cr) => isGithubActionsCheckRun(cr));
+
+  const requiredSet = new Set(requiredContexts);
+  const matchingChecks = ghaChecks.filter((cr) => requiredSet.has(cr?.name));
+
+  const allRequiredPassed = requiredContexts.length > 0 && requiredContexts.every((ctx) =>
+    matchingChecks.some((cr) => cr?.name === ctx && cr?.status === 'completed' && cr?.conclusion === 'success'),
+  );
+  if (allRequiredPassed) {
+    return { action: 'none', reason: 'required_checks_already_passed', runId: null };
+  }
+
+  const activeCheck = matchingChecks.find((cr) => cr?.status && cr.status !== 'completed');
+  if (activeCheck) {
+    return {
+      action: 'none',
+      reason: `required_check_active:${activeCheck.name}(${activeCheck.status})`,
+      runId: null,
+    };
+  }
+
+  const activeWorkflowRun = shaRuns.find((run) => run?.status && run.status !== 'completed');
+  if (activeWorkflowRun) {
+    return {
+      action: 'none',
+      reason: `workflow_run_active:${activeWorkflowRun.status}`,
+      runId: Number(activeWorkflowRun.id) || null,
+      htmlUrl: activeWorkflowRun.html_url || '',
+    };
+  }
+
+  const succeededWorkflowRun = shaRuns.find(
+    (run) => run?.status === 'completed' && run?.conclusion === 'success',
+  );
+  if (succeededWorkflowRun) {
+    return {
+      action: 'none',
+      reason: 'workflow_run_completed_success',
+      runId: Number(succeededWorkflowRun.id) || null,
+      htmlUrl: succeededWorkflowRun.html_url || '',
+    };
+  }
+
+  const actionRequiredRun = shaRuns.find((run) => run?.conclusion === 'action_required');
+  if (actionRequiredRun) {
+    const runId = Number(actionRequiredRun.id) || null;
+    if (canApproveRuns && runId && !attemptedApprovalRunIds.has(runId)) {
+      return {
+        action: 'approve_run',
+        reason: 'pull_request_run_action_required',
+        runId,
+        htmlUrl: actionRequiredRun.html_url || '',
+      };
+    }
+    return {
+      action: 'dispatch_workflow',
+      reason: 'pull_request_run_action_required_fallback_dispatch',
+      blockedRunId: runId,
+      htmlUrl: actionRequiredRun.html_url || '',
+    };
+  }
+
+  if (shaRuns.length === 0 && matchingChecks.length === 0) {
+    return {
+      action: 'dispatch_workflow',
+      reason: 'no_ci_triggered_by_pr_token',
+      runId: null,
+    };
+  }
+
+  if (matchingChecks.length === 0) {
+    return {
+      action: 'dispatch_workflow',
+      reason: 'completed_suite_without_required_check_runs',
+      runId: null,
+    };
+  }
+
+  return {
+    action: 'none',
+    reason: 'existing_required_check_completed_non_success',
+    runId: null,
+  };
+}
+
+/**
+ * Evaluate required check-runs on the release PR HEAD commit while ignoring
+ * unrelated 3rd-party ghost check-suites (e.g. queued Vercel / Travis / Cloudflare
+ * suites with 0 check-runs) and handling in-flight `workflow_dispatch` runs.
+ */
+export function evaluateReleasePrChecks({
+  checkRuns = [],
+  trackedRun = null,
+  requiredContexts = DEFAULT_REQUIRED_PR_CHECKS,
+}) {
+  const ghaChecks = (Array.isArray(checkRuns) ? checkRuns : [])
+    .filter((cr) => isGithubActionsCheckRun(cr));
+
+  const requiredSet = new Set(requiredContexts);
+  const contexts = [];
+
+  const trackedActive = Boolean(
+    trackedRun && trackedRun.status && trackedRun.status !== 'completed',
+  );
+  const trackedFailed = Boolean(
+    trackedRun
+      && trackedRun.status === 'completed'
+      && trackedRun.conclusion
+      && trackedRun.conclusion !== 'success',
+  );
+
+  for (const ctx of requiredContexts) {
+    const candidates = ghaChecks
+      .filter((cr) => cr?.name === ctx)
+      .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+
+    const passedRun = candidates.find(
+      (cr) => cr.status === 'completed' && cr.conclusion === 'success',
+    );
+    if (passedRun) {
+      contexts.push({
+        name: ctx,
+        state: 'passed',
+        detail: 'completed/success',
+        url: passedRun.html_url || passedRun.details_url || '',
+      });
+      continue;
+    }
+
+    const activeRun = candidates.find((cr) => cr.status !== 'completed');
+    if (activeRun) {
+      contexts.push({
+        name: ctx,
+        state: 'pending',
+        detail: `${activeRun.status}`,
+        url: activeRun.html_url || activeRun.details_url || '',
+      });
+      continue;
+    }
+
+    if (candidates.length === 0) {
+      if (trackedFailed) {
+        contexts.push({
+          name: ctx,
+          state: 'failed',
+          detail: `tracked_workflow_${trackedRun.conclusion}`,
+          url: trackedRun.html_url || '',
+        });
+      } else if (trackedActive) {
+        contexts.push({
+          name: ctx,
+          state: 'pending',
+          detail: `waiting_for_job_registration(run#${trackedRun.id}:${trackedRun.status})`,
+          url: trackedRun.html_url || '',
+        });
+      } else {
+        contexts.push({
+          name: ctx,
+          state: 'pending',
+          detail: 'no_check_run_registered_yet',
+          url: '',
+        });
+      }
+      continue;
+    }
+
+    // All existing candidates completed without 'success'.
+    if (trackedActive) {
+      contexts.push({
+        name: ctx,
+        state: 'pending',
+        detail: `waiting_for_dispatched_run(run#${trackedRun.id}:${trackedRun.status})`,
+        url: trackedRun.html_url || '',
+      });
+      continue;
+    }
+
+    const latest = candidates[0];
+    contexts.push({
+      name: ctx,
+      state: 'failed',
+      detail: `completed/${latest.conclusion || 'unknown'}`,
+      url: latest.html_url || latest.details_url || '',
+    });
+  }
+
+  const otherByName = new Map();
+  for (const cr of ghaChecks) {
+    const name = String(cr?.name ?? '').trim();
+    if (!name || requiredSet.has(name)) continue;
+    const prev = otherByName.get(name);
+    if (!prev || Number(cr?.id || 0) > Number(prev?.id || 0)) {
+      otherByName.set(name, cr);
+    }
+  }
+  const otherChecks = Array.from(otherByName.values()).map((cr) => ({
+    name: cr.name,
+    status: cr.status || 'unknown',
+    conclusion: cr.conclusion || '',
+    url: cr.html_url || cr.details_url || '',
+  }));
+
+  const failedCtx = contexts.find((c) => c.state === 'failed');
+  const allPassed = contexts.length > 0 && contexts.every((c) => c.state === 'passed');
+  const state = failedCtx ? 'failed' : (allPassed ? 'passed' : 'pending');
+
+  const reqSummary = contexts.map((c) => `${c.name}=${c.detail}`).join(', ');
+  const otherSummary = otherChecks.length > 0
+    ? ` | optional=[${otherChecks.map((o) => `${o.name}:${o.status}${o.conclusion ? `/${o.conclusion}` : ''}`).join(', ')}]`
+    : '';
+  const summaryLine = `${reqSummary}${otherSummary}`;
+  const failureReason = failedCtx
+    ? `必选检查 '${failedCtx.name}' 失败（${failedCtx.detail}${failedCtx.url ? `，详情：${failedCtx.url}` : ''}）`
+    : '';
+
+  return {
+    state,
+    contexts,
+    otherChecks,
+    failureReason,
+    summaryLine,
+  };
+}
+
+/**
+ * Orchestrate release PR CI triggering and bounded check polling with Beijing-time
+ * (`UTC+8`) diagnostic logs and `$GITHUB_STEP_SUMMARY` reporting.
+ */
+export async function orchestrateReleasePrChecks({
+  repo,
+  prNumber,
+  prUrl = '',
+  branch,
+  headSha,
+  tokenSource = 'GITHUB_TOKEN',
+  requiredContexts = DEFAULT_REQUIRED_PR_CHECKS,
+  ciWorkflowFile = 'build.yml',
+  auxiliaryWorkflowFiles = ['train-conflict-check.yml'],
+  timeoutMs = 20 * 60 * 1000,
+  pollIntervalMs = 20 * 1000,
+  initialGraceMs = null,
+  locateDispatchTimeoutMs = 120 * 1000,
+  locatePollIntervalMs = 5 * 1000,
+  autoFallbackDispatchAfterMs = 60 * 1000,
+  io,
+}) {
+  if (!SAFE_REPO_RE.test(String(repo ?? ''))) {
+    throw new Error(`非法仓库标识：${repo}`);
+  }
+  if (!POSITIVE_INT_RE.test(String(prNumber ?? '')) || Number(prNumber) <= 0) {
+    throw new Error(`非法 PR 编号：${prNumber}`);
+  }
+  if (!SAFE_BRANCH_RE.test(String(branch ?? '')) || String(branch).includes('..')) {
+    throw new Error(`非法分支名称：${branch}`);
+  }
+  const normalizedSha = String(headSha ?? '').trim().toLowerCase();
+  if (!SAFE_SHA_RE.test(normalizedSha)) {
+    throw new Error(`非法 HEAD SHA：${headSha}`);
+  }
+  if (!io || typeof io.listWorkflowRuns !== 'function' || typeof io.listCheckRuns !== 'function') {
+    throw new Error('orchestrateReleasePrChecks 需要提供 io 适配器。');
+  }
+
+  const now = typeof io.now === 'function' ? io.now : () => Date.now();
+  const sleep = typeof io.sleep === 'function'
+    ? io.sleep
+    : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const log = typeof io.log === 'function' ? io.log : (msg) => console.log(redactTokens(msg));
+  const writeSummary = typeof io.writeSummary === 'function' ? io.writeSummary : () => {};
+  const canApproveRuns = tokenSource !== 'GITHUB_TOKEN' && typeof io.approveWorkflowRun === 'function';
+
+  const startedAtMs = now();
+  const shortSha = normalizedSha.slice(0, 8);
+  const timeoutSec = Math.round(timeoutMs / 1000);
+  const graceMs = initialGraceMs !== null
+    ? initialGraceMs
+    : (tokenSource === 'GITHUB_TOKEN' ? 3000 : 8000);
+
+  log(
+    `[${formatBeijingTime(now())}] 开始校验升号 PR #${prNumber} 必选检查：`
+    + `branch=${branch}, head=${shortSha}, token_source=${tokenSource}, `
+    + `required=[${requiredContexts.join(', ')}], timeout=${timeoutSec}s`,
+  );
+
+  if (graceMs > 0) {
+    await sleep(graceMs);
+  }
+
+  let dispatched = false;
+  let dispatchReason = 'native_pull_request';
+  let trackedRunId = null;
+  let trackedRun = null;
+  const attemptedApprovalRunIds = new Set();
+  let pollCount = 0;
+  let lastWorkflowRuns = [];
+  let lastCheckRuns = [];
+  let lastEval = null;
+
+  const dispatchExplicitCi = async (reason, baselineRuns) => {
+    const knownIds = new Set(
+      (Array.isArray(baselineRuns) ? baselineRuns : [])
+        .map((r) => Number(r?.id))
+        .filter((n) => Number.isFinite(n) && n > 0),
+    );
+    log(
+      `[${formatBeijingTime(now())}] 检测到 PR #${prNumber} (${shortSha}) 未自动运行必选 CI（reason=${reason}），`
+      + `显式触发 workflow_dispatch: ${ciWorkflowFile} --ref ${branch}...`,
+    );
+    await io.dispatchWorkflow(ciWorkflowFile, branch);
+    for (const auxWf of auxiliaryWorkflowFiles) {
+      try {
+        await io.dispatchWorkflow(auxWf, branch);
+        log(`[${formatBeijingTime(now())}] 已同步触发辅助检查工作流 ${auxWf} --ref ${branch}`);
+      } catch (auxErr) {
+        log(
+          `[${formatBeijingTime(now())}] ::warning::触发可选辅助工作流 ${auxWf} 失败（不影响必选检查 ${ciWorkflowFile}）：`
+          + `${redactTokens(auxErr?.message || auxErr)}`,
+        );
+      }
+    }
+
+    const locateStartMs = now();
+    while (now() - locateStartMs < locateDispatchTimeoutMs) {
+      await sleep(locatePollIntervalMs);
+      const runs = await io.listWorkflowRuns(ciWorkflowFile, branch);
+      lastWorkflowRuns = Array.isArray(runs) ? runs : [];
+      const matched = lastWorkflowRuns.find((run) => {
+        const id = Number(run?.id);
+        if (!Number.isFinite(id) || knownIds.has(id)) return false;
+        if (run?.conclusion === 'action_required') return false;
+        return matchesCommitSha(run?.head_sha, normalizedSha);
+      });
+      if (matched) {
+        dispatched = true;
+        dispatchReason = reason;
+        trackedRunId = Number(matched.id);
+        trackedRun = matched;
+        log(
+          `[${formatBeijingTime(now())}] 已绑定显式触发的 ${ciWorkflowFile} 运行记录：run #${trackedRunId} `
+          + `(status=${matched.status}, url=${matched.html_url || 'n/a'})`,
+        );
+        return matched;
+      }
+    }
+
+    const diag = `显式触发 ${ciWorkflowFile} (--ref ${branch}) 后 ${Math.round(locateDispatchTimeoutMs / 1000)}s 内未找到匹配 head=${shortSha} 的运行记录。`;
+    writeSummary([
+      `### ❌ 升号 PR #${prNumber} CI 触发定位超时`,
+      `- **时间**：\`${formatBeijingTime(now())}\``,
+      `- **PR**：${prUrl ? `[#${prNumber}](${prUrl})` : `#${prNumber}`} (\`${branch}\` @ \`${shortSha}\`)`,
+      `- **令牌来源**：\`${tokenSource}\``,
+      `- **触发原因**：\`${reason}\``,
+      `- **错误详情**：${diag}`,
+    ].join('\n'));
+    throw new Error(diag);
+  };
+
+  while (now() - startedAtMs < timeoutMs) {
+    pollCount += 1;
+    const elapsedSec = Math.round((now() - startedAtMs) / 1000);
+
+    lastWorkflowRuns = (await io.listWorkflowRuns(ciWorkflowFile, branch)) || [];
+    lastCheckRuns = (await io.listCheckRuns(normalizedSha)) || [];
+
+    if (!dispatched) {
+      const decision = decideReleasePrCiAction({
+        workflowRuns: lastWorkflowRuns,
+        checkRuns: lastCheckRuns,
+        headSha: normalizedSha,
+        requiredContexts,
+        canApproveRuns,
+        attemptedApprovalRunIds,
+      });
+
+      if (decision.action === 'approve_run' && decision.runId) {
+        attemptedApprovalRunIds.add(decision.runId);
+        log(
+          `[${formatBeijingTime(now())}] 尝试对 action_required 运行 #${decision.runId} 调用 approve...`,
+        );
+        try {
+          await io.approveWorkflowRun(decision.runId);
+        } catch (approveErr) {
+          log(
+            `[${formatBeijingTime(now())}] approve 运行 #${decision.runId} 未放行（将自动回退 workflow_dispatch）：`
+            + `${redactTokens(approveErr?.message || approveErr)}`,
+          );
+        }
+        await sleep(locatePollIntervalMs);
+        continue;
+      }
+
+      const timedOutWaitingForNativeTrigger = (now() - startedAtMs >= autoFallbackDispatchAfterMs)
+        && decision.reason !== 'required_checks_already_passed'
+        && !decision.reason.startsWith('required_check_active')
+        && !decision.reason.startsWith('workflow_run_active')
+        && decision.reason !== 'workflow_run_completed_success'
+        && decision.reason !== 'existing_required_check_completed_non_success';
+
+      if (decision.action === 'dispatch_workflow' || timedOutWaitingForNativeTrigger) {
+        const triggerWhy = decision.action === 'dispatch_workflow'
+          ? decision.reason
+          : `native_trigger_grace_exceeded(${decision.reason})`;
+        await dispatchExplicitCi(triggerWhy, lastWorkflowRuns);
+        lastCheckRuns = (await io.listCheckRuns(normalizedSha)) || [];
+      } else if (decision.runId && !trackedRunId) {
+        trackedRunId = decision.runId;
+      }
+    }
+
+    if (trackedRunId) {
+      const fromList = lastWorkflowRuns.find((r) => Number(r?.id) === Number(trackedRunId));
+      if (fromList) {
+        trackedRun = fromList;
+      } else if (typeof io.getWorkflowRun === 'function') {
+        trackedRun = await io.getWorkflowRun(trackedRunId);
+      }
+    }
+
+    lastEval = evaluateReleasePrChecks({
+      checkRuns: lastCheckRuns,
+      trackedRun,
+      requiredContexts,
+    });
+
+    log(
+      `[${formatBeijingTime(now())}] [poll #${pollCount} ${elapsedSec}s/${timeoutSec}s] `
+      + `PR #${prNumber} (${shortSha}): ${lastEval.summaryLine}`,
+    );
+
+    if (lastEval.state === 'passed') {
+      const modeDesc = dispatched
+        ? `显式 \`workflow_dispatch\` 触发（\`${dispatchReason}\`，run \`#${trackedRunId}\`）`
+        : `复用原生 \`pull_request\` 检查${trackedRunId ? `（run \`#${trackedRunId}\`）` : ''}`;
+      writeSummary([
+        `- **升号 PR 必选检查已通过**：${prUrl ? `[#${prNumber}](${prUrl})` : `#${prNumber}`} `
+        + `(\`${shortSha}\`, \`token_source=${tokenSource}\`, ${modeDesc}，耗时 \`${elapsedSec}s\`)`,
+      ].join('\n'));
+      return {
+        ok: true,
+        dispatched,
+        dispatchReason,
+        trackedRunId,
+        pollCount,
+        elapsedMs: now() - startedAtMs,
+        evaluation: lastEval,
+      };
+    }
+
+    if (lastEval.state === 'failed') {
+      writeSummary([
+        `### ❌ 升号 PR #${prNumber} 必选检查失败`,
+        `- **时间**：\`${formatBeijingTime(now())}\``,
+        `- **PR**：${prUrl ? `[#${prNumber}](${prUrl})` : `#${prNumber}`} (\`${branch}\` @ \`${shortSha}\`)`,
+        `- **令牌来源**：\`${tokenSource}\`（显式触发：\`${dispatched}\`）`,
+        `- **失败原因**：${lastEval.failureReason}`,
+        `- **检查快照**：\`${lastEval.summaryLine}\``,
+      ].join('\n'));
+      throw new Error(`PR #${prNumber} (${shortSha}) ${lastEval.failureReason}`);
+    }
+
+    if (now() - startedAtMs + pollIntervalMs >= timeoutMs) {
+      break;
+    }
+    await sleep(pollIntervalMs);
+  }
+
+  const totalElapsedSec = Math.round((now() - startedAtMs) / 1000);
+  const shaRunsSummary = lastWorkflowRuns
+    .filter((r) => matchesCommitSha(r?.head_sha, normalizedSha))
+    .map((r) => `#${r.id}(${r.event}:${r.status}/${r.conclusion || 'pending'})`)
+    .join(', ') || 'none';
+  const checkSummary = lastEval ? lastEval.summaryLine : 'no_evaluation';
+
+  writeSummary([
+    `### ⏰ 升号 PR #${prNumber} 等待必选检查超时（${totalElapsedSec}s）`,
+    `- **时间**：\`${formatBeijingTime(now())}\``,
+    `- **PR**：${prUrl ? `[#${prNumber}](${prUrl})` : `#${prNumber}`} (\`${branch}\` @ \`${shortSha}\`)`,
+    `- **令牌来源**：\`${tokenSource}\`（显式 \`workflow_dispatch\`：\`${dispatched}\`，绑定 run：\`${trackedRunId ?? 'none'}\`）`,
+    `- **最终检查状态**：\`${checkSummary}\``,
+    `- **匹配 HEAD 的工作流运行**：\`${shaRunsSummary}\``,
+    '- **排查建议**：检查 GitHub Hosted Windows Runner 队列是否拥塞或手工打开上述 run 链接查看卡点；合并完成后重跑 `release-train.yml` 将自动幂等跳过建 PR 直接进入分通道发布。',
+  ].join('\n'));
+
+  throw new Error(
+    `等待升号 PR #${prNumber} (${branch} @ ${shortSha}) 必选检查 [${requiredContexts.join(', ')}] 超时`
+    + `（已等待 ${totalElapsedSec}s / 上限 ${timeoutSec}s；checks=[${checkSummary}]；runs=[${shaRunsSummary}]）。`,
+  );
 }
 
 /**
@@ -640,6 +1194,7 @@ async function runCliPlan(args) {
     dryRun,
     hasBrandpackKey: process.env.HAS_BRANDPACK_KEY === 'true',
     hasVivoCreds: process.env.HAS_VIVO_CREDS === 'true',
+    hasReleaseTrainToken: process.env.HAS_RELEASE_TRAIN_TOKEN === 'true',
     existingBrandPackFiles,
     existingTags,
     currentVersions,
@@ -667,6 +1222,102 @@ async function runCliPlan(args) {
     }
     process.exitCode = 1;
   }
+}
+
+async function runCliWaitPrChecks() {
+  const repo = String(process.env.GITHUB_REPOSITORY ?? '').trim();
+  const prNumber = String(process.env.PR_NUM ?? '').trim();
+  const prUrl = String(process.env.PR_URL ?? '').trim();
+  const branch = String(process.env.BRANCH ?? '').trim();
+  const headSha = String(process.env.HEAD_SHA ?? '').trim();
+  const tokenSource = String(process.env.TOKEN_SOURCE ?? 'GITHUB_TOKEN').trim() || 'GITHUB_TOKEN';
+  const timeoutSec = Number(process.env.CHECKS_TIMEOUT_SEC ?? '1200');
+  const pollSec = Number(process.env.CHECKS_POLL_INTERVAL_SEC ?? '20');
+  const requiredRaw = String(process.env.REQUIRED_CHECKS ?? 'build').trim();
+  const requiredContexts = requiredRaw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const apiEnv = { ...process.env };
+  const dispatchEnv = {
+    ...process.env,
+    GH_TOKEN: process.env.ACTIONS_DISPATCH_TOKEN || process.env.GH_TOKEN || '',
+  };
+
+  const ghJson = (ghArgs, envOverride = apiEnv) => {
+    try {
+      const stdout = execFileSync('gh', ghArgs, {
+        env: envOverride,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return stdout.trim() ? JSON.parse(stdout) : {};
+    } catch (err) {
+      const stderr = redactTokens(err?.stderr ? String(err.stderr) : err?.message || 'gh command failed');
+      throw new Error(`gh ${ghArgs[0]} 调用失败：${stderr.trim()}`);
+    }
+  };
+
+  const io = {
+    listWorkflowRuns: async (workflowFile, targetBranch) => {
+      const endpoint = `repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs`
+        + `?branch=${encodeURIComponent(targetBranch)}&per_page=15`;
+      const data = ghJson(['api', endpoint]);
+      return Array.isArray(data?.workflow_runs) ? data.workflow_runs : [];
+    },
+    listCheckRuns: async (sha) => {
+      const endpoint = `repos/${repo}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`;
+      const data = ghJson(['api', endpoint]);
+      return Array.isArray(data?.check_runs) ? data.check_runs : [];
+    },
+    getWorkflowRun: async (runId) => {
+      const endpoint = `repos/${repo}/actions/runs/${encodeURIComponent(String(runId))}`;
+      return ghJson(['api', endpoint]);
+    },
+    approveWorkflowRun: async (runId) => {
+      const endpoint = `repos/${repo}/actions/runs/${encodeURIComponent(String(runId))}/approve`;
+      execFileSync('gh', ['api', '-X', 'POST', endpoint], {
+        env: apiEnv,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    },
+    dispatchWorkflow: async (workflowFile, targetBranch) => {
+      try {
+        execFileSync(
+          'gh',
+          ['workflow', 'run', workflowFile, '--repo', repo, '--ref', targetBranch],
+          {
+            env: dispatchEnv,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
+      } catch (err) {
+        const stderr = redactTokens(err?.stderr ? String(err.stderr) : err?.message || 'workflow dispatch failed');
+        throw new Error(`触发 ${workflowFile} (--ref ${targetBranch}) 失败：${stderr.trim()}`);
+      }
+    },
+    writeSummary: (markdown) => {
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${redactTokens(markdown)}\n`, 'utf8');
+      }
+    },
+  };
+
+  await orchestrateReleasePrChecks({
+    repo,
+    prNumber,
+    prUrl,
+    branch,
+    headSha,
+    tokenSource,
+    requiredContexts: requiredContexts.length > 0 ? requiredContexts : DEFAULT_REQUIRED_PR_CHECKS,
+    timeoutMs: (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 1200) * 1000,
+    pollIntervalMs: (Number.isFinite(pollSec) && pollSec > 0 ? pollSec : 20) * 1000,
+    io,
+  });
 }
 
 async function runCliVerifyManifests() {
@@ -736,9 +1387,14 @@ if (isMainModule) {
       i += 1;
     }
   }
-  const runner = command === 'verify-manifests' ? runCliVerifyManifests : runCliPlan;
+  let runner = runCliPlan;
+  if (command === 'verify-manifests') {
+    runner = runCliVerifyManifests;
+  } else if (command === 'wait-pr-checks') {
+    runner = runCliWaitPrChecks;
+  }
   runner(args).catch((err) => {
-    console.error(`::error::${err.message}`);
+    console.error(`::error::${redactTokens(err.message)}`);
     process.exit(1);
   });
 }
