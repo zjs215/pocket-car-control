@@ -637,4 +637,21 @@ public final class XiaomiRearScreenCockpitTest {
         assertTrue("Stage page issue banner must enforce zero border stroke",
                 stageSrc.contains("issueBannerDrawable.setStroke(0, 0)"));
     }
+
+    @Test
+    public void rearScreenGuideIncludesQuarkOfficialUpdatePackageFolderAndShareLink() throws Exception {
+        String step4Body = XiaomiRearScreenModel.buildStep4VersionGuideBody();
+        assertTrue("Step 4 rear-screen guide must include exact Quark official update package notice",
+                step4Body.contains("背屏软件不是最新版的，可去夸克网盘主分享『小米背屏官方软件更新包』目录下载官方更新包"));
+        assertTrue("Step 4 rear-screen guide must include main Quark share URL",
+                step4Body.contains("https://pan.quark.cn/s/d3dd8ef1cf7a"));
+        assertEquals("小米背屏官方软件更新包", XiaomiRearScreenModel.QUARK_REAR_UPDATE_FOLDER);
+
+        File helperSrcFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearDisplayHelper.java");
+        String helperSrc = new String(Files.readAllBytes(helperSrcFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Troubleshooting sheet must render buildStep4VersionGuideBody()",
+                helperSrc.contains("XiaomiRearScreenModel.buildStep4VersionGuideBody()"));
+        assertTrue("Troubleshooting sheet must wire 1-tap openQuarkRearUpdateShare button",
+                helperSrc.contains("openQuarkRearUpdateShare(context, safeToast)"));
+    }
 }
