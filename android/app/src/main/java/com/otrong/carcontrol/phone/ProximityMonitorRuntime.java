@@ -708,7 +708,6 @@ final class ProximityMonitorRuntime {
      */
     void syncLocationForegroundForSuppression(Service service,
                                               GarageApp app,
-                                              int noticeId,
                                               Supplier<Notification> notificationSupplier) {
         if (service == null || app == null || !app.networkSuppressionEnabled()
                 || app.networkSuppressionSsids().isEmpty()) {
@@ -717,12 +716,11 @@ final class ProximityMonitorRuntime {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !GalaxyUnlockLocation.allowed(service)) {
             return;
         }
-        ensureLocationForegroundIfVisible(service, app, noticeId, notificationSupplier);
+        ensureLocationForegroundIfVisible(service, app, notificationSupplier);
     }
 
     private boolean ensureLocationForegroundIfVisible(Service service,
                                                       GarageApp app,
-                                                      int noticeId,
                                                       Supplier<Notification> notificationSupplier) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false;
         if (locationForeground) return true;
@@ -733,7 +731,7 @@ final class ProximityMonitorRuntime {
         if (triedLocationForeground) return false;
         triedLocationForeground = true;
         try {
-            service.startForeground(noticeId, notificationSupplier.get(),
+            app.serviceNotifications.start(service, notificationSupplier.get(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                             | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             locationForeground = true;
@@ -743,7 +741,7 @@ final class ProximityMonitorRuntime {
         }
     }
 
-    void syncLocationTracking(Service service, GarageApp app, int noticeId,
+    void syncLocationTracking(Service service, GarageApp app,
                               Supplier<Notification> notificationSupplier,
                               GalaxyUnlockProfiles profiles, boolean unlockEnabled, boolean lockEnabled,
                               boolean preparingUnlockWindow, boolean hasRecentSignal,
@@ -767,7 +765,7 @@ final class ProximityMonitorRuntime {
             }
             return;
         }
-        if (!ensureLocationForegroundIfVisible(service, app, noticeId, notificationSupplier)) {
+        if (!ensureLocationForegroundIfVisible(service, app, notificationSupplier)) {
             return;
         }
         LocalDateTime time = LocalDateTime.now();
@@ -941,9 +939,10 @@ final class ProximityMonitorRuntime {
     }
 
     @android.annotation.TargetApi(Build.VERSION_CODES.S)
-    static boolean startConnectedDeviceForeground(Service service, int noticeId, Notification notification) {
+    static boolean startConnectedDeviceForeground(Service service, Notification notification) {
         try {
-            service.startForeground(noticeId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            GarageApp app = (GarageApp) service.getApplication();
+            app.serviceNotifications.start(service, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             return true;
         } catch (SecurityException | IllegalStateException unavailable) {
             return false;

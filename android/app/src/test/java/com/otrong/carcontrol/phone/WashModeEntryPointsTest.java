@@ -38,7 +38,7 @@ public final class WashModeEntryPointsTest {
         String liveIslandSrc = new String(Files.readAllBytes(liveIslandPath), StandardCharsets.UTF_8);
         assertFalse(liveIslandSrc.contains("\"恢复\" : \"洗车\""));
         assertTrue(liveIslandSrc.contains("\"恢复\", wash)"));
-        assertTrue(liveIslandSrc.contains("\"× 本轮不再显示\""));
+        assertTrue(liveIslandSrc.contains("\"本轮隐藏\""));
     }
 
     @Test

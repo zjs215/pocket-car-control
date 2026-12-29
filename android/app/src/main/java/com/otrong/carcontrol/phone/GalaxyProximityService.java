@@ -3,7 +3,6 @@ package com.otrong.carcontrol.phone;
 import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.Notification;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
@@ -43,7 +42,7 @@ public final class GalaxyProximityService extends Service {
     private static final String STOP = "com.otrong.carcontrol.phone.STOP_GALAXY_PROXIMITY";
     private static final String WINDOW_CHANGED = "com.otrong.carcontrol.phone.GALAXY_UNLOCK_WINDOW";
     private static final String CHANNEL = "galaxy_proximity";
-    private static final int NOTICE_ID = 5;
+    private static final int REQUEST_CODE = 5;
     private static final long QUICK_FEEDBACK_DURATION_MS = 6_000L;
     private static final long TICK_MS = GalaxyKeyPowerSavePolicy.ACTIVE_TICK_INTERVAL_MS;
     private static final long IDLE_TICK_MS = GalaxyKeyPowerSavePolicy.IDLE_TICK_INTERVAL_MS;
@@ -54,7 +53,7 @@ public final class GalaxyProximityService extends Service {
     private static final GalaxyProximityPolicy.Tuning TUNING = GalaxyProximityPolicy.Tuning.VEHICLE_TUNED;
     private static final DateTimeFormatter RESTORE_TIME = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter RESTORE_DATE_TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm");
-    private static final String SCANNING_NOTICE = "正在监测已绑定的无感钥匙";
+    private static final String SCANNING_NOTICE = "正在监测车辆距离";
     private static final long DEFERRED_WAKE_FAILURE_DELAY_MS = 2_500L;
     static final String WAKE_BLOCKED_REASON =
             "系统未允许启动官方钥匙服务（请将「吉利银河」省电设为无限制并开启自启动）";
@@ -232,7 +231,7 @@ public final class GalaxyProximityService extends Service {
                 case TOGGLE_WASH -> {
                     if (session == requested) {
                         ProximityMonitorRuntime.toggleWashMode(app.washMode);
-                        getSystemService(NotificationManager.class).notify(NOTICE_ID, notification());
+                        app.serviceNotifications.update(this, notification());
                         app.galaxyProximityChanged();
                         requestEvaluation();
                     }
@@ -263,7 +262,7 @@ public final class GalaxyProximityService extends Service {
         runtime.initLocation(this);
         selectRangingTarget(proximity.binding(), false);
         notificationText = SCANNING_NOTICE;
-        if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, NOTICE_ID, notification())) {
+        if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, notification())) {
             stopWithReason("系统未能启动前台蓝牙监测");
             return START_NOT_STICKY;
         }
@@ -376,7 +375,7 @@ public final class GalaxyProximityService extends Service {
         packageFilter.addDataScheme("package");
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(windowReceiver, packageFilter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(windowReceiver, packageFilter);
-        windowAlarm = PendingIntent.getService(this, NOTICE_ID,
+        windowAlarm = PendingIntent.getService(this, REQUEST_CODE,
                 new Intent(this, GalaxyProximityService.class).setAction(WINDOW_CHANGED).putExtra(SESSION, session),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
@@ -696,7 +695,7 @@ public final class GalaxyProximityService extends Service {
                 .putExtra(SESSION, session);
         long activeWash = app == null || app.washMode == null ? 0L : app.washMode.state();
         return ProximityMonitorRuntime.buildMonitorNotification(
-                this, CHANNEL, "银河自动车锁监测", createChannel, NOTICE_ID,
+                this, CHANNEL, "银河自动车锁监测", createChannel, REQUEST_CODE,
                 "银河无感钥匙监测", notificationText, stopIntent,
                 washIntent, KeySetupAdvisor.washNotificationActionLabel(activeWash), true);
     }
@@ -1235,7 +1234,7 @@ public final class GalaxyProximityService extends Service {
 
     private void updateLocation(long now, boolean freshSample, boolean preparingWindow) {
         runtime.syncLocationTracking(
-                this, app, NOTICE_ID, this::notification, proximity.unlockProfiles(),
+                this, app, this::notification, proximity.unlockProfiles(),
                 proximity.enabled(ControlDirection.UNLOCK), proximity.enabled(ControlDirection.LOCK),
                 preparingWindow, freshSample || keyAcl.recentlyConnected(now), false, false);
     }
@@ -1466,7 +1465,7 @@ public final class GalaxyProximityService extends Service {
     private void updateScanNotice(String text) {
         if (notificationText.equals(text)) return;
         notificationText = text;
-        getSystemService(NotificationManager.class).notify(NOTICE_ID, notification());
+        app.serviceNotifications.update(this, notification());
     }
 
     @SuppressLint("MissingPermission")
@@ -1486,7 +1485,7 @@ public final class GalaxyProximityService extends Service {
         if (phase != washPhase) {
             washPhase = phase;
             runtime.cabin.reset();
-            getSystemService(NotificationManager.class).notify(NOTICE_ID, notification());
+            app.serviceNotifications.update(this, notification());
             washSampleFloor = lastEvaluatedAt;
             runtime.arbiter.reset();
             engine.suspendAutomation(lastEvaluatedAt);
@@ -1517,7 +1516,7 @@ public final class GalaxyProximityService extends Service {
             }
             return;
         }
-        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
+        runtime.syncLocationForegroundForSuppression(this, app, this::notification);
         var env = runtime.evaluateEnvironment(
                 app,
                 proximity.enabled(ControlDirection.LOCK),
@@ -2719,6 +2718,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     @Override public void onDestroy() {
+        ((GarageApp) getApplication()).serviceNotifications.remove(this);
         hideQuickControlNotice();
         stopScan();
         if (proximity != null) proximity.ended(session, "监测已停止");

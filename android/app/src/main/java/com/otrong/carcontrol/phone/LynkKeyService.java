@@ -3,7 +3,6 @@ package com.otrong.carcontrol.phone;
 import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.Notification;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
@@ -30,7 +29,7 @@ public final class LynkKeyService extends Service {
     private static final String CHANNEL = "lynk_key_monitor";
     private static final String WINDOW = "com.otrong.carcontrol.phone.LYNK_KEY_WINDOW";
     private static final String STOP = "com.otrong.carcontrol.phone.LYNK_KEY_STOP";
-    private static final int NOTICE_ID = 6108;
+    private static final int REQUEST_CODE = 6108;
 
     private static final String CONNECTION = "connection";
     private static final GalaxyProximityPolicy.Tuning TUNING = GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT;
@@ -271,7 +270,7 @@ public final class LynkKeyService extends Service {
                 && (manualOverride || manualDispatchSeq != app.actions.nonProximityDispatchSeq());
         endRanging();
         run = selected;
-        if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, NOTICE_ID, notification())) {
+        if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, notification())) {
             stop("系统未能启动领克钥匙监测");
             return false;
         }
@@ -298,7 +297,7 @@ public final class LynkKeyService extends Service {
         wakeAllowed = false;
         wakeVisit.reset();
         window.invalidate();
-        windowAlarm = PendingIntent.getService(this, NOTICE_ID, new Intent(this, LynkKeyService.class)
+        windowAlarm = PendingIntent.getService(this, REQUEST_CODE, new Intent(this, LynkKeyService.class)
                 .setAction(WINDOW).putExtra(LynkKeyAutomation.RUN_ID, selected.id()),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         profiles = app.lynkKey.unlockProfiles();
@@ -354,15 +353,14 @@ public final class LynkKeyService extends Service {
         String body = ProximityMonitorRuntime.washNotificationBody(
                 activeWash, "监测已核对的本车，通过首页顶部小组件控锁");
         return ProximityMonitorRuntime.buildMonitorNotification(
-                this, CHANNEL, "领克钥匙息屏监测", true, NOTICE_ID,
+                this, CHANNEL, "领克钥匙息屏监测", true, REQUEST_CODE,
                 "领克钥匙息屏监测", body, stopIntent,
                 washIntent, KeySetupAdvisor.washNotificationActionLabel(activeWash), true);
     }
 
     private void refreshMonitorNotification() {
         if (run == null) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) manager.notify(NOTICE_ID, notification());
+        app.serviceNotifications.update(this, notification());
     }
 
     private void syncCarAudioMonitor(long now) {
@@ -422,7 +420,7 @@ public final class LynkKeyService extends Service {
             evaluateWash(nowCheck, card);
             return;
         }
-        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
+        runtime.syncLocationForegroundForSuppression(this, app, this::notification);
         var env = runtime.evaluateEnvironment(
                 app,
                 run.lock(),
@@ -683,7 +681,7 @@ public final class LynkKeyService extends Service {
 
     private void updateLocation() {
         runtime.syncLocationTracking(
-                this, app, NOTICE_ID, this::notification, profiles,
+                this, app, this::notification, profiles,
                 run.unlock(), run.lock(), false,
                 sameVehicle || broadcastDistance.sampleFresh(SystemClock.elapsedRealtime()),
                 runtime.arbiter.home(), true);
@@ -1786,6 +1784,7 @@ public final class LynkKeyService extends Service {
 
 
     @Override public void onDestroy() {
+        ((GarageApp) getApplication()).serviceNotifications.remove(this);
         endRanging();
         if (app != null) app.lynkKey.finished(run, "领克钥匙监测已停止");
         super.onDestroy();

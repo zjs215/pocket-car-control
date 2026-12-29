@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class GarageApp extends Application {
+    final ServiceNotifications serviceNotifications = new ServiceNotifications();
     final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications();
     final FeedbackDiagnosticProbes diagnosticProbes = new FeedbackDiagnosticProbes();
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";

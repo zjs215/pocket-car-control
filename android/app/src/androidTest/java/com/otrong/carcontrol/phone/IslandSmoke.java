@@ -4,6 +4,10 @@ import android.app.Instrumentation;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+
+import java.util.List;
 import android.provider.Settings;
 
 import com.otrong.carcontrol.phone.GalaxyProximityPolicy.Band;
@@ -31,15 +35,40 @@ final class IslandSmoke {
         if (n == null || n.actions == null || n.actions.length != count) throw new AssertionError("actions");
         if (n.deleteIntent == null) throw new AssertionError("no system dismiss");
         var action = n.actions[count - 1];
-        if (!"× 本轮不再显示".contentEquals(action.title) || !action.actionIntent.isImmutable()
+        if (!"本轮隐藏".contentEquals(action.title) || !action.actionIntent.isImmutable()
                 || !action.actionIntent.isService()) throw new AssertionError("dismiss");
         return action.actionIntent;
+    }
+
+    private static void checkServiceCard(Context context) {
+        Notification wear = BandService.notification(context);
+        Notification key = ProximityMonitorRuntime.buildMonitorNotification(
+                context, "galaxy_proximity", "银河自动车锁监测", true, 8901,
+                "银河无感钥匙监测", "洗车暂停中", new Intent(context, GalaxyProximityService.class).setAction("test.stop"),
+                new Intent(context, GalaxyProximityService.class).setAction("test.wash"), "结束洗车", true);
+        if (ServiceNotifications.compose(context, List.of(wear)) != wear
+                || ServiceNotifications.compose(context, List.of(key)) != key) {
+            throw new AssertionError("Single-service card changed");
+        }
+        for (var order : List.of(List.of(wear, key), List.of(key, wear))) {
+            Notification card = ServiceNotifications.compose(context, order);
+            if (!card.getChannelId().equals(key.getChannelId()) || !card.contentIntent.equals(key.contentIntent)
+                    || !"银河无感钥匙监测 · 穿戴通信".contentEquals(card.extras.getCharSequence(Notification.EXTRA_TITLE))
+                    || !"洗车暂停中".contentEquals(card.extras.getCharSequence(Notification.EXTRA_TEXT))
+                    || card.actions.length != 3 || !card.actions[0].actionIntent.equals(key.actions[0].actionIntent)
+                    || !card.actions[1].actionIntent.equals(key.actions[1].actionIntent)
+                    || !card.actions[2].actionIntent.equals(wear.actions[0].actionIntent)
+                    || key.actions.length != 2 || wear.actions.length != 1) {
+                throw new AssertionError("Combined notice changed actions, status, or input cards");
+            }
+        }
     }
 
     @android.annotation.TargetApi(36)
     static String live(Instrumentation runner) throws Exception {
         var context = runner.getTargetContext();
         var manager = context.getSystemService(NotificationManager.class);
+        checkServiceCard(context);
         if (Settings.canDrawOverlays(context)) throw new AssertionError("disable overlay first");
         var open = GalaxyLiveIsland.openKeyPanel(context, 5);
         if (!open.isActivity() || !open.isImmutable()) throw new AssertionError("monitor tap");
@@ -117,7 +146,7 @@ final class IslandSmoke {
             if (wash.state() != GalaxyWashMode.MANUAL) throw new AssertionError("manual");
             prefs.edit().clear().apply();
             DepartureSmoke.exercise(runner, island);
-            return "PASS live notification, authenticated controls, wash timer, signal loss, persistence, restore, replay, departure actions and day/night picker";
+            return "PASS combined service card, live notification, authenticated controls, wash timer, signal loss, persistence, restore, replay, departure actions and day/night picker";
         } finally {
             island.clear(context);
         }

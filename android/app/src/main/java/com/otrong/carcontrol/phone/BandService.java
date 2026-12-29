@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.Icon;
 import android.os.IBinder;
@@ -15,7 +16,6 @@ public final class BandService extends Service {
     static final String CHANNEL_ID = "band_connection";
     private static final String STOP = "com.garage.bandcontrol.STOP_BAND_SERVICE";
     private static final String RESTART = "com.garage.bandcontrol.RESTART_BAND_SERVICE";
-    private static final int NOTIFICATION_ID = 1;
     private static final int RESTART_REQUEST_CODE = 2;
     static final long TASK_REMOVED_RESTART_DELAY_MS = 1_800L;
 
@@ -46,23 +46,8 @@ public final class BandService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "穿戴设备通信", NotificationManager.IMPORTANCE_LOW));
-        int pendingFlags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), pendingFlags);
-        PendingIntent stop = PendingIntent.getService(this, 0,
-                new Intent(this, BandService.class).setAction(STOP), pendingFlags);
-        Notification notice = new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_garage)
-                .setContentTitle(getString(R.string.app_name))
-                .setContentText("正在运行穿戴设备通信")
-                .setContentIntent(open)
-                .setOngoing(true)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_garage),
-                        "停止通信", stop).build())
-                .build();
         try {
-            startForeground(NOTIFICATION_ID, notice);
+            app.serviceNotifications.start(this, notification(this), 0);
         } catch (RuntimeException denied) {
             if (!RESTART.equals(action)) {
                 app.note("穿戴通信待恢复", denied instanceof SecurityException
@@ -75,6 +60,25 @@ public final class BandService extends Service {
         app.setService(true);
         MiHomeNotificationListener.recoverIfNeeded(app);
         return START_STICKY;
+    }
+
+    static Notification notification(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "穿戴设备通信", NotificationManager.IMPORTANCE_LOW));
+        int pendingFlags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open = PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class), pendingFlags);
+        PendingIntent stop = PendingIntent.getService(context, 0,
+                new Intent(context, BandService.class).setAction(STOP), pendingFlags);
+        return new Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_garage)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText("穿戴通信中")
+                .setOnlyAlertOnce(true).setShowWhen(false)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_garage),
+                        "停止通信", stop).build())
+                .build();
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
@@ -105,7 +109,9 @@ public final class BandService extends Service {
     }
 
     @Override public void onDestroy() {
-        ((GarageApp) getApplication()).setService(false);
+        GarageApp app = (GarageApp) getApplication();
+        app.serviceNotifications.remove(this);
+        app.setService(false);
         super.onDestroy();
     }
 

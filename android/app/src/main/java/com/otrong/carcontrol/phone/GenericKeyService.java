@@ -3,7 +3,6 @@ package com.otrong.carcontrol.phone;
 import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.Notification;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
@@ -35,7 +34,7 @@ public final class GenericKeyService extends Service {
     private static final String CHANNEL = "generic_key_monitor";
     private static final String WINDOW = "com.otrong.carcontrol.phone.GENERIC_KEY_WINDOW";
     static final String STOP = "com.otrong.carcontrol.phone.GENERIC_KEY_STOP";
-    private static final int NOTICE_ID = 6109;
+    private static final int REQUEST_CODE = 6109;
 
     private static final String SOURCE_BLE_SCAN = "ble_scan";
     private static final String SOURCE_CONNECTION = "connection";
@@ -290,7 +289,7 @@ public final class GenericKeyService extends Service {
                 && (manualOverride || manualDispatchSeq != app.actions.nonProximityDispatchSeq());
         endRanging();
         run = selected;
-        if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, NOTICE_ID, notification())) {
+        if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, notification())) {
             stop("系统未能启动无感钥匙监测");
             return false;
         }
@@ -311,7 +310,7 @@ public final class GenericKeyService extends Service {
         lastCarAudioConnected = false;
         lastHomeSuppressed = false;
         window.invalidate();
-        windowAlarm = PendingIntent.getService(this, NOTICE_ID, new Intent(this, GenericKeyService.class)
+        windowAlarm = PendingIntent.getService(this, REQUEST_CODE, new Intent(this, GenericKeyService.class)
                 .setAction(WINDOW).putExtra(GenericKeyAutomation.RUN_ID, selected.id()),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         profiles = app.genericKey.unlockProfiles();
@@ -386,15 +385,14 @@ public final class GenericKeyService extends Service {
         String body = ProximityMonitorRuntime.washNotificationBody(
                 activeWash, "监测已绑定的无感钥匙，通过官方小组件自动解闭锁");
         return ProximityMonitorRuntime.buildMonitorNotification(
-                this, CHANNEL, "无感钥匙息屏监测", true, NOTICE_ID,
+                this, CHANNEL, "无感钥匙息屏监测", true, REQUEST_CODE,
                 brandName + "无感钥匙监测", body, stopIntent,
                 washIntent, KeySetupAdvisor.washNotificationActionLabel(activeWash), true);
     }
 
     private void refreshMonitorNotification() {
         if (run == null) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) manager.notify(NOTICE_ID, notification());
+        app.serviceNotifications.update(this, notification());
     }
 
     private void scheduleNow() {
@@ -453,7 +451,7 @@ public final class GenericKeyService extends Service {
 
         boolean lockPending = runtime.hasPendingCarAudioDeparture()
                 || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK);
-        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
+        runtime.syncLocationForegroundForSuppression(this, app, this::notification);
         var env = runtime.evaluateEnvironment(app, run.lock(), lockPending, nowCheck);
         if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
             pauseForEnvironment(env, true);
@@ -722,7 +720,7 @@ public final class GenericKeyService extends Service {
             runtime.cancelInFlightLocationOnly();
         } else {
             runtime.syncLocationTracking(
-                    this, app, NOTICE_ID, this::notification, profiles,
+                    this, app, this::notification, profiles,
                     run.unlock(), run.lock(), false,
                     inVehiclePresence || engine.sampleFresh(now),
                     home, true);
@@ -1938,6 +1936,7 @@ public final class GenericKeyService extends Service {
     }
 
     @Override public void onDestroy() {
+        ((GarageApp) getApplication()).serviceNotifications.remove(this);
         endRanging();
         if (app != null && app.genericKey != null) app.genericKey.finished(run, "无感钥匙监测已停止");
         super.onDestroy();

@@ -361,7 +361,7 @@ final class GalaxyLiveIsland {
             }
         } else {
             builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_key_close),
-                    "× 本轮不再显示", dismiss).build());
+                    "本轮隐藏", dismiss).build());
         }
         return builder;
     }
