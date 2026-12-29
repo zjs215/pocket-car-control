@@ -98,6 +98,9 @@ public final class GarageApp extends Application {
     GalaxyWashMode washMode;
     private ModuleSettings modules;
     private Runnable observer;
+    private final Runnable wearReplyUiUpdate = () -> {
+        if (observer != null) observer.run();
+    };
     private boolean screenVisible;
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
@@ -2662,6 +2665,13 @@ public final class GarageApp extends Application {
         actions.refresh((state, note) -> setResult(note));
     }
 
+    private void scheduleWearReplyUiUpdate() {
+        if (observer == null) return;
+        // Coalesce synchronous request/submission updates and keep UI code out of reply encoding.
+        main.removeCallbacks(wearReplyUiUpdate);
+        main.post(wearReplyUiUpdate);
+    }
+
     void changed() {
         if (link != null && !observedLink.equals(link.status())) {
             observedLink = link.status();
@@ -3056,7 +3066,8 @@ public final class GarageApp extends Application {
     }
 
     void reply(WearTransport.Session session, BandMessage request, String state, String note) {
-        Runnable recordDelivered = (!"status".equals(request.type()) || !"ready".equals(state))
+        boolean statusReply = "status".equals(request.type()) && "ready".equals(state);
+        Runnable recordDelivered = !statusReply
                 ? () -> {
                     if (diagnosticProbes != null) {
                         String outDetail = "req=" + request.type()
@@ -3082,14 +3093,16 @@ public final class GarageApp extends Application {
             sendReply(session, request.id(), recordDelivered,
                     () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
         } else {
-            send(session, request.id(), recordDelivered, () -> {
+            var attempt = statusReply
+                    ? link.sessions().statusReplies.begin(session, this::scheduleWearReplyUiUpdate) : null;
+            sendReply(session, request.id(), recordDelivered, attempt, withState(session, () -> {
                 JSONObject r = BandMessage.reply(request.id(), state, note);
                 if (remMs > 0L) {
                     r.put("remainingMs", remMs);
                     if (qId > 0L) r.put("queueId", qId);
                 }
                 return r;
-            });
+            }));
         }
     }
 
@@ -3151,12 +3164,12 @@ public final class GarageApp extends Application {
     }
 
     void send(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
-        send(session, id, null, builder);
+        sendReply(session, id, withState(session, builder));
     }
 
-    void send(WearTransport.Session session, String id, Runnable onDelivered, BandMessage.ReplyBuilder builder) {
+    private BandMessage.ReplyBuilder withState(WearTransport.Session session, BandMessage.ReplyBuilder builder) {
         Boolean themeDay = link.sessions().themeDayFor(session);
-        sendReply(session, id, onDelivered, () -> {
+        return () -> {
             JSONObject base = builder.build();
             if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
                     && isBlueOsCompactConfirmReply(base)) {
@@ -3180,7 +3193,7 @@ public final class GarageApp extends Application {
                 applyBlueOsStateFields(response, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json());
             }
             return response;
-        });
+        };
     }
 
     private void sendReply(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
@@ -3189,11 +3202,18 @@ public final class GarageApp extends Application {
 
     private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
                            BandMessage.ReplyBuilder builder) {
+        sendReply(session, id, onDelivered, null, builder);
+    }
+
+    private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
+                           WearStatusReplies.Attempt attempt, BandMessage.ReplyBuilder builder) {
         String text = BandMessage.encodeReply(id, builder,
-                error -> Log.e(TAG, "event=reply_state_failed id=" + id, error));
+                error -> Log.e(TAG, "event=reply_state_failed id=" + id, error),
+                attempt == null ? () -> {} : attempt::failed);
         link.send(session, text,
-                onDelivered,
+                attempt == null ? onDelivered : attempt::submitted,
                 reason -> {
+                    if (attempt != null) attempt.failed();
                     Log.i(TAG, "event=reply_send_failed id=" + id + " reason=" + reason);
                     diagnosticProbes.wearWireRing().recordOutbound(
                             System.currentTimeMillis(), session, "send_failed", "id=" + id + " · " + reason);

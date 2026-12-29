@@ -48,6 +48,9 @@
         <package android:name="com.geely.consumer" />
         <package android:name="com.zeekrlife.mobile" />
         <package android:name="com.lynkco.customer" />
+        <!-- A disabled companion may have no visible launcher entry. Xiaomi packages come from XMS. -->
+        <package android:name="com.vivo.health" />
+        <package android:name="com.huami.watch.hmwatchmanager" />
         <package android:name="com.xiaomi.smarthome" />
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.xiaomi.subscreencenter" />

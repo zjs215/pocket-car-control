@@ -34,7 +34,8 @@ final class WearLink {
     private final Map<ModuleRegistry.Wear, WearTransport> active = new EnumMap<>(ModuleRegistry.Wear.class);
     private final Map<ModuleRegistry.Wear, Long> generations = new EnumMap<>(ModuleRegistry.Wear.class);
     private final Map<Device, WearTransport.Session> sessions = new HashMap<>();
-    private final Set<WearTransport.Session> confirmedSessions = new HashSet<>();
+    // Last decoded app message. Raw transport activity alone is not proof of a current handshake.
+    private final Map<WearTransport.Session, Long> confirmedAt = new HashMap<>();
     private final WearSessionRegistry sessionRegistry = new WearSessionRegistry();
     private final Runnable reconcileDiscovery = this::reconcileDiscovery;
     private final Runnable finishDiscovery = this::finishDiscovery;
@@ -403,7 +404,16 @@ final class WearLink {
     }
 
     void confirm(WearTransport.Session session) {
-        if (!isCurrent(session) || !confirmedSessions.add(session)) return;
+        if (!isCurrent(session)) return;
+        Long inbound = sessionRegistry.lastInboundActivityFor(session);
+        Long previous = confirmedAt.put(session, inbound == null ? -1L : inbound);
+        if (previous != null) {
+            if (session.transport() == ModuleRegistry.Wear.VELA && inbound != null
+                    && inbound - previous > VELA_ACTIVE_SESSION_WINDOW_MS) {
+                sessionRegistry.statusReplies.forget(session);
+            }
+            return;
+        }
         if (active.get(session.transport()) instanceof BlueOsWatchLink blueOs) {
             blueOs.confirmApplication(session.node());
         }
@@ -456,7 +466,7 @@ final class WearLink {
     }
 
     private boolean hasConfirmed(ModuleRegistry.Wear transport) {
-        return confirmedSessions.stream().anyMatch(session -> session.transport() == transport);
+        return confirmedAt.keySet().stream().anyMatch(session -> session.transport() == transport);
     }
 
     private void open(ModuleRegistry.Wear entry) {
@@ -541,7 +551,7 @@ final class WearLink {
 
     private void disconnect(WearTransport.Session session) {
         sessionRegistry.onDisconnected(session);
-        if (confirmedSessions.remove(session) && discovery != null) queueDiscoveryUpdate();
+        if (confirmedAt.remove(session) != null && discovery != null) queueDiscoveryUpdate();
         onDisconnect.accept(session);
     }
 
@@ -564,7 +574,46 @@ final class WearLink {
     }
 
     boolean hasConfirmedSessions() {
-        return !confirmedSessions.isEmpty();
+        return !confirmedAt.isEmpty();
+    }
+
+    WearConnectionReview.Signal connectionSignal(WearDeviceMode mode, long nowElapsedMs) {
+        WearTransport.Session match = null;
+        long expiresAt = 0L;
+        for (var entry : confirmedAt.entrySet()) {
+            var session = entry.getKey();
+            boolean selected = switch (session.transport()) {
+                case VELA -> mode.runsVela();
+                case SPP -> mode.runsSpp();
+                case BLUEOS_BLE -> mode.runsBlueOs();
+                case ZEPP_LOOPBACK -> mode.runsZepp();
+            };
+            if (!selected || !isCurrent(session)) continue;
+            if (session.transport() == ModuleRegistry.Wear.VELA) {
+                long last = entry.getValue();
+                if (last < 0L || nowElapsedMs < last || nowElapsedMs - last > VELA_ACTIVE_SESSION_WINDOW_MS) continue;
+                long expiry = last + VELA_ACTIVE_SESSION_WINDOW_MS + 1L;
+                expiresAt = expiresAt == 0L ? expiry : Math.min(expiresAt, expiry);
+            }
+            if (match != null) {
+                return new WearConnectionReview.Signal(mode, null, "", true, false,
+                        WearStatusReplies.Phase.WAITING, expiresAt);
+            }
+            match = session;
+        }
+        if (match != null) {
+            return new WearConnectionReview.Signal(mode, match.transport(), match.node(), false, true,
+                    sessionRegistry.statusReplies.phase(match), expiresAt);
+        }
+        XiaomiLink xiaomi = vela();
+        Set<String> nodes = mode.runsVela() && xiaomi != null ? xiaomi.visibleNodes() : Set.of();
+        String node = "";
+        if (mode.runsBlueOs() && hasBlueOsTarget()) {
+            node = BlueOsWatchLink.logicalNodeId(prefs.getString(BlueOsWatchLink.PREF_ADDRESS, ""));
+        } else if (mode.runsZepp()) {
+            node = prefs.getString(ZeppLoopbackLink.PREF_NODE_ID, "").trim();
+        }
+        return WearConnectionReview.Signal.waiting(mode, velaNodeResult(), nodes, node);
     }
 
     boolean hasActiveWearSessions() {
@@ -572,7 +621,7 @@ final class WearLink {
     }
 
     boolean hasActiveWearSessions(long nowElapsedMs) {
-        for (WearTransport.Session session : confirmedSessions) {
+        for (WearTransport.Session session : confirmedAt.keySet()) {
             if (sessionRegistry.isActiveWearSession(session, nowElapsedMs)) {
                 return true;
             }
@@ -582,7 +631,7 @@ final class WearLink {
 
     Set<ModuleRegistry.Wear> confirmedTransports() {
         Set<ModuleRegistry.Wear> out = new HashSet<>();
-        for (WearTransport.Session session : confirmedSessions) {
+        for (WearTransport.Session session : confirmedAt.keySet()) {
             out.add(session.transport());
         }
         return Set.copyOf(out);
@@ -656,7 +705,7 @@ final class WearLink {
     void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession,
                                   Consumer<WearTransport.Session> onDelivered) {
         if (payloadBySession == null) return;
-        for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
+        for (WearTransport.Session session : List.copyOf(confirmedAt.keySet())) {
             if (!supportsConfigBroadcast(session.transport())) continue;
             String payload = payloadBySession.apply(session);
             if (payload != null && !payload.isEmpty()) {

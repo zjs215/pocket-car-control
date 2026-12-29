@@ -133,9 +133,13 @@ final class WearConnectionDiagnostics {
     enum Verdict {
         CONNECTED_ACTIVE,
         SERVICE_STOPPED,
+        BLUETOOTH_PERMISSION_MISSING,
         BLUETOOTH_DISABLED,
+        COMPANION_DISABLED,
         VELA_SERVICE_MISSING,
         VELA_NODE_VISIBLE_NEEDS_AUTH,
+        VELA_AUTH_INCOMPLETE,
+        VELA_AUTH_TIMEOUT,
         VELA_NODE_VISIBLE_MISSING_OR_MISMATCHED_RPK,
         VELA_NODE_VISIBLE_WAITING_WATCH_OPEN,
         VELA_NODE_VISIBLE_CHECKING,
@@ -431,6 +435,13 @@ final class WearConnectionDiagnostics {
                 Collections.<String>emptyList(), false, "", "")
                 : snapshot;
 
+        // A Vela service reply / installer receipt is independent of Bluetooth peer visibility.
+        if (!snap.btConnectGranted() && !effectiveMode.runsZepp()
+                && (!snap.bluetoothEnabled() || !effectiveMode.runsVela())) {
+            return new Diagnosis(Verdict.BLUETOOTH_PERMISSION_MISSING,
+                    "缺少附近设备权限", "口袋车控尚未获得附近设备权限",
+                    "在应用权限中允许连接附近设备，返回后再确认蓝牙状态。", true, "", "", "");
+        }
         if (!snap.bluetoothEnabled()) {
             return new Diagnosis(
                     Verdict.BLUETOOTH_DISABLED,
@@ -443,8 +454,31 @@ final class WearConnectionDiagnostics {
                     "");
         }
 
+        // AUTO can connect an Android watch directly even if Xiaomi Health is disabled.
+        CompanionAppSnapshot companion = switch (effectiveMode) {
+            case XIAOMI_VELA -> snap.miHealth();
+            case BLUEOS -> snap.vivoHealth();
+            case ZEPP_OS -> snap.zeppApp();
+            case AUTO, ANDROID_WATCH -> null;
+        };
+        if (companion != null && companion.installed() && !companion.appEnabled()) {
+            String label = companion.label();
+            String title = "「" + label + "」已被停用";
+            return new Diagnosis(Verdict.COMPANION_DISABLED, title, title,
+                    "在应用设置中启用后，打开一次「" + label + "」并确认穿戴设备已连接。",
+                    true, companion.packageName(), label, "打开「" + label + "」应用设置");
+        }
+
         // When XiaomiLink already sees an XMS node, disambiguate auth vs missing RPK vs awaiting watch open.
         if (effectiveMode.runsVela() && nodeResult == XiaomiNodeDiscovery.Result.VISIBLE) {
+            if (!authorizing && (safeStatus.contains("通信权限未授予") || safeStatus.contains("设备授权未完成")
+                    || safeStatus.contains("设备授权超时"))) {
+                boolean timeout = safeStatus.contains("设备授权超时");
+                String title = timeout ? "设备授权超时" : "设备授权未完成";
+                return new Diagnosis(timeout ? Verdict.VELA_AUTH_TIMEOUT : Verdict.VELA_AUTH_INCOMPLETE,
+                        title, title, "请先打开小米运动健康，确认设备已连接，再点「授权小米设备通信」。",
+                        true, "", "", "");
+            }
             if (canAuthorize || authorizing || safeStatus.contains("授权")) {
                 return new Diagnosis(
                         Verdict.VELA_NODE_VISIBLE_NEEDS_AUTH,

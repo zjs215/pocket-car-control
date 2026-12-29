@@ -475,15 +475,15 @@ final class VendorKeepAlive {
         openPackageApplicationDetails(activity, activity.getPackageName(), "口袋车控", toast);
     }
 
-    static void openPackageApplicationDetails(Activity activity, String packageName, String appName,
-                                              Consumer<String> toast) {
+    static boolean openPackageApplicationDetails(Activity activity, String packageName, String appName,
+                                                 Consumer<String> toast) {
         String safeName = (appName == null || appName.trim().isEmpty()) ? "对应应用" : appName.trim();
         String pkg = packageName == null ? "" : packageName.trim();
         if (!pkg.isEmpty()) {
             try {
                 activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", pkg, null)));
-                return;
+                return true;
             } catch (ActivityNotFoundException | SecurityException unavailable) {
                 // Fall back to system settings prompt.
             }
@@ -491,5 +491,6 @@ final class VendorKeepAlive {
         toast.accept(currentRomFamily() == RomFamily.HUAWEI_EMUI
                 ? "请在系统「设置 → 应用」或卓易通「我的 → 应用管理」中查找" + safeName
                 : "请在系统设置中搜索" + safeName);
+        return false;
     }
 }
