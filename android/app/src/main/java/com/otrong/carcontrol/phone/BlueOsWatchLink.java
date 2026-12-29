@@ -56,9 +56,8 @@ import java.util.function.Consumer;
  *   <li>Preferring whichever target address ({@code cachedBle} or {@code bound}) currently holds
  *       an active OS BLE GATT link so both apps multiplex onto the same physical LE ACL connection
  *       rather than fighting over a single-link watch peripheral via separate RPA addresses;</li>
- *   <li>Using a time-bounded cooldown on {@code BluetoothGatt.refresh()} rather than a permanent
- *       one-shot latch so Android's bonded GATT service cache recovers automatically after the
- *       watch app re-opens from screen-off without spamming cache wipes while idle;</li>
+ *   <li>Probing a previously confirmed shared mailbox before writing, without clearing the
+ *       system service table. Initial discovery retains its existing refresh cooldown;</li>
  *   <li>Preserving the last verified BLE RPA across watch screen-off timeouts and supplying a
  *       non-empty wildcard {@link ScanFilter} when scanning with the phone screen off so Android
  *       8.1+ {@code ScanManager} never silences RPA discovery in the user's pocket;</li>
@@ -241,6 +240,8 @@ final class BlueOsWatchLink implements WearTransport {
     private int consecutiveHandshakeStalls;
     private int consecutiveAttFailures;
     private String lastConnectedBleAddress = "";
+    private String lastConfirmedBleAddress = "";
+    private BlueOsBleFrames.CursorFrame interruptedCursor;
     private String currentAttemptAddress = "";
     private Runnable connectWatchdogTask;
     private Runnable rediscoverTask;
@@ -1036,6 +1037,7 @@ final class BlueOsWatchLink implements WearTransport {
 
     void confirmApplication(String node) {
         if (!connected || handshake == null || !handshake.confirmApplication(node)) return;
+        lastConfirmedBleAddress = currentAttemptAddress;
         setStatus(handshake.applicationStatus());
         logEvent("app_message_confirmed", false);
     }
@@ -1049,6 +1051,8 @@ final class BlueOsWatchLink implements WearTransport {
                 .remove(PREF_BLE_ADDRESS)
                 .apply();
         lastConnectedBleAddress = "";
+        lastConfirmedBleAddress = "";
+        interruptedCursor = null;
         currentAttemptAddress = "";
         dynamicMtuDisabledForTarget = false;
         lastGattCacheRefreshMs = 0L;
@@ -1158,6 +1162,7 @@ final class BlueOsWatchLink implements WearTransport {
     @Override public void close() {
         if (!active) return;
         active = false;
+        lastConfirmedBleAddress = "";
         unregisterSystemObservers();
         stopBleScan();
         main.removeCallbacks(autoRetryTask);
@@ -1317,6 +1322,7 @@ final class BlueOsWatchLink implements WearTransport {
                     wakeCooldownUntilMs = 0L;
                     connectTarget();
                 } else if (state == BluetoothAdapter.STATE_OFF) {
+                    lastConfirmedBleAddress = "";
                     stopBleScan();
                     main.removeCallbacks(autoRetryTask);
                     teardownGatt("bluetooth_off", true);
@@ -1857,6 +1863,36 @@ final class BlueOsWatchLink implements WearTransport {
         }
     }
 
+    private boolean isConfirmedSharedPeer() {
+        return BlueOsCoexistencePolicy.isConfirmedSharedPeer(currentAttemptTargetBleConnected,
+                probingUnverifiedUnnamedPeer, currentAttemptAddress, lastConfirmedBleAddress);
+    }
+
+    // Android can still return the old mailbox after the BlueOS page exits. Refreshing at
+    // that point caches an empty table for every client sharing the vivo Health connection.
+    @SuppressLint("MissingPermission")
+    private void probeSharedMailbox(int sessionGen, BluetoothGatt client, BluetoothGattCharacteristic found) {
+        if (!handshake.beginMailboxProbe(() -> handleServiceMissingFinal(sessionGen))) return;
+        mailbox = found;
+        try {
+            if (!client.readCharacteristic(found)) handleServiceMissingFinal(sessionGen);
+        } catch (SecurityException denied) {
+            onSessionFailed(sessionGen, "permission_revoked", "蓝河直连不可用：请允许附近设备权限", false);
+        }
+    }
+
+    private boolean handlePendingServiceChange(int sessionGen, BluetoothGatt client) {
+        if (!handshake.serviceChangePending()) return false;
+        mailbox = null;
+        if (handshake.takeServiceRediscovery()) {
+            logEvent("shared_service_changed", false);
+            scheduleServiceRediscovery(sessionGen, client);
+        } else {
+            handleServiceMissingFinal(sessionGen);
+        }
+        return true;
+    }
+
     private void activateMailboxSession(BluetoothGatt client, BluetoothGattCharacteristic found) {
         mailbox = found;
         connected = true;
@@ -1871,6 +1907,7 @@ final class BlueOsWatchLink implements WearTransport {
         enqueueAtt(new AttOp(OpKind.WRITE, BlueOsBleFrames.buildPhoneResetFrame(handshake.attBytes()),
                 () -> {
                     sessionResetWriteCompleted = true;
+                    interruptedCursor = null;
                     logEvent("reset_write_ok", false);
                     schedulePoll(INITIAL_READ_SETTLE_MS);
                 }, reason -> {}));
@@ -1938,6 +1975,10 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     private void handleServiceMissingFinal(int sessionGen) {
+        handleServiceMissingFinal(sessionGen, false);
+    }
+
+    private void handleServiceMissingFinal(int sessionGen, boolean staleSharedTable) {
         if (!active || generation != sessionGen) return;
         consecutiveConnectFailures++;
         consecutiveServiceMissing++;
@@ -1947,15 +1988,22 @@ final class BlueOsWatchLink implements WearTransport {
         passiveBoundWakeBlockedUntilMs = now + computePassiveBoundWakeCooldownMs(
                 consecutiveServiceMissing, screenInteractive);
         wakeCooldownUntilMs = now + SERVICE_MISSING_COOLDOWN_MS;
-        teardownGatt("service_missing", true);
+        // A stale table can race Android's Service Changed indication. Listen only during
+        // the existing wake cooldown, then release our client before the scheduled retry.
+        boolean listening = staleSharedTable && handshake.awaitServiceChange(SERVICE_MISSING_COOLDOWN_MS, () -> {
+            if (!active || generation != sessionGen) return;
+            teardownGatt("service_missing", true);
+            startWakeScanIfPermitted();
+        });
+        if (!listening) teardownGatt("service_missing", true);
         setStatus("未发现蓝河车控服务：请先在手表打开「腕上车控」（打开后自动连接）");
         if (consecutiveServiceMissing == 1) {
             logEvent("service_missing", true);
         }
-        startWakeScanIfPermitted();
+        if (!listening) startWakeScanIfPermitted();
         if (sharedBleLive) {
             main.removeCallbacks(autoRetryTask);
-            if (active && hasTarget() && !connected && gatt == null) {
+            if (active && hasTarget() && !connected && (gatt == null || listening)) {
                 long delayMs = BlueOsCoexistencePolicy.computeCoexistServiceMissingDelayMs(
                         consecutiveServiceMissing,
                         screenInteractive,
@@ -1973,7 +2021,7 @@ final class BlueOsWatchLink implements WearTransport {
             @Override public void onConnectionStateChange(BluetoothGatt client, int status, int newState) {
                 main.post(() -> {
                     if (!active || generation != sessionGen || client != gatt) {
-                        closeGattQuietly(client);
+                        closeGattQuietly(client, false);
                         return;
                     }
                     if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -2023,10 +2071,21 @@ final class BlueOsWatchLink implements WearTransport {
                 });
             }
 
+            @Override public void onServiceChanged(BluetoothGatt client) {
+                main.post(() -> {
+                    if (active && generation == sessionGen && client == gatt && isConfirmedSharedPeer()
+                            && handshake.serviceChanged()) {
+                        main.removeCallbacks(autoRetryTask);
+                        handlePendingServiceChange(sessionGen, client);
+                    }
+                });
+            }
+
             @SuppressLint("MissingPermission")
             @Override public void onServicesDiscovered(BluetoothGatt client, int status) {
                 main.post(() -> {
                     if (!active || generation != sessionGen || client != gatt || !handshake.servicesDiscovered()) return;
+                    if (handlePendingServiceChange(sessionGen, client)) return;
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         if (probingUnverifiedUnnamedPeer) {
                             handleUnnamedProbeMiss(sessionGen, "unnamed_services_status_" + status);
@@ -2038,6 +2097,11 @@ final class BlueOsWatchLink implements WearTransport {
                     BluetoothGattService service = client.getService(BlueOsBleFrames.SERVICE_UUID);
                     BluetoothGattCharacteristic found = service == null
                             ? null : service.getCharacteristic(BlueOsBleFrames.MAILBOX_UUID);
+                    if (isConfirmedSharedPeer()) {
+                        if (found == null) handleServiceMissingFinal(sessionGen, true);
+                        else probeSharedMailbox(sessionGen, client, found);
+                        return;
+                    }
                     if (found == null) {
                         long now = SystemClock.elapsedRealtime();
                         if (probingUnverifiedUnnamedPeer) {
@@ -2274,6 +2338,17 @@ final class BlueOsWatchLink implements WearTransport {
                                     byte[] rawValue, int status) {
         main.post(() -> {
             if (!active || generation != sessionGen || client != gatt) return;
+            if (characteristic != null && characteristic == mailbox && handshake.finishMailboxProbe()) {
+                if (handlePendingServiceChange(sessionGen, client)) return;
+                if (status != BluetoothGatt.GATT_SUCCESS
+                        || !BlueOsBleFrames.isLiveMailboxResponse(rawValue, interruptedCursor)) {
+                    handleServiceMissingFinal(sessionGen,
+                            status == GATT_INVALID_HANDLE || status == GATT_ATTRIBUTE_NOT_FOUND);
+                } else if (handshake.activate(false, 0)) {
+                    activateMailboxSession(client, characteristic);
+                }
+                return;
+            }
             AttOp finished = completeInFlight(OpKind.READ, characteristic);
             if (finished == null) return;
             if (status != BluetoothGatt.GATT_SUCCESS || rawValue == null) {
@@ -2364,6 +2439,7 @@ final class BlueOsWatchLink implements WearTransport {
             case NEED_CHUNK -> {
                 watchInStandby = false;
                 markTraffic();
+                interruptedCursor = new BlueOsBleFrames.CursorFrame(step.msgId(), step.nextCursor());
                 byte[] cursorFrame = BlueOsBleFrames.buildPhoneCursorFrame(step.msgId(), step.nextCursor());
                 enqueueAtt(new AttOp(OpKind.WRITE, cursorFrame,
                         () -> main.postDelayed(() -> {
@@ -2379,6 +2455,7 @@ final class BlueOsWatchLink implements WearTransport {
                 byte[] payload = step.payload();
                 enqueueAtt(new AttOp(OpKind.WRITE, doneFrame, () -> {
                     if (!active || generation != sessionGen) return;
+                    interruptedCursor = null;
                     receiver.onMessage(node, payload);
                     schedulePoll(FAST_POLL_MS);
                 }, reason -> {}));
@@ -2564,6 +2641,7 @@ final class BlueOsWatchLink implements WearTransport {
         probingUnverifiedUnnamedPeer = false;
         currentUnnamedCandidateCount = 0;
         connectingViaScanDevice = false;
+        boolean sharedLink = currentAttemptTargetBleConnected;
         currentAttemptTargetBleConnected = false;
         consecutiveAttFailures = 0;
         mailbox = null;
@@ -2578,18 +2656,22 @@ final class BlueOsWatchLink implements WearTransport {
         }
         BluetoothGatt existing = gatt;
         gatt = null;
-        closeGattQuietly(existing);
+        // On an existing system link unregister only this client. Health and notifications
+        // can outlive many BlueOS page sessions on the same connection.
+        closeGattQuietly(existing, !sharedLink);
         if (wasConnected && notifyDisconnect && previousNode != null) {
             onDisconnect.accept(previousNode);
         }
     }
 
     @SuppressLint("MissingPermission")
-    private static void closeGattQuietly(BluetoothGatt client) {
+    private static void closeGattQuietly(BluetoothGatt client, boolean disconnect) {
         if (client == null) return;
-        try {
-            client.disconnect();
-        } catch (RuntimeException ignored) {
+        if (disconnect) {
+            try {
+                client.disconnect();
+            } catch (RuntimeException ignored) {
+            }
         }
         try {
             client.close();

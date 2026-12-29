@@ -16,6 +16,29 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 public final class BlueOsBleFramesTest {
+    @Test public void sharedMailboxProbeRequiresAWatchResponseAndRejectsByeAndWrongDirection() {
+        byte[] idle = BlueOsBleFrames.buildIdleFrame(BlueOsBleFrames.RX_IDLE, 0);
+        assertTrue(BlueOsBleFrames.isLiveMailboxResponse(idle, null));
+        idle[7] = 0;
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(idle, null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(null, null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(BlueOsBleFrames.buildByeFrame(), null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(BlueOsBleFrames.buildPhoneResetFrame(), null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(BlueOsBleFrames.buildPhoneCursorFrame(1, 0), null));
+        String hello = "{\"v\":1,\"type\":\"hello\"}";
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(BlueOsBleFrames.packetizePhoneMessage(1, hello).get(0), null));
+        List<byte[]> frames = BlueOsBleFrames.packetize(BlueOsBleFrames.TYPE_WATCH_CHUNK, 1, hello);
+        assertTrue(BlueOsBleFrames.isLiveMailboxResponse(frames.get(0), null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(frames.get(1), null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(frames.get(1), new BlueOsBleFrames.CursorFrame(2, 1)));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(frames.get(1), new BlueOsBleFrames.CursorFrame(1, 3)));
+        assertTrue(BlueOsBleFrames.isLiveMailboxResponse(frames.get(1), new BlueOsBleFrames.CursorFrame(1, 1)));
+        frames.get(0)[4] = 0;
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(frames.get(0), null));
+        assertFalse(BlueOsBleFrames.isLiveMailboxResponse(
+                BlueOsBleFrames.packetize(BlueOsBleFrames.TYPE_WATCH_CHUNK, 1, hello, 244).get(0), null));
+    }
+
     private static String toHex(byte[] bytes) {
         StringBuilder out = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) out.append(String.format("%02x", b & 0xFF));

@@ -17,6 +17,102 @@ public final class BlueOsHandshakeTest {
     }, task -> assertTrue(timers.remove(task)));
     private final Runnable timeout = () -> timeouts++;
 
+    @Test public void readOnlyProbePrecedesResetAndDoesNotConfirmTheApp() {
+        assertFalse(session.beginMailboxProbe(timeout));
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.beginMailboxProbe(timeout));
+        assertEquals(BlueOsWatchLink.FOREGROUND_ATT_TIMEOUT_MS, delay);
+        Runnable oldDeadline = timers.get(0);
+        assertFalse(session.beginMailboxProbe(timeout));
+        assertFalse(session.beginDiscovery(true, timeout));
+        assertFalse(session.activate(false, 0));
+        assertFalse(session.activate(true, 247));
+        assertFalse(session.confirmApplication("watch-a"));
+        assertTrue(session.finishMailboxProbe());
+        assertFalse(session.finishMailboxProbe());
+        assertTrue(timers.isEmpty());
+        oldDeadline.run();
+        assertEquals(0, timeouts);
+        assertTrue(session.activate(false, 0));
+        assertEquals(20, session.attBytes());
+        assertFalse(session.applicationConfirmed());
+        assertTrue(session.confirmApplication("watch-a"));
+    }
+
+    @Test public void timedOutProbeCannotActivateFromALateRead() {
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.beginMailboxProbe(timeout));
+        Runnable timer = timers.remove(0);
+        timer.run();
+        timer.run();
+        assertEquals(1, timeouts);
+        assertFalse(session.finishMailboxProbe());
+        assertFalse(session.activate(false, 0));
+    }
+
+    @Test public void tableChangeWaitsForProbeAndAllowsOneRediscoveryPerClient() {
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.beginMailboxProbe(timeout));
+        session.serviceChanged();
+        session.serviceChanged();
+        assertFalse(session.takeServiceRediscovery());
+        assertTrue(session.finishMailboxProbe());
+        assertTrue(session.serviceChangePending());
+        assertFalse(session.activate(false, 0));
+        assertTrue(session.takeServiceRediscovery());
+        assertFalse(session.serviceChangePending());
+        assertTrue(session.beginDiscovery(true, timeout));
+        session.serviceChanged();
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.serviceChangePending());
+        assertFalse(session.takeServiceRediscovery());
+        session.close();
+        assertFalse(session.activate(false, 0));
+        assertTrue(timers.isEmpty());
+    }
+
+    @Test public void unrelatedServiceChangesLeaveAConfirmedSessionAlone() {
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.activate(false, 0));
+        assertTrue(session.confirmApplication("watch-a"));
+        session.serviceChanged();
+        assertFalse(session.serviceChangePending());
+        assertTrue(session.applicationConfirmed());
+    }
+
+    @Test public void emptyTableAcceptsOneDelayedChangeWithinTheWakeCooldown() {
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.awaitServiceChange(2_500L, timeout));
+        assertEquals(2_500L, delay);
+        Runnable stale = timers.get(0);
+        assertFalse(session.activate(false, 0));
+        assertTrue(session.serviceChanged());
+        assertTrue(session.takeServiceRediscovery());
+        assertFalse(session.serviceChanged());
+        assertTrue(session.beginDiscovery(true, timeout));
+        stale.run();
+        assertEquals(0, timeouts);
+        assertTrue(session.servicesDiscovered());
+        assertFalse(session.awaitServiceChange(2_500L, timeout));
+        assertTrue(timers.isEmpty());
+    }
+
+    @Test public void emptyTableReleasesTheClientBeforeTheNextRetryAndIgnoresLateIndications() {
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.awaitServiceChange(2_500L, timeout));
+        timers.remove(0).run();
+        assertFalse(session.serviceChanged());
+        assertFalse(session.takeServiceRediscovery());
+        assertFalse(session.beginDiscovery(true, timeout));
+        assertEquals(1, timeouts);
+    }
+
     @Test public void discoveredMailboxAndResetDoNotProveTheAppIsOnline() {
         assertFalse(session.confirmApplication("watch-a"));
         assertTrue(session.beginDiscovery(false, timeout));
