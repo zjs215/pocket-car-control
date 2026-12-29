@@ -1572,7 +1572,12 @@ final class WearDialStudioModel {
         String num = (heroNum == null || heroNum.trim().isEmpty()) ? "--" : heroNum.trim();
         String unit = heroUnit == null ? "" : heroUnit.trim();
         String base = unit.isEmpty() ? num : (num + " " + unit);
-        if (showBars && !unit.contains("%")) {
+        if (evPct > 0 && fuelPct > 0) {
+            return unit.contains("%")
+                    ? (base + " · 油" + fuelPct + "%")
+                    : (base + " · 电" + evPct + "% 油" + fuelPct + "%");
+        }
+        if (!unit.contains("%")) {
             int primaryPct = evPct > 0 ? evPct : fuelPct;
             if (primaryPct > 0) {
                 return base + " · " + primaryPct + "%";

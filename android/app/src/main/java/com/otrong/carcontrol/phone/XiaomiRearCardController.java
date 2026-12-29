@@ -25,6 +25,7 @@ import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.TypedValue;
 import android.service.notification.StatusBarNotification;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -630,9 +631,11 @@ final class XiaomiRearCardController {
             if (pendingLabel.isEmpty()) pendingLabel = pendingConfirm.label;
         }
 
+        VehicleIdentityAnchor.Evaluation activeAntiCrossover = app.evaluateActiveAntiCrossover();
+        VehicleStatus rawReading = app.cockpitEffectiveReading(activeAntiCrossover);
         String title = XiaomiRearScreenModel.formatRearTitle(model);
         String summaryTitle = title.isEmpty() ? model.title() : title;
-        String heroLine = XiaomiRearScreenModel.formatRearHeroLine(model);
+        String heroLine = XiaomiRearScreenModel.formatRearHeroLine(model, rawReading);
         String subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
         boolean modelArmed = model.armed() && !model.readOnly();
 
@@ -807,6 +810,10 @@ final class XiaomiRearCardController {
         rv.setTextViewText(R.id.xiaomi_rear_title, title);
         rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
         rv.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
+        rv.setTextViewTextSize(
+                R.id.xiaomi_rear_hero,
+                TypedValue.COMPLEX_UNIT_SP,
+                XiaomiRearScreenModel.recommendRearHeroTextSizeSp(heroLine));
         rv.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
         rv.setTextColor(R.id.xiaomi_rear_subtitle, pendingConfirm != null ? 0xFFFFD166 : 0xB8FFFFFF);
 
@@ -894,6 +901,10 @@ final class XiaomiRearCardController {
         rvAod.setTextViewText(R.id.xiaomi_rear_title, title);
         rvAod.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
         rvAod.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
+        rvAod.setTextViewTextSize(
+                R.id.xiaomi_rear_hero,
+                TypedValue.COMPLEX_UNIT_SP,
+                XiaomiRearScreenModel.recommendRearHeroTextSizeSp(heroLine));
         rvAod.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
         if (lensRingsAodBitmap != null) {
             rvAod.setImageViewBitmap(R.id.xiaomi_rear_lens_rings, lensRingsAodBitmap);
@@ -965,15 +976,21 @@ final class XiaomiRearCardController {
         RectF oval = new RectF();
 
         float stripRatio = XiaomiRearScreenModel.LENS_RING_STRIP_WIDTH_RATIO;
+        float displayAspect = geo.displayAspect() > 0.5f
+                ? geo.displayAspect()
+                : XiaomiRearScreenModel.DEFAULT_REAR_DISPLAY_ASPECT;
         float topCx = (geo.topCxRatio() / stripRatio) * bmpW;
         float topCy = geo.topCyRatio() * bmpH;
         float botCx = (geo.botCxRatio() / stripRatio) * bmpW;
         float botCy = geo.botCyRatio() * bmpH;
-        float radius = geo.ringRadiusHeightRatio() * bmpH;
-        float coreStroke = Math.max(2.2f, bmpH * 0.0135f);
+        // Pre-compensate horizontal oval radius for fitXY stretching into (stripRatio * displayW) x displayH
+        // so the rendered ring on both 904x572 and 976x596 rear screens is 100.0% perfectly circular.
+        float ry = geo.ringRadiusHeightRatio() * bmpH;
+        float rx = (geo.ringRadiusHeightRatio() / (stripRatio * displayAspect)) * bmpW;
+        float coreStroke = Math.max(2.4f, bmpH * 0.0142f);
 
-        drawLensRingOnCanvas(canvas, p, oval, topCx, topCy, radius, coreStroke, spec.topRing(), aodLowPower);
-        drawLensRingOnCanvas(canvas, p, oval, botCx, botCy, radius, coreStroke, spec.bottomRing(), aodLowPower);
+        drawLensRingOnCanvas(canvas, p, oval, topCx, topCy, rx, ry, coreStroke, spec.topRing(), aodLowPower);
+        drawLensRingOnCanvas(canvas, p, oval, botCx, botCy, rx, ry, coreStroke, spec.bottomRing(), aodLowPower);
         return bmp;
     }
 
@@ -991,17 +1008,31 @@ final class XiaomiRearCardController {
             float coreStrokeWidth,
             XiaomiRearScreenModel.LensRingArc arc,
             boolean aodLowPower) {
-        if (arc == null || (!arc.showTrack() && !arc.hasProgress()) || radius <= 2f) {
+        drawLensRingOnCanvas(canvas, paint, scratchOval, cx, cy, radius, radius, coreStrokeWidth, arc, aodLowPower);
+    }
+
+    static void drawLensRingOnCanvas(
+            Canvas canvas,
+            Paint paint,
+            RectF scratchOval,
+            float cx,
+            float cy,
+            float rx,
+            float ry,
+            float coreStrokeWidth,
+            XiaomiRearScreenModel.LensRingArc arc,
+            boolean aodLowPower) {
+        if (arc == null || (!arc.showTrack() && !arc.hasProgress()) || rx <= 2f || ry <= 2f) {
             return;
         }
-        scratchOval.set(cx - radius, cy - radius, cx + radius, cy + radius);
+        scratchOval.set(cx - rx, cy - ry, cx + rx, cy + ry);
         paint.setShader(null);
 
         if (arc.showTrack()) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(coreStrokeWidth * 0.86f);
-            paint.setColor(aodLowPower ? 0x10FFFFFF : 0x20FFFFFF);
+            paint.setStrokeWidth(coreStrokeWidth * 0.84f);
+            paint.setColor(aodLowPower ? 0x12FFFFFF : 0x26FFFFFF);
             canvas.drawOval(scratchOval, paint);
         }
 
@@ -1013,7 +1044,10 @@ final class XiaomiRearCardController {
         if (pct <= 0) {
             return;
         }
-        float sweepDeg = Math.max(8f, 360f * (pct / 100f));
+        // Keep a crisp readable gap before 12 o'clock for 95-99% so high SOC never blurs into an ambiguous closed loop
+        float sweepDeg = pct >= 100
+                ? 360f
+                : Math.min(346f, Math.max(10f, 360f * (pct / 100f)));
 
         int glowOuterColor;
         int glowMidColor;
@@ -1023,31 +1057,31 @@ final class XiaomiRearCardController {
 
         switch (arc.theme()) {
             case ELECTRIC_CHARGING -> {
-                glowOuterColor = 0x4200F5D4;
-                glowMidColor = 0x8810B981;
-                coreStartColor = aodLowPower ? 0xCC2DD4BF : 0xFF5EEAD4;
+                glowOuterColor = 0x4500F5D4;
+                glowMidColor = 0x8A14B8A6;
+                coreStartColor = aodLowPower ? 0xCC2DD4BF : 0xFF67E8F9;
                 coreEndColor = aodLowPower ? 0xCC10B981 : 0xFF00F5D4;
                 tipCoreColor = 0xFFE6FFFA;
             }
             case FUEL_AMBER -> {
-                glowOuterColor = 0x42F59E0B;
-                glowMidColor = 0x85F59E0B;
-                coreStartColor = aodLowPower ? 0xCCF59E0B : 0xFFFDE047;
-                coreEndColor = aodLowPower ? 0xCCD97706 : 0xFFF97316;
+                glowOuterColor = 0x48F59E0B;
+                glowMidColor = 0x8CF59E0B;
+                coreStartColor = aodLowPower ? 0xCCFBBF24 : 0xFFFFE066;
+                coreEndColor = aodLowPower ? 0xCCF59E0B : 0xFFFF9F1C;
                 tipCoreColor = 0xFFFFFBEB;
             }
             case LOW_ALERT -> {
-                glowOuterColor = 0x45FB7185;
-                glowMidColor = 0x88F43F5E;
-                coreStartColor = aodLowPower ? 0xCCF97316 : 0xFFFB923C;
-                coreEndColor = aodLowPower ? 0xCCE11D48 : 0xFFF43F5E;
+                glowOuterColor = 0x52FF4D6D;
+                glowMidColor = 0x96FF4D6D;
+                coreStartColor = aodLowPower ? 0xFFFB7185 : 0xFFFF8A5B;
+                coreEndColor = aodLowPower ? 0xFFE11D48 : 0xFFFF3B5C;
                 tipCoreColor = 0xFFFFF1F2;
             }
             default -> {
-                glowOuterColor = 0x3D2DD4BF;
-                glowMidColor = 0x7A10B981;
+                glowOuterColor = 0x422DD4BF;
+                glowMidColor = 0x8410B981;
                 coreStartColor = aodLowPower ? 0xCC2DD4BF : 0xFF5EEAD4;
-                coreEndColor = aodLowPower ? 0xCC0D9488 : 0xFF10B981;
+                coreEndColor = aodLowPower ? 0xCC10B981 : 0xFF2EE59D;
                 tipCoreColor = 0xFFECFDF5;
             }
         }
@@ -1055,13 +1089,13 @@ final class XiaomiRearCardController {
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
 
-        // 1. Soft outer neon halo & mid bloom (suppressed in AOD to minimize lit pixels & burn-in)
+        // 1. Tight neon halo & mid bloom (keeps crisp clearance inside the 24.5px inter-camera AMOLED bridge)
         if (!aodLowPower) {
-            paint.setStrokeWidth(coreStrokeWidth * 2.85f);
+            paint.setStrokeWidth(coreStrokeWidth * 2.08f);
             paint.setColor(glowOuterColor);
             canvas.drawArc(scratchOval, -90f, sweepDeg, false, paint);
 
-            paint.setStrokeWidth(coreStrokeWidth * 1.72f);
+            paint.setStrokeWidth(coreStrokeWidth * 1.46f);
             paint.setColor(glowMidColor);
             canvas.drawArc(scratchOval, -90f, sweepDeg, false, paint);
         }
@@ -1071,23 +1105,23 @@ final class XiaomiRearCardController {
         paint.setColor(0xFFFFFFFF);
         paint.setAlpha(255);
         paint.setShader(new LinearGradient(
-                cx - radius, cy - radius, cx + radius, cy + radius,
+                cx - rx, cy - ry, cx + rx, cy + ry,
                 coreStartColor, coreEndColor, Shader.TileMode.CLAMP));
         canvas.drawArc(scratchOval, -90f, sweepDeg, false, paint);
         paint.setShader(null);
 
         // 3. Precision luminous tip bead at clockwise progress endpoint
-        if (!aodLowPower && pct < 99) {
+        if (!aodLowPower && pct < 100) {
             double endRad = Math.toRadians(-90.0 + sweepDeg);
-            float tx = cx + (float) Math.cos(endRad) * radius;
-            float ty = cy + (float) Math.sin(endRad) * radius;
+            float tx = cx + (float) Math.cos(endRad) * rx;
+            float ty = cy + (float) Math.sin(endRad) * ry;
             paint.setStyle(Paint.Style.FILL);
             if (arc.theme() == XiaomiRearScreenModel.LensRingTheme.ELECTRIC_CHARGING) {
                 paint.setColor(0x6600F5D4);
-                canvas.drawCircle(tx, ty, coreStrokeWidth * 1.35f, paint);
+                canvas.drawCircle(tx, ty, coreStrokeWidth * 1.25f, paint);
             }
             paint.setColor(tipCoreColor);
-            canvas.drawCircle(tx, ty, coreStrokeWidth * 0.48f, paint);
+            canvas.drawCircle(tx, ty, coreStrokeWidth * 0.50f, paint);
         }
     }
 

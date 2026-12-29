@@ -3021,8 +3021,13 @@ final class WearDialStudioDialog {
                 boolean showCar) {
             float maxW = w - 12f * d;
             float maxH = h - 8f * d;
-            float targetRatio = XiaomiRearScreenModel.REAR_TOTAL_WIDTH_DP
-                    / XiaomiRearScreenModel.REAR_TOTAL_HEIGHT_DP;
+            XiaomiRearCardController rearCtrlForAspect = app.xiaomiRearCard();
+            XiaomiRearScreenModel.LensGeometry aspectGeo = rearCtrlForAspect != null
+                    ? rearCtrlForAspect.currentLensGeometry(draftRearLensRingScale, draftRearLensRingOffset)
+                    : XiaomiRearScreenModel.LensGeometry.baseline(draftRearLensRingScale, draftRearLensRingOffset);
+            float targetRatio = aspectGeo.displayAspect() > 0.5f
+                    ? aspectGeo.displayAspect()
+                    : XiaomiRearScreenModel.DEFAULT_REAR_DISPLAY_ASPECT;
             float decoW = maxW;
             float decoH = decoW / targetRatio;
             if (decoH > maxH) {
@@ -3085,8 +3090,8 @@ final class WearDialStudioDialog {
             float botLensCx = rearOuterRect.left + ow * previewLensGeo.botCxRatio();
             float botLensCy = rearOuterRect.top + oh * previewLensGeo.botCyRatio();
             float ringR = oh * previewLensGeo.ringRadiusHeightRatio();
-            float physicalLensR = ringR * 0.90f;
-            float ringStroke = Math.max(2.0f * d, oh * 0.014f);
+            float physicalLensR = ringR * 0.935f;
+            float ringStroke = Math.max(2.0f * d, oh * 0.0142f);
 
             drawRearCameraLens(canvas, topLensCx, topLensCy, physicalLensR, d);
             drawRearCameraLens(canvas, botLensCx, botLensCy, physicalLensR, d);
@@ -3109,10 +3114,11 @@ final class WearDialStudioDialog {
             float btnH = Math.min(34f * d, decoH * 0.228f);
             float btnTop = safeBottom - btnH;
 
-            // Top-right simulated Xiaomi system clock pill
+            // Top-right simulated Xiaomi system clock pill (matching real 904x572 HyperOS vertical position)
             float clockW = 36f * d;
-            float clockH = 15f * d;
-            rearSubRect.set(safeRight - clockW, safeTop, safeRight, safeTop + clockH);
+            float clockH = 14.5f * d;
+            float clockTop = safeTop + (draftShowTitle ? 7f * d : 1.5f * d);
+            rearSubRect.set(safeRight - clockW, clockTop, safeRight, clockTop + clockH);
             paint.setColor(0x36FFFFFF);
             canvas.drawRoundRect(rearSubRect, clockH * 0.5f, clockH * 0.5f, paint);
             textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
@@ -3179,7 +3185,7 @@ final class WearDialStudioDialog {
             String rearHero = WearDialStudioModel.formatRearPreviewHeroLine(
                     reading.heroNum(), reading.heroUnit(), draftShowBars, reading.evPct(), reading.fuelPct());
             drawRearAutoSizedText(canvas, rearHero, safeLeft, heroBaseY,
-                    draftShowTitle ? fullAvailW : titleAvailW, 17f * d, 11.8f * d, true, 0xFFFFFFFF);
+                    titleAvailW, 15.6f * d, 10.2f * d, true, 0xFFFFFFFF);
             registerHotspot(safeLeft, heroBaseY - 14f * d, safeLeft + fullAvailW * 0.65f, subBaseY + 3f * d,
                     WearDialStudioModel.HotspotTarget.HERO_METRIC);
 

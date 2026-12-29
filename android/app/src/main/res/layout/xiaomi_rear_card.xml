@@ -3,10 +3,10 @@
      CRITICAL RULES (com.xiaomi.subscreencenter AppCompat RemoteViews inflation):
      1. Framework views MUST use fully qualified class names (<android.widget.ImageView>, <android.widget.TextView>)
         so AppCompat does not substitute AppCompatImageView/AppCompatTextView and crash subscreencenter.
-     2. Left 105dp clears the dual-lens rear camera cutout (296px @ 450dpi on 976x596 rear display), while
+     2. Left 105dp clears the dual-lens rear camera cutout (294px @ 450dpi on 904x572 / 976x596 rear display), while
         the DPI-invariant 33.0% weightSum overlay wraps dual-camera EV & Fuel percentage neon rings around both cutouts.
-     3. Layered RelativeLayout places inline status refresh next to the timestamp while giving the
-        bottom dock 4 borderless, caption-free icon buttons and an enlarged 162x82dp vehicle stage. -->
+     3. Never combine android:singleLine="true" or wrap_content height with android:autoSizeTextType="uniform"
+        (singleLine sets mHorizontallyScrolling=true -> VERY_WIDE in AOSP TextView.autoSizeText(), disabling shrink). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/xiaomi_rear_root"
     android:layout_width="match_parent"
@@ -42,9 +42,9 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginStart="105dp"
-        android:paddingStart="11dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="10dp"
+        android:paddingStart="8dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp"
         android:paddingBottom="9dp">
 
         <!-- Bottom 4 borderless, caption-free pure-icon quick-action capsules (42dp touch targets) -->
@@ -312,18 +312,18 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- Enlarged vehicle showcase (162x82dp) anchored above 4-icon dock & below top-right clock pill -->
+        <!-- Enlarged vehicle showcase (158x80dp) anchored above 4-icon dock & below top-right clock pill -->
         <android.widget.ImageView
             android:id="@+id/xiaomi_rear_car_image"
-            android:layout_width="162dp"
-            android:layout_height="82dp"
+            android:layout_width="158dp"
+            android:layout_height="80dp"
             android:layout_above="@id/xiaomi_rear_button_row"
             android:layout_alignParentEnd="true"
             android:layout_marginBottom="4dp"
             android:importantForAccessibility="no"
             android:scaleType="fitEnd" />
 
-        <!-- Top telemetry stack with inline status refresh capsule button -->
+        <!-- Top telemetry stack clearing right-side system clock pill without truncating range/SOC% -->
         <LinearLayout
             android:id="@+id/xiaomi_rear_header_block"
             android:layout_width="match_parent"
@@ -335,40 +335,44 @@
             <android.widget.TextView
                 android:id="@+id/xiaomi_rear_title"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="58dp"
+                android:layout_height="16dp"
+                android:layout_marginEnd="56dp"
+                android:autoSizeMaxTextSize="11.5sp"
+                android:autoSizeMinTextSize="9.5sp"
+                android:autoSizeStepGranularity="0.5sp"
+                android:autoSizeTextType="uniform"
                 android:ellipsize="end"
                 android:fontVariationSettings="'wght' 600"
+                android:gravity="start|center_vertical"
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:shadowColor="#80000000"
                 android:shadowDy="1"
                 android:shadowRadius="6"
-                android:singleLine="true"
                 android:textColor="#CCFFFFFF"
-                android:textSize="12.5sp" />
+                android:textSize="11.5sp" />
 
             <android.widget.TextView
                 android:id="@+id/xiaomi_rear_hero"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="22dp"
                 android:layout_marginTop="1dp"
-                android:autoSizeMaxTextSize="21sp"
-                android:autoSizeMinTextSize="14sp"
+                android:layout_marginEnd="56dp"
+                android:autoSizeMaxTextSize="16.5sp"
+                android:autoSizeMinTextSize="10.5sp"
                 android:autoSizeStepGranularity="0.5sp"
                 android:autoSizeTextType="uniform"
                 android:ellipsize="end"
                 android:fontFeatureSettings="tnum"
                 android:fontVariationSettings="'wght' 700"
+                android:gravity="start|center_vertical"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:paddingEnd="52dp"
                 android:shadowColor="#80000000"
                 android:shadowDy="1"
                 android:shadowRadius="8"
-                android:singleLine="true"
                 android:textColor="#FFFFFFFF"
-                android:textSize="21sp" />
+                android:textSize="16.5sp" />
 
             <!-- Inline status line + borderless circular refresh button -->
             <LinearLayout
@@ -386,23 +390,22 @@
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:maxWidth="168dp"
+                    android:maxWidth="172dp"
                     android:shadowColor="#99000000"
                     android:shadowDy="1"
                     android:shadowRadius="6"
-                    android:singleLine="true"
                     android:textColor="#B8FFFFFF"
-                    android:textSize="11sp" />
+                    android:textSize="10.5sp" />
 
                 <FrameLayout
                     android:id="@+id/xiaomi_rear_refresh_btn"
-                    android:layout_width="28dp"
-                    android:layout_height="26dp"
-                    android:layout_marginStart="2dp"
-                    android:paddingStart="4dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="3dp">
+                    android:layout_width="26dp"
+                    android:layout_height="22dp"
+                    android:layout_marginStart="3dp"
+                    android:paddingStart="3dp"
+                    android:paddingTop="1dp"
+                    android:paddingEnd="3dp"
+                    android:paddingBottom="1dp">
 
                     <FrameLayout
                         android:layout_width="20dp"
@@ -412,8 +415,8 @@
 
                         <android.widget.ImageView
                             android:id="@+id/xiaomi_rear_refresh_icon"
-                            android:layout_width="12.5dp"
-                            android:layout_height="12.5dp"
+                            android:layout_width="12dp"
+                            android:layout_height="12dp"
                             android:layout_gravity="center"
                             android:contentDescription="刷新车况"
                             android:src="@drawable/ic_rear_refresh" />

@@ -463,9 +463,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
         }
         XiaomiRearScreenModel.LensRingsSpec ringsSpec = ctrl.currentLensRingsSpec(cockpitModel, cfg.lensRingMode());
         XiaomiRearScreenModel.LensGeometry lensGeo = ctrl.currentLensGeometry(cfg.lensRingScale(), cfg.lensRingOffset());
+        VehicleStatus rawReading = app.cockpitEffectiveReading(app.evaluateActiveAntiCrossover());
         mockupView.updatePreview(
                 XiaomiRearScreenModel.formatRearTitle(cockpitModel),
-                XiaomiRearScreenModel.formatRearHeroLine(cockpitModel),
+                XiaomiRearScreenModel.formatRearHeroLine(cockpitModel, rawReading),
                 XiaomiRearScreenModel.formatRearSubtitle(cockpitModel, "", ""),
                 carBmp,
                 cfg.backgroundStyle(),
@@ -607,8 +608,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int w = MeasureSpec.getSize(widthMeasureSpec);
-            int targetH = Math.max(1, Math.round(w * (XiaomiRearScreenModel.REAR_TOTAL_HEIGHT_DP
-                    / XiaomiRearScreenModel.REAR_TOTAL_WIDTH_DP) * 0.90f));
+            float hwAspect = (lensGeo != null && lensGeo.displayAspect() > 0.5f)
+                    ? lensGeo.displayAspect()
+                    : XiaomiRearScreenModel.DEFAULT_REAR_DISPLAY_ASPECT;
+            int targetH = Math.max(1, Math.round(w / hwAspect));
             setMeasuredDimension(w, targetH);
         }
 
@@ -641,6 +644,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
         @Override
         public boolean performClick() {
             return super.performClick();
+        }
+
+        private boolean hasTitle() {
+            return title != null && !title.isEmpty();
         }
 
         private Bitmap ensureBackdropBitmap() {
@@ -703,8 +710,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
             float botCx = outerRect.left + ow * lensGeo.botCxRatio();
             float botCy = outerRect.top + oh * lensGeo.botCyRatio();
             float ringR = oh * lensGeo.ringRadiusHeightRatio();
-            float physicalLensR = ringR * 0.90f;
-            float ringStroke = Math.max(2.2f * d, oh * 0.014f);
+            float physicalLensR = ringR * 0.935f;
+            float ringStroke = Math.max(2.2f * d, oh * 0.0142f);
 
             drawCameraLens(canvas, topCx, topCy, physicalLensR, d);
             drawCameraLens(canvas, botCx, botCy, physicalLensR, d);
@@ -725,10 +732,11 @@ final class XiaomiRearStagePageView extends LinearLayout {
             float btnH = Math.min(37f * d, h * 0.228f);
             float btnTop = safeBottom - btnH;
 
-            // Simulated Xiaomi system clock pill at top-right (matching real rear display)
+            // Simulated Xiaomi system clock pill at top-right (matching real 904x572 HyperOS vertical offset)
             float clockW = 38f * d;
-            float clockH = 16f * d;
-            clockPillRect.set(safeRight - clockW, safeTop, safeRight, safeTop + clockH);
+            float clockH = 15.5f * d;
+            float clockTop = safeTop + (hasTitle() ? 7.5f * d : 1.5f * d);
+            clockPillRect.set(safeRight - clockW, clockTop, safeRight, clockTop + clockH);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0x36FFFFFF);
             canvas.drawRoundRect(clockPillRect, clockH * 0.5f, clockH * 0.5f, paint);
@@ -743,7 +751,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                     clockPillRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
                     textPaint);
 
-            boolean hasTitle = !title.isEmpty();
+            boolean hasTitle = hasTitle();
 
             // Enlarged Vehicle Showcase anchored above the 4-icon dock
             if (carBitmap != null && !carBitmap.isRecycled()) {
@@ -779,8 +787,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
             drawAutoSizedText(
                     canvas, hero, safeLeft, heroBaselineY,
-                    hasTitle ? fullAvailW : clockSafeW,
-                    18.5f * d, 12.5f * d, true, 0xFFFFFFFF);
+                    clockSafeW,
+                    16.2f * d, 10.5f * d, true, 0xFFFFFFFF);
 
             float refreshR = 8.8f * d;
             float subMaxW = Math.max(48f * d, fullAvailW - refreshR * 2f - 8f * d);
