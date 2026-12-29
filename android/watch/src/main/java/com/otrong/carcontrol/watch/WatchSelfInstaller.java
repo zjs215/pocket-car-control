@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.watch;
 
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
@@ -22,6 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -161,11 +163,13 @@ final class WatchSelfInstaller {
         PackageManager pm = context.getPackageManager();
         PackageInfo selfInfo;
         try {
-            selfInfo = pm.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+            //noinspection WrongConstant
+            selfInfo = pm.getPackageInfo(context.getPackageName(), selfSigningQueryFlags(Build.VERSION.SDK_INT));
         } catch (PackageManager.NameNotFoundException e) {
             throw new IOException("无法读取当前手表应用签名信息", e);
         }
-        int archiveFlags = PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_CONFIGURATIONS;
+        int archiveFlags = archiveQueryFlags(Build.VERSION.SDK_INT);
+        //noinspection WrongConstant
         PackageInfo archive = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), archiveFlags);
         if (archive == null) {
             throw new IOException("手表更新包解析失败");
@@ -173,8 +177,8 @@ final class WatchSelfInstaller {
         if (!context.getPackageName().equals(archive.packageName)) {
             throw new IOException("更新包包名不匹配");
         }
-        long selfCode = selfInfo.getLongVersionCode();
-        long archiveCode = archive.getLongVersionCode();
+        long selfCode = getPackageVersionCode(selfInfo);
+        long archiveCode = getPackageVersionCode(archive);
         if (archiveCode <= selfCode) {
             throw new IOException("更新包构建号不高于当前已装版本（#" + archiveCode + " <= #" + selfCode + "）");
         }
@@ -198,11 +202,87 @@ final class WatchSelfInstaller {
                 throw new IOException("该安装包不是穿戴手表专属 APK");
             }
         }
-        Set<String> selfDigests = collectSigningDigests(selfInfo.signingInfo);
-        Set<String> archiveDigests = collectSigningDigests(archive.signingInfo);
+        Set<String> selfDigests = collectPackageSigningDigests(selfInfo);
+        Set<String> archiveDigests = collectPackageSigningDigests(archive);
         if (!areSigningDigestsCompatible(selfDigests, archiveDigests)) {
             throw new IOException("更新包官方签名校验未通过");
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    static int selfSigningQueryFlags(int sdkInt) {
+        if (sdkInt >= Build.VERSION_CODES.P) {
+            return Api28Impl.signingCertificatesFlag();
+        }
+        return PackageManager.GET_SIGNATURES;
+    }
+
+    static int archiveQueryFlags(int sdkInt) {
+        return selfSigningQueryFlags(sdkInt) | PackageManager.GET_CONFIGURATIONS;
+    }
+
+    @SuppressWarnings("deprecation")
+    static long getPackageVersionCode(PackageInfo info) {
+        if (info == null) return 0L;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return Api28Impl.getLongVersionCode(info);
+        }
+        return legacyVersionCodeToLong(info.versionCode);
+    }
+
+    static long legacyVersionCodeToLong(int versionCode) {
+        return versionCode & 0xFFFFFFFFL;
+    }
+
+    @SuppressWarnings("deprecation")
+    static Set<String> collectPackageSigningDigests(PackageInfo info) {
+        if (info == null) return Collections.emptySet();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Set<String> api28 = Api28Impl.collectSigningDigests(info);
+            if (!api28.isEmpty()) {
+                return api28;
+            }
+        }
+        return collectLegacySignatureDigests(info.signatures);
+    }
+
+    static Set<String> collectLegacySignatureDigests(Signature[] signatures) {
+        if (signatures == null || signatures.length == 0) return Collections.emptySet();
+        List<byte[]> rawCerts = new ArrayList<>(signatures.length);
+        for (Signature sig : signatures) {
+            if (sig != null) {
+                byte[] bytes = sig.toByteArray();
+                if (bytes != null && bytes.length > 0) {
+                    rawCerts.add(bytes);
+                }
+            }
+        }
+        return collectRawCertificateDigests(rawCerts);
+    }
+
+    static Set<String> collectRawCertificateDigests(List<byte[]> rawCerts) {
+        if (rawCerts == null || rawCerts.isEmpty()) return Collections.emptySet();
+        List<String> uniqueSorted = new ArrayList<>(rawCerts.size());
+        Set<String> seen = new HashSet<>();
+        for (byte[] cert : rawCerts) {
+            if (cert != null && cert.length > 0) {
+                String hex = sha256Hex(cert);
+                if (seen.add(hex)) {
+                    uniqueSorted.add(hex);
+                }
+            }
+        }
+        if (uniqueSorted.isEmpty()) return Collections.emptySet();
+        if (uniqueSorted.size() == 1) {
+            return Collections.singleton(uniqueSorted.get(0));
+        }
+        Collections.sort(uniqueSorted);
+        StringBuilder composite = new StringBuilder("multi:");
+        for (int i = 0; i < uniqueSorted.size(); i++) {
+            if (i > 0) composite.append('+');
+            composite.append(uniqueSorted.get(i));
+        }
+        return Collections.singleton(composite.toString());
     }
 
     static boolean areSigningDigestsCompatible(Set<String> selfDigests, Set<String> archiveDigests) {
@@ -217,24 +297,37 @@ final class WatchSelfInstaller {
         return false;
     }
 
-    private static Set<String> collectSigningDigests(SigningInfo signingInfo) {
-        if (signingInfo == null) return Collections.emptySet();
-        Set<String> digests = new HashSet<>();
-        Signature[] current = signingInfo.getApkContentsSigners();
-        if (current != null) {
-            for (Signature sig : current) {
-                if (sig != null) digests.add(sha256Hex(sig.toByteArray()));
-            }
+    @TargetApi(Build.VERSION_CODES.P)
+    private static final class Api28Impl {
+        static int signingCertificatesFlag() {
+            return PackageManager.GET_SIGNING_CERTIFICATES;
         }
-        if (!signingInfo.hasMultipleSigners()) {
+
+        static long getLongVersionCode(PackageInfo info) {
+            return info.getLongVersionCode();
+        }
+
+        static Set<String> collectSigningDigests(PackageInfo info) {
+            SigningInfo signingInfo = info.signingInfo;
+            if (signingInfo == null) return Collections.emptySet();
+            Signature[] current = signingInfo.getApkContentsSigners();
+            if (signingInfo.hasMultipleSigners()) {
+                return collectLegacySignatureDigests(current);
+            }
+            Set<String> digests = new HashSet<>();
+            if (current != null) {
+                for (Signature sig : current) {
+                    if (sig != null) digests.add(sha256Hex(sig.toByteArray()));
+                }
+            }
             Signature[] history = signingInfo.getSigningCertificateHistory();
             if (history != null) {
                 for (Signature sig : history) {
                     if (sig != null) digests.add(sha256Hex(sig.toByteArray()));
                 }
             }
+            return digests;
         }
-        return digests;
     }
 
     static String sha256Hex(byte[] bytes) {

@@ -48,7 +48,7 @@ public final class WatchUpdateReceiver extends BroadcastReceiver {
         String currentName = BuildConfig.VERSION_NAME;
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-            currentCode = info.getLongVersionCode();
+            currentCode = WatchSelfInstaller.getPackageVersionCode(info);
             if (info.versionName != null && !info.versionName.isEmpty()) {
                 currentName = info.versionName;
             }
