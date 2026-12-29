@@ -218,7 +218,10 @@ final class WidgetTree {
         if (config == BrandConfig.LYNKCO) {
             return named(root, "fr_sx") != null && named(root, "ll_loading_auth") == null;
         }
-        return (config == BrandConfig.GALAXY || config == BrandConfig.ZEEKR || config.controls != null) && loading(root);
+        return (config == BrandConfig.GALAXY
+                || config == BrandConfig.GEELY
+                || config == BrandConfig.ZEEKR
+                || config.controls != null) && loading(root);
     }
 
     static boolean isTimeLoadingText(String raw) {
@@ -300,7 +303,11 @@ final class WidgetTree {
     }
 
     View stalledRefreshTarget(ViewGroup root) {
-        if (config != BrandConfig.GALAXY || confirmationVisible(root) || !refreshLoading(root)) return null;
+        if ((config != BrandConfig.GALAXY && config != BrandConfig.GEELY)
+                || confirmationVisible(root)
+                || !refreshLoading(root)) {
+            return null;
+        }
         return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
     }
 

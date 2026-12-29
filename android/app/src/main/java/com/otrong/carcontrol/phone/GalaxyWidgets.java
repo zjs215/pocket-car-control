@@ -187,8 +187,13 @@ class GalaxyWidgets implements BrandAdapter {
         final Card card;
         final long revision;
         final long previousTime;
+        final String previousLabel;
+        final String previousMotion;
+        final String previousCoreSignature;
+        final String previousControlsSignature;
         final List<RefreshResult> waiters = new ArrayList<>();
         boolean receivedSameTime;
+        boolean receivedRedrawnOldState;
         boolean sawLoading;
         boolean waitingForButton;
         boolean setupBroadcastFallback;
@@ -196,10 +201,14 @@ class GalaxyWidgets implements BrandAdapter {
         boolean wearRetryScheduled;
         PowerManager.WakeLock wearWake;
 
-        Refresh(Card card) {
+        Refresh(Card card, String previousControlsSignature) {
             this.card = card;
             this.revision = card.view.revision;
             this.previousTime = card.latest.updatedAt();
+            this.previousLabel = PhoneCockpitCard.compactCapsuleTimeText(card.latest.updatedLabel());
+            this.previousMotion = card.latest.motion() == null ? "" : card.latest.motion();
+            this.previousCoreSignature = WidgetReadBackJudge.buildSettledCoreSignature(card.latest, "");
+            this.previousControlsSignature = previousControlsSignature == null ? "" : previousControlsSignature;
         }
     }
 
@@ -1441,6 +1450,7 @@ class GalaxyWidgets implements BrandAdapter {
         card.lockReadingSignature = lockSignature;
         card.latest = update;
         card.refreshTimedOut = false;
+        Map<CarAction, Control> resolvedCurrent = null;
         if (card == primary() && !tree.confirmationVisible(card.view)) {
             // Icon decoding and mapping failures must never discard a valid vehicle reading.
             Map<CarAction, Control> current;
@@ -1449,6 +1459,7 @@ class GalaxyWidgets implements BrandAdapter {
             } catch (RuntimeException unavailable) {
                 current = Map.of();
             }
+            resolvedCurrent = current;
             boolean allowCache = antiCrossoverCacheWriteGate == null
                     || antiCrossoverCacheWriteGate.test(card, update);
             if (allowCache) {
@@ -1480,21 +1491,42 @@ class GalaxyWidgets implements BrandAdapter {
                     ? receivedAt : 0L);
             return new StatusPush(receivedAt, update.updatedAt());
         }
-        if (config.controls != null) {
-            boolean coarseTimePrecision = config.controls.minutePrecision()
-                    || BrandPack.hasRelativeTimestampPrecision(update.updatedLabel());
-            boolean sameTimeRefresh = ((coarseTimePrecision && refresh.sawLoading)
-                    || hostObservedRefresh
-                    || lockStateFlipped)
-                    && update.updatedAt() == refresh.previousTime;
-            if (update.updatedAt() < refresh.previousTime) return null;
-            if (update.updatedAt() == refresh.previousTime && !sameTimeRefresh) {
-                refresh.receivedSameTime = true;
-                return null;
-            }
-        }
-        if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(),
-                refresh.sawLoading || lockStateFlipped || hostObservedRefresh)) {
+        if (update.updatedAt() < refresh.previousTime) return null;
+        boolean anySlotLoading = normal && tree.anyControlSlotLoading(card.view);
+        String currentLabel = PhoneCockpitCard.compactCapsuleTimeText(update.updatedLabel());
+        String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(update, refresh.previousMotion);
+        String rawControlsSig = resolvedCurrent != null
+                ? WidgetReadBackJudge.buildSettledControlsSignature(resolvedCurrent)
+                : refresh.previousControlsSignature;
+        String currentControlsSig = lockStateFlipped
+                ? (rawControlsSig + "#lock_flip")
+                : (anySlotLoading ? refresh.previousControlsSignature : rawControlsSig);
+        WidgetReadBackJudge.Verdict refreshVerdict = WidgetReadBackJudge.evaluateRefresh(
+                "",
+                "",
+                refresh.revision,
+                card.view.revision,
+                refresh.previousTime,
+                update.updatedAt(),
+                card.validReading,
+                refresh.previousLabel,
+                currentLabel,
+                refresh.previousCoreSignature,
+                currentCoreSig,
+                refresh.previousControlsSignature,
+                currentControlsSig,
+                anySlotLoading,
+                false,
+                false,
+                config.hasPeriodicRedrawNoise(),
+                refresh.sawLoading);
+        boolean coarseOrBuiltinSameTime = config.controls == null
+                || config.controls.minutePrecision()
+                || BrandPack.hasRelativeTimestampPrecision(update.updatedLabel());
+        boolean sawSpinnerSettledOldState = refreshVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
+                && !anySlotLoading
+                && ((refresh.sawLoading && coarseOrBuiltinSameTime) || hostObservedRefresh);
+        if (refreshVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED || sawSpinnerSettledOldState) {
             boolean passive = refresh.observedPassively;
             boolean liveEvent = confirmedLiveLockEvent(
                     refresh.previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh);
@@ -1513,11 +1545,21 @@ class GalaxyWidgets implements BrandAdapter {
             } else if (liveEvent) {
                 card.confirmReadingAt(receivedAt);
             }
-            finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
-                    ? "已收到更新的车况" : "官方车况刷新已完成");
+            String finishNote;
+            if (update.updatedAt() > refresh.previousTime) {
+                finishNote = "已收到更新的车况";
+            } else if (refreshVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                finishNote = WidgetReadBackJudge.CONTENT_REFRESHED_NOTE;
+            } else {
+                finishNote = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
+            }
+            finishRefresh("refreshed", finishNote);
             return canLogPush && passive && newPassiveReading ? new StatusPush(receivedAt, update.updatedAt()) : null;
         } else {
-            refresh.receivedSameTime = true;
+            refresh.receivedSameTime = update.updatedAt() == refresh.previousTime;
+            if (refreshVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
+                refresh.receivedRedrawnOldState = true;
+            }
             retryLynkRefreshButton(card);
         }
         return null;
@@ -3086,8 +3128,19 @@ class GalaxyWidgets implements BrandAdapter {
         }
     }
 
+    private String currentSettledControlsSignature(Card card) {
+        if (card == null || card != primary() || !hasNormalLayout(card) || tree.confirmationVisible(card.view)) {
+            return "";
+        }
+        try {
+            return WidgetReadBackJudge.buildSettledControlsSignature(resolve());
+        } catch (RuntimeException unavailable) {
+            return "";
+        }
+    }
+
     private Refresh startRefresh(Card card, long timeoutMs) {
-        refresh = new Refresh(card);
+        refresh = new Refresh(card, currentSettledControlsSignature(card));
         main.postDelayed(refreshTimeout, timeoutMs);
         return refresh;
     }
@@ -3120,10 +3173,15 @@ class GalaxyWidgets implements BrandAdapter {
             finishRefresh(stillSetup ? "blocked" : "cached", note);
             return;
         }
-        refresh.card.refreshTimedOut = true;
+        boolean redrawnPendingConfirm = !refresh.waitingForButton
+                && refresh.receivedRedrawnOldState
+                && !config.hasPeriodicRedrawNoise();
+        refresh.card.refreshTimedOut = !redrawnPendingConfirm;
         String note = "刷新超时，尚未取得真实车况";
         if (refresh.waitingForButton) {
             note = "领克右上角刷新控件未提供可点击动作";
+        } else if (redrawnPendingConfirm) {
+            note = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
         } else if (refresh.receivedSameTime) {
             note = "卡片已回传，车况时间仍为 " + refresh.card.latest.updatedLabel();
         } else if (refresh.card.latest.updatedAt() != 0) {

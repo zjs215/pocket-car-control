@@ -42,6 +42,7 @@ final class CockpitPullRefreshPolicy {
         ARMED,
         REFRESHING,
         SETTLING_UPDATED,
+        SETTLING_PENDING_CONFIRM,
         SETTLING_UNCHANGED,
         COLLAPSING
     }
@@ -285,9 +286,21 @@ final class CockpitPullRefreshPolicy {
                 && outcome == PhoneCockpitCard.RefreshState.UNCHANGED;
     }
 
+    static boolean shouldSuppressPendingConfirmToast(
+            PhoneCockpitCard.RefreshState outcome,
+            boolean suppressedByPull,
+            boolean officialBlockedOrConfirm) {
+        return !officialBlockedOrConfirm
+                && suppressedByPull
+                && outcome == PhoneCockpitCard.RefreshState.PENDING_CONFIRM;
+    }
+
     static Phase mapTerminalRefreshState(PhoneCockpitCard.RefreshState state) {
         if (state == PhoneCockpitCard.RefreshState.UPDATED) {
             return Phase.SETTLING_UPDATED;
+        }
+        if (state == PhoneCockpitCard.RefreshState.PENDING_CONFIRM) {
+            return Phase.SETTLING_PENDING_CONFIRM;
         }
         if (state == PhoneCockpitCard.RefreshState.UNCHANGED) {
             return Phase.SETTLING_UNCHANGED;
@@ -312,6 +325,14 @@ final class CockpitPullRefreshPolicy {
                     0f,
                     false,
                     true);
+        }
+        if (safePhase == Phase.SETTLING_PENDING_CONFIRM) {
+            return new IndicatorSpec(
+                    WidgetReadBackJudge.PENDING_CONFIRM_PROMPT,
+                    GlyphMode.REFRESH_STATIC,
+                    0f,
+                    true,
+                    false);
         }
         if (safePhase == Phase.SETTLING_UNCHANGED) {
             return new IndicatorSpec(
