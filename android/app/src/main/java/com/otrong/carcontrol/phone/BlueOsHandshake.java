@@ -7,13 +7,17 @@ import java.util.function.Consumer;
 final class BlueOsHandshake {
     static final long DISCOVERY_TIMEOUT_MS = 10_000L;
 
-    private enum Phase { CONNECTING, DISCOVERING, SERVICES, WAITING_MTU, MAILBOX, CONFIRMED, CLOSED }
+    private enum Phase {
+        CONNECTING, DISCOVERING, SERVICES, WAITING_FOR_CHANGE, PROBING, WAITING_MTU, MAILBOX, CONFIRMED, CLOSED
+    }
 
     private final String node;
     private final BiConsumer<Runnable, Long> schedule;
     private final Consumer<Runnable> cancel;
     private Phase phase = Phase.CONNECTING;
     private Runnable pending;
+    private boolean serviceChangePending;
+    private boolean rediscoveredAfterChange;
     private boolean largeWriteSucceeded;
     private int attBytes = BlueOsBleFrames.MAX_ATT_BYTES;
 
@@ -39,6 +43,49 @@ final class BlueOsHandshake {
         return true;
     }
 
+    boolean beginMailboxProbe(Runnable onTimeout) {
+        if (phase != Phase.SERVICES) return false;
+        phase = Phase.PROBING;
+        arm(BlueOsWatchLink.FOREGROUND_ATT_TIMEOUT_MS, onTimeout);
+        return true;
+    }
+
+    boolean finishMailboxProbe() {
+        if (phase != Phase.PROBING) return false;
+        clearTimer();
+        phase = Phase.SERVICES;
+        return true;
+    }
+
+    boolean awaitServiceChange(long delayMs, Runnable onTimeout) {
+        if (phase != Phase.SERVICES || rediscoveredAfterChange) return false;
+        phase = Phase.WAITING_FOR_CHANGE;
+        arm(delayMs, onTimeout);
+        return true;
+    }
+
+    // True when rediscovery can start now. During discovery or a probe, let the
+    // outstanding operation finish and discard its result before rediscovering.
+    boolean serviceChanged() {
+        if (phase == Phase.WAITING_FOR_CHANGE) {
+            clearTimer();
+            phase = Phase.SERVICES;
+            serviceChangePending = true;
+            return true;
+        }
+        if (phase == Phase.DISCOVERING || phase == Phase.PROBING) serviceChangePending = true;
+        return false;
+    }
+
+    boolean serviceChangePending() { return serviceChangePending; }
+
+    boolean takeServiceRediscovery() {
+        if (phase != Phase.SERVICES || !serviceChangePending || rediscoveredAfterChange) return false;
+        serviceChangePending = false;
+        rediscoveredAfterChange = true;
+        return true;
+    }
+
     void awaitMtu(Runnable onTimeout) {
         if (phase != Phase.SERVICES) return;
         phase = Phase.WAITING_MTU;
@@ -48,7 +95,7 @@ final class BlueOsHandshake {
     // Only the response to this client's request may raise the cap sent in RESET. In particular,
     // another client negotiating a large MTU must never take a legacy reconnect out of 20B mode.
     boolean activate(boolean fromMtuCallback, int mtu) {
-        if (phase != (fromMtuCallback ? Phase.WAITING_MTU : Phase.SERVICES)) return false;
+        if (serviceChangePending || phase != (fromMtuCallback ? Phase.WAITING_MTU : Phase.SERVICES)) return false;
         clearTimer();
         if (fromMtuCallback) attBytes = BlueOsBleFrames.attBytesFromMtu(mtu);
         phase = Phase.MAILBOX;

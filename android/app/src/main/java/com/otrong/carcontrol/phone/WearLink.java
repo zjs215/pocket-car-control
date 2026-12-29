@@ -47,7 +47,6 @@ final class WearLink {
     private XiaomiNodeDiscovery.Result lastNodeResult = XiaomiNodeDiscovery.Result.INACTIVE;
     private String lastBlueOsStatus = "";
     private String lastZeppStatus = "";
-    private String lastHuaweiStatus = "";
     private boolean lastZeppPendingPair;
     private boolean lastZeppQuickPairArmed;
     private boolean lastZeppListening;
@@ -124,9 +123,7 @@ final class WearLink {
                 hasZeppTarget(),
                 zeppTargetSummary(),
                 zeppStatus(),
-                zeppListenerShortSummary(),
-                huaweiTargetSummary(),
-                huaweiStatus());
+                zeppListenerShortSummary());
     }
 
     static String formatDiagnosticSummary(WearDeviceMode mode,
@@ -138,19 +135,9 @@ final class WearLink {
                                           boolean hasZeppTarget,
                                           String zeppTargetSummary,
                                           String zeppStatus) {
-        return formatDiagnosticSummary(
-                mode,
-                velaEnvironment,
-                sppStatus,
-                hasBlueOsTarget,
-                blueOsTargetSummary,
-                blueOsStatus,
-                hasZeppTarget,
-                zeppTargetSummary,
-                zeppStatus,
-                "",
-                "",
-                "");
+        return formatDiagnosticSummary(mode, velaEnvironment, sppStatus,
+                hasBlueOsTarget, blueOsTargetSummary, blueOsStatus,
+                hasZeppTarget, zeppTargetSummary, zeppStatus, "");
     }
 
     static String formatDiagnosticSummary(WearDeviceMode mode,
@@ -163,33 +150,6 @@ final class WearLink {
                                           String zeppTargetSummary,
                                           String zeppStatus,
                                           String zeppListenerShort) {
-        return formatDiagnosticSummary(
-                mode,
-                velaEnvironment,
-                sppStatus,
-                hasBlueOsTarget,
-                blueOsTargetSummary,
-                blueOsStatus,
-                hasZeppTarget,
-                zeppTargetSummary,
-                zeppStatus,
-                zeppListenerShort,
-                "",
-                "");
-    }
-
-    static String formatDiagnosticSummary(WearDeviceMode mode,
-                                          String velaEnvironment,
-                                          String sppStatus,
-                                          boolean hasBlueOsTarget,
-                                          String blueOsTargetSummary,
-                                          String blueOsStatus,
-                                          boolean hasZeppTarget,
-                                          String zeppTargetSummary,
-                                          String zeppStatus,
-                                          String zeppListenerShort,
-                                          String huaweiTargetSummary,
-                                          String huaweiStatus) {
         WearDeviceMode resolved = mode == null ? WearDeviceMode.AUTO : mode;
         StringBuilder base = new StringBuilder("模式=").append(resolved.id);
         if (resolved.runsVela()) {
@@ -213,12 +173,6 @@ final class WearLink {
             if (zeppListenerShort != null && !zeppListenerShort.trim().isEmpty()) {
                 base.append(" | 回环监听: ").append(zeppListenerShort.trim());
             }
-        }
-        if (resolved.showsHuaweiControls()) {
-            String target = (huaweiTargetSummary == null || huaweiTargetSummary.isEmpty()) ? "华为运动健康" : huaweiTargetSummary;
-            String state = huaweiStatus == null ? "" : huaweiStatus;
-            base.append(" | 华为手表: ").append(target);
-            if (!state.isEmpty()) base.append(" (").append(state).append(")");
         }
         return base.toString();
     }
@@ -400,75 +354,17 @@ final class WearLink {
         onChange.run();
     }
 
-    String huaweiTargetSummary() {
-        HuaweiWearEngineLink huawei = huawei();
-        if (huawei != null) return huawei.targetSummary();
-        return prefs.getString(HuaweiWearConfig.PREF_LAST_DEVICE_NAME, "").trim();
-    }
-
-    String huaweiStatus() {
-        HuaweiWearEngineLink huawei = huawei();
-        if (huawei != null) return huawei.status();
-        return "";
-    }
-
-    boolean isHuaweiPermissionGranted() {
-        HuaweiWearEngineLink huawei = huawei();
-        return huawei != null && huawei.isPermissionGranted();
-    }
-
-    void probeHuaweiWatch(java.util.function.Consumer<String> result) {
-        HuaweiWearEngineLink link = huawei();
-        if (link == null) result.accept("请先选择华为运动手表");
-        else link.probePhoneToWatch(result);
-    }
-
-    void reconnectHuaweiWatch() {
-        HuaweiWearEngineLink huawei = huawei();
-        if (huawei != null) {
-            huawei.reconnect();
-            refreshStatus();
-        }
-    }
-
-    boolean enqueueHuaweiFile(WearTransport.Session session,
-                              String fileName,
-                              byte[] content,
-                              Consumer<Boolean> callback) {
-        HuaweiWearEngineLink huawei = huawei();
-        if (huawei == null || session == null
-                || session.transport() != ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE
-                || !isCurrent(session)) {
-            if (callback != null) callback.accept(false);
-            return false;
-        }
-        return huawei.enqueueFileTransfer(session.node(), fileName, content, callback);
-    }
-
     boolean isAuthorizing() {
-        if (deviceMode().runsHuawei()) {
-            HuaweiWearEngineLink huawei = huawei();
-            return huawei != null && huawei.isAuthorizing();
-        }
         XiaomiLink xiaomi = vela();
         return xiaomi != null && xiaomi.isAuthorizing();
     }
 
     boolean canAuthorize() {
-        if (deviceMode().runsHuawei()) {
-            HuaweiWearEngineLink huawei = huawei();
-            return huawei != null && huawei.canAuthorize();
-        }
         XiaomiLink xiaomi = vela();
         return xiaomi != null && xiaomi.canAuthorize();
     }
 
     void authorize() {
-        if (deviceMode().runsHuawei()) {
-            HuaweiWearEngineLink huawei = huawei();
-            if (huawei != null) huawei.authorize();
-            return;
-        }
         XiaomiLink xiaomi = vela();
         if (xiaomi != null) xiaomi.authorize();
     }
@@ -491,9 +387,6 @@ final class WearLink {
 
         if (mode.runsZepp()) open(ModuleRegistry.Wear.ZEPP_LOOPBACK);
         else close(ModuleRegistry.Wear.ZEPP_LOOPBACK);
-
-        if (mode.runsHuawei()) open(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE);
-        else close(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE);
 
         if (!mode.runsVela()) close(ModuleRegistry.Wear.VELA);
     }
@@ -639,11 +532,6 @@ final class WearLink {
             case ZEPP_LOOPBACK -> Set.of(
                     WearTransport.Capability.ZEPP_PAIRING,
                     WearTransport.Capability.BAND_DISPLAY);
-            case HUAWEI_WEAR_ENGINE -> Set.of(
-                    WearTransport.Capability.HUAWEI_AUTHORIZE,
-                    WearTransport.Capability.THEME_SYNC,
-                    WearTransport.Capability.BAND_DISPLAY,
-                    WearTransport.Capability.COMPACT_CONFIRM_ACK);
         };
     }
 
@@ -748,8 +636,7 @@ final class WearLink {
         return transport == ModuleRegistry.Wear.VELA
                 || transport == ModuleRegistry.Wear.SPP
                 || transport == ModuleRegistry.Wear.BLUEOS_BLE
-                || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK
-                || transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
+                || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK;
     }
 
     void broadcastConfig(String payload) {
@@ -814,41 +701,31 @@ final class WearLink {
 
     private ZeppLoopbackLink zepp() { return (ZeppLoopbackLink) active.get(ModuleRegistry.Wear.ZEPP_LOOPBACK); }
 
-    private HuaweiWearEngineLink huawei() { return (HuaweiWearEngineLink) active.get(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE); }
-
     private void refreshStatus() {
         XiaomiLink xiaomi = vela();
         BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
         BlueOsWatchLink blueOs = blueOs();
         ZeppLoopbackLink zepp = zepp();
-        HuaweiWearEngineLink huawei = huawei();
         String x = xiaomi == null ? "通信服务未启动" : xiaomi.status();
         boolean sppConnected = watch != null && watch.isConnected();
         boolean blueConnected = blueOs != null && blueOs.isConnected();
         boolean zeppConnected = zepp != null && zepp.isConnected();
-        boolean huaweiConnected = huawei != null && huawei.isConnected();
-        boolean btConnected = sppConnected || blueConnected || zeppConnected || huaweiConnected;
+        boolean btConnected = sppConnected || blueConnected || zeppConnected;
         boolean preferBluetoothWatch = discovery != null && discovery.prefersWatch();
         if (xiaomi != null) xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
         String bluetooth;
-        if (huawei != null && watch == null && blueOs == null && zepp == null) {
-            bluetooth = huawei.status();
-        } else if (zepp != null && watch == null && blueOs == null) {
+        if (zepp != null && watch == null && blueOs == null) {
             bluetooth = zepp.status();
         } else if (blueConnected) {
             bluetooth = blueOs.status();
         } else if (zeppConnected) {
             bluetooth = zepp.status();
-        } else if (huaweiConnected) {
-            bluetooth = huawei.status();
         } else {
             bluetooth = watch == null ? "" : watch.status();
             if (bluetooth.isEmpty() && blueOs != null && blueOs.hasTarget()) {
                 bluetooth = blueOs.status();
             } else if (bluetooth.isEmpty() && zepp != null) {
                 bluetooth = zepp.status();
-            } else if (bluetooth.isEmpty() && huawei != null) {
-                bluetooth = huawei.status();
             }
         }
         boolean velaParked = xiaomi != null && xiaomi.isParkedWithoutService();
@@ -856,13 +733,12 @@ final class WearLink {
                 x,
                 xiaomi == null || velaParked,
                 bluetooth,
-                watch != null || blueOs != null || zepp != null || huawei != null,
-                blueOs != null && watch == null && zepp == null && huawei == null,
+                watch != null || blueOs != null || zepp != null,
+                blueOs != null && watch == null && zepp == null,
                 btConnected,
                 preferBluetoothWatch);
         String blueStatus = blueOs == null ? "" : blueOs.status();
         String zStatus = zepp == null ? "" : zepp.status();
-        String hStatus = huawei == null ? "" : huawei.status();
         boolean zPending = zepp != null && zepp.hasPendingPair();
         boolean zQuick = zepp != null && zepp.isQuickPairArmed();
         boolean zListening = zepp != null && zepp.isListening();
@@ -875,7 +751,6 @@ final class WearLink {
                 && nodeResult == lastNodeResult
                 && blueStatus.equals(lastBlueOsStatus)
                 && zStatus.equals(lastZeppStatus)
-                && hStatus.equals(lastHuaweiStatus)
                 && zPending == lastZeppPendingPair
                 && zQuick == lastZeppQuickPairArmed
                 && zListening == lastZeppListening
@@ -888,7 +763,6 @@ final class WearLink {
         lastNodeResult = nodeResult;
         lastBlueOsStatus = blueStatus;
         lastZeppStatus = zStatus;
-        lastHuaweiStatus = hStatus;
         lastZeppPendingPair = zPending;
         lastZeppQuickPairArmed = zQuick;
         lastZeppListening = zListening;
@@ -922,8 +796,7 @@ final class WearLink {
                                 boolean bluetoothConnected, boolean preferBluetoothWatch) {
         String x = xiaomiStatus == null ? "" : xiaomiStatus;
         String b = bluetoothStatus == null ? "" : bluetoothStatus;
-        if (b.startsWith("蓝牙直连不可用：") || b.startsWith("蓝河直连不可用：")
-                || b.startsWith("华米本地通信不可用：") || b.startsWith("华为穿戴连接异常：")) {
+        if (b.startsWith("蓝牙直连不可用：") || b.startsWith("蓝河直连不可用：") || b.startsWith("华米本地通信不可用：")) {
             return b + (x.isEmpty() || x.equals("通信服务未启动") ? "" : "；" + x);
         }
         if (bluetoothConnected && !b.isEmpty()) {

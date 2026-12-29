@@ -228,13 +228,13 @@ final class AppUpdateController {
     private void handleAutoCheckResult(AppUpdater.CheckResult result, WearDeviceMode wearMode) {
         host.syncInstallerWearStatus();
         boolean blueOsMode = wearMode.runsBlueOs();
-        boolean externalWearMode = wearMode.runsZepp() || wearMode.runsHuawei();
+        boolean zeppMode = wearMode.runsZepp();
         String installedPhone = currentVersionName();
         String skippedPhone = prefs.getString(AppUpdater.KEY_SKIPPED_PHONE_VERSION, "");
         WearVersionTracker.Snapshot wearSnap = host.wearVersionSnapshot();
         String effectiveWear = wearSnap.effectiveVersion();
         String skippedWear = prefs.getString(AppUpdater.KEY_SKIPPED_WEAR_VERSION, "");
-        AppUpdater.ReleaseInfo wearRelease = externalWearMode ? null : (blueOsMode ? result.vivo() : result.wear());
+        AppUpdater.ReleaseInfo wearRelease = zeppMode ? null : (blueOsMode ? result.vivo() : result.wear());
 
         boolean otherDialog = host.isOtherDialogShowing() || isDialogShowing();
         boolean shouldPromptPhone = result.phone() != null && AppUpdater.shouldPromptPhoneUpdate(
@@ -278,12 +278,12 @@ final class AppUpdateController {
     private void showManualCheckResult(AppUpdater.CheckResult result, WearDeviceMode wearMode) {
         host.syncInstallerWearStatus();
         boolean blueOsMode = wearMode.runsBlueOs();
-        boolean externalWearMode = wearMode.runsZepp() || wearMode.runsHuawei();
+        boolean zeppMode = wearMode.runsZepp();
         String installedPhone = currentVersionName();
         WearVersionTracker.Snapshot wearSnap = host.wearVersionSnapshot();
         String effectiveWear = wearSnap.effectiveVersion();
         AppUpdater.ReleaseInfo phone = result.phone();
-        AppUpdater.ReleaseInfo wear = externalWearMode ? null : (blueOsMode ? result.vivo() : result.wear());
+        AppUpdater.ReleaseInfo wear = zeppMode ? null : (blueOsMode ? result.vivo() : result.wear());
         boolean phoneHasUpdate = phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version());
 
         if (phoneHasUpdate) {
@@ -312,7 +312,7 @@ final class AppUpdateController {
                 }
             }
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
-        } else if (externalWearMode) {
+        } else if (zeppMode) {
             builder.setPositiveButton("知道了", null);
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         } else {

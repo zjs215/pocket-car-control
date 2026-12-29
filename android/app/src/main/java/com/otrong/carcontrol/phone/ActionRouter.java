@@ -1096,8 +1096,7 @@ final class ActionRouter {
         return session.transport() == ModuleRegistry.Wear.VELA
                 || session.transport() == ModuleRegistry.Wear.SPP
                 || session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
-                || session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK
-                || session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
+                || session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK;
     }
 
     static boolean missingRequiredDirection(BandMessage request) {

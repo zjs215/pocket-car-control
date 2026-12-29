@@ -40,14 +40,24 @@ android {
         versionName '1.0.2'
     }
 
-    if (installerStore.isFile()) {
-        signingConfigs {
+    // HarmonyOS 4.x (e.g. HUAWEI P50) package installer requires META-INF JAR (V1) certificate
+    // entries; when minSdk >= 24 AGP omits JAR V1 signing unless V1+V2+V3 are explicitly enabled.
+    signingConfigs {
+        debug {
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+        }
+        if (installerStore.isFile()) {
             installerKey {
                 storeFile installerStore
                 storeType installerSigning.getProperty('storeType', 'PKCS12')
                 storePassword installerSigning.getProperty('password')
                 keyAlias installerSigning.getProperty('alias', 'androiddebugkey')
                 keyPassword installerSigning.getProperty('keyPassword', installerSigning.getProperty('password'))
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
             }
         }
     }

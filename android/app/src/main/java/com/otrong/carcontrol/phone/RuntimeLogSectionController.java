@@ -429,7 +429,7 @@ final class RuntimeLogSectionController {
         } else {
             String appInfoLabel = switch (rom) {
                 case COLOROS -> "第 2 步 · 打开应用信息（开启完全允许后台行为）";
-                case VIVO_ORIGINOS -> "第 2 步 · 打开应用信息（开启允许后台高耗电）";
+                case VIVO_ORIGINOS -> "第 2 步 · 打开应用信息（或到设置→电池→后台耗电管理）";
                 default -> "第 2 步 · 打开应用信息（核对电池无限制）";
             };
             ui.add(body, ui.button(appInfoLabel, this::openApplicationSettings), 8);
@@ -473,7 +473,7 @@ final class RuntimeLogSectionController {
                     + "\n3. 省电策略与任务锁定：在应用信息将省电策略设为「无限制」，并在最近任务长按卡片点锁头锁定。";
             case VIVO_ORIGINOS -> "OriginOS（vivo / iQOO）请确认以下保活项，确保蓝河手表或手环在锁屏后稳定通信："
                     + "\n\n1. 自启动：在 i管家权限管理中允许口袋车控自启动与关联启动。"
-                    + "\n2. 后台高耗电：进入应用信息 → 电量，开启「允许后台高耗电 / 无限制」。"
+                    + "\n2. 后台高耗电：前往系统「设置 → 电池 → 后台耗电管理」（或应用信息 → 电量），将口袋车控设为「允许后台高耗电」（系统内置 vivo 运动健康若无此开关可跳过）。"
                     + "\n3. 最近任务锁定：在多任务界面点击口袋车控卡片上方菜单选择「锁定」。";
             case HONOR_MAGICOS -> VendorKeepAlive.vendorDisplayName(rom)
                     + " 默认由系统自动托管清理后台，请完成以下三步加固："

@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "GWM",
   "name": "长城汽车",
-  "version": 2,
+  "version": 3,
   "minPhoneVersionCode": 203,
   "officialVersionName": "2.2.5",
   "packageName": "com.gwm.fusion",
@@ -11,10 +11,10 @@
   "certificate": "3f22fc746f95bb0eab0dec0fb49fe71b7f8a7dc9d7e19feab1e36e20adf99267",
   "layout": "widget_layout_layout_middle",
   "icon": {
-    "path": "gwm/v2/icon.webp",
+    "path": "gwm/v3/icon.webp",
     "sha256": "fd6b24cf604b8631bc1b51a525719d33f7b6d0d5d06db5db2b34861740d701cc"
   },
-  "changeNotes": "长城汽车 v2：新增兼容官方 4x4 大号车控小组件（LargeAppWidgetProvider / widget_layout_layout_large）布局回读与四槽车控识别，与 4x2 中号组件无缝通用。",
+  "changeNotes": "长城汽车 v3：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合语音或快捷磁贴可顺畅控车）；继续兼容官方 4x2 中号与 4x4 大号车控小组件双布局回读及四槽车控识别。",
   "fields": {
     "login": "appwidget_un_login_layout",
     "noCar": "appwidget_no_car_layout",
@@ -134,6 +134,7 @@
           "back_door_hight_light"
         ]
       }
-    ]
+    ],
+    "foregroundLaunch": true
   }
 }

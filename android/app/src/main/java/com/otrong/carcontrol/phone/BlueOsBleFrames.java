@@ -193,6 +193,20 @@ final class BlueOsBleFrames {
         return parse(bytes, MAX_NEGOTIATED_ATT_BYTES);
     }
 
+    // A probe cannot advance the watch cursor. An interrupted session can still point at
+    // a continuation chunk until the next RESET. Never deliver these bytes as a message.
+    static boolean isLiveMailboxResponse(byte[] bytes, CursorFrame interrupted) {
+        ParsedFrame frame = parse(bytes, MAX_ATT_BYTES);
+        if (frame instanceof StatusFrame status) return !status.isBye();
+        if (!(frame instanceof ChunkFrame chunk) || chunk.type() != TYPE_WATCH_CHUNK) return false;
+        if (chunk.index() == 0) {
+            return chunk.data().length >= 2 && chunk.data()[0] == '{' && chunk.data()[1] == '"';
+        }
+        // The last cursor write may or may not have reached the watch before link loss.
+        return interrupted != null && chunk.msgId() == interrupted.msgId()
+                && (chunk.index() == interrupted.cursor() || chunk.index() == interrupted.cursor() - 1);
+    }
+
     static ParsedFrame parse(byte[] bytes, int maxAllowedAttBytes) {
         int allowedAtt = clampMaxAttBytes(maxAllowedAttBytes);
         if (bytes == null || bytes.length < HEADER_BYTES || bytes.length > allowedAtt) return null;

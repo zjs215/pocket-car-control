@@ -36,6 +36,13 @@ final class BlueOsCoexistencePolicy {
 
     record ConnectedBlePeer(String address, String name, boolean lowEnergy) {}
 
+    // A cached address, name match or BLE link alone is not proof of a previous app session.
+    static boolean isConfirmedSharedPeer(boolean alreadyConnected, boolean unnamedProbe,
+                                         String address, String lastConfirmedAddress) {
+        return alreadyConnected && !unnamedProbe && address != null && !address.isBlank()
+                && address.equalsIgnoreCase(lastConfirmedAddress);
+    }
+
     /**
      * Resolves an OS-connected BLE GATT peer address belonging to the bound BlueOS watch.
      *
