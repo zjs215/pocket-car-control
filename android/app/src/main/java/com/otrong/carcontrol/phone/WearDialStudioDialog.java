@@ -160,6 +160,7 @@ final class WearDialStudioDialog {
     private LinearLayout scrollContent;
 
     private LinearLayout phoneSyncHintCard;
+    private TextView phoneSyncNoteView;
     private LinearLayout wearSpaceCard;
     private Button twoPageSplitButton;
     private Button singlePageScrollButton;
@@ -544,12 +545,13 @@ final class WearDialStudioDialog {
         phoneSyncHintCard = ui.column();
         phoneSyncHintCard.setPadding(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
         ui.bindSurface(phoneSyncHintCard, PhoneUiKit.CONTROL, 12);
-        TextView syncNote = ui.text(
-                "✦ " + WearDialStudioModel.PHONE_TO_WEAR_SYNC_HINT,
+        phoneSyncNoteView = ui.text(
+                "✦ " + WearDialStudioModel.phoneToWearSyncHint(
+                        app.wearDeviceMode(), app.connectedWearDevices()),
                 12,
                 PhoneUiKit.MINT,
                 false);
-        phoneSyncHintCard.addView(syncNote);
+        phoneSyncHintCard.addView(phoneSyncNoteView);
         if (rearScreenSupported) {
             phoneRearPreviewToggleSwitch = ui.styledSwitch("在座舱栏显示小米背屏卡片页");
             ui.add(phoneSyncHintCard, buildInlineSwitchRow(
@@ -1557,6 +1559,11 @@ final class WearDialStudioDialog {
         return (app.link != null && app.link.hasConfirmedSessions()) || app.hasActiveWearSession();
     }
 
+    private boolean wearableSupportsCarImage() {
+        return WearDialStudioModel.supportsWearableCarImage(
+                app.wearDeviceMode(), app.connectedWearDevices());
+    }
+
     private String currentWearLinkStatus() {
         return app.link == null ? "" : app.link.status();
     }
@@ -1766,8 +1773,9 @@ final class WearDialStudioDialog {
         Bitmap carBmp = resolvePreviewCarBitmap();
         boolean showCar = !draftCarMode.disablesCarImage()
                 && carBmp != null && !carBmp.isRecycled() && carBmp.getWidth() > 0;
+        boolean wearShowCar = showCar && wearableSupportsCarImage();
         int quickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
-                wearableBezel, twoPage, showCar, draftShowBars, draftRingStyle, draftRoundLayout, draftSquareLayout);
+                wearableBezel, twoPage, wearShowCar, draftShowBars, draftRingStyle, draftRoundLayout, draftSquareLayout);
 
         if (slotsHintView != null) {
             slotsHintView.setText(WearDialStudioModel.formatSlotsHint(activeScope, twoPage, quickCap));
@@ -2100,9 +2108,14 @@ final class WearDialStudioDialog {
                 }
             }
 
+            if (phoneSyncNoteView != null) {
+                phoneSyncNoteView.setText("✦ " + WearDialStudioModel.phoneToWearSyncHint(
+                        app.wearDeviceMode(), app.connectedWearDevices()));
+            }
             Bitmap previewCar = resolvePreviewCarBitmap();
             boolean showCar = !draftCarMode.disablesCarImage()
                     && previewCar != null && !previewCar.isRecycled() && previewCar.getWidth() > 0;
+            boolean wearShowCar = showCar && wearableSupportsCarImage();
             if (viewportCaptionView != null) {
                 if (isRearScope) {
                     viewportCaptionView.setText("轻点车图、续航或槽位可快捷调整 · 同步应用于小米 17/18 Pro 背屏");
@@ -2112,7 +2125,7 @@ final class WearDialStudioDialog {
                     WearDialStudioModel.DualScreenPreviewSpec dualSpec =
                             WearDialStudioModel.compileDualScreenPreviewSpec(
                                     app.brand, draftOrder, draftHidden, draftLabels, liveControls,
-                                    app.wearDeviceMode(), wearableBezel, draftBandTwoPage, showCar, draftShowBars,
+                                    app.wearDeviceMode(), wearableBezel, draftBandTwoPage, wearShowCar, draftShowBars,
                                     draftRingStyle, draftRoundLayout,
                                     draftSquareStyle, draftSquareLayout,
                                     draftRectStyle, draftRectCarView, draftCapsuleStyle, draftCapsuleCarView);
@@ -2267,7 +2280,12 @@ final class WearDialStudioDialog {
             }
             if (carModeHintView != null) {
                 carModeHintView.setText(WearDialStudioModel.describeCarModeHint(
-                        draftCarMode, app.brand.name, hasCustom));
+                        activeScope,
+                        app.wearDeviceMode(),
+                        app.connectedWearDevices(),
+                        draftCarMode,
+                        app.brand.name,
+                        hasCustom));
             }
 
             // Font scale & Hero metric pills
@@ -2839,7 +2857,9 @@ final class WearDialStudioDialog {
                 drawRearScreenPreview(canvas, w, h, d, reading, previewCarBmp, showCar);
                 return;
             }
-            drawDualScreenWearablePreview(canvas, w, h, d, dayBackdrop, reading, previewCarBmp, showCar);
+            boolean wearSupportsCar = wearableSupportsCarImage();
+            Bitmap wearCarBmp = wearSupportsCar ? previewCarBmp : null;
+            drawDualScreenWearablePreview(canvas, w, h, d, dayBackdrop, reading, wearCarBmp, showCar && wearSupportsCar);
         }
 
         void recycleCachedBitmaps() {
@@ -3760,7 +3780,7 @@ final class WearDialStudioDialog {
                     canvas.drawBitmap(activeCarBmp, null, rect, bitmapPaint);
                     registerHotspot(left + innerPadX, cursorY, right - innerPadX, quickStartY,
                             WearDialStudioModel.HotspotTarget.CAR_IMAGE);
-                } else if (!showCar) {
+                } else if (!showCar && wearableSupportsCarImage()) {
                     float pillY = cursorY + Math.max(2 * d, (quickStartY - cursorY - 10.5f * d) / 2f);
                     if (quickStartY - cursorY >= 12.5f * d) {
                         rect.set(cx - 15 * d, pillY, cx + 15 * d, pillY + 10.0f * d);
