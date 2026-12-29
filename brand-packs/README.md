@@ -30,7 +30,7 @@
 - [广汽传祺 v2](trumpchi-v2.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
 - [极越汽车 v4](jiyue-v4.brandpack)
-- [五菱汽车 v1](wuling-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [五菱汽车 v2](wuling-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [捷途汽车 v2](jetour-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [梅赛德斯-奔驰 v2](mercedes-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [别克 v2](buick-v2.brandpack)
@@ -265,11 +265,11 @@
 
 支持五类动力车况子面板回读（新版 F 系/Pro `layout_mos_f` 总续航与油电分项续航及「充电中」提示、MOS 纯电 `layout_mos_ev` 续航与电量、MOS 燃油 `layout_mos_fv` 续航与油量进度条、MOS 插混 `layout_phev_mos` 油电双续航与进度条、早期非 MOS `layout_non_mos` 剩余电量百分比）、实车图片（`img_widget_f_car_img` / `img_widget_car_img` / `img_non_mos`）及分钟精度斜杠更新时间（`tv_widget_time`，如 `更新于10/16 14:00`）兼左上角徽标刷新触发区（`widget_refresh`），并在未登录/未实名/未绑车提示（`tv_widget_not_login`）或加载校验态（`tv_widget_data_loading_progress` / `tv_widget_information_verification_in`）及 `- -/- - - -:- -` 占位时自动拦截。车控区同时兼容三套互斥面板共 10 个槽位（银基四槽 `fl_lock`/`fl_air`/`fl_star`/`fl_horn`、F 系右侧卡片按钮 `img_widget_f_car_lock`/`img_widget_f_car_air`/`img_widget_f_car_flash`、双胶囊栏 `layout_widget_bottom_Left`/`layout_widget_bottom_right`/`layout_widget_bottom_right_close_air`），支持日间与深色模式图标及胶囊方向文案识别四项后台车控：车锁（`mos_widget_car_lock_close` / `img_widget_f_lock` 闭锁态点击解锁，`mos_widget_car_lock_open` / `img_widget_f_unlock` 开锁态点击上锁）、空调（开启/关闭）、发动机（`mos_widget_car_star_close` 启动 / `mos_widget_car_star` 熄火）与寻车（闪灯鸣笛），自动排除遥控泊车（`img_widget_f_car_rpa`）及充电地图、智慧加油、车辆位置、社区等前台跳页入口；接入米家语音（`SVW_EXTERNAL` 共 11 条指令）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `21dcf0c4c803242c512d8dea201c96a1d74e46751fbc888efa651838cb8825c0`。
 
-## 五菱汽车 v1（需跳转官方 App 执行）
+## 五菱汽车 v2（需跳转官方 App 执行）
 
 > **使用条件标记（`foregroundLaunch: true`）**：五菱官方车控小组件点击车控槽位需拉起五菱汽车 App 执行。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅控车。
 
-官方 App V8.2.26（1956，`com.cloudy.linglingbang`），支持官方 4×2 车控小组件 `com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2`（布局 `layout_car_widget_control_4x2`，同时兼容 4×5 `CarWidgetControl4x5` 的纯电/插混/燃油三套布局）；不要绑定无车控槽位的纯展示组件 `CarWidget4x2` 或 `CarWidget2x2`。支持车辆名称（`tv_car_name`）、纯电/插混电量百分比与进度条（`tv_battery` + `bar_battery`）、纯燃油车型自动按标签切换为油量百分比（`剩余油量` + `bar_battery_fuel`）、4×5 纯电/混动续航（`tv_mileage` / `tv_hybrid_mileage`）与车型图（`iv_image`）及更新时间（`tv_time`，兼容 `下午 2:45` 与 `车况更新于：` 前缀）回读，并在无数据遮罩（`ly_control_no_data`）或 `--` 占位时自动拦截。四槽 `icon_buttons`（`ly_control_item_0..3` / `iv_control_icon_0..3` / `tv_control_name_0..3`）结合实时状态/动作文字标签（如 `已上锁`/`已解锁`、`车窗已关`/`车窗已开`、`开后备箱`、`双闪鸣笛`）与 `ic_travel_car_control_*` 透明图标双模识别车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉模式、双闪鸣笛九项车控，接入米家语音（`WULING_EXTERNAL` 共 20 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f`。
+官方 App V8.2.27（1966，`com.cloudy.linglingbang`），支持官方 4×2 车控小组件 `com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2`（布局 `layout_car_widget_control_4x2`、`layout_car_widget_control_phev_4x2`、`layout_car_widget_control_fuel_4x2`，同时兼容 4×5 `CarWidgetControl4x5` 的纯电/插混/燃油三套布局）；不要绑定无车控槽位的纯展示组件 `CarWidget4x2` 或 `CarWidget2x2`。支持车辆名称（`tv_car_name`）、纯电/插混电量百分比与进度条（`tv_battery` + `bar_battery`）、纯燃油车型自动按标签切换为油量百分比（`剩余油量` + `bar_battery_fuel`）、4×5 纯电/混动续航（`tv_mileage` / `tv_hybrid_mileage`）与车型图（`iv_image`）及更新时间（`tv_time`，兼容 `下午 2:45` 与 `车况更新于：` 前缀）回读，并在无数据遮罩（`ly_control_no_data`）或 `--` 占位时自动拦截。四槽 `icon_buttons`（`ly_control_item_0..3` / `iv_control_icon_0..3` / `tv_control_name_0..3`）结合实时状态/动作文字标签（如 `已上锁`/`已解锁`、`车窗已关`/`车窗已开`、`开后备箱`、`双闪鸣笛`）与 `ic_travel_car_control_*` 透明图标双模识别车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉模式、双闪鸣笛九项车控，接入米家语音（`WULING_EXTERNAL` 共 20 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f`。
 
 ## 捷途汽车 v2（需跳转官方 App 执行）
 
