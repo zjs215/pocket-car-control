@@ -346,7 +346,7 @@ public final class AionBrandPackTest {
         assertEquals(8, GalaxyWidgets.resolveDisplayControlSlots(brand, Set.copyOf(brand.slots), controls).size());
         assertEquals(8, GalaxyWidgets.resolveDisplayControlSlots(brand, Set.of(), Map.of()).size());
 
-        // 4. Native cockpit card renders [解锁, 上锁, 闪灯, 窗微开] without misleading stateful "当前未锁/已上锁" badges
+        // 4. Native cockpit card renders [解锁, 上锁, 闪灯, 透气模式] without misleading stateful "当前未锁/已上锁" badges
         PhoneCockpitCard.Model cockpit = PhoneCockpitCard.compileModel(
                 brand, GarageApp.DEFAULT_VEHICLE_NAME,
                 new VehicleStatus(null, 380, null, 76, null, "", 1_735_000_000_000L, "12/23 15:59"),
@@ -361,7 +361,7 @@ public final class AionBrandPackTest {
         assertFalse(cockpit.tiles().get(1).active());
         assertEquals("", cockpit.tiles().get(1).subtitle());
         assertEquals("闪灯", cockpit.tiles().get(2).label());
-        assertEquals("窗微开", cockpit.tiles().get(3).label());
+        assertEquals("透气模式", cockpit.tiles().get(3).label());
 
         // 5. Voice routing & Mi Home copy page resolve both AION_EXTERNAL:UNLOCK and AION_EXTERNAL:LOCK
         assertEquals(CarAction.UNLOCK,

@@ -560,6 +560,17 @@ final class WearDialStudioModel {
             Map<String, String> customLabels,
             Map<CarAction, BrandAdapter.Control> liveControls,
             int maxButtons) {
+        return buildScreenButtonLabels(brand, order, hiddenIds, customLabels, liveControls, maxButtons, true);
+    }
+
+    private static List<String> buildScreenButtonLabels(
+            BrandConfig brand,
+            List<CarAction> order,
+            Set<String> hiddenIds,
+            Map<String, String> customLabels,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            int maxButtons,
+            boolean compactForWearable) {
         Set<String> hidden = hiddenIds == null ? Set.of() : hiddenIds;
         Map<String, String> customs = customLabels == null ? Map.of() : customLabels;
         boolean hasAnyVerifiedEnabled = false;
@@ -582,7 +593,10 @@ final class WearDialStudioModel {
                     labels.add("待标记");
                 } else {
                     String custom = WearDialConfig.normalizeCustomLabel(customs.get(action.id));
-                    labels.add(!custom.isEmpty() ? custom : resolveBaseActionLabel(brand, action, liveControls));
+                    String resolved = compactForWearable
+                            ? resolveWearableActionLabel(brand, action, liveControls)
+                            : resolveBaseActionLabel(brand, action, liveControls);
+                    labels.add(!custom.isEmpty() ? custom : resolved);
                 }
                 if (labels.size() >= maxButtons) break;
             }
@@ -591,7 +605,9 @@ final class WearDialStudioModel {
             VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
             List<String> defaults = vType.isTwoWheel()
                     ? List.of("车锁", "电驱启停", "开座桶", "寻车")
-                    : List.of("车锁", "空调", "窗微开", "后备箱");
+                    : (compactForWearable
+                            ? List.of("车锁", "空调", "窗微开", "后备箱")
+                            : List.of("车锁", "空调", "车窗微开", "后备箱"));
             for (int i = 0; i < Math.min(maxButtons, defaults.size()); i++) {
                 labels.add(defaults.get(i));
             }
@@ -1070,6 +1086,35 @@ final class WearDialStudioModel {
         if (ctrl != null && ctrl.slotLabel() != null) {
             String liveLabel = ctrl.slotLabel().trim();
             if (!liveLabel.isEmpty() && !WearDialConfig.isReservedPlaceholderLabel(liveLabel)) {
+                String full = PhoneCockpitCard.expandPhoneControlSlotLabel(liveLabel, ctrl.target());
+                return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, full) : full;
+            }
+        }
+        if (brand != null && brand.controls != null && brand.controls.isIconButtons()) {
+            String mapped = brand.controls.actionLabels().get(action);
+            if (mapped == null || mapped.trim().isEmpty()) {
+                mapped = brand.controls.actionLabels().get(canonical);
+            }
+            if (mapped != null && !mapped.trim().isEmpty()) {
+                return brand.vehicleType().sanitizeActionLabel(canonical, mapped.trim());
+            }
+        }
+        return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, canonical.label) : canonical.label;
+    }
+
+    static String resolveWearableActionLabel(
+            BrandConfig brand,
+            CarAction action,
+            Map<CarAction, BrandAdapter.Control> liveControls) {
+        if (action == null) return "";
+        if (isUnverifiedLynkAction(action, liveControls)) {
+            return lynkSlotOrdinalName(action) + " · 待标记识别";
+        }
+        CarAction canonical = brand == null ? action : brand.canonicalControlAction(action);
+        BrandAdapter.Control ctrl = liveControls == null ? null : liveControls.get(action);
+        if (ctrl != null && ctrl.slotLabel() != null) {
+            String liveLabel = ctrl.slotLabel().trim();
+            if (!liveLabel.isEmpty() && !WearDialConfig.isReservedPlaceholderLabel(liveLabel)) {
                 return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, liveLabel) : liveLabel;
             }
         }
@@ -1135,7 +1180,9 @@ final class WearDialStudioModel {
             case CAPSULE -> 2;
             case ROUND, SQUARE, RECT -> WearDialConfig.MAX_HOME_SLOTS;
         };
-        return buildWearableScreenButtonLabels(brand, order, hiddenIds, customLabels, liveControls, maxButtons);
+        boolean compactForWearable = targetFrame != PreviewFrame.PHONE_COCKPIT;
+        return buildScreenButtonLabels(
+                brand, order, hiddenIds, customLabels, liveControls, maxButtons, compactForWearable);
     }
 
     static boolean isDraftAtDefault(

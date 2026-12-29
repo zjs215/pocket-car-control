@@ -4216,11 +4216,17 @@ final class WearDialStudioDialog {
                     ? (dayCard ? MiuixUiPrimitives.HYPER_BLUE_DAY : 0xFF8AB8FF)
                     : (dayCard ? MiuixUiPrimitives.LIGHT_INK : 0xFFF2F7FC));
             textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            textPaint.setTextSize(Math.min(10f * d, 8.2f * d * scale));
+            float availW = Math.max(12f * d, bounds.width() - 6f * d);
+            float size = Math.min(10f * d, 8.2f * d * scale);
+            float minSize = 6.2f * d;
+            textPaint.setTextSize(size);
+            while (size > minSize && textPaint.measureText(label) > availW) {
+                size -= 0.4f * d;
+                textPaint.setTextSize(Math.max(minSize, size));
+            }
             textPaint.setTextAlign(Paint.Align.CENTER);
-            String shortText = label.codePointCount(0, label.length()) > 4
-                    ? label.substring(0, label.offsetByCodePoints(0, 4)) : label;
-            canvas.drawText(shortText, bounds.centerX(), bounds.centerY() + 3.0f * d, textPaint);
+            String fittedText = ellipsizeRearText(label, textPaint, availW);
+            canvas.drawText(fittedText, bounds.centerX(), bounds.centerY() + 3.0f * d, textPaint);
         }
 
         private void drawMiniButton(Canvas canvas, RectF bounds, String label, boolean active, float scale, float d) {

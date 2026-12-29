@@ -2781,7 +2781,7 @@ public final class MainActivity extends Activity {
                         if (target != null && slot.equals(target.slot())) {
                             String slotLabel = entry.getValue().slotLabel();
                             String actionLabel = !slotLabel.isEmpty()
-                                    ? slotLabel
+                                    ? PhoneCockpitCard.expandPhoneControlSlotLabel(slotLabel, target)
                                     : app.brand.defaultActionLabel(entry.getKey());
                             label = actionLabel + (entry.getValue().ready() ? "" : "（待确认）");
                             break;
@@ -3131,12 +3131,14 @@ public final class MainActivity extends Activity {
     private String confirmationLabel(CarAction action, BrandAdapter.Control control) {
         BrandAdapter.Target target = control.target();
         if (app.brand != BrandConfig.LYNKCO) {
-            return !control.slotLabel().isEmpty() ? control.slotLabel() : app.brand.defaultActionLabel(action);
+            return !control.slotLabel().isEmpty()
+                    ? PhoneCockpitCard.expandPhoneControlSlotLabel(control.slotLabel(), target)
+                    : app.brand.defaultActionLabel(action);
         }
         if (target.isLynkLock()) return "车锁";
         if (target.isLynkWindow()) return "车窗";
-        String label = target.lynkShortLabel();
-        return label.isEmpty() ? action.label : label;
+        String fullLabel = PhoneCockpitCard.expandPhoneControlSlotLabel(target.lynkShortLabel(), target);
+        return fullLabel.isEmpty() ? action.label : fullLabel;
     }
 
     private void addConfirmationColumn(LinearLayout row, String label, int width) {
@@ -3266,7 +3268,7 @@ public final class MainActivity extends Activity {
         boolean ready = ActionRouter.isControlUsableWithStatePolicy(
                 ctrl, app.actions.confirmations.switchStateCheckEnabled());
         String fallbackLabel = ctrl != null && !ctrl.slotLabel().isEmpty()
-                ? ctrl.slotLabel()
+                ? PhoneCockpitCard.expandPhoneControlSlotLabel(ctrl.slotLabel(), ctrl.target())
                 : app.brand.defaultActionLabel(action);
         String blockedReason = ctrl == null ? "当前小组件未识别到「" + fallbackLabel + "」按钮" : ctrl.blockedReason();
         onCockpitTileClicked(new PhoneCockpitCard.TileModel(

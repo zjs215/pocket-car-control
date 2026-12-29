@@ -1132,7 +1132,7 @@ final class PhoneCockpitCard extends LinearLayout {
             return "待验证";
         }
         if (ctrl != null && ctrl.slotLabel() != null && !ctrl.slotLabel().trim().isEmpty()) {
-            return ctrl.slotLabel().trim();
+            return expandPhoneControlSlotLabel(ctrl.slotLabel(), ctrl.target());
         }
         if (slotAction == CarAction.LOCK) {
             if (dir == ControlDirection.LOCK) return "上锁";
@@ -1149,23 +1149,40 @@ final class PhoneCockpitCard extends LinearLayout {
                 mapped = brand.controls.actionLabels().get(canonical);
             }
             if (mapped != null && !mapped.trim().isEmpty()) {
-                return compactActionName(canonical, mapped.trim());
+                return mapped.trim();
             }
         }
-        return compactActionName(canonical, canonical.label);
+        return canonical.label;
     }
 
-    private static String compactActionName(CarAction action, String fallback) {
-        return switch (action) {
-            case WINDOW_VENT -> "窗微开";
-            case WINDOW_OPEN -> "窗全开";
-            case WINDOW_TOGGLE -> "车窗";
-            case HEAT -> "快升温";
-            case COOL -> "快降温";
-            case SENTRY -> "哨兵";
-            case CHARGE_PORT -> "充电口";
-            case LI_WHEEL -> "方向盘热";
-            default -> fallback;
+    static String expandPhoneControlSlotLabel(String slotLabel, BrandAdapter.Target target) {
+        String trimmed = slotLabel == null ? "" : slotLabel.trim();
+        if (target != null) {
+            if (target.isCategory(BrandAdapter.ControlCategory.WINDOW)
+                    && target.direction() == ControlDirection.CLOSE) {
+                return "关窗";
+            }
+            if (!target.isCategory(BrandAdapter.ControlCategory.LOCK)) {
+                String category = target.categoryLabel();
+                if (category != null && !category.trim().isEmpty()) {
+                    return expandStandardShortActionLabel(category.trim());
+                }
+            }
+        }
+        return expandStandardShortActionLabel(trimmed);
+    }
+
+    static String expandStandardShortActionLabel(String label) {
+        if (label == null) return "";
+        String trimmed = label.trim();
+        return switch (trimmed) {
+            case "快升温" -> "快速升温";
+            case "快降温" -> "快速降温";
+            case "窗微开" -> "车窗微开";
+            case "窗全开" -> "车窗全开";
+            case "哨兵" -> "哨兵模式";
+            case "方向盘热", "盘加热" -> "方向盘加热";
+            default -> trimmed;
         };
     }
 
@@ -2862,7 +2879,7 @@ final class PhoneCockpitCard extends LinearLayout {
             for (int colIndex = 0; colIndex < cols && cursor < tiles.size(); colIndex++, cursor++) {
                 TileModel tile = tiles.get(cursor);
                 Bitmap officialBmp = icons.get(tile.slotAction().id);
-                View tileView = buildControlTileView(tile, scale, interactionEnabled, palette, officialBmp);
+                View tileView = buildControlTileView(tile, scale, cols, interactionEnabled, palette, officialBmp);
                 LayoutParams cellLp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
                 if (colIndex > 0) cellLp.setMarginStart(ui.dp(8));
                 row.addView(tileView, cellLp);
@@ -2873,18 +2890,35 @@ final class PhoneCockpitCard extends LinearLayout {
         }
     }
 
+    static float resolveTileTitleTextSizeSp(String label, int columns, float scale) {
+        int codePoints = label == null ? 0 : label.codePointCount(0, label.length());
+        if (columns >= 3) {
+            if (codePoints >= 5) return 11.5f * Math.min(1.04f, scale);
+            if (codePoints == 4) return 12.5f * Math.min(1.06f, scale);
+        } else if (codePoints >= 7) {
+            return 12.2f * Math.min(1.06f, scale);
+        }
+        return 13.5f * scale;
+    }
+
     private View buildControlTileView(
             TileModel tile,
             float scale,
+            int cols,
             boolean interactionEnabled,
             ThemeStyles.Palette palette,
             Bitmap officialIconBitmap) {
         boolean day = palette == ThemeStyles.DAY;
+        boolean compactThreeCol = cols >= 3;
         LinearLayout cell = new LinearLayout(getContext());
         cell.setOrientation(HORIZONTAL);
         cell.setGravity(Gravity.CENTER_VERTICAL);
         cell.setMinimumHeight(ui.dp(54));
-        cell.setPadding(ui.dp(11), ui.dp(9), ui.dp(10), ui.dp(9));
+        cell.setPadding(
+                ui.dp(compactThreeCol ? 9 : 11),
+                ui.dp(9),
+                ui.dp(compactThreeCol ? 7 : 10),
+                ui.dp(9));
         cell.setFocusable(true);
 
         int fillColor;
@@ -2916,7 +2950,8 @@ final class PhoneCockpitCard extends LinearLayout {
             icon.setImageTintList(null);
             icon.clearColorFilter();
             icon.setImageBitmap(officialIconBitmap);
-            iconLp = new LayoutParams(ui.dp(24), ui.dp(24));
+            int side = ui.dp(compactThreeCol ? 21 : 24);
+            iconLp = new LayoutParams(side, side);
         } else {
             int iconRes = tile.unlockedIcon()
                     ? R.drawable.ic_tile_unlocked
@@ -2926,9 +2961,10 @@ final class PhoneCockpitCard extends LinearLayout {
                     ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)
                     : PhoneUiKit.foreground(tile.ready() ? PhoneUiKit.INK : PhoneUiKit.MUTED, palette);
             icon.setImageTintList(ColorStateList.valueOf(iconTint));
-            iconLp = new LayoutParams(ui.dp(20), ui.dp(20));
+            int side = ui.dp(compactThreeCol ? 18 : 20);
+            iconLp = new LayoutParams(side, side);
         }
-        iconLp.setMarginEnd(ui.dp(9));
+        iconLp.setMarginEnd(ui.dp(compactThreeCol ? 6 : 9));
         cell.addView(icon, iconLp);
 
         LinearLayout textCol = ui.column();
@@ -2936,7 +2972,7 @@ final class PhoneCockpitCard extends LinearLayout {
         title.setText(tile.label());
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setTextSize(13.5f * scale);
+        title.setTextSize(resolveTileTitleTextSizeSp(tile.label(), cols, scale));
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setTextColor(tile.active()
                 ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)

@@ -258,14 +258,14 @@
             </intent-filter>
         </service>
         <service android:name=".QuickTiles$HeatTile" android:enabled="false" android:exported="true"
-            android:icon="@drawable/ic_tile_heat" android:label="极速升温"
+            android:icon="@drawable/ic_tile_heat" android:label="快速升温"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
         <service android:name=".QuickTiles$CoolTile" android:enabled="false" android:exported="true"
-            android:icon="@drawable/ic_tile_cool" android:label="极速降温"
+            android:icon="@drawable/ic_tile_cool" android:label="快速降温"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
