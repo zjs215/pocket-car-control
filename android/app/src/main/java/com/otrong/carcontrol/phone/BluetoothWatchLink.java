@@ -14,6 +14,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.otrong.carcontrol.protocol.WatchFraming;
@@ -57,15 +58,36 @@ final class BluetoothWatchLink implements WearTransport {
         @Override public void onReceive(Context ignored, Intent intent) {
             String action = intent == null ? "" : intent.getAction();
             if (Intent.ACTION_USER_PRESENT.equals(action)
+                    && secureListenerStable && compatListenerStable
                     && serverSocket != null && compatServerSocket != null
                     && acceptThread != null && acceptThread.isAlive()
                     && compatAcceptThread != null && compatAcceptThread.isAlive()) {
                 return;
             }
+            int adapterState = intent == null
+                    ? BluetoothAdapter.ERROR
+                    : intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+            long nowElapsed = SystemClock.elapsedRealtime();
+            boolean shouldWake = true;
             synchronized (bluetoothState) {
-                bluetoothState.notifyAll();
+                if (SppRecovery.shouldResetBackoffOnBroadcast(action, adapterState)) {
+                    secureConsecutiveFailures = 0;
+                    compatConsecutiveFailures = 0;
+                    bluetoothState.notifyAll();
+                } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                    int maxFailures = Math.max(secureConsecutiveFailures, compatConsecutiveFailures);
+                    if (SppRecovery.shouldWakeBackoffOnUserPresent(
+                            nowElapsed, lastUserPresentWakeElapsedMs, maxFailures)) {
+                        lastUserPresentWakeElapsedMs = nowElapsed;
+                        bluetoothState.notifyAll();
+                    } else {
+                        shouldWake = false;
+                    }
+                } else {
+                    bluetoothState.notifyAll();
+                }
             }
-            if (active) {
+            if (active && shouldWake) {
                 main.removeCallbacks(healthCheck);
                 main.post(healthCheck);
             }
@@ -76,6 +98,11 @@ final class BluetoothWatchLink implements WearTransport {
     private volatile int generation;
     private volatile BluetoothServerSocket serverSocket;
     private volatile BluetoothServerSocket compatServerSocket;
+    private volatile boolean secureListenerStable;
+    private volatile boolean compatListenerStable;
+    private int secureConsecutiveFailures;
+    private int compatConsecutiveFailures;
+    private long lastUserPresentWakeElapsedMs;
     private Thread acceptThread;
     private Thread compatAcceptThread;
     private String status = "";
@@ -130,6 +157,13 @@ final class BluetoothWatchLink implements WearTransport {
         filter.addAction(Intent.ACTION_USER_PRESENT);
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(stateReceiver, filter, Context.RECEIVER_EXPORTED);
         else context.registerReceiver(stateReceiver, filter);
+        synchronized (bluetoothState) {
+            secureConsecutiveFailures = 0;
+            compatConsecutiveFailures = 0;
+            lastUserPresentWakeElapsedMs = 0L;
+        }
+        secureListenerStable = false;
+        compatListenerStable = false;
         active = true;
         int currentGeneration = ++generation;
         startListeners(adapter, currentGeneration);
@@ -165,11 +199,20 @@ final class BluetoothWatchLink implements WearTransport {
                     ? "请允许附近设备权限" : "请开启手机蓝牙", decision == SppRecovery.Decision.WAIT_PERMISSION
                     ? "permission_revoked" : "bluetooth_unavailable");
         } else if (decision == SppRecovery.Decision.RESTART) {
+            int maxFailures;
+            int streak;
+            synchronized (bluetoothState) {
+                maxFailures = Math.max(secureConsecutiveFailures, compatConsecutiveFailures);
+                streak = SppRecovery.combinedDualListenerFailureStreak(
+                        secureConsecutiveFailures, compatConsecutiveFailures, false);
+            }
             if (!secureAlive && !compatAlive) {
-                listenerUnavailable(generation, "监听线程退出，正在恢复", "listener_failed");
+                listenerUnavailable(generation,
+                        streak > 0 ? SppRecovery.listenerFailedReason(streak) : "监听线程退出，正在恢复",
+                        SppRecovery.listenerFailedDiagnosticCode(Math.max(1, streak)));
             }
             startListeners(adapter(), generation);
-            main.postDelayed(healthCheck, 3_000);
+            main.postDelayed(healthCheck, Math.max(3_000L, SppRecovery.listenerRetryDelayMs(maxFailures)));
         }
     }
 
@@ -178,7 +221,7 @@ final class BluetoothWatchLink implements WearTransport {
             if (!active || generation != requestGeneration) return;
             String value = "蓝牙直连不可用：" + reason;
             if (!value.equals(status)) logReason(code);
-            for (ClientSession session : List.copyOf(sessions.values())) {
+            for (ClientSession session : new ArrayList<>(sessions.values())) {
                 session.close();
                 sessions.remove(session.node);
                 onDisconnect.accept(session.node);
@@ -197,9 +240,13 @@ final class BluetoothWatchLink implements WearTransport {
         if (!active) return;
         logReason("service_stop");
         active = false;
+        secureListenerStable = false;
+        compatListenerStable = false;
         main.removeCallbacks(healthCheck);
         generation++;
         synchronized (bluetoothState) {
+            secureConsecutiveFailures = 0;
+            compatConsecutiveFailures = 0;
             bluetoothState.notifyAll();
         }
         context.unregisterReceiver(stateReceiver);
@@ -243,7 +290,11 @@ final class BluetoothWatchLink implements WearTransport {
             acceptLoopInner(adapter, requestGeneration, secure);
         } finally {
             if (active && generation == requestGeneration) {
-                main.postDelayed(healthCheck, 3_000);
+                int maxFailures;
+                synchronized (bluetoothState) {
+                    maxFailures = Math.max(secureConsecutiveFailures, compatConsecutiveFailures);
+                }
+                main.postDelayed(healthCheck, Math.max(3_000L, SppRecovery.listenerRetryDelayMs(maxFailures)));
             }
         }
     }
@@ -257,13 +308,44 @@ final class BluetoothWatchLink implements WearTransport {
                 listener = secure
                         ? adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID)
                         : adapter.listenUsingInsecureRfcommWithServiceRecord(COMPAT_SERVICE_NAME, INSECURE_SERVICE_UUID);
-                if (secure) serverSocket = listener;
-                else compatServerSocket = listener;
-                main.post(() -> {
-                    if (active && generation == requestGeneration && sessions.isEmpty()) setStatus("等待手表连接（蓝牙直连）");
-                });
+                if (secure) {
+                    serverSocket = listener;
+                    secureListenerStable = false;
+                } else {
+                    compatServerSocket = listener;
+                    compatListenerStable = false;
+                }
+                final BluetoothServerSocket boundListener = listener;
+                int priorFailures;
+                synchronized (bluetoothState) {
+                    priorFailures = secure ? secureConsecutiveFailures : compatConsecutiveFailures;
+                }
+                if (priorFailures == 0) {
+                    if (secure) secureListenerStable = true;
+                    else compatListenerStable = true;
+                    main.post(() -> {
+                        if (!active || generation != requestGeneration) return;
+                        boolean stillBound = secure ? serverSocket == boundListener : compatServerSocket == boundListener;
+                        if (stillBound && sessions.isEmpty()) {
+                            setStatus("等待手表连接（蓝牙直连）");
+                        }
+                    });
+                } else {
+                    // Wait until accept() remains open past the immediate rejection window on HarmonyOS / custom ROMs
+                    // so rapid listen()->accept()->IOException cycles do not flip status or spam listener_failed logs.
+                    main.postDelayed(() -> {
+                        if (!active || generation != requestGeneration) return;
+                        boolean stillBound = secure ? serverSocket == boundListener : compatServerSocket == boundListener;
+                        if (!stillBound) return;
+                        markListenerHealthy(secure);
+                        if (sessions.isEmpty()) {
+                            setStatus("等待手表连接（蓝牙直连）");
+                        }
+                    }, SppRecovery.LISTENER_STABLE_WINDOW_MS);
+                }
                 while (active && generation == requestGeneration) {
                     BluetoothSocket socket = listener.accept();
+                    markListenerHealthy(secure);
                     try {
                         handleAcceptedSocket(socket, requestGeneration);
                     } catch (SecurityException denied) {
@@ -275,21 +357,85 @@ final class BluetoothWatchLink implements WearTransport {
                 Thread.currentThread().interrupt();
                 return;
             } catch (SecurityException denied) {
-                listenerUnavailable(requestGeneration, "权限已收回，请允许附近设备", "permission_revoked");
-                sleepQuietly(1_500);
+                if (active && generation == requestGeneration) {
+                    int channelFailures;
+                    int streak;
+                    synchronized (bluetoothState) {
+                        if (secure) channelFailures = ++secureConsecutiveFailures;
+                        else channelFailures = ++compatConsecutiveFailures;
+                        streak = recordDualStreakLocked();
+                    }
+                    listenerUnavailable(requestGeneration,
+                            SppRecovery.permissionRevokedReason(streak),
+                            "permission_revoked");
+                    if (!awaitRetryBackoff(requestGeneration, SppRecovery.listenerRetryDelayMs(channelFailures))) {
+                        return;
+                    }
+                }
             } catch (IOException io) {
                 if (active && generation == requestGeneration) {
-                    boolean otherHealthy = secure ? compatServerSocket != null : serverSocket != null;
-                    if (!otherHealthy) {
-                        listenerUnavailable(requestGeneration, "监听失效，正在重试", "listener_failed");
+                    if (secure) secureListenerStable = false;
+                    else compatListenerStable = false;
+                    int channelFailures;
+                    int streak;
+                    synchronized (bluetoothState) {
+                        if (secure) channelFailures = ++secureConsecutiveFailures;
+                        else channelFailures = ++compatConsecutiveFailures;
+                        streak = recordDualStreakLocked();
                     }
-                    sleepQuietly(1_500);
+                    boolean otherHealthy = secure
+                            ? (compatServerSocket != null && compatListenerStable)
+                            : (serverSocket != null && secureListenerStable);
+                    if (!otherHealthy) {
+                        listenerUnavailable(requestGeneration,
+                                SppRecovery.listenerFailedReason(streak),
+                                SppRecovery.listenerFailedDiagnosticCode(streak));
+                    }
+                    if (!awaitRetryBackoff(requestGeneration, SppRecovery.listenerRetryDelayMs(channelFailures))) {
+                        return;
+                    }
                 }
             } finally {
                 closeQuietly(listener);
-                if (secure && serverSocket == listener) serverSocket = null;
-                if (!secure && compatServerSocket == listener) compatServerSocket = null;
+                if (secure && serverSocket == listener) {
+                    serverSocket = null;
+                    secureListenerStable = false;
+                }
+                if (!secure && compatServerSocket == listener) {
+                    compatServerSocket = null;
+                    compatListenerStable = false;
+                }
             }
+        }
+    }
+
+    private void markListenerHealthy(boolean secure) {
+        if (secure) secureListenerStable = true;
+        else compatListenerStable = true;
+        synchronized (bluetoothState) {
+            if (secure) secureConsecutiveFailures = 0;
+            else compatConsecutiveFailures = 0;
+        }
+    }
+
+    private int recordDualStreakLocked() {
+        boolean bothThreadsActive = acceptThread != null && acceptThread.isAlive()
+                && compatAcceptThread != null && compatAcceptThread.isAlive();
+        return Math.max(1, SppRecovery.combinedDualListenerFailureStreak(
+                secureConsecutiveFailures, compatConsecutiveFailures, bothThreadsActive));
+    }
+
+    private boolean awaitRetryBackoff(int requestGeneration, long delayMs) {
+        if (delayMs <= 0L) return active && generation == requestGeneration;
+        synchronized (bluetoothState) {
+            if (!active || generation != requestGeneration) return false;
+            try {
+                bluetoothState.wait(delayMs);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return active && generation == requestGeneration;
         }
     }
 
@@ -363,14 +509,6 @@ final class BluetoothWatchLink implements WearTransport {
         if (value.equals(status)) return;
         status = value;
         onChange.run();
-    }
-
-    private static void sleepQuietly(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     private static void closeQuietly(java.io.Closeable closeable) {
