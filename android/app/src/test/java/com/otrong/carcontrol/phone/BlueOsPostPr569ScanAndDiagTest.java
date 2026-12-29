@@ -51,11 +51,61 @@ public final class BlueOsPostPr569ScanAndDiagTest {
         assertTrue(watch5Names.contains("vivo WATCH 5-BLE"));
         assertTrue(watch5Names.contains("vivo WATCH"));
 
-        // Once BLE RPA is cached, filter list stays minimal
-        List<BlueOsWatchLink.WakeFilterSpec> cachedWatch6 =
+        // Even after Session 1 caches a BLE RPA, dual-mode watches (FB-261229-2AQ5 / DSPF: vivo WATCH GT D43)
+        // MUST retain -BLE and 10-char "vivo WATCH" wake filters so 2nd-entry rotated BLE RPAs wake immediately!
+        List<BlueOsWatchLink.WakeFilterSpec> cachedGt =
                 BlueOsWatchLink.buildExtendedWakeScanFilterSpecs(
-                        "C4:12:34:56:CD:03", "6A:11:22:33:44:55", "vivo WATCH 6 C5F");
-        assertEquals(6, cachedWatch6.size());
+                        "AA:BB:CC:DD:AD:43", "6A:11:22:33:44:55", "vivo WATCH GT D43");
+        Set<String> cachedGtNames = new HashSet<String>();
+        for (int i = 0; i < cachedGt.size(); i++) {
+            BlueOsWatchLink.WakeFilterSpec spec = cachedGt.get(i);
+            assertFalse(spec.isWildcard());
+            if (spec.kind() == BlueOsWatchLink.WakeFilterKind.DEVICE_NAME) {
+                assertTrue(cachedGtNames.add(spec.value()));
+            }
+        }
+        assertTrue(cachedGtNames.contains("vivo WATCH GT D43"));
+        assertTrue(cachedGtNames.contains("vivo WATCH GT"));
+        assertTrue(cachedGtNames.contains("vivo WATCH GT-BLE"));
+        assertTrue(cachedGtNames.contains("vivo WATCH"));
+        assertEquals(8, cachedGt.size());
+    }
+
+    @Test
+    public void secondEntryRotatedRpaBypassesOldHandleSuppressionAndDemotesDeadUnconnectedCachedRpa() {
+        String boundClassic = "AA:BB:CC:DD:AD:43";
+        String session1CachedRpa = "6A:11:22:33:44:55";
+        String session2RotatedRpa = "5E:99:88:77:66:55";
+
+        // 1. Fast exit -> 2nd re-entry within 6s of read_status_1:
+        //    Old boundClassic & session1CachedRpa stay suppressed, while a brand-new rotated BLE RPA wakes immediately!
+        assertFalse(BlueOsWatchLink.isFreshRotatedRpaNameWake(
+                BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY, boundClassic, session1CachedRpa, boundClassic));
+        assertFalse(BlueOsWatchLink.isFreshRotatedRpaNameWake(
+                BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY, boundClassic, session1CachedRpa, session1CachedRpa));
+        assertTrue(BlueOsWatchLink.isFreshRotatedRpaNameWake(
+                BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY, boundClassic, session1CachedRpa, session2RotatedRpa));
+
+        // 2. When vivo Health is restricted (gatt=false), cached RPA stays trusted on retry 0..1,
+        //    demotes to stale at >=2 failures (enabling 10s interactive active scan without 5.5s dead direct-connect),
+        //    and evicts at >=3 failures; NEVER demotes or evicts when OS BLE GATT is connected (vivo Health live)!
+        assertFalse(BlueOsWatchLink.shouldTreatCachedBleRpaAsStale(
+                session1CachedRpa, boundClassic, false, false, 1));
+        assertTrue(BlueOsWatchLink.shouldTreatCachedBleRpaAsStale(
+                session1CachedRpa, boundClassic, false, false, 2));
+        assertFalse(BlueOsWatchLink.shouldEvictStaleCachedBleRpa(
+                session1CachedRpa, boundClassic, false, false, 2));
+        assertTrue(BlueOsWatchLink.shouldEvictStaleCachedBleRpa(
+                session1CachedRpa, boundClassic, false, false, 3));
+
+        // Coexistence hard guard: live OS GATT link NEVER treats cached RPA as stale or prefers active scan
+        assertFalse(BlueOsWatchLink.shouldTreatCachedBleRpaAsStale(
+                session1CachedRpa, boundClassic, true, false, 5));
+        assertFalse(BlueOsWatchLink.shouldEvictStaleCachedBleRpa(
+                session1CachedRpa, boundClassic, true, false, 5));
+        assertFalse(BlueOsWatchLink.shouldPreferImmediateActiveScanOverStaleDirectConnect(3, false, true, true));
+        assertTrue(BlueOsWatchLink.shouldPreferImmediateActiveScanOverStaleDirectConnect(2, false, false, true));
+        assertFalse(BlueOsWatchLink.shouldPreferImmediateActiveScanOverStaleDirectConnect(1, false, false, true));
     }
 
     @Test
