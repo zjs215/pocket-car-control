@@ -401,4 +401,97 @@ public final class NioBrandPackTest {
         }
         return out;
     }
+
+    @Test public void recognizesNio6111ThinStrokeClosedPadlockAndNeverInvertsOpenShackle() {
+        // Real 48x48 NIO 6.11.1 closed-padlock geometry captured in FB-261229-9KR4 (520dpi) & FB-261227-34ER (640dpi)
+        int[] closedNio520 = nio6111ThinPadlock48(true, false, 0xffffffff);
+        String dClosed = SnapshotRedactor.computeIconDigest16(closedNio520);
+        assertTrue("Expected closed NIO padlock digest match, got " + dClosed,
+                WidgetIcons.matchesNioClosedLockDigest16(dClosed));
+        assertTrue(WidgetIcons.isClosedNioThinPadlockShackle(closedNio520));
+        assertEquals(
+                new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                WidgetIcons.matchNioLayoutAPixels(closedNio520));
+
+        // Open right shackle leg (y=13..16 unhooked -> average alpha gap ~1.11 < 2.5):
+        // 1) Must NEVER match closed-padlock fallback as LOCKED/UNLOCK
+        int[] openRightNio = nio6111ThinPadlock48(false, false, 0xffffffff);
+        assertFalse(WidgetIcons.isClosedNioThinPadlockShackle(openRightNio));
+        assertNull(WidgetIcons.matchNioLayoutAPixels(openRightNio));
+
+        // 2) Swung-out exterior shackle must also be rejected by closed-padlock guard
+        int[] swungOpenNio = nio6111ThinPadlock48(true, true, 0xffffffff);
+        assertFalse(WidgetIcons.isClosedNioThinPadlockShackle(swungOpenNio));
+        assertNull(WidgetIcons.matchNioLayoutAPixels(swungOpenNio));
+
+        // 3) In alphaMatchForPixels (when both closed & open 2px vectors are loaded), both closed and
+        // 4px-gap open padlocks separate cleanly via localizedStrokeSeparated even with sub-pixel anti-aliasing!
+        WidgetIcons.Match lockClosedMatch =
+                new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK);
+        WidgetIcons.Match lockOpenMatch =
+                new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK);
+        List<Map.Entry<WidgetIcons.Match, int[]>> nioCatalog = new ArrayList<Map.Entry<WidgetIcons.Match, int[]>>();
+        nioCatalog.add(new java.util.AbstractMap.SimpleImmutableEntry<WidgetIcons.Match, int[]>(
+                lockClosedMatch, nio6111ThinPadlock48(true, false, 0xff050b27)));
+        nioCatalog.add(new java.util.AbstractMap.SimpleImmutableEntry<WidgetIcons.Match, int[]>(
+                lockOpenMatch, nio6111ThinPadlock48(false, false, 0xff050b27)));
+
+        assertEquals(lockClosedMatch, WidgetIcons.alphaMatchForPixels(closedNio520, nioCatalog, false));
+        assertEquals(lockOpenMatch, WidgetIcons.alphaMatchForPixels(openRightNio, nioCatalog, false));
+    }
+
+    private static int[] nio6111ThinPadlock48(boolean closedRightLeg, boolean swungExteriorRight, int rgb) {
+        int color = (0xff << 24) | (rgb & 0xffffff);
+        int[] out = new int[48 * 48];
+        // Top arch (y=6..10) matching 9KR4 ic_3 16x16 silhouette (0000 0180 07e0 0420 0c30 ...)
+        for (int x = 19; x <= 28; x++) {
+            out[6 * 48 + x] = color;
+            if (x <= 20 || x >= 27) out[7 * 48 + x] = color;
+        }
+        for (int x = 21; x <= 26; x++) out[5 * 48 + x] = color;
+        out[8 * 48 + 17] = color; out[8 * 48 + 18] = color; out[8 * 48 + 29] = color; out[8 * 48 + 30] = color;
+        out[9 * 48 + 16] = color; out[9 * 48 + 17] = color; out[9 * 48 + 30] = color; out[9 * 48 + 31] = color;
+        out[10 * 48 + 15] = color; out[10 * 48 + 16] = color; out[10 * 48 + 31] = color; out[10 * 48 + 32] = color;
+        // Left 2px vertical shackle leg (y=11..16, x=14..15)
+        for (int y = 11; y <= 16; y++) {
+            out[y * 48 + 14] = color;
+            out[y * 48 + 15] = color;
+        }
+        // Right 2px vertical shackle leg: closed goes y=11..16, open stops at y=12 (4px gap y=13..16)
+        int rightEndY = closedRightLeg ? 16 : 12;
+        for (int y = 11; y <= rightEndY; y++) {
+            out[y * 48 + 32] = color;
+            out[y * 48 + 33] = color;
+        }
+        if (swungExteriorRight) {
+            for (int y = 9; y <= 14; y++) {
+                out[y * 48 + 40] = color;
+                out[y * 48 + 41] = color;
+            }
+        }
+        // Outlined padlock body (y=17..43, x=6..41) with NIO's 3px top decorative notch at x=29..31, y=17..18
+        for (int x = 6; x <= 41; x++) {
+            if (x < 29 || x > 31) {
+                out[17 * 48 + x] = color;
+                out[18 * 48 + x] = color;
+            }
+            out[42 * 48 + x] = color;
+            out[43 * 48 + x] = color;
+        }
+        for (int y = 17; y <= 43; y++) {
+            out[y * 48 + 6] = color;
+            out[y * 48 + 7] = color;
+            out[y * 48 + 40] = color;
+            out[y * 48 + 41] = color;
+        }
+        // Keyhole center (y=24..35, x=22..25)
+        for (int y = 24; y <= 29; y++) {
+            for (int x = 21; x <= 26; x++) out[y * 48 + x] = color;
+        }
+        for (int y = 30; y <= 35; y++) {
+            out[y * 48 + 23] = color;
+            out[y * 48 + 24] = color;
+        }
+        return out;
+    }
 }
