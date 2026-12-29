@@ -33,12 +33,17 @@ public final class GwmBrandPackTest {
         BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("gwm-v1.brandpack")));
         assertEquals(1, legacyV1.version());
 
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("gwm-v2.brandpack"));
+        BrandPack legacyV2 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("gwm-v2.brandpack")));
+        assertEquals(2, legacyV2.version());
+        assertFalse(legacyV2.controls().foregroundLaunch());
+
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("gwm-v3.brandpack"));
         BrandPack pack = BrandPackStore.verified(signed);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("GWM", pack.id());
         assertEquals("长城汽车", pack.name());
-        assertEquals(2, pack.version());
+        assertEquals(3, pack.version());
+        assertEquals("gwm/v3/icon.webp", pack.icon().path());
         assertEquals(203, pack.minPhoneVersionCode());
         assertTrue(pack.matchesLayout("widget_layout_layout_middle"));
         assertTrue(pack.matchesLayout("widget_layout_layout_large"));
@@ -78,6 +83,11 @@ public final class GwmBrandPackTest {
         assertEquals(List.of("appwidget_refresh_layout", "appwidget_update", "appwidget_update_time"), config.refreshViews);
         assertFalse(config.requiresSecondTap(CarAction.LOCK));
         assertFalse(config.requiresSecondTap(CarAction.TRUNK));
+        assertTrue(controls.foregroundLaunch());
+        assertFalse(ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(controls.foregroundLaunch()));
+        assertEquals(GenericKeyEligibility.LockMode.NONE, GenericKeyEligibility.lockMode(config));
+        assertFalse(GenericKeyEligibility.supportsBrand(config));
+        assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(config, null));
 
         var icons = controls.icons();
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, "", ControlDirection.LOCK), icons.get("lock"));
