@@ -627,7 +627,7 @@ public final class BrandCenterTest {
         assertEquals(java.util.Arrays.asList("车况", "车锁", "空调", "尾门", "鸣笛寻车", "充电口盖", "车窗透气", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(jiyueV4));
 
-        BrandPack wulingV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("wuling-v2.brandpack")));
+        BrandPack wulingV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("wuling-v3.brandpack")));
         assertEquals(List.of("车况", ForegroundLaunchPolicy.FEATURE_TAG, "车锁", "空调", "后备箱", "车窗", "天窗",
                 "远程启动", "热车", "清凉模式", "双闪鸣笛", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(wulingV1));
