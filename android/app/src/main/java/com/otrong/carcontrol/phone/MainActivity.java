@@ -3104,27 +3104,37 @@ public final class MainActivity extends Activity {
                     + "保留原有确认，官方验证需本人完成。不保存密码。切屏可能使官方 App 重启。"
                     + "Shizuku 调试权限较大，可随时关闭增强并在 Shizuku 撤销授权。",
                     13, MUTED, false), 4);
-            TextView jumpStatus = text(jump.status(), 13, MUTED, false);
+            Switch launchToggleRef = foregroundLaunch;
+            Switch jumpToggleRef = jumpToggle;
+            boolean brandRequiresJump = app.brand.controls.foregroundLaunch()
+                    || app.brand.controls.hasActionLevelForegroundRules();
+            TextView jumpStatus = text(
+                    jump.status(launchToggleRef.isChecked(), jumpToggleRef.isChecked(), brandRequiresJump, app.brand.appName),
+                    13, MUTED, false);
+            Runnable refreshJumpStatus = () -> jumpStatus.setText(
+                    jump.status(launchToggleRef.isChecked(), jumpToggleRef.isChecked(), brandRequiresJump, app.brand.appName));
             jumpStatus.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
-                if (focused && jumpStatus.isAttachedToWindow()) jumpStatus.setText(jump.status());
+                if (focused && jumpStatus.isAttachedToWindow()) refreshJumpStatus.run();
             });
             add(fields, jumpStatus, 6);
             add(fields, button("检查环境（不发送车控）", () -> {
-                if (!jump.enabled()) { toast("请先开启并保存增强模式"); return; }
                 if (jump.readiness() != null) {
                     jump.request(this, this::toast);
-                    jumpStatus.setText(jump.status());
+                    refreshJumpStatus.run();
+                    return;
+                }
+                if (!jump.enabled() || !app.actions.confirmations.foregroundLaunchEnabled()) {
+                    toast("Shizuku 已就绪，请勾选「允许跳转官方 App 执行」与「Shizuku 增强模式」并点击保存后再测临时屏幕");
+                    refreshJumpStatus.run();
                     return;
                 }
                 jumpStatus.setText("正在检查临时屏幕…");
-                jump.check(message -> { jumpStatus.setText(jump.status()); toast(message); });
+                jump.check(message -> { refreshJumpStatus.run(); toast(message); });
             }), 4);
             add(fields, button("查看 Shizuku 安装与使用指南", () -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE))); }
                 catch (RuntimeException unavailable) { toast("请在口袋车控官网查看使用指南"); }
             }), 4);
-            Switch launchToggleRef = foregroundLaunch;
-            boolean brandRequiresJump = app.brand.controls.foregroundLaunch();
             Runnable syncOverlayRow = () -> {
                 boolean relevant = brandRequiresJump || launchToggleRef.isChecked();
                 boolean grantedNow = ForegroundLaunchPolicy.canDrawOverlays(this);
@@ -3133,7 +3143,33 @@ public final class MainActivity extends Activity {
                 overlayButton.setVisibility(relevant && !grantedNow ? View.VISIBLE : View.GONE);
             };
             syncOverlayRow.run();
-            foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> syncOverlayRow.run());
+            foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                syncOverlayRow.run();
+                refreshJumpStatus.run();
+            });
+            jumpToggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                refreshJumpStatus.run();
+                if (ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(
+                        isChecked, launchToggleRef.isChecked())) {
+                    dialogs.builder()
+                            .setTitle(ForegroundLaunchPolicy.jumpForegroundLinkagePromptTitle())
+                            .setMessage(ForegroundLaunchPolicy.jumpForegroundLinkagePromptMessage(
+                                    brandRequiresJump, app.brand.appName, jump.prereqSnapshot()))
+                            .setPositiveButton("同步勾选", (d, w) -> {
+                                launchToggleRef.setChecked(true);
+                                refreshJumpStatus.run();
+                            })
+                            .setNegativeButton("暂不开启", (d, w) -> {
+                                jumpToggleRef.setChecked(false);
+                                refreshJumpStatus.run();
+                            })
+                            .setOnCancelListener(d -> {
+                                jumpToggleRef.setChecked(false);
+                                refreshJumpStatus.run();
+                            })
+                            .show();
+                }
+            });
             Button lockscreenSelfTestBtn = button("锁屏预期、双主体权限与 15 秒接力自测",
                     () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
                             this, app, dialogs, ui,
@@ -3242,6 +3278,10 @@ public final class MainActivity extends Activity {
         if (saved && jumpToggle != null && app.actions.jump.enabled() != jumpToggle.isChecked()) {
             app.actions.jump.enable(jumpToggle.isChecked());
             if (jumpToggle.isChecked()) app.actions.jump.request(this, this::toast);
+        }
+        if (saved && jumpToggle != null && jumpToggle.isChecked()
+                && foregroundLaunch != null && !foregroundLaunch.isChecked()) {
+            toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
             List<String> notes = new ArrayList<>();
