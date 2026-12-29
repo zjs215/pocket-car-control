@@ -9,6 +9,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 public final class WearFuelBarFallbackTest {
 
@@ -56,7 +57,7 @@ public final class WearFuelBarFallbackTest {
         assertEquals("Outer ring right blue fuel arc and horizontal bar fallback share 28%",
                 28, ring.secondaryPct());
 
-        // Phone native cockpit card continues hiding unknown fuel % track and never fabricates "28%" text
+        // Phone native cockpit card renders 28% visual fuel track (matching watch) without fabricating "28%" text
         PhoneCockpitCard.Model cockpit = PhoneCockpitCard.compileModel(
                 BrandConfig.GALAXY,
                 "深蓝L07",
@@ -70,5 +71,9 @@ public final class WearFuelBarFallbackTest {
         assertEquals(2, cockpit.energyBars().size());
         assertEquals("225 km", cockpit.energyBars().get(1).valueLabel());
         assertFalse(cockpit.energyBars().get(1).hasPercent());
+        assertEquals(0, cockpit.energyBars().get(1).percent());
+        assertTrue(cockpit.energyBars().get(1).hasTrack());
+        assertEquals(28, cockpit.energyBars().get(1).trackPercent());
+        assertEquals("350 km · 电53%", XiaomiRearScreenModel.formatRearHeroLine(cockpit, deepalL07));
     }
 }

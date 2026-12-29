@@ -48,6 +48,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     private static final Pattern TIME_PREFIX = Pattern.compile(
             "^(?:(?:车况|最后|上次)?更新(?:于|时间)?[:：]?|今天|updated\\s+(?:on|at|from\\s+vehicle)\\s*|vehicle\\s+updated\\s*) *",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern LEADING_TIME_SEPARATOR = Pattern.compile("^[-—–·•|]+\\s*");
     private static final Pattern TIME_SUFFIX = Pattern.compile(" *(?:已?从车辆上?同步|更新)$");
     private static final Pattern DATED_SECONDS = Pattern.compile("(.* [0-9]{1,2}:[0-5][0-9]):([0-5][0-9])");
     private static final Pattern EMBEDDED_TIME_CLAUSE = Pattern.compile(
@@ -485,11 +486,31 @@ record BrandPack(String id, String name, int version, String packageName, String
     static final long RELATIVE_HOUR_JITTER_TOLERANCE_MS = 3_660_000L;
     static final long RELATIVE_DAY_JITTER_TOLERANCE_MS = 86_460_000L;
 
+    static String stripLeadingTimestampSeparator(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || "-".equals(trimmed) || isDashPlaceholder(trimmed)) {
+            return trimmed;
+        }
+        String stripped = LEADING_TIME_SEPARATOR.matcher(trimmed).replaceFirst("").trim();
+        if (stripped.isEmpty() || "-".equals(stripped) || isDashPlaceholder(stripped)) {
+            return trimmed;
+        }
+        return stripped;
+    }
+
+    private static String cleanTimestampBody(String raw) {
+        String first = stripLeadingTimestampSeparator(raw);
+        String afterPrefix = TIME_PREFIX.matcher(first).replaceFirst("");
+        String afterSep = stripLeadingTimestampSeparator(afterPrefix);
+        return TIME_SUFFIX.matcher(afterSep).replaceFirst("").trim();
+    }
+
     static long relativeTimestampJitterToleranceMs(String label) {
         if (label == null) return 0L;
         String trimmed = label.trim();
         if (trimmed.isEmpty()) return 0L;
-        String stamp = TIME_SUFFIX.matcher(TIME_PREFIX.matcher(trimmed).replaceFirst("")).replaceFirst("").trim();
+        String stamp = cleanTimestampBody(trimmed);
         if (stamp.isEmpty()) return 0L;
         if (JUST_NOW.matcher(stamp).matches() || MINUTES_AGO.matcher(stamp).matches()) {
             return RELATIVE_MINUTE_JITTER_TOLERANCE_MS;
@@ -527,7 +548,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     }
 
     private NormalizedStamp normalizeTimestamp(String label, long now, ZoneId zone, boolean clock24) {
-        String stamp = TIME_SUFFIX.matcher(TIME_PREFIX.matcher(label.trim()).replaceFirst("")).replaceFirst("").trim();
+        String stamp = cleanTimestampBody(label);
         int seconds = 0;
         var justNow = JUST_NOW.matcher(stamp);
         var minutesAgo = MINUTES_AGO.matcher(stamp);
@@ -645,6 +666,9 @@ record BrandPack(String id, String name, int version, String packageName, String
                 if (!embeddedClause.isEmpty() && !embeddedClause.equals(label.trim())) {
                     label = embeddedClause;
                 }
+            }
+            if (normalized != null) {
+                label = stripLeadingTimestampSeparator(label);
             }
         }
         if (normalized == null) return VehicleStatus.EMPTY;

@@ -8,6 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -146,5 +149,124 @@ public final class NiuBrandPackTest {
         assertTrue(MiHomeVoice.enabled(BrandConfig.NIU_NAMESPACE, MiHomeVoice.Command.FIND));
         assertFalse(MiHomeVoice.enabled(BrandConfig.NIU_NAMESPACE, MiHomeVoice.Command.CLIMATE));
         assertFalse(MiHomeVoice.enabled(BrandConfig.NIU_NAMESPACE, MiHomeVoice.Command.WINDOW_OPEN));
+    }
+
+    @Test
+    public void niu5222LeadingHyphenClockAndRelativeTimestampsParseWithoutTimeUnparsedBlock() throws Exception {
+        Path dir = brandPacks();
+        BrandPack pack = BrandPackStore.verified(Files.readAllBytes(dir.resolve("niu-v1.brandpack")));
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        long now = LocalDateTime.of(2026, 12, 29, 21, 13).atZone(zone).toInstant().toEpochMilli();
+
+        // FB-261229-LDUV & FB-261229-GT8A: Niu 5.22.2 (51052202) tvBottomHint outputs "-21:12"
+        final Map<String, String> hyphenClockTexts = new HashMap<String, String>();
+        hyphenClockTexts.put("tvNickName", "F400T");
+        hyphenClockTexts.put("tvBatteryCount", "78");
+        hyphenClockTexts.put("tvMileage", "52");
+        hyphenClockTexts.put("tvHint", "已连接");
+        hyphenClockTexts.put("tvBottomHint", "-21:12");
+        final Set<String> visibleIds = new HashSet<String>(Arrays.asList("llInfo", "llOpt"));
+
+        assertEquals("", pack.diagnoseEmpty(
+                new java.util.function.Function<String, String>() {
+                    @Override
+                    public String apply(String k) {
+                        String v = hyphenClockTexts.get(k);
+                        return v == null ? "" : v;
+                    }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override
+                    public boolean test(String id) {
+                        return visibleIds.contains(id);
+                    }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override
+                    public Integer apply(List<String> bars) {
+                        return null;
+                    }
+                },
+                now, zone, true));
+
+        VehicleStatus reading = pack.read(
+                new java.util.function.Function<String, String>() {
+                    @Override
+                    public String apply(String k) {
+                        String v = hyphenClockTexts.get(k);
+                        return v == null ? "" : v;
+                    }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override
+                    public boolean test(String id) {
+                        return visibleIds.contains(id);
+                    }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override
+                    public Integer apply(List<String> bars) {
+                        return null;
+                    }
+                },
+                now, zone, true);
+        assertEquals(Integer.valueOf(78), reading.electricPercent());
+        assertEquals(Integer.valueOf(52), reading.electricKm());
+        assertEquals("21:12", reading.updatedLabel());
+        long expected2112 = LocalDateTime.of(2026, 12, 29, 21, 12).atZone(zone).toInstant().toEpochMilli();
+        assertEquals(expected2112, reading.updatedAt());
+
+        // Leading separator before relative timestamp ("- 5分钟前") preserves jitter tolerance and parses cleanly
+        assertEquals(BrandPack.RELATIVE_MINUTE_JITTER_TOLERANCE_MS,
+                BrandPack.relativeTimestampJitterToleranceMs("- 5分钟前"));
+        hyphenClockTexts.put("tvBottomHint", "- 5分钟前");
+        VehicleStatus relReading = pack.read(
+                new java.util.function.Function<String, String>() {
+                    @Override
+                    public String apply(String k) {
+                        String v = hyphenClockTexts.get(k);
+                        return v == null ? "" : v;
+                    }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override
+                    public boolean test(String id) {
+                        return visibleIds.contains(id);
+                    }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override
+                    public Integer apply(List<String> bars) {
+                        return null;
+                    }
+                },
+                now, zone, true);
+        assertEquals("5分钟前", relReading.updatedLabel());
+
+        // Pure dash placeholders ("--", "- -", "-") must continue failing cleanly as time_unparsed
+        for (String placeholder : Arrays.asList("--", "- -", "-")) {
+            hyphenClockTexts.put("tvBottomHint", placeholder);
+            assertEquals("time_unparsed", pack.diagnoseEmpty(
+                    new java.util.function.Function<String, String>() {
+                        @Override
+                        public String apply(String k) {
+                            String v = hyphenClockTexts.get(k);
+                            return v == null ? "" : v;
+                        }
+                    },
+                    new java.util.function.Predicate<String>() {
+                        @Override
+                        public boolean test(String id) {
+                            return visibleIds.contains(id);
+                        }
+                    },
+                    new java.util.function.Function<List<String>, Integer>() {
+                        @Override
+                        public Integer apply(List<String> bars) {
+                            return null;
+                        }
+                    },
+                    now, zone, true));
+        }
     }
 }

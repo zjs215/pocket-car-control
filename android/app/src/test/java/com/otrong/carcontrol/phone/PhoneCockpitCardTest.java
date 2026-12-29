@@ -714,4 +714,43 @@ public final class PhoneCockpitCardTest {
         assertTrue("syncArmStripVisuals must guard armHintStrip == null before use",
                 preamble.contains("if (armHintStrip == null) return;"));
     }
+
+    @Test
+    public void rangeOnlyEnergyBarsRenderVisualTrackWithoutPollutingAuthoritativePercentOrLeadingDashTime() {
+        VehicleStatus deepalS07 = new VehicleStatus(
+                null,
+                Integer.valueOf(85),
+                Integer.valueOf(620),
+                Integer.valueOf(27),
+                null,
+                "已驻车",
+                1_735_000_000_000L,
+                "-21:12");
+        PhoneCockpitCard.Model model = PhoneCockpitCard.compileModel(
+                BrandConfig.GALAXY,
+                "深蓝 S07",
+                deepalS07,
+                WearDialConfig.Snapshot.DEFAULT,
+                Collections.<CarAction, BrandAdapter.Control>emptyMap(),
+                true,
+                false,
+                true);
+        assertEquals(2, model.energyBars().size());
+        PhoneCockpitCard.EnergyBarModel evBar = model.energyBars().get(0);
+        assertTrue(evBar.hasPercent());
+        assertEquals(27, evBar.percent());
+        assertTrue(evBar.hasTrack());
+        assertEquals(27, evBar.trackPercent());
+
+        PhoneCockpitCard.EnergyBarModel fuelBar = model.energyBars().get(1);
+        assertEquals("620 km", fuelBar.valueLabel());
+        assertFalse(fuelBar.hasPercent());
+        assertEquals(0, fuelBar.percent());
+        assertTrue(fuelBar.hasTrack());
+        assertEquals(WearDialConfig.estimateFuelGaugePercent(Integer.valueOf(620)), fuelBar.trackPercent());
+        assertEquals("705 km · 电27%", XiaomiRearScreenModel.formatRearHeroLine(model, deepalS07));
+        assertEquals("更新于 21:12", model.updatedText());
+        assertEquals("21:12", PhoneCockpitCard.formatUpdatedText("-21:12", true));
+        assertEquals("更新于 21:12", PhoneCockpitCard.formatUpdatedText("更新于：-21:12", false));
+    }
 }
