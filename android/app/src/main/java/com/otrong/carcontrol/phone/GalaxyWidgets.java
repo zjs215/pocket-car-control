@@ -1737,7 +1737,16 @@ class GalaxyWidgets implements BrandAdapter {
             String lockState = "";
             String blockedReason = "";
             ControlDirection direction = rawDirection;
-            boolean statelessTap = direction == null && config.controls != null && config.controls.isStatelessTap(baseAction);
+            boolean supplementalXpengBleStart = "XPENG".equals(config.id)
+                    && baseAction == CarAction.ENGINE
+                    && direction == null
+                    && !config.explicitlyDeclaresControlAction(CarAction.ENGINE);
+            boolean statelessTap = direction == null
+                    && (supplementalXpengBleStart
+                            || (config.controls != null && config.controls.isStatelessTap(baseAction)));
+            if (supplementalXpengBleStart && (title.isEmpty() || CarAction.ENGINE.label.equals(title))) {
+                title = "钥匙启动";
+            }
             boolean supplementalSeparateUnlock = baseAction == CarAction.UNLOCK
                     && (companionSeparateLockButtons || !config.explicitlyDeclaresControlAction(CarAction.UNLOCK));
             if (supplementalSeparateUnlock) {

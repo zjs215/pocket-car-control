@@ -830,7 +830,9 @@ final class WidgetTree {
                             if (lockDir == ControlDirection.UNLOCK) unlockDirectionLockIcons++;
                             else if (lockDir == ControlDirection.LOCK) closeDirectionLockIcons++;
                         }
-                        String label = config.controls.actionLabels().getOrDefault(match.action(), match.action().label);
+                        String fallbackLabel = ("XPENG".equals(config.id) && match.action() == CarAction.ENGINE)
+                                ? "钥匙启动" : match.action().label;
+                        String label = config.controls.actionLabels().getOrDefault(match.action(), fallbackLabel);
                         String identity = iconIdentity(root, providerVersion, slotName, match, activeSlotView, slotLabelText);
                         String signature = (labelMatch == null && image != null && image.getDrawable() instanceof BitmapDrawable)
                                 ? fingerprint(icon, identity) : textFingerprint(identity);

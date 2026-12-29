@@ -38,7 +38,7 @@ public final class BrandCenterTest {
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea", "baojun", "hondaconnect", "tailg", "niu",
                 "bluelink", "kia", "mazda", "jinjian", "onstar", "vwanhui");
-        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 2, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -559,6 +559,9 @@ public final class BrandCenterTest {
         BrandPack xpengV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("xpeng-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "极速降温", "极速升温", "智能除味", "车窗", "后备箱", "哨兵模式", "寻车", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(xpengV1));
+        BrandPack xpengV2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("xpeng-v2.brandpack")));
+        assertEquals(java.util.Arrays.asList("车况", "车锁", "空调", "极速降温", "极速升温", "智能除味", "车窗", "后备箱", "哨兵模式", "钥匙启动", "寻车", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(xpengV2));
 
         BrandPack mgV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("mg-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "后备箱", "车窗", "方向盘加热", "寻车", "语音", "快捷磁贴"),

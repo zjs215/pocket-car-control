@@ -13,7 +13,7 @@
 - [比亚迪 v2](byd-v2.brandpack)
 - [奇瑞汽车 v2](chery-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [阿维塔 v2](avatr-v2.brandpack)
-- [小鹏汽车 v1](xpeng-v1.brandpack)
+- [小鹏汽车 v2](xpeng-v2.brandpack)
 - [MG v1](mg-v1.brandpack)
 - [小米汽车 v1](xiaomi-v1.brandpack)
 - [长安启源 v1](qiyuan-v1.brandpack)
@@ -155,9 +155,9 @@
 
 官方 App 4.9.3（129，`com.avatar.buyer.client`），支持官方 4×2 车控小组件 `com.avatar.car.ui.widget.CarWidgetProvider`（布局 `widget_car`）；不要绑定 2×2 纯展示小组件（`CarWidgetSmallProvider`）。支持综合续航（`tv_drive_km` + `tv_drive_p_km`）、纯电/增程分项续航（`tv_electric_drivekm` / `tv_oil_drivekm`）、电量百分比（`tv_power_percent`）、驻车/哨兵/车控提示与更新时间回读，并在未登录层（`rl_no_login`）可见时拦截车况。四槽 `icon_buttons`（`iv_control_1..4` + 同级进度条 `loadingPb1..4`）识别车锁、空调、车窗、后备箱、前备厢、寻车六项车控（电动平开门因 48×48 轮廓与车窗过近且语义非侧滑门保持排除，蓝牙钥匙、电动尾翼、充电口盖保持排除），兼容无显式刷新按钮卡片在 120 秒新鲜车况窗口内的控车校验。官方签名证书 SHA-256 为 `2378587d71f6feb44575567889367c16d34112844d6cb52b62ffefb10197b596`。
 
-## 小鹏汽车 v1
+## 小鹏汽车 v2
 
-官方 App 5.25.0（10885，`com.xiaopeng.mycarinfo`），支持新版 4×2 车控小组件 `com.xiaopeng.common.car.widget.provider.WidgetProviderWideV2`（同时兼容 `widget_wide_v2`、`widget_wide_v2_light`、`widget_wide_v2_night` 三套昼夜布局）；不要绑定旧版 V1 4×2（`WidgetProviderWide`）或 2×2 小组件。支持车牌/车名（`plate_number`）、纯电及鲲鹏超级增程综合与油电分项续航（`odometer_info`、`tv_super_charge`、`tv_super_fuel`）、电量百分比与进度条（`charge_soc` / `charge_seekbar`）及更新时间（`calender`）回读，自动过滤车型图加载失败占位控件（`img_reload`）及未登录/无车层。四槽 `icon_buttons`（`ic_widget_1..4`）识别车锁、空调、极速降温、极速升温、智能除味、车窗、后备箱、哨兵模式、寻车九项车控（家充桩/能耗报告跳转入口、侧滑门及需卡内二次点击的远程启动/临停锁车保持排除；注意后备箱若官方触发「请确认周边安全后再次点击」提示请以实车测试为准）。官方签名证书 SHA-256 为 `162fb40e0725bcfcc0932a4d6bcd9606973b6443ebe1d2fa84ae735867286ee7`。
+官方 App 5.25.0（10885，`com.xiaopeng.mycarinfo`），支持新版 4×2 车控小组件 `com.xiaopeng.common.car.widget.provider.WidgetProviderWideV2`（同时兼容 `widget_wide_v2`、`widget_wide_v2_light`、`widget_wide_v2_night` 三套昼夜布局，最低手机版本 `203`）；不要绑定旧版 V1 4×2（`WidgetProviderWide`）或 2×2 小组件。支持车牌/车名（`plate_number`）、纯电及鲲鹏超级增程综合与油电分项续航（`odometer_info`、`tv_super_charge`、`tv_super_fuel`）、电量百分比与进度条（`charge_soc` / `charge_seekbar`）及更新时间（`calender`）回读，自动过滤车型图加载失败占位控件（`img_reload`）及未登录/无车层。四槽 `icon_buttons`（`ic_widget_1..4`）识别车锁（含双锁按钮车型独立解/闭锁）、空调、极速降温、极速升温、智能除味、车窗、后备箱、哨兵模式、钥匙启动（`ic_widget_ble_start*` 无状态单点车控）、寻车十项车控（家充桩/能耗报告跳转入口、侧滑门及需卡内二次点击的远程启动 `ic_widget_remote_start_close` / 临停锁车保持严格排除）。官方签名证书 SHA-256 为 `162fb40e0725bcfcc0932a4d6bcd9606973b6443ebe1d2fa84ae735867286ee7`。
 
 ## MG v1
 

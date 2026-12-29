@@ -141,6 +141,13 @@ final class WidgetIcons {
             new Match(CarAction.FIND, ""),
             "00000000000007f809c003c00dc0080019c012400e20025801c0000000000000:00072c2424170c00",
             new Match(CarAction.TRUNK, "", ControlDirection.OPEN));
+    static final Match XPENG_BLE_START_MATCH = new Match(CarAction.ENGINE, "");
+    static final String XPENG_BLE_START_JVL7_DIGEST16 =
+            "000000600030017807e804600c200c6006c00380018001000180008000000000:0000000000000000";
+    static final String XPENG_BLE_START_APK_DAY_DIGEST16 =
+            "000000600030017807f804600c200c6006c00380018001000180008000000000:0000000000000000";
+    static final String XPENG_BLE_START_APK_NIGHT_DIGEST16 =
+            "00000030003003f8066004200420066003c0018001c0018001c0000000000000:020b17160c0c0c00";
     private static final Map<String, Match> XPENG_WIDE_V2_DIGEST16 = createXpengWideV2Digest16();
 
     private static Map<String, Match> createXpengWideV2Digest16() {
@@ -149,6 +156,9 @@ final class WidgetIcons {
                 new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK));
         map.put("000000000000018003c0024002400ff00810099009900ff00ff0000000000000:000814162a2a0600",
                 new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK));
+        map.put(XPENG_BLE_START_JVL7_DIGEST16, XPENG_BLE_START_MATCH);
+        map.put(XPENG_BLE_START_APK_DAY_DIGEST16, XPENG_BLE_START_MATCH);
+        map.put(XPENG_BLE_START_APK_NIGHT_DIGEST16, XPENG_BLE_START_MATCH);
         return Collections.unmodifiableMap(map);
     }
     private static final String JINJIAN_DARK_CIRCLE_ALPHA =
@@ -262,6 +272,8 @@ final class WidgetIcons {
             if ("XPENG".equals(config.id)) {
                 Match supplemental = matchXpengSupplementalUnlock(resources, drawable);
                 if (supplemental != null) return supplemental;
+                Match supplementalBleStart = matchXpengSupplementalBleStart(resources, drawable);
+                if (supplementalBleStart != null) return supplementalBleStart;
                 return matchRenderedXpengWideV2(drawable);
             }
             return null;
@@ -414,6 +426,77 @@ final class WidgetIcons {
             }
         }
         return XPENG_SUPPLEMENTAL_UNLOCK_MATCH;
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private Match matchXpengSupplementalBleStart(Resources resources, Drawable drawable) {
+        if (resources == null || drawable == null) return null;
+        String[] bleStartNames = {"ble_start", "ble_start_light", "ble_start_night"};
+        String[] excludeNames = {
+                "remote_start_close", "remote_start_close_light", "remote_start_close_night", "remote_start_on",
+                "ble_start_dis", "ble_start_disable"
+        };
+        List<Bitmap> bleStartBitmaps = new ArrayList<>(bleStartNames.length);
+        List<Bitmap> excludeBitmaps = new ArrayList<>(excludeNames.length);
+        loadSupplementalBitmaps(resources, bleStartNames, bleStartBitmaps);
+        if (bleStartBitmaps.isEmpty()) return null;
+        loadSupplementalBitmaps(resources, excludeNames, excludeBitmaps);
+        if (drawable instanceof BitmapDrawable bitmapDrawable) {
+            Bitmap live = bitmapDrawable.getBitmap();
+            if (live != null && !live.isRecycled()) {
+                boolean matchesBleExact = false;
+                for (Bitmap ref : bleStartBitmaps) {
+                    if (live.sameAs(ref)) {
+                        matchesBleExact = true;
+                        break;
+                    }
+                }
+                if (matchesBleExact) {
+                    for (Bitmap ex : excludeBitmaps) {
+                        if (live.sameAs(ex)) return null;
+                    }
+                    return XPENG_BLE_START_MATCH;
+                }
+            }
+        }
+        Bitmap rendered = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] sample = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            rendered.getPixels(sample, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            List<int[]> bleRefs = extract48x48PixelList(resources, bleStartNames);
+            List<int[]> excludeRefs = extract48x48PixelList(resources, excludeNames);
+            return matchXpengSupplementalBleStartPixels(sample, bleRefs, excludeRefs);
+        } finally {
+            rendered.recycle();
+        }
+    }
+
+    static Match matchXpengSupplementalBleStartPixels(int[] sample,
+                                                      List<int[]> bleStartRefs,
+                                                      List<int[]> excludeRefs) {
+        if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
+                || bleStartRefs == null || bleStartRefs.isEmpty()) {
+            return null;
+        }
+        double bestBle = Double.POSITIVE_INFINITY;
+        for (int[] ref : bleStartRefs) {
+            double avg = premultipliedL1Average(sample, ref);
+            if (avg < bestBle) bestBle = avg;
+        }
+        if (bestBle > XPENG_SUPPLEMENTAL_UNLOCK_MAX_L1) {
+            return null;
+        }
+        if (excludeRefs != null && !excludeRefs.isEmpty()) {
+            double bestExclude = Double.POSITIVE_INFINITY;
+            for (int[] ex : excludeRefs) {
+                double avg = premultipliedL1Average(sample, ex);
+                if (avg < bestExclude) bestExclude = avg;
+            }
+            if (bestExclude - bestBle < XPENG_SUPPLEMENTAL_UNLOCK_MIN_GAP) {
+                return null;
+            }
+        }
+        return XPENG_BLE_START_MATCH;
     }
 
     private static Match matchChanganDigest16(Drawable drawable) {
@@ -594,6 +677,45 @@ final class WidgetIcons {
         };
     }
 
+    private record DigestCandidate(Match match, int alphaDist, int dhashDist) {}
+
+    private static boolean sameDigestTarget(Match a, Match b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.equals(b) && Objects.equals(a.variantLabel(), b.variantLabel());
+    }
+
+    private static List<DigestCandidate> distinctDigestCandidates(
+            String alphaHex, String dhashHex, Map<String, Match> table) {
+        List<DigestCandidate> candidates = new ArrayList<>(table.size());
+        for (Map.Entry<String, Match> entry : table.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || key.indexOf(':') != 64 || key.length() != 81) continue;
+            Match value = entry.getValue();
+            if (value == null) continue;
+            int alphaDist = hexHammingDistance(alphaHex, key.substring(0, 64));
+            int dhashDist = hexHammingDistance(dhashHex, key.substring(65));
+            if (alphaDist < 0 || dhashDist < 0) continue;
+            int existingIdx = -1;
+            for (int i = 0; i < candidates.size(); i++) {
+                if (sameDigestTarget(candidates.get(i).match(), value)) {
+                    existingIdx = i;
+                    break;
+                }
+            }
+            if (existingIdx < 0) {
+                candidates.add(new DigestCandidate(value, alphaDist, dhashDist));
+            } else {
+                DigestCandidate prev = candidates.get(existingIdx);
+                if (alphaDist < prev.alphaDist()
+                        || (alphaDist == prev.alphaDist() && dhashDist < prev.dhashDist())) {
+                    candidates.set(existingIdx, new DigestCandidate(value, alphaDist, dhashDist));
+                }
+            }
+        }
+        return candidates;
+    }
+
     static Match matchDigest16(String digest16, Map<String, Match> table) {
         if (digest16 == null || table == null || table.isEmpty()) return null;
         int sep = digest16.indexOf(':');
@@ -603,30 +725,25 @@ final class WidgetIcons {
         Match direct = table.get(digest16);
         if (direct != null) return direct;
 
-        Match bestMatch = null;
-        int bestAlpha = Integer.MAX_VALUE;
-        int bestDhash = Integer.MAX_VALUE;
+        List<DigestCandidate> candidates = distinctDigestCandidates(alphaHex, dhashHex, table);
+        DigestCandidate best = null;
         int secondAlpha = Integer.MAX_VALUE;
-        for (Map.Entry<String, Match> entry : table.entrySet()) {
-            String key = entry.getKey();
-            int keySep = key.indexOf(':');
-            if (keySep != 64 || key.length() != 81) continue;
-            int alphaDist = hexHammingDistance(alphaHex, key.substring(0, 64));
-            int dhashDist = hexHammingDistance(dhashHex, key.substring(65));
-            if (alphaDist < 0 || dhashDist < 0) continue;
-            if (alphaDist < bestAlpha || (alphaDist == bestAlpha && dhashDist < bestDhash)) {
-                secondAlpha = bestAlpha;
-                bestAlpha = alphaDist;
-                bestDhash = dhashDist;
-                bestMatch = entry.getValue();
-            } else if (alphaDist < secondAlpha) {
-                secondAlpha = alphaDist;
+        for (DigestCandidate candidate : candidates) {
+            if (best == null
+                    || candidate.alphaDist() < best.alphaDist()
+                    || (candidate.alphaDist() == best.alphaDist() && candidate.dhashDist() < best.dhashDist())) {
+                if (best != null) {
+                    secondAlpha = Math.min(secondAlpha, best.alphaDist());
+                }
+                best = candidate;
+            } else {
+                secondAlpha = Math.min(secondAlpha, candidate.alphaDist());
             }
         }
-        if (bestMatch == null) return null;
-        if (bestAlpha > DIGEST_ALPHA_MAX_DISTANCE || bestDhash > DIGEST_DHASH_MAX_DISTANCE) return null;
-        if (secondAlpha != Integer.MAX_VALUE && secondAlpha - bestAlpha < DIGEST_ALPHA_MIN_MARGIN) return null;
-        return bestMatch;
+        if (best == null) return null;
+        if (best.alphaDist() > DIGEST_ALPHA_MAX_DISTANCE || best.dhashDist() > DIGEST_DHASH_MAX_DISTANCE) return null;
+        if (secondAlpha != Integer.MAX_VALUE && secondAlpha - best.alphaDist() < DIGEST_ALPHA_MIN_MARGIN) return null;
+        return best.match();
     }
 
     private static Match matchDigest16AllowingDirectionalPair(String digest16, Map<String, Match> table) {
@@ -637,42 +754,41 @@ final class WidgetIcons {
         if (sep != 64 || digest16.length() != 81) return null;
         String alphaHex = digest16.substring(0, 64);
         String dhashHex = digest16.substring(65);
-        Match bestMatch = null;
-        int bestAlpha = Integer.MAX_VALUE;
-        int bestDhash = Integer.MAX_VALUE;
+
+        List<DigestCandidate> candidates = distinctDigestCandidates(alphaHex, dhashHex, table);
+        DigestCandidate best = null;
+        for (DigestCandidate candidate : candidates) {
+            if (best == null
+                    || candidate.alphaDist() < best.alphaDist()
+                    || (candidate.alphaDist() == best.alphaDist() && candidate.dhashDist() < best.dhashDist())) {
+                best = candidate;
+            }
+        }
+        if (best == null || best.alphaDist() > DIGEST_ALPHA_MAX_DISTANCE || best.dhashDist() > DIGEST_DHASH_MAX_DISTANCE) {
+            return null;
+        }
         int secondOtherActionAlpha = Integer.MAX_VALUE;
         int secondSameActionAlpha = Integer.MAX_VALUE;
         int secondSameActionDhash = Integer.MAX_VALUE;
-        for (Map.Entry<String, Match> entry : table.entrySet()) {
-            String key = entry.getKey();
-            if (key.indexOf(':') != 64 || key.length() != 81) continue;
-            int aDist = hexHammingDistance(alphaHex, key.substring(0, 64));
-            int dDist = hexHammingDistance(dhashHex, key.substring(65));
-            if (aDist < 0 || dDist < 0) continue;
-            if (aDist < bestAlpha || (aDist == bestAlpha && dDist < bestDhash)) {
-                if (bestMatch != null) {
-                    if (bestMatch.action() == entry.getValue().action()) {
-                        secondSameActionAlpha = Math.min(secondSameActionAlpha, bestAlpha);
-                        secondSameActionDhash = Math.min(secondSameActionDhash, bestDhash);
-                    } else {
-                        secondOtherActionAlpha = Math.min(secondOtherActionAlpha, bestAlpha);
-                    }
-                }
-                bestAlpha = aDist;
-                bestDhash = dDist;
-                bestMatch = entry.getValue();
-            } else if (bestMatch != null && entry.getValue().action() == bestMatch.action()) {
-                secondSameActionAlpha = Math.min(secondSameActionAlpha, aDist);
-                secondSameActionDhash = Math.min(secondSameActionDhash, dDist);
+        for (DigestCandidate candidate : candidates) {
+            if (candidate == best) continue;
+            if (candidate.match().action() == best.match().action()) {
+                secondSameActionAlpha = Math.min(secondSameActionAlpha, candidate.alphaDist());
+                secondSameActionDhash = Math.min(secondSameActionDhash, candidate.dhashDist());
             } else {
-                secondOtherActionAlpha = Math.min(secondOtherActionAlpha, aDist);
+                secondOtherActionAlpha = Math.min(secondOtherActionAlpha, candidate.alphaDist());
             }
         }
-        if (bestMatch == null || bestAlpha > DIGEST_ALPHA_MAX_DISTANCE || bestDhash > DIGEST_DHASH_MAX_DISTANCE) return null;
-        if (secondOtherActionAlpha != Integer.MAX_VALUE && secondOtherActionAlpha - bestAlpha < DIGEST_ALPHA_MIN_MARGIN) return null;
+        if (secondOtherActionAlpha != Integer.MAX_VALUE
+                && secondOtherActionAlpha - best.alphaDist() < DIGEST_ALPHA_MIN_MARGIN) {
+            return null;
+        }
         if (secondSameActionAlpha != Integer.MAX_VALUE
-                && (secondSameActionAlpha - bestAlpha < 6 || secondSameActionDhash - bestDhash < 4)) return null;
-        return bestMatch;
+                && (secondSameActionAlpha - best.alphaDist() < 6
+                        || secondSameActionDhash - best.dhashDist() < 4)) {
+            return null;
+        }
+        return best.match();
     }
 
     private static int hexHammingDistance(String a, String b) {
@@ -800,6 +916,11 @@ final class WidgetIcons {
             candidates.add("ic_ready_car");
         } else if ("ic_remote_boot_on".equals(key)) {
             candidates.add("ic_ready_car_on");
+        } else if ("ble_start".equals(key) || "ble_start_light".equals(key) || "ble_start_night".equals(key)) {
+            candidates.add("remote_start_close");
+            candidates.add("remote_start_close_light");
+            candidates.add("remote_start_close_night");
+            candidates.add("remote_start_on");
         }
         return candidates;
     }

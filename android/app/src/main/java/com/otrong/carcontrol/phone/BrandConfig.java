@@ -337,6 +337,9 @@ final class BrandConfig {
                 return vehicleType().sanitizeActionLabel(canonical, canonicalMapped.trim());
             }
         }
+        if ("XPENG".equals(id) && canonical == CarAction.ENGINE) {
+            return "钥匙启动";
+        }
         return vehicleType().sanitizeActionLabel(canonical, canonical.label);
     }
 
