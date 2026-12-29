@@ -263,11 +263,10 @@ final class WatchCircularRingSpec {
             electricPct = null;
         }
         if (electricPct == null && electricKm != null) {
-            float ref = twoWheel ? 100f : 500f;
-            electricPct = clampPercent(Math.round(electricKm * 100f / Math.max(electricKm, ref)));
+            electricPct = WatchProtocol.estimateRangeGaugePercent(electricKm, twoWheel ? 100f : 500f);
         }
         if (!twoWheel && fuelPct == null && fuelKm != null) {
-            fuelPct = clampPercent(Math.round(fuelKm * 100f / Math.max(fuelKm, 800f)));
+            fuelPct = WatchProtocol.estimateRangeGaugePercent(fuelKm, 800f);
         }
         if (electricPct == null && fuelPct == null && totalKm != null) {
             boolean asFuel = !twoWheel && ("fuel_km".equalsIgnoreCase(hero) || "fuel_pct".equalsIgnoreCase(ringMetric));

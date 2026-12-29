@@ -1455,6 +1455,17 @@ final class WearDialConfig {
      * charging / low-energy alert states) from {@code rawVehicle} BEFORE {@link #compileVehicleJson}
      * strips secondary energy fields when {@code showEnergyBars == false}.
      */
+    static int estimateElectricGaugePercent(int electricKm, boolean twoWheel) {
+        if (electricKm <= 0) return 0;
+        float refSpan = twoWheel ? 100f : 500f;
+        return Math.max(1, clampPercent(Math.round(electricKm * 100f / Math.max(electricKm, refSpan))));
+    }
+
+    static int estimateFuelGaugePercent(int fuelKm) {
+        if (fuelKm <= 0) return 0;
+        return Math.max(1, clampPercent(Math.round(fuelKm * 100f / Math.max(fuelKm, 800f))));
+    }
+
     static RingTelemetry resolveRingTelemetry(
             JSONObject rawVehicle,
             BrandProfile profile,
@@ -1485,11 +1496,10 @@ final class WearDialConfig {
 
         // Fallback gauge estimation when an official widget exposes *Km without *Percent (e.g. Deepal fuelKm=620)
         if (electricPct == null && electricKm != null) {
-            float refSpan = twoWheel ? 100f : 500f;
-            electricPct = clampPercent(Math.round(electricKm * 100f / Math.max(electricKm, refSpan)));
+            electricPct = estimateElectricGaugePercent(electricKm, twoWheel);
         }
         if (!twoWheel && fuelPct == null && fuelKm != null) {
-            fuelPct = clampPercent(Math.round(fuelKm * 100f / Math.max(fuelKm, 800f)));
+            fuelPct = estimateFuelGaugePercent(fuelKm);
         }
         if (electricPct == null && fuelPct == null && totalKm != null) {
             boolean treatAsFuel = !twoWheel && (active.heroMetric() == HeroMetric.FUEL_KM

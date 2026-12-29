@@ -335,9 +335,10 @@ export function resolveVelaSquareBandSpec(options) {
     if (!twoWheel && channel === 'dual' && typeof dial.ringSubPct === 'number' && isFinite(dial.ringSubPct) && dial.ringSubPct >= 0) {
       secondaryPct = clampPct(dial.ringSubPct)
     } else if (!twoWheel && !explicitSingleMetric && styleSupportsDual && channel === 'ev'
-        && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent)) {
+        && ((typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent))
+            || (typeof opts.fuelBarPercent === 'number' && isFinite(opts.fuelBarPercent)))) {
       channel = 'dual'
-      secondaryPct = clampPct(opts.fuelPercent)
+      secondaryPct = clampPct(typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent) ? opts.fuelPercent : opts.fuelBarPercent)
     } else if (channel === 'dual') {
       channel = 'ev'
     }
@@ -348,10 +349,10 @@ export function resolveVelaSquareBandSpec(options) {
   } else {
     let evPct = (typeof opts.electricPercent === 'number' && isFinite(opts.electricPercent))
       ? clampPct(opts.electricPercent)
-      : null
+      : ((typeof opts.electricBarPercent === 'number' && isFinite(opts.electricBarPercent)) ? clampPct(opts.electricBarPercent) : null)
     let fuelPct = (!twoWheel && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent))
       ? clampPct(opts.fuelPercent)
-      : null
+      : ((!twoWheel && typeof opts.fuelBarPercent === 'number' && isFinite(opts.fuelBarPercent)) ? clampPct(opts.fuelBarPercent) : null)
     if (evPct === null && opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || ''))) {
       evPct = clampPct(Number(opts.total))
     }

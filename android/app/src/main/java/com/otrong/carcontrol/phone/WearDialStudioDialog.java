@@ -2809,19 +2809,31 @@ final class WearDialStudioDialog {
             String fuelText = "";
             int fuelPct = 0;
             if (draftShowBars) {
-                if (rawJson.has("electricKm") && !rawJson.isNull("electricKm")) {
+                boolean hasEvKm = rawJson.has("electricKm") && !rawJson.isNull("electricKm");
+                boolean hasEvPct = rawJson.has("electricPercent") && !rawJson.isNull("electricPercent");
+                if (hasEvKm) {
                     evText = rawJson.optInt("electricKm") + " km";
-                } else if (rawJson.has("electricPercent") && !rawJson.isNull("electricPercent")) {
+                } else if (hasEvPct) {
                     evText = rawJson.optInt("electricPercent") + "%";
                 }
-                evPct = rawJson.optInt("electricPercent", evText.isEmpty() ? 0 : 80);
+                if (hasEvPct) {
+                    evPct = Math.max(0, Math.min(100, rawJson.optInt("electricPercent")));
+                } else if (hasEvKm) {
+                    evPct = WearDialConfig.estimateElectricGaugePercent(rawJson.optInt("electricKm"), twoWheel);
+                }
                 if (!twoWheel) {
-                    if (rawJson.has("fuelKm") && !rawJson.isNull("fuelKm")) {
+                    boolean hasFuelKm = rawJson.has("fuelKm") && !rawJson.isNull("fuelKm");
+                    boolean hasFuelPct = rawJson.has("fuelPercent") && !rawJson.isNull("fuelPercent");
+                    if (hasFuelKm) {
                         fuelText = rawJson.optInt("fuelKm") + " km";
-                    } else if (rawJson.has("fuelPercent") && !rawJson.isNull("fuelPercent")) {
+                    } else if (hasFuelPct) {
                         fuelText = rawJson.optInt("fuelPercent") + "%";
                     }
-                    fuelPct = rawJson.optInt("fuelPercent", fuelText.isEmpty() ? 0 : 60);
+                    if (hasFuelPct) {
+                        fuelPct = Math.max(0, Math.min(100, rawJson.optInt("fuelPercent")));
+                    } else if (hasFuelKm) {
+                        fuelPct = WearDialConfig.estimateFuelGaugePercent(rawJson.optInt("fuelKm"));
+                    }
                 }
             }
             String motion = compiled.optString("motion", "").trim();

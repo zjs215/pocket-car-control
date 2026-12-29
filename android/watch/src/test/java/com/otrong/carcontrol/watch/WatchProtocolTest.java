@@ -516,4 +516,23 @@ public final class WatchProtocolTest {
         assertEquals("",
                 WatchProtocol.resolveConfirmHint("", "123e4567-e89b-12d3-a456-426614174000"));
     }
+
+    @Test public void resolvesEstimatedFuelAndElectricBarPercentsWhenOfficialWidgetExposesOnlyRangeKm() throws Exception {
+        JSONObject deepalL07 = new JSONObject()
+                .put("electricKm", 125)
+                .put("electricPercent", 53)
+                .put("fuelKm", 225);
+        assertEquals(53, WatchProtocol.resolveElectricBarPercent(deepalL07, null, false));
+        assertEquals(28, WatchProtocol.resolveFuelBarPercent(deepalL07, false));
+        assertEquals(-1, WatchProtocol.resolveFuelBarPercent(deepalL07, true));
+
+        JSONObject kmOnly = new JSONObject().put("electricKm", 150).put("fuelKm", 0);
+        assertEquals(30, WatchProtocol.resolveElectricBarPercent(kmOnly, null, false));
+        assertEquals(0, WatchProtocol.resolveFuelBarPercent(kmOnly, false));
+
+        JSONObject dialEvKmFallback = new JSONObject();
+        JSONObject dial = new JSONObject().put("evKm", 200);
+        assertEquals(40, WatchProtocol.resolveElectricBarPercent(dialEvKmFallback, dial, false));
+        assertEquals(-1, WatchProtocol.resolveFuelBarPercent(dialEvKmFallback, false));
+    }
 }

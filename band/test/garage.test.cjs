@@ -4464,3 +4464,63 @@ test('blocked prepare reply for foreground-required brand never opens confirm di
   link.advance(2300)
   assert.equal(link.page.toastText, '')
 })
+
+
+test('Deepal EREV without fuelPercent renders estimated 28% blue fuel progress bar under hero mileage without fabricating % text', () => {
+  const link = start({ screenShape: 'circle', screenWidth: 466, screenHeight: 466 })
+  link.hello({ brand: 'DEEPAL', brandName: '深蓝汽车' })
+  link.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝L07',
+    mapped: ['lock', 'climate', 'trunk', 'sentry'],
+    available: ['lock', 'climate', 'trunk', 'sentry'],
+    dial: {
+      rev: 3,
+      ring: 'dual_split',
+      ringMetric: 'dual_energy',
+      ringCh: 'dual',
+      ringPct: 53,
+      ringSubPct: 28,
+      ringState: 'normal'
+    },
+    vehicle: {
+      electricKm: 125,
+      electricPercent: 53,
+      fuelKm: 225,
+      motion: '站岗中',
+      updatedAt: 1766950000000,
+      updatedLabel: '15:20'
+    }
+  })
+
+  assert.equal(link.page.total, '350')
+  assert.equal(link.page.electric, '125')
+  assert.equal(link.page.fuel, '225')
+  assert.equal(link.page.fuelUnit, '\u00a0km')
+  assert.equal(link.page.fuelPercent, null)
+  assert.equal(link.page.fuelBarPercent, 28)
+  assert.deepEqual(
+    Array.from(link.page.rangeBreakdown, ({ id, value, percent }) => [id, value, percent]),
+    [['electric', '125\u00a0km', 53], ['fuel', '225\u00a0km', 28]]
+  )
+
+  // Zero fuelKm renders empty 0% bar; tiny positive fuelKm clamps to >= 1%
+  link.page.syncStatus()
+  link.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicle: { electricKm: 120, fuelKm: 0, updatedAt: 1766950060000 }
+  })
+  assert.equal(link.page.electricBarPercent, 24)
+  assert.equal(link.page.fuelBarPercent, 0)
+
+  link.page.syncStatus()
+  link.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicle: { electricKm: 3, fuelKm: 3, updatedAt: 1766950120000 }
+  })
+  assert.equal(link.page.electricBarPercent, 1)
+  assert.equal(link.page.fuelBarPercent, 1)
+})

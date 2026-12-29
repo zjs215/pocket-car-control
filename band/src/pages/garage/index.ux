@@ -42,7 +42,7 @@
                 <text class="{{ (electric.length > 3 ? ui.distanceCompact : ui.distance) + themeInk }}">{{ electric }}<span class="{{ ui.unit + themeMuted }}">{{ electricUnit }}</span></text>
               </div>
               <div class="{{ ui.energyTrack }}">
-                <div class="{{ ui.energyFill }} electric-fill" if="{{ electricPercent > 0 }}" style="width: {{ electricPercent }}%"></div>
+                <div class="{{ ui.energyFill }} electric-fill" if="{{ electricBarPercent > 0 }}" style="width: {{ electricBarPercent }}%"></div>
               </div>
             </div>
             <div class="{{ ui.energy + themeControl }}">
@@ -51,7 +51,7 @@
                 <text class="{{ (fuel.length > 3 ? ui.distanceCompact : ui.distance) + themeInk }}">{{ fuel }}<span class="{{ ui.unit + themeMuted }}">{{ fuelUnit }}</span></text>
               </div>
               <div class="{{ ui.energyTrack }}">
-                <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelPercent > 0 }}" style="width: {{ fuelPercent }}%"></div>
+                <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelBarPercent > 0 }}" style="width: {{ fuelBarPercent }}%"></div>
               </div>
             </div>
           </div>
@@ -137,7 +137,7 @@
               <text class="round-energy-value">{{ $item.value }}</text>
             </div>
             <div class="round-energy-track" if="{{ $item.percent !== null }}">
-              <div class="{{ 'round-energy-fill ' + $item.id + '-fill' }}" style="width: {{ $item.percent }}%"></div>
+              <div class="{{ 'round-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
             </div>
           </div>
         </div>
