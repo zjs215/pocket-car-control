@@ -649,7 +649,9 @@ export function resolveSquareWatchDialSpec(isRound, dialConfig, viewState, cache
     if (evPct !== null || fuelPct !== null) {
       hasTelemetry = true
       const chargingNow = isChargingText(viewState && viewState.motion)
-      const wantsDual = !twoWheel && (isDualRail || dialConfig.ringMetric === 'dual_energy') && evPct !== null && fuelPct !== null
+      const rawMetric = typeof dialConfig.ringMetric === 'string' ? dialConfig.ringMetric.trim().toLowerCase() : 'auto'
+      const explicitSingle = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+      const wantsDual = !twoWheel && !explicitSingle && (perimeterEnabled || rawMetric === 'dual_energy') && evPct !== null && fuelPct !== null
       if (wantsDual) {
         channel = 'dual'
         primaryPct = evPct
@@ -673,9 +675,11 @@ export function resolveSquareWatchDialSpec(isRound, dialConfig, viewState, cache
       channel = twoWheel ? 'ev' : cachedSpec.channel
       primaryPct = clampPct(cachedSpec.primaryPct)
       secondaryPct = (!twoWheel && cachedSpec.secondaryPct >= 0) ? clampPct(cachedSpec.secondaryPct) : -1
-      if (!twoWheel && isDualRail && secondaryPct >= 0) channel = 'dual'
-      else if (channel === 'dual' && !isDualRail && dialConfig.ringMetric !== 'dual_energy') {
-        channel = 'ev'
+      const rawMetric = typeof dialConfig.ringMetric === 'string' ? dialConfig.ringMetric.trim().toLowerCase() : 'auto'
+      const explicitSingle = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+      if (!twoWheel && perimeterEnabled && !explicitSingle && secondaryPct >= 0) channel = 'dual'
+      else if (channel === 'dual' && explicitSingle) {
+        channel = rawMetric === 'fuel_pct' ? 'fuel' : 'ev'
         secondaryPct = -1
       }
       state = cachedSpec.state
@@ -712,7 +716,7 @@ export function resolveSquareWatchDialSpec(isRound, dialConfig, viewState, cache
   let badgeText = ''
   if (perimeterEnabled && hasTelemetry && sqLayout !== 'hud_dock') {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = (isDualRail && channel === 'dual' && secondaryPct >= 0)
+    badgeText = (perimeterEnabled && channel === 'dual' && secondaryPct >= 0)
       ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
       : (prefix + primaryPct + '%')
   }

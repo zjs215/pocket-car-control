@@ -36,6 +36,47 @@
         <text class="bezel-ring-badge" style="color: {{outerRingBadgeColor}};">{{outerRingBadgeText}}</text>
       </div>
     </stack>
+    <stack
+      class="sq-perim-underlay"
+      show="{{!isRound && squareHaloEnabled && !needsSetupCard && !vehiclePickerOpen && (!useTwoPage || watchPage === 0)}}"
+    >
+      <div class="sq-perim-corners-col">
+        <div class="sq-perim-corners-row">
+          <progress class="{{'sq-parc ' + squarePerim.tlArcClass}}" type="arc" percent="{{squarePerim.cornerTlPct}}" style="color: {{squarePerim.leftColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+          <progress class="{{'sq-parc ' + squarePerim.trArcClass}}" type="arc" percent="{{squarePerim.cornerTrPct}}" style="color: {{squarePerim.rightColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+        </div>
+        <div class="sq-perim-corners-row">
+          <progress class="{{'sq-parc ' + squarePerim.blArcClass}}" type="arc" percent="{{squarePerim.cornerBlPct}}" style="color: {{squarePerim.leftColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+          <progress class="{{'sq-parc ' + squarePerim.brArcClass}}" type="arc" percent="{{squarePerim.cornerBrPct}}" style="color: {{squarePerim.rightColor}}; layer-color: {{squarePerim.trackColor}};"></progress>
+        </div>
+      </div>
+      <div class="sq-perim-hbars-col">
+        <div class="sq-perim-hbar-row">
+          <div class="{{'sq-perim-htrack sq-perim-hbar-start ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.leftFillClass}}" style="width: {{squarePerim.topLeftPct}}%;"></div>
+          </div>
+          <div class="{{'sq-perim-htrack ' + squarePerim.topRightDirClass + ' ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.rightFillClass}}" style="width: {{squarePerim.topRightPct}}%;"></div>
+          </div>
+        </div>
+        <div class="sq-perim-hbar-row">
+          <div class="{{'sq-perim-htrack sq-perim-hbar-end ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.leftFillClass}}" style="width: {{squarePerim.bottomLeftPct}}%;"></div>
+          </div>
+          <div class="{{'sq-perim-htrack ' + squarePerim.bottomRightDirClass + ' ' + squarePerim.halfBarWidthClass}}">
+            <div class="{{'sq-perim-hfill ' + squarePerim.rightFillClass}}" style="width: {{squarePerim.bottomRightPct}}%;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="sq-perim-vbars-row">
+        <div class="{{'sq-perim-vtrack sq-perim-vbar-up'}}">
+          <div class="{{'sq-perim-vfill ' + squarePerim.leftFillClass}}" style="height: {{squarePerim.leftEdgePct}}%;"></div>
+        </div>
+        <div class="{{'sq-perim-vtrack ' + squarePerim.rightEdgeDirClass}}">
+          <div class="{{'sq-perim-vfill ' + squarePerim.rightFillClass}}" style="height: {{squarePerim.rightEdgePct}}%;"></div>
+        </div>
+      </div>
+    </stack>
 
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
     <div class="{{'square-shell' + squareHaloClass}}" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
@@ -59,7 +100,7 @@
         </div>
       </div>
 
-      <div class="sq-rail-strip" show="{{squareDialEnabled && !needsSetupCard}}">
+      <div class="sq-rail-strip" show="{{squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
         <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
           <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
         </div>
@@ -254,7 +295,7 @@
             </div>
           </div>
 
-          <div class="sq-rail-strip" show="{{!isRound && squareDialEnabled && !needsSetupCard}}">
+          <div class="sq-rail-strip" show="{{!isRound && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
             <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
               <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
             </div>
@@ -411,6 +452,32 @@ export default {
     squareSecondaryFillClass: 'sq-fill-ev',
     squareBadgeText: '',
     squareBadgeToneClass: 'sq-badge-ev',
+    squarePerim: {
+      isDual: false,
+      halfBarWidthClass: 'sq-perim-half-full',
+      topRightDirClass: 'sq-perim-hbar-start',
+      bottomRightDirClass: 'sq-perim-hbar-end',
+      rightEdgeDirClass: 'sq-perim-vbar-down',
+      tlArcClass: 'sq-parc-tl',
+      trArcClass: 'sq-parc-tr-cw',
+      brArcClass: 'sq-parc-br-cw',
+      blArcClass: 'sq-parc-bl',
+      topLeftPct: 0,
+      topRightPct: 0,
+      cornerTlPct: 0,
+      cornerTrPct: 0,
+      cornerBrPct: 0,
+      cornerBlPct: 0,
+      leftEdgePct: 0,
+      rightEdgePct: 0,
+      bottomLeftPct: 0,
+      bottomRightPct: 0,
+      leftColor: '#34d399',
+      rightColor: '#34d399',
+      trackColor: '#223349',
+      leftFillClass: 'sq-fill-ev',
+      rightFillClass: 'sq-fill-ev'
+    },
     isSquareBentoLayout: false,
     isSquareHudLayout: false,
     squareHudSlots: [],
@@ -498,6 +565,7 @@ export default {
         if (page.squareSecondaryFillClass !== state.squareSecondaryFillClass) page.squareSecondaryFillClass = state.squareSecondaryFillClass
         if (page.squareBadgeText !== state.squareBadgeText) page.squareBadgeText = state.squareBadgeText
         if (page.squareBadgeToneClass !== state.squareBadgeToneClass) page.squareBadgeToneClass = state.squareBadgeToneClass
+        syncArray('squarePerim', state.squarePerim)
         if (page.isSquareBentoLayout !== state.isSquareBentoLayout) page.isSquareBentoLayout = state.isSquareBentoLayout
         if (page.isSquareHudLayout !== state.isSquareHudLayout) page.isSquareHudLayout = state.isSquareHudLayout
         syncArray('squareHudSlots', state.squareHudSlots)
@@ -700,7 +768,6 @@ export default {
   width: 100%;
   height: 100%;
   padding: 18px 21px 18px;
-  background-color: #0b141e;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
@@ -2026,9 +2093,135 @@ export default {
 }
 
 .sq-halo-frame {
-  border-width: 4px;
-  border-radius: 44px;
+  border-width: 0px;
 }
+.sq-perim-underlay {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+}
+
+.sq-perim-corners-col {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.sq-perim-corners-row {
+  width: 100%;
+  height: 108px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.sq-parc {
+  width: 108px;
+  height: 108px;
+  stroke-width: 12px;
+}
+
+.sq-parc-tl {
+  start-angle: 270deg;
+  total-angle: 90deg;
+}
+
+.sq-parc-tr-cw {
+  start-angle: 0deg;
+  total-angle: 90deg;
+}
+
+.sq-parc-tr-ccw {
+  start-angle: 90deg;
+  total-angle: -90deg;
+}
+
+.sq-parc-br-cw {
+  start-angle: 90deg;
+  total-angle: 90deg;
+}
+
+.sq-parc-br-ccw {
+  start-angle: 180deg;
+  total-angle: -90deg;
+}
+
+.sq-parc-bl {
+  start-angle: 180deg;
+  total-angle: 90deg;
+}
+
+.sq-perim-hbars-col {
+  width: 100%;
+  height: 100%;
+  padding-left: 54px;
+  padding-right: 54px;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.sq-perim-hbar-row {
+  width: 100%;
+  height: 12px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.sq-perim-htrack {
+  height: 12px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-perim-half-full {
+  width: 50%;
+}
+
+.sq-perim-half-dual {
+  width: 47%;
+  border-radius: 3px;
+}
+
+.sq-perim-hbar-start {
+  justify-content: flex-start;
+}
+
+.sq-perim-hbar-end {
+  justify-content: flex-end;
+}
+
+.sq-perim-hfill {
+  height: 12px;
+}
+
+.sq-perim-vbars-row {
+  width: 100%;
+  height: 100%;
+  padding-top: 54px;
+  padding-bottom: 54px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.sq-perim-vtrack {
+  width: 12px;
+  height: 100%;
+  background-color: #223349;
+  flex-direction: column;
+}
+
+.sq-perim-vbar-up {
+  justify-content: flex-end;
+}
+
+.sq-perim-vbar-down {
+  justify-content: flex-start;
+}
+
+.sq-perim-vfill {
+  width: 12px;
+}
+
 
 .sq-halo-ev { border-color: #34d399; }
 .sq-halo-fuel { border-color: #60a5fa; }

@@ -151,7 +151,7 @@ final class WatchSquareFrameView extends View {
 
         if (colors.showGlowAndBadge() && !spec.badgeText().isEmpty()) {
             badgePaint.setTextSize(10.5f * density);
-            badgePaint.setColor(spec.style() == WatchSquareDialSpec.SquareStyle.DUAL_RAIL
+            badgePaint.setColor((spec.style() == WatchSquareDialSpec.SquareStyle.DUAL_RAIL || spec.hasSecondary())
                     ? (daylightTheme ? 0xFF334155 : 0xCCCEE0F2)
                     : colors.primaryColor());
             canvas.drawText(spec.badgeText(), w * 0.5f, h - (6.5f * density), badgePaint);
@@ -168,19 +168,44 @@ final class WatchSquareFrameView extends View {
         frameBounds.set(inset, inset, w - inset, h - inset);
         float r = Math.min(colors.cornerRadiusPx(), Math.min(frameBounds.width(), frameBounds.height()) * 0.34f);
 
-        buildClockwiseTopCenterRoundRect(fullSquirclePath, frameBounds, r);
-
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        if (spec.hasSecondary()) {
+            float gapHalf = Math.min(7.5f * density, Math.max(3.5f * density, (frameBounds.width() * 0.5f - r) * 0.28f));
+
+            // 1. Left Electric C-Ring (bottom-center gap -> left bezel -> top-center gap)
+            buildDualFlankRoundRect(fullSquirclePath, frameBounds, r, gapHalf, true);
+            strokePaint.setStrokeWidth(colors.strokeWidthPx());
+            strokePaint.setColor(colors.trackColor());
+            canvas.drawPath(fullSquirclePath, strokePaint);
+            drawMeasuredPathSegment(canvas, fullSquirclePath, spec.primaryPct(), colors.primaryColor(), colors);
+
+            // 2. Right Fuel C-Ring (bottom-center gap -> right bezel -> top-center gap)
+            buildDualFlankRoundRect(fullSquirclePath, frameBounds, r, gapHalf, false);
+            strokePaint.setStrokeWidth(colors.strokeWidthPx());
+            strokePaint.setColor(colors.trackColor());
+            canvas.drawPath(fullSquirclePath, strokePaint);
+            drawMeasuredPathSegment(canvas, fullSquirclePath, spec.secondaryPct(), colors.secondaryColor(), colors);
+            return;
+        }
+
+        buildClockwiseTopCenterRoundRect(fullSquirclePath, frameBounds, r);
         strokePaint.setStrokeWidth(colors.strokeWidthPx());
         strokePaint.setColor(colors.trackColor());
         canvas.drawPath(fullSquirclePath, strokePaint);
+        drawMeasuredPathSegment(canvas, fullSquirclePath, spec.primaryPct(), colors.primaryColor(), colors);
+    }
 
-        int pct = spec.primaryPct();
+    private void drawMeasuredPathSegment(
+            Canvas canvas,
+            Path sourcePath,
+            int pct,
+            int activeColor,
+            WatchSquareDialSpec.FrameColors colors) {
         if (pct <= 0) return;
-
-        pathMeasure.setPath(fullSquirclePath, false);
+        pathMeasure.setPath(sourcePath, false);
         float totalLen = pathMeasure.getLength();
         if (totalLen <= 0f) return;
 
@@ -190,12 +215,32 @@ final class WatchSquareFrameView extends View {
 
         if (colors.showGlowAndBadge()) {
             strokePaint.setStrokeWidth(colors.strokeWidthPx() * 1.9f);
-            strokePaint.setColor(withAlpha(colors.primaryColor(), 46));
+            strokePaint.setColor(withAlpha(activeColor, 46));
             canvas.drawPath(activeSquirclePath, strokePaint);
         }
         strokePaint.setStrokeWidth(colors.strokeWidthPx());
-        strokePaint.setColor(colors.primaryColor());
+        strokePaint.setColor(activeColor);
         canvas.drawPath(activeSquirclePath, strokePaint);
+    }
+
+    private static void buildDualFlankRoundRect(Path out, RectF b, float r, float gapHalf, boolean leftFlank) {
+        out.reset();
+        float cx = b.centerX();
+        if (leftFlank) {
+            out.moveTo(cx - gapHalf, b.bottom);
+            out.lineTo(b.left + r, b.bottom);
+            out.arcTo(b.left, b.bottom - 2f * r, b.left + 2f * r, b.bottom, 90f, 90f, false);
+            out.lineTo(b.left, b.top + r);
+            out.arcTo(b.left, b.top, b.left + 2f * r, b.top + 2f * r, 180f, 90f, false);
+            out.lineTo(cx - gapHalf, b.top);
+        } else {
+            out.moveTo(cx + gapHalf, b.bottom);
+            out.lineTo(b.right - r, b.bottom);
+            out.arcTo(b.right - 2f * r, b.bottom - 2f * r, b.right, b.bottom, 90f, -90f, false);
+            out.lineTo(b.right, b.top + r);
+            out.arcTo(b.right - 2f * r, b.top, b.right, b.top + 2f * r, 0f, -90f, false);
+            out.lineTo(cx + gapHalf, b.top);
+        }
     }
 
     private void drawDualRail(

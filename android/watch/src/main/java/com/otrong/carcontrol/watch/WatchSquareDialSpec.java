@@ -147,9 +147,13 @@ final class WatchSquareDialSpec {
             return new Spec(true, true, style, layout, ch, pPct, sPct, st, pLow, sLow, badge);
         }
 
-        WatchCircularRingSpec.RingStyle equivStyle = style == SquareStyle.DUAL_RAIL
-                ? WatchCircularRingSpec.RingStyle.DUAL_SPLIT
-                : (perimeterOn ? WatchCircularRingSpec.RingStyle.ARC_270 : WatchCircularRingSpec.RingStyle.NONE);
+        String rawMetric = dial.optString("ringMetric", "auto").trim().toLowerCase(Locale.ROOT);
+        boolean explicitSingleMetric = "elec_pct".equals(rawMetric) || "fuel_pct".equals(rawMetric);
+        WatchCircularRingSpec.RingStyle equivStyle = perimeterOn
+                ? (explicitSingleMetric
+                        ? WatchCircularRingSpec.RingStyle.ARC_270
+                        : WatchCircularRingSpec.RingStyle.DUAL_SPLIT)
+                : WatchCircularRingSpec.RingStyle.NONE;
 
         boolean hasExplicitVehicleEnergy = vehicle != null && (
                 hasValidPercent(vehicle, "electricPercent")
@@ -170,11 +174,12 @@ final class WatchSquareDialSpec {
         WatchCircularRingSpec.RingChannel ch = derived.channel();
         int pPct = clampPercent(derived.primaryPct());
         int sPct = derived.secondaryPct() >= 0 ? clampPercent(derived.secondaryPct()) : -1;
-        if (!twoWheel && style == SquareStyle.DUAL_RAIL && sPct >= 0) {
+        if (!twoWheel && perimeterOn && !explicitSingleMetric && sPct >= 0) {
             ch = WatchCircularRingSpec.RingChannel.DUAL;
-        } else if (twoWheel || (ch == WatchCircularRingSpec.RingChannel.DUAL && style != SquareStyle.DUAL_RAIL
-                && !"dual_energy".equalsIgnoreCase(dial.optString("ringMetric", "auto")))) {
-            ch = WatchCircularRingSpec.RingChannel.EV;
+        } else if (twoWheel || (ch == WatchCircularRingSpec.RingChannel.DUAL && explicitSingleMetric)) {
+            ch = "fuel_pct".equals(rawMetric)
+                    ? WatchCircularRingSpec.RingChannel.FUEL
+                    : WatchCircularRingSpec.RingChannel.EV;
             sPct = -1;
         }
         String badge = perimeterOn
@@ -245,7 +250,7 @@ final class WatchSquareDialSpec {
         String prefix = state == WatchCircularRingSpec.RingState.CHARGING
                 ? "⚡ "
                 : (primaryLow ? "⚠ " : "");
-        if (style == SquareStyle.DUAL_RAIL
+        if (style.isEnabled()
                 && channel == WatchCircularRingSpec.RingChannel.DUAL
                 && secondaryPct >= 0) {
             return prefix + "电" + primaryPct + "% · 油" + secondaryPct + "%";

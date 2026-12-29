@@ -427,6 +427,120 @@ export function buildOrbitalDockSlots(slots) {
 const SQUARE_WATCH_STYLES = ['none', 'squircle_halo', 'dual_rail']
 const SQUARE_WATCH_LAYOUTS = ['classic', 'bento_2x2', 'hud_dock']
 
+function splitSquarePerimChain(pct, lengths) {
+  const clamped = clampPct(pct)
+  const out = []
+  let total = 0
+  for (let i = 0; i < lengths.length; i++) total += lengths[i]
+  if (clamped <= 0 || total <= 0) {
+    for (let i = 0; i < lengths.length; i++) out.push(0)
+    return out
+  }
+  if (clamped >= 100) {
+    for (let i = 0; i < lengths.length; i++) out.push(lengths[i] > 0 ? 100 : 0)
+    return out
+  }
+  let rem = total * (clamped / 100)
+  for (let i = 0; i < lengths.length; i++) {
+    const segLen = lengths[i]
+    if (segLen <= 0 || rem <= 0) {
+      out.push(0)
+    } else if (rem >= segLen) {
+      out.push(100)
+      rem -= segLen
+    } else {
+      out.push(Math.max(1, Math.min(100, Math.round((rem / segLen) * 100))))
+      rem = 0
+    }
+  }
+  return out
+}
+
+export function computeSquarePerimeterSegments(options) {
+  const opts = options || {}
+  const isDual = !!opts.isDual
+  const primaryPct = clampPct(opts.primaryPct)
+  const secondaryPct = isDual ? clampPct(opts.secondaryPct) : primaryPct
+  const primaryColor = opts.primaryColor || '#34d399'
+  const secondaryColor = isDual ? (opts.secondaryColor || '#60a5fa') : primaryColor
+  const trackColor = opts.trackColor || '#223349'
+  const primaryFillClass = opts.primaryFillClass || 'sq-fill-ev'
+  const rightFillClass = isDual ? (opts.secondaryFillClass || 'sq-fill-fuel') : primaryFillClass
+
+  const r = 54
+  const halfSpan = Math.max(24, 226 - r - (isDual ? 10 : 0))
+  const cornerLen = 0.5 * Math.PI * r
+  const sideLen = 420
+
+  let topLeftPct = 0
+  let topRightPct = 0
+  let cornerTlPct = 0
+  let cornerTrPct = 0
+  let cornerBrPct = 0
+  let cornerBlPct = 0
+  let leftEdgePct = 0
+  let rightEdgePct = 0
+  let bottomLeftPct = 0
+  let bottomRightPct = 0
+
+  if (isDual) {
+    const l = splitSquarePerimChain(primaryPct, [halfSpan, cornerLen, sideLen, cornerLen, halfSpan])
+    bottomLeftPct = l[0]
+    cornerBlPct = l[1]
+    leftEdgePct = l[2]
+    cornerTlPct = l[3]
+    topLeftPct = l[4]
+    const rt = splitSquarePerimChain(secondaryPct, [halfSpan, cornerLen, sideLen, cornerLen, halfSpan])
+    bottomRightPct = rt[0]
+    cornerBrPct = rt[1]
+    rightEdgePct = rt[2]
+    cornerTrPct = rt[3]
+    topRightPct = rt[4]
+  } else {
+    const cw = splitSquarePerimChain(primaryPct, [
+      halfSpan, cornerLen, sideLen, cornerLen, halfSpan,
+      halfSpan, cornerLen, sideLen, cornerLen, halfSpan
+    ])
+    topRightPct = cw[0]
+    cornerTrPct = cw[1]
+    rightEdgePct = cw[2]
+    cornerBrPct = cw[3]
+    bottomRightPct = cw[4]
+    bottomLeftPct = cw[5]
+    cornerBlPct = cw[6]
+    leftEdgePct = cw[7]
+    cornerTlPct = cw[8]
+    topLeftPct = cw[9]
+  }
+
+  return {
+    isDual: isDual,
+    halfBarWidthClass: isDual ? 'sq-perim-half-dual' : 'sq-perim-half-full',
+    topRightDirClass: isDual ? 'sq-perim-hbar-end' : 'sq-perim-hbar-start',
+    bottomRightDirClass: isDual ? 'sq-perim-hbar-start' : 'sq-perim-hbar-end',
+    rightEdgeDirClass: isDual ? 'sq-perim-vbar-up' : 'sq-perim-vbar-down',
+    tlArcClass: 'sq-parc-tl',
+    trArcClass: isDual ? 'sq-parc-tr-ccw' : 'sq-parc-tr-cw',
+    brArcClass: isDual ? 'sq-parc-br-ccw' : 'sq-parc-br-cw',
+    blArcClass: 'sq-parc-bl',
+    topLeftPct: topLeftPct,
+    topRightPct: topRightPct,
+    cornerTlPct: cornerTlPct,
+    cornerTrPct: cornerTrPct,
+    cornerBrPct: cornerBrPct,
+    cornerBlPct: cornerBlPct,
+    leftEdgePct: leftEdgePct,
+    rightEdgePct: rightEdgePct,
+    bottomLeftPct: bottomLeftPct,
+    bottomRightPct: bottomRightPct,
+    leftColor: primaryColor,
+    rightColor: secondaryColor,
+    trackColor: trackColor,
+    leftFillClass: primaryFillClass,
+    rightFillClass: rightFillClass
+  }
+}
+
 export function createDisabledSquareDialSpec() {
   return {
     enabled: false,
@@ -453,7 +567,8 @@ export function createDisabledSquareDialSpec() {
     secondaryFillClass: 'sq-fill-ev',
     badgeText: '',
     badgeColor: '#34d399',
-    badgeToneClass: 'sq-badge-ev'
+    badgeToneClass: 'sq-badge-ev',
+    perim: computeSquarePerimeterSegments({ isDual: false, primaryPct: 0 })
   }
 }
 
@@ -515,7 +630,9 @@ export function resolveSquareWatchDialSpec(isRound, isLite, dialConfig, viewStat
     if (evPct !== null || fuelPct !== null) {
       hasTelemetry = true
       const chargingNow = isChargingText(viewState && viewState.motion)
-      const wantsDual = !twoWheel && (isDualRail || dialConfig.ringMetric === 'dual_energy') && evPct !== null && fuelPct !== null
+      const rawMetric = typeof dialConfig.ringMetric === 'string' ? dialConfig.ringMetric.trim().toLowerCase() : 'auto'
+      const explicitSingle = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+      const wantsDual = !twoWheel && !explicitSingle && (perimeterEnabled || rawMetric === 'dual_energy') && evPct !== null && fuelPct !== null
       if (wantsDual) {
         channel = 'dual'
         primaryPct = evPct
@@ -539,10 +656,12 @@ export function resolveSquareWatchDialSpec(isRound, isLite, dialConfig, viewStat
       channel = twoWheel ? 'ev' : cachedSpec.channel
       primaryPct = clampPct(cachedSpec.primaryPct)
       secondaryPct = (!twoWheel && cachedSpec.secondaryPct >= 0) ? clampPct(cachedSpec.secondaryPct) : -1
-      if (!twoWheel && isDualRail && secondaryPct >= 0) {
+      const rawMetric = typeof dialConfig.ringMetric === 'string' ? dialConfig.ringMetric.trim().toLowerCase() : 'auto'
+      const explicitSingle = rawMetric === 'elec_pct' || rawMetric === 'fuel_pct'
+      if (!twoWheel && perimeterEnabled && !explicitSingle && secondaryPct >= 0) {
         channel = 'dual'
-      } else if (channel === 'dual' && !isDualRail && dialConfig.ringMetric !== 'dual_energy') {
-        channel = 'ev'
+      } else if (channel === 'dual' && explicitSingle) {
+        channel = rawMetric === 'fuel_pct' ? 'fuel' : 'ev'
         secondaryPct = -1
       }
       state = cachedSpec.state
@@ -594,17 +713,32 @@ export function resolveSquareWatchDialSpec(isRound, isLite, dialConfig, viewStat
   const secondaryRenderPct = (channel === 'dual' && secondaryPct >= 0) ? secondaryPct : primaryPct
   const isHalo = sqStyle === 'squircle_halo'
 
+  const isDualChannel = !twoWheel && channel === 'dual' && secondaryPct >= 0
   let badgeText = ''
   if (perimeterEnabled && hasTelemetry && sqLayout !== 'hud_dock') {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = (isDualRail && channel === 'dual' && secondaryPct >= 0)
+    badgeText = (perimeterEnabled && isDualChannel)
       ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
       : (prefix + primaryPct + '%')
   }
-  const isDualBadge = isDualRail && channel === 'dual' && secondaryPct >= 0
+  const isDualBadge = perimeterEnabled && isDualChannel
   const badgeColor = isDualBadge ? (effectiveDay ? '#365068' : '#b8cde0') : primaryColor
   const badgeToneClass = 'sq-badge-' + (isDualBadge ? 'dual' : primaryTone) + daySuffix
   const haloClass = isHalo ? (' sq-halo-frame sq-halo-' + primaryTone + daySuffix) : ''
+  const primaryFillClass = 'sq-fill-' + primaryTone + daySuffix
+  const secondaryFillClass = 'sq-fill-' + secondaryTone + daySuffix
+  const perim = isHalo
+    ? computeSquarePerimeterSegments({
+      isDual: isDualChannel,
+      primaryPct: primaryPct,
+      secondaryPct: secondaryRenderPct,
+      primaryColor: primaryColor,
+      secondaryColor: secondaryColor,
+      trackColor: trackColor,
+      primaryFillClass: primaryFillClass,
+      secondaryFillClass: secondaryFillClass
+    })
+    : disabled.perim
 
   return {
     enabled: enabled,
@@ -627,11 +761,12 @@ export function resolveSquareWatchDialSpec(isRound, isLite, dialConfig, viewStat
     secondaryColor: secondaryColor,
     trackColor: trackColor,
     haloClass: haloClass,
-    primaryFillClass: 'sq-fill-' + primaryTone + daySuffix,
-    secondaryFillClass: 'sq-fill-' + secondaryTone + daySuffix,
+    primaryFillClass: primaryFillClass,
+    secondaryFillClass: secondaryFillClass,
     badgeText: badgeText,
     badgeColor: badgeColor,
-    badgeToneClass: badgeToneClass
+    badgeToneClass: badgeToneClass,
+    perim: perim
   }
 }
 

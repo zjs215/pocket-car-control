@@ -319,7 +319,8 @@ public final class SquareAndBandDialConfigStudioTest {
         // Every preset exposed on Narrow-Rect (RECT) stays strictly on PreviewFrame.RECT (never jumps to CAPSULE)
         List<WearDialConfig.Preset> rectPresets =
                 WearDialStudioModel.formFactorPresetsForBezel(WearDialStudioModel.PreviewFrame.RECT);
-        assertEquals(3, rectPresets.size());
+        assertEquals(4, rectPresets.size());
+        assertTrue(rectPresets.contains(WearDialConfig.Preset.PRO_PERIMETER_RING));
         for (WearDialConfig.Preset preset : rectPresets) {
             assertEquals("Narrow-Rect preset " + preset + " must never jump to CAPSULE",
                     WearDialStudioModel.PreviewFrame.RECT,
@@ -329,7 +330,8 @@ public final class SquareAndBandDialConfigStudioTest {
         // Every preset exposed on Capsule (CAPSULE) stays strictly on PreviewFrame.CAPSULE (never jumps to RECT)
         List<WearDialConfig.Preset> capPresets =
                 WearDialStudioModel.formFactorPresetsForBezel(WearDialStudioModel.PreviewFrame.CAPSULE);
-        assertEquals(3, capPresets.size());
+        assertEquals(4, capPresets.size());
+        assertTrue(capPresets.contains(WearDialConfig.Preset.CAPSULE_PERIMETER_RING));
         for (WearDialConfig.Preset preset : capPresets) {
             assertEquals("Capsule preset " + preset + " must never jump to RECT",
                     WearDialStudioModel.PreviewFrame.CAPSULE,
@@ -350,6 +352,14 @@ public final class SquareAndBandDialConfigStudioTest {
         assertTrue(rectStyleHandlerBody.contains("wearableBezel = WearDialStudioModel.PreviewFrame.RECT;"));
         assertFalse("Narrow-Rect style pill handler must never jump wearableBezel to CAPSULE",
                 rectStyleHandlerBody.contains("PreviewFrame.CAPSULE"));
+        assertTrue(dialogSrc.contains("drawHighContrastEnergyPill("));
+        assertTrue(dialogSrc.contains("botArcCy = bottom - inset - arcR"));
+        assertEquals("上下天际弧", WearDialConfig.BandStyle.CROWN_ARC.label);
+        assertTrue(WearDialStudioModel.describeBandDialHint(
+                WearDialStudioModel.PreviewFrame.RECT,
+                WearDialConfig.BandStyle.CROWN_ARC,
+                WearDialConfig.BandCarView.STANDARD,
+                VehicleType.CAR).contains("上弧翡翠绿纯电 + 下弧冰晶蓝燃油"));
 
         // Preserves custom car image when applying CAPSULE_HEADLIGHT
         WearDialConfig.Snapshot customSaved = WearDialStudioModel.applyPresetPreservingCustomCar(
@@ -380,6 +390,101 @@ public final class SquareAndBandDialConfigStudioTest {
                         WearDialConfig.BandCarView.STANDARD);
         assertEquals(4, sqBentoSpec.screen1QuickButtons().size());
         assertTrue(sqBentoSpec.relationCaption().contains("2×2 毛玻璃方格"));
+    }
+
+
+    @Test
+    public void outerPerimeterProgressRingSupportsSquareNarrowRectAndCapsuleInBothSingle360AndDualPhevModes() throws Exception {
+        JSONObject yao8Phev = new JSONObject()
+                .put("totalKm", 1303)
+                .put("electricPercent", 58)
+                .put("fuelPercent", 88)
+                .put("motion", "已驻车")
+                .put("updatedAt", 1766920000L);
+        JSONObject bevOnly = new JSONObject()
+                .put("totalKm", 510)
+                .put("electricKm", 510)
+                .put("electricPercent", 76)
+                .put("motion", "已驻车")
+                .put("updatedAt", 1766920000L);
+
+        // 1. Square Watch SQUIRCLE_BENTO (SQUIRCLE_HALO): dual C-ring on PHEV, single 360° clockwise on BEV
+        WearDialConfig.Snapshot sqHalo = WearDialConfig.Snapshot.DEFAULT
+                .applyPreset(WearDialConfig.Preset.SQUIRCLE_BENTO);
+        JSONObject sqPhevDial = sqHalo.toDialJson(yao8Phev, 4, VehicleType.CAR);
+        assertEquals("squircle_halo", sqPhevDial.getString("sqStyle"));
+        assertEquals("dual", sqPhevDial.getString("ringCh"));
+        assertEquals(58, sqPhevDial.getInt("ringPct"));
+        assertEquals(88, sqPhevDial.getInt("ringSubPct"));
+
+        JSONObject sqBevDial = sqHalo.toDialJson(bevOnly, 4, VehicleType.CAR);
+        assertEquals("ev", sqBevDial.getString("ringCh"));
+        assertEquals(76, sqBevDial.getInt("ringPct"));
+        assertFalse(sqBevDial.has("ringSubPct"));
+
+        // 2. Narrow-Rect Band PRO_PERIMETER_RING ("perimeter_ring"): isolated from capsule, dual on PHEV, single on BEV
+        WearDialConfig.Snapshot rectPerim = WearDialConfig.Snapshot.DEFAULT
+                .applyPreset(WearDialConfig.Preset.PRO_PERIMETER_RING);
+        assertEquals(WearDialConfig.BandStyle.PERIMETER_RING, rectPerim.brandProfile().rectStyle());
+        assertEquals(WearDialConfig.BandStyle.NONE, rectPerim.brandProfile().capsuleStyle());
+        assertEquals("贴边外圈环", WearDialStudioModel.bandStylePillLabel(
+                WearDialStudioModel.PreviewFrame.RECT, WearDialConfig.BandStyle.PERIMETER_RING));
+        assertEquals(WearDialConfig.Preset.PRO_PERIMETER_RING,
+                WearDialStudioModel.matchingPreset(
+                        rectPerim.textScale(),
+                        rectPerim.brandProfile().carMode(),
+                        rectPerim.brandProfile().heroMetric(),
+                        rectPerim.brandProfile().showEnergyBars(),
+                        rectPerim.brandProfile().showTitle(),
+                        rectPerim.brandProfile().minimalMeta(),
+                        rectPerim.brandProfile().ringStyle(),
+                        rectPerim.brandProfile().ringMetric(),
+                        rectPerim.brandProfile().roundLayout(),
+                        rectPerim.brandProfile().squareStyle(),
+                        rectPerim.brandProfile().squareLayout(),
+                        rectPerim.brandProfile().rectStyle(),
+                        rectPerim.brandProfile().rectCarView(),
+                        rectPerim.brandProfile().capsuleStyle(),
+                        rectPerim.brandProfile().capsuleCarView(),
+                        WearDialStudioModel.PreviewFrame.RECT));
+        JSONObject rectPerimDial = rectPerim.toDialJson(yao8Phev, 4, VehicleType.CAR);
+        assertEquals("perimeter_ring", rectPerimDial.getString("rectStyle"));
+        assertEquals("none", rectPerimDial.getString("capStyle"));
+        assertEquals("dual", rectPerimDial.getString("ringCh"));
+        assertEquals(58, rectPerimDial.getInt("ringPct"));
+        assertEquals(88, rectPerimDial.getInt("ringSubPct"));
+
+        // 3. Capsule Band CAPSULE_PERIMETER_RING ("perimeter_ring" + HEADLIGHT_CROP): coexists with rect config
+        WearDialConfig.Snapshot bothPerim = rectPerim.applyPreset(WearDialConfig.Preset.CAPSULE_PERIMETER_RING);
+        assertEquals(WearDialConfig.BandStyle.PERIMETER_RING, bothPerim.brandProfile().rectStyle());
+        assertEquals(WearDialConfig.BandCarView.STANDARD, bothPerim.brandProfile().rectCarView());
+        assertEquals(WearDialConfig.BandStyle.PERIMETER_RING, bothPerim.brandProfile().capsuleStyle());
+        assertEquals(WearDialConfig.BandCarView.HEADLIGHT_CROP, bothPerim.brandProfile().capsuleCarView());
+        assertEquals("跑道外圈环", WearDialStudioModel.bandStylePillLabel(
+                WearDialStudioModel.PreviewFrame.CAPSULE, WearDialConfig.BandStyle.PERIMETER_RING));
+        assertEquals(WearDialConfig.Preset.CAPSULE_PERIMETER_RING,
+                WearDialStudioModel.matchingPreset(
+                        bothPerim.textScale(),
+                        bothPerim.brandProfile().carMode(),
+                        bothPerim.brandProfile().heroMetric(),
+                        bothPerim.brandProfile().showEnergyBars(),
+                        bothPerim.brandProfile().showTitle(),
+                        bothPerim.brandProfile().minimalMeta(),
+                        bothPerim.brandProfile().ringStyle(),
+                        bothPerim.brandProfile().ringMetric(),
+                        bothPerim.brandProfile().roundLayout(),
+                        bothPerim.brandProfile().squareStyle(),
+                        bothPerim.brandProfile().squareLayout(),
+                        bothPerim.brandProfile().rectStyle(),
+                        bothPerim.brandProfile().rectCarView(),
+                        bothPerim.brandProfile().capsuleStyle(),
+                        bothPerim.brandProfile().capsuleCarView(),
+                        WearDialStudioModel.PreviewFrame.CAPSULE));
+
+        Path dialogPath = resolveSourcePath("WearDialStudioDialog.java");
+        String dialogSrc = new String(Files.readAllBytes(dialogPath), StandardCharsets.UTF_8);
+        assertTrue(dialogSrc.contains("drawRoundedPerimeterProgressRing("));
+        assertTrue(dialogSrc.contains("WearDialConfig.BandStyle.PERIMETER_RING"));
     }
 
     private static Path resolveSourcePath(String fileName) {

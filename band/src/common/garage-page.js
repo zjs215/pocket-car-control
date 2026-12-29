@@ -744,7 +744,7 @@ export function createGaragePage(options = {}) {
         totalUnit: this.totalUnit,
         motion: this.motion,
         vehicleType: this.vehicleType,
-        themeDay: this.themeDay,
+        themeDay: this.themeDay && !this.useTwoPageShell,
         cachedSpec: this.cachedSquareBand
       })
     },
