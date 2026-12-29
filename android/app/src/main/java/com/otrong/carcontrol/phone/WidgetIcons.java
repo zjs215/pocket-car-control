@@ -823,36 +823,13 @@ final class WidgetIcons {
         }
     }
 
-    // Deepal exposes a single toggle. An icon is display evidence only, never
-    // a directional target. Unknown or ambiguous artwork stays neutral.
-    static Match ownerDisplayMatch(String brand, String resource, Match match) {
-        if (!"DEEPAL".equals(brand) || match.action() != CarAction.WINDOW_TOGGLE) return match;
-        String state = switch (resource) {
-            case "icon_widget_car_window_open", "night_icon_widget_car_window_open",
-                    "follow_system_icon_widget_car_window_open" -> "on";
-            case "icon_widget_car_window", "night_icon_widget_car_window",
-                    "follow_system_icon_widget_car_window" -> "off";
-            default -> "";
-        };
-        return new Match(match.action(), match.lockState(), match.direction(), state);
-    }
-
-    static Match mergeExactMatch(Match previous, Match next) {
-        if (previous == null) return next;
-        if (!previous.equals(next)) return null;
-        if (next.action() == CarAction.WINDOW_TOGGLE && !previous.variantLabel().equals(next.variantLabel())) {
-            return new Match(next.action(), next.lockState(), next.direction());
-        }
-        return next;
-    }
-
     private static Match uniqueMatch(Bitmap bitmap, Catalog catalog) {
         if (bitmap == null || bitmap.isRecycled()) return null;
         Match match = null;
         for (Icon icon : catalog.icons()) {
             if (!bitmap.sameAs(icon.bitmap())) continue;
-            match = mergeExactMatch(match, icon.match());
-            if (match == null) return null;
+            if (match != null && !match.equals(icon.match())) return null;
+            match = icon.match();
         }
         return match;
     }
@@ -882,9 +859,6 @@ final class WidgetIcons {
                 || references == null || references.isEmpty()) return null;
         Map<Match, Long> costs = new LinkedHashMap<>();
         Map<Match, int[]> bestRefs = new LinkedHashMap<>();
-        // Match equality deliberately groups artwork for a single action. Track the
-        // two display states separately without ever creating an open/close command.
-        long onCost = Long.MAX_VALUE, offCost = Long.MAX_VALUE, neutralCost = Long.MAX_VALUE;
         for (Map.Entry<Match, int[]> ref : references) {
             int[] reference = ref.getValue();
             if (reference == null || reference.length != sample.length) continue;
@@ -899,13 +873,6 @@ final class WidgetIcons {
                 int bg = (((b >>> 8) & 0xff) * ba + 127) / 255;
                 int bb = ((b & 0xff) * ba + 127) / 255;
                 cost += Math.abs(aa - ba) + Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
-            }
-            if (ref.getKey().action() == CarAction.WINDOW_TOGGLE) {
-                switch (ref.getKey().variantLabel()) {
-                    case "on" -> onCost = Math.min(onCost, cost);
-                    case "off" -> offCost = Math.min(offCost, cost);
-                    default -> neutralCost = Math.min(neutralCost, cost);
-                }
             }
             Long prior = costs.get(ref.getKey());
             if (prior == null || cost < prior) {
@@ -941,15 +908,6 @@ final class WidgetIcons {
         double unit = sample.length * 4.0;
         double bestAverage = bestCost / unit;
         if (bestMatch == null || bestAverage > 6.0) return null;
-        if (bestMatch.action() == CarAction.WINDOW_TOGGLE) {
-            // Require both known states and a clear margin over the opposite state
-            // and any unlabelled artwork, independent of day/night or catalog order.
-            long runner = Math.min(Math.max(onCost, offCost), neutralCost);
-            boolean separated = onCost != Long.MAX_VALUE && offCost != Long.MAX_VALUE
-                    && bestCost == Math.min(onCost, offCost) && bestAverage <= 3.5
-                    && (runner - bestCost) / unit >= 2.5 && runner >= bestCost * 2;
-            if (!separated) bestMatch = new Match(bestMatch.action(), bestMatch.lockState(), bestMatch.direction());
-        }
         if (secondMatch != null) {
             double secondGap = secondCost / unit - bestAverage;
             boolean thinStrokeSeparated = bestAverage <= 2.5 && secondGap >= 2.5 && secondCost * 2L >= bestCost * 5L;
@@ -1229,8 +1187,7 @@ final class WidgetIcons {
         List<Icon> icons = new ArrayList<>();
         if (config.ownerButtons != null) {
             for (var entry : config.ownerButtons.icons().entrySet()) {
-                addOwnerIcon(icons, resources, entry.getKey(),
-                        ownerDisplayMatch(config.id, entry.getKey(), entry.getValue()));
+                addOwnerIcon(icons, resources, entry.getKey(), entry.getValue());
             }
             return icons;
         }

@@ -239,19 +239,8 @@ final class WearDiagnostics {
             String blueOsStatus,
             boolean hasZeppTarget,
             String zeppStatus) {
-        return formatWearablePeerSection(
-                mode,
-                wearVersion,
-                connectedNodes,
-                themeSyncText,
-                hasBlueOsTarget,
-                blueOsStatus,
-                hasZeppTarget,
-                zeppStatus,
-                "",
-                "",
-                "",
-                "");
+        return formatWearablePeerSection(mode, wearVersion, connectedNodes, themeSyncText,
+                hasBlueOsTarget, blueOsStatus, hasZeppTarget, zeppStatus, "");
     }
 
     static String formatWearablePeerSection(
@@ -264,19 +253,8 @@ final class WearDiagnostics {
             boolean hasZeppTarget,
             String zeppStatus,
             String zeppListenerDiagnostic) {
-        return formatWearablePeerSection(
-                mode,
-                wearVersion,
-                connectedNodes,
-                themeSyncText,
-                hasBlueOsTarget,
-                blueOsStatus,
-                hasZeppTarget,
-                zeppStatus,
-                zeppListenerDiagnostic,
-                "",
-                "",
-                "");
+        return formatWearablePeerSection(mode, wearVersion, connectedNodes, themeSyncText,
+                hasBlueOsTarget, blueOsStatus, hasZeppTarget, zeppStatus, zeppListenerDiagnostic, "");
     }
 
     static String formatWearablePeerSection(
@@ -289,61 +267,6 @@ final class WearDiagnostics {
             boolean hasZeppTarget,
             String zeppStatus,
             String zeppListenerDiagnostic,
-            String connectionRadarSection) {
-        return formatWearablePeerSection(
-                mode,
-                wearVersion,
-                connectedNodes,
-                themeSyncText,
-                hasBlueOsTarget,
-                blueOsStatus,
-                hasZeppTarget,
-                zeppStatus,
-                zeppListenerDiagnostic,
-                "",
-                "",
-                connectionRadarSection);
-    }
-
-    static String formatWearablePeerSection(
-            WearDeviceMode mode,
-            WearVersionTracker.Snapshot wearVersion,
-            List<String> connectedNodes,
-            String themeSyncText,
-            boolean hasBlueOsTarget,
-            String blueOsStatus,
-            boolean hasZeppTarget,
-            String zeppStatus,
-            String zeppListenerDiagnostic,
-            String huaweiEnvSummary,
-            String huaweiStatus) {
-        return formatWearablePeerSection(
-                mode,
-                wearVersion,
-                connectedNodes,
-                themeSyncText,
-                hasBlueOsTarget,
-                blueOsStatus,
-                hasZeppTarget,
-                zeppStatus,
-                zeppListenerDiagnostic,
-                huaweiEnvSummary,
-                huaweiStatus,
-                "");
-    }
-
-    static String formatWearablePeerSection(
-            WearDeviceMode mode,
-            WearVersionTracker.Snapshot wearVersion,
-            List<String> connectedNodes,
-            String themeSyncText,
-            boolean hasBlueOsTarget,
-            String blueOsStatus,
-            boolean hasZeppTarget,
-            String zeppStatus,
-            String zeppListenerDiagnostic,
-            String huaweiEnvSummary,
-            String huaweiStatus,
             String connectionRadarSection) {
         StringBuilder out = new StringBuilder();
         out.append("穿戴模式: ").append(mode == null ? "-" : mode.shortLabel);
@@ -360,12 +283,12 @@ final class WearDiagnostics {
         } else {
             out.append(sanitizeText(String.join(", ", connectedNodes))).append('\n');
         }
-        if (themeSyncText != null && !themeSyncText.trim().isEmpty()) {
+        if (themeSyncText != null && !themeSyncText.isBlank()) {
             out.append("主题同步: ").append(sanitizeText(themeSyncText.trim())).append('\n');
         }
         if (mode != null && mode.showsBlueOsControls()) {
             out.append("蓝河绑定: ").append(hasBlueOsTarget ? "已绑定" : "未绑定");
-            if (blueOsStatus != null && !blueOsStatus.trim().isEmpty()) {
+            if (blueOsStatus != null && !blueOsStatus.isBlank()) {
                 out.append(" | ").append(sanitizeText(blueOsStatus.trim()));
             }
             out.append('\n');
@@ -379,14 +302,6 @@ final class WearDiagnostics {
             if (zeppListenerDiagnostic != null && !zeppListenerDiagnostic.trim().isEmpty()) {
                 out.append("华米回环监听: ").append(sanitizeText(zeppListenerDiagnostic.trim())).append('\n');
             }
-        }
-        if (mode != null && mode.showsHuaweiControls()) {
-            out.append("华为穿戴: ").append(huaweiEnvSummary == null || huaweiEnvSummary.trim().isEmpty()
-                    ? "-" : sanitizeText(huaweiEnvSummary.trim()));
-            if (huaweiStatus != null && !huaweiStatus.trim().isEmpty()) {
-                out.append(" | ").append(sanitizeText(huaweiStatus.trim()));
-            }
-            out.append('\n');
         }
         if (connectionRadarSection != null && !connectionRadarSection.trim().isEmpty()) {
             String sanitizedRadar = sanitizeText(connectionRadarSection.trim());
