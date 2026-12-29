@@ -549,11 +549,15 @@ public final class PhoneCockpitCardTest {
                 PhoneCockpitCard.evaluateRefreshCompletion(
                         baseline, "GALAXY#v1", changedSoc, Map.of(), 11L, "cached", false));
 
-        // 5. Confirmed refreshed snapshot revision advance (without rollback) -> UPDATED
+        // 5. Hub #726 Rule 3: redrawn snapshot revision advance while remaining at old state -> PENDING_CONFIRM
+        PhoneCockpitCard.RefreshCapsuleSpec pendingConfirmSpec = PhoneCockpitCard.formatRefreshCapsuleSpec(
+                PhoneCockpitCard.RefreshState.PENDING_CONFIRM, "更新于 12-25 06:51", true);
+        assertEquals("已刷新，状态待确认", pendingConfirmSpec.text());
         assertEquals(
-                PhoneCockpitCard.RefreshState.UPDATED,
+                PhoneCockpitCard.RefreshState.PENDING_CONFIRM,
                 PhoneCockpitCard.evaluateRefreshCompletion(
-                        baseline, "GALAXY#v1", beforeStatus, Map.of(), 11L, "refreshed", false));
+                        baseline, "GALAXY#v1", beforeStatus,
+                        java.util.Collections.<CarAction, BrandAdapter.Control>emptyMap(), 11L, "refreshed", false));
 
         // 6. Vehicle switch mid-refresh resets cleanly to IDLE without false UPDATED
         assertEquals(

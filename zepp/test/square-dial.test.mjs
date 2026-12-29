@@ -57,6 +57,25 @@ test('Zepp OS resolveSquareWatchDialSpec supports all square Amazfit targets whi
   assert.equal(dual.primaryColor, 0x34d399)
   assert.equal(dual.secondaryColor, 0x60a5fa)
   assert.equal(dual.badgeText, '')
+
+  const phevHalo = resolveSquareWatchDialSpec(
+    false,
+    { sqStyle: 'squircle_halo', sqLayout: 'bento_2x2' },
+    {
+      vehicleType: 'car',
+      motion: '已驻车',
+      energyItems: [
+        { id: 'electric', hasBar: true, percent: 58 },
+        { id: 'fuel', hasBar: true, percent: 88 }
+      ]
+    },
+    null,
+    false
+  )
+  assert.equal(phevHalo.channel, 'dual')
+  assert.equal(phevHalo.primaryPct, 58)
+  assert.equal(phevHalo.secondaryRenderPct, 88)
+  assert.equal(phevHalo.badgeText, '电58% · 油88%')
 })
 
 test('Zepp OS square controller projects squareDial and pages/index.js sets enable: false on decorative perimeter widgets', async () => {

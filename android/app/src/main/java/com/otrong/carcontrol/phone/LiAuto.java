@@ -191,7 +191,23 @@ final class LiAuto {
                    boolean foregroundLaunch, Set<CarAction> foregroundLaunchActions,
                    Map<CarAction, Set<ControlDirection>> foregroundLaunchDirections,
                    Set<CarAction> statelessTapActions,
-                   ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+                   ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm,
+                   boolean periodicRedrawNoise) {
+        Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
+                String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
+                String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
+                Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                Map<String, WidgetIcons.Match> textMatches,
+                Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
+                boolean foregroundLaunch, Set<CarAction> foregroundLaunchActions,
+                Map<CarAction, Set<ControlDirection>> foregroundLaunchDirections,
+                Set<CarAction> statelessTapActions,
+                ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+            this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
+                    settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
+                    textMatches, actionLabels, loading, minutePrecision, foregroundLaunch, foregroundLaunchActions,
+                    foregroundLaunchDirections, statelessTapActions, confirmOverlay, doubleTapConfirm, false);
+        }
         Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                 String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                 String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
@@ -496,6 +512,10 @@ final class LiAuto {
                 throw new JSONException("无效的前台跳转配置");
             }
             boolean foregroundLaunch = value.optBoolean("foregroundLaunch", false);
+            if (value.has("periodicRedrawNoise") && !(value.get("periodicRedrawNoise") instanceof Boolean)) {
+                throw new JSONException("无效的周期重绘配置 periodicRedrawNoise");
+            }
+            boolean periodicRedrawNoise = value.optBoolean("periodicRedrawNoise", false);
             ParsedForegroundRules fgRules = parseForegroundLaunchRules(
                     value, actionLabels.keySet(), vehicleType);
             ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
@@ -515,7 +535,7 @@ final class LiAuto {
                     value.has("loading") ? resources(value, "loading") : List.of(), "minute".equals(timePrecision),
                     foregroundLaunch, fgRules.actions(), fgRules.directions(),
                     Collections.unmodifiableSet(statelessTapActions),
-                    confirmOverlay, doubleTapConfirm);
+                    confirmOverlay, doubleTapConfirm, periodicRedrawNoise);
         }
 
         private record ParsedForegroundRules(

@@ -11,6 +11,8 @@ final class BrandConfig {
     enum Brand { GALAXY, LYNKCO, GEELY, ZEEKR, EXTERNAL }
     enum SlotMode { DYNAMIC, CONFIGURABLE }
     static final String GALAXY_NAMESPACE = "GALAXY_V1";
+    /** Explicit registry for built-in brand IDs known to emit meaningless periodic background redraws. */
+    static final Set<String> BUILTIN_PERIODIC_REDRAW_NOISE_IDS = Set.of();
     static final BrandConfig GALAXY = new BrandConfig(Brand.GALAXY);
     static final BrandConfig LYNKCO = new BrandConfig(Brand.LYNKCO);
     static final BrandConfig GEELY = new BrandConfig(Brand.GEELY);
@@ -137,6 +139,12 @@ final class BrandConfig {
     final String iconPrefix;
     final String namespace;
     final boolean contentDescriptionFallback;
+    final boolean periodicRedrawNoise;
+
+    boolean hasPeriodicRedrawNoise() {
+        return periodicRedrawNoise || BUILTIN_PERIODIC_REDRAW_NOISE_IDS.contains(id);
+    }
+
     BrandConfig(BrandPack pack) {
         this.pack = pack;
         controls = pack.controls();
@@ -176,6 +184,8 @@ final class BrandConfig {
         iconPrefix = controls == null ? null : controls.iconPrefix();
         namespace = id + "_EXTERNAL";
         contentDescriptionFallback = pack.contentDescriptionFallback();
+        periodicRedrawNoise = pack.periodicRedrawNoise()
+                || (controls != null && controls.periodicRedrawNoise());
     }
 
     private BrandConfig(Brand brand) {
@@ -185,6 +195,7 @@ final class BrandConfig {
         controls = null;
         ownerButtons = null;
         contentDescriptionFallback = false;
+        periodicRedrawNoise = BUILTIN_PERIODIC_REDRAW_NOISE_IDS.contains(id);
         if (brand == Brand.ZEEKR) {
             name = "极氪";
             appName = name;

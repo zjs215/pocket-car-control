@@ -107,7 +107,8 @@ final class MiHomeVoice implements VoiceAdapter {
                 && !"ZEEKR_V1".equals(namespace)
                 && !BrandConfig.HONGQI_NAMESPACE.equals(namespace)
                 && !BrandConfig.BLUELINK_NAMESPACE.equals(namespace)
-                && !BrandConfig.KIA_NAMESPACE.equals(namespace)) return false;
+                && !BrandConfig.KIA_NAMESPACE.equals(namespace)
+                && !BrandConfig.AVATR_NAMESPACE.equals(namespace)) return false;
         if (BrandConfig.LI_AUTO_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK, UNLOCK, CLIMATE, TRUNK, FIND, WINDOW_OPEN, WINDOW_CLOSE, HEAT, COOL, DEFROST,
                     LI_REMOTE, LI_FRUNK, LI_LEFT, LI_RIGHT, LI_WHEEL -> true;
@@ -159,7 +160,8 @@ final class MiHomeVoice implements VoiceAdapter {
         };
         if (BrandConfig.AVATR_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE,
-                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, TRUNK, LI_FRUNK, FIND -> true;
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, TRUNK, LI_FRUNK,
+                    CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE, FIND -> true;
             default -> false;
         };
         if (BrandConfig.XPENG_NAMESPACE.equals(namespace)) return switch (command) {

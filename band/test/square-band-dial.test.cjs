@@ -12,7 +12,7 @@ function loadSquareBandModule() {
     .replace(/export\s+function\s+/g, 'function ')
   const ctx = {}
   vm.runInNewContext(
-    ringSrc + '\n' + sbSrc + '\nthis.__exports = { createDisabledSquareBandSpec, resolveVelaSquareBandSpec, buildVelaSquareHudSlots };',
+    ringSrc + '\n' + sbSrc + '\nthis.__exports = { computePerimeterRingSegments, createDisabledSquareBandSpec, resolveVelaSquareBandSpec, buildVelaSquareHudSlots };',
     ctx
   )
   return ctx.__exports
@@ -238,8 +238,10 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   assert.equal(capsuleFromMixed.isDualChannel, true)
   assert.equal(capsuleFromMixed.crownDualShow, true)
   assert.equal(capsuleFromMixed.crownSingleShow, false)
-  assert.equal(capsuleFromMixed.crownLeftShapeClass, 'sb-crown-cap-left')
-  assert.equal(capsuleFromMixed.crownRightShapeClass, 'sb-crown-cap-right')
+  assert.equal(capsuleFromMixed.crownTopShow, true)
+  assert.equal(capsuleFromMixed.crownBottomShow, true)
+  assert.equal(capsuleFromMixed.crownTopShapeClass, 'sb-crown-cap-top')
+  assert.equal(capsuleFromMixed.crownBottomShapeClass, 'sb-crown-cap-bottom')
   assert.equal(capsuleFromMixed.prefersCropCar, true)
   assert.equal(capsuleFromMixed.scrollCarClass, ' vehicle-image-headlight')
   assert.equal(capsuleFromMixed.watchCarClass, ' watch-car-headlight')
@@ -260,15 +262,19 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   assert.equal(rectDualCrown.isCrownArc, true)
   assert.equal(rectDualCrown.channel, 'dual')
   assert.equal(rectDualCrown.isDualChannel, true)
-  assert.equal(rectDualCrown.crownDualShow, true)
-  assert.equal(rectDualCrown.crownSingleShow, false)
-  assert.equal(rectDualCrown.crownLeftShapeClass, 'sb-crown-rect-left')
-  assert.equal(rectDualCrown.crownRightShapeClass, 'sb-crown-rect-right')
+  assert.equal(rectDualCrown.crownTopShow, true)
+  assert.equal(rectDualCrown.crownBottomShow, true)
+  assert.equal(rectDualCrown.crownTopShapeClass, 'sb-crown-rect-top')
+  assert.equal(rectDualCrown.crownBottomShapeClass, 'sb-crown-rect-bottom')
   assert.equal(rectDualCrown.leftPct, 84)
   assert.equal(rectDualCrown.rightPct, 62)
   assert.equal(rectDualCrown.primaryColor, '#34d399')
-  assert.equal(rectDualCrown.secondaryColor, '#60a5fa')
+  assert.equal(rectDualCrown.secondaryColor, '#38bdf8')
   assert.equal(rectDualCrown.badgeText, '电84% · 油62%')
+  assert.equal(rectDualCrown.badgePrimaryText, '电 84%')
+  assert.equal(rectDualCrown.badgeSecondaryText, '油 62%')
+  assert.equal(rectDualCrown.badgePrimaryClass, 'sb-pill-ev')
+  assert.equal(rectDualCrown.badgeSecondaryClass, 'sb-pill-fuel')
 
   const rectExplicitFuelCrown = resolveVelaSquareBandSpec({
     profile: 'rect',
@@ -283,11 +289,13 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   })
   assert.equal(rectExplicitFuelCrown.channel, 'fuel')
   assert.equal(rectExplicitFuelCrown.isDualChannel, false)
-  assert.equal(rectExplicitFuelCrown.crownSingleShow, true)
-  assert.equal(rectExplicitFuelCrown.crownDualShow, false)
+  assert.equal(rectExplicitFuelCrown.crownTopShow, true)
+  assert.equal(rectExplicitFuelCrown.crownBottomShow, false)
   assert.equal(rectExplicitFuelCrown.primaryPct, 62)
-  assert.equal(rectExplicitFuelCrown.primaryColor, '#60a5fa')
+  assert.equal(rectExplicitFuelCrown.primaryColor, '#38bdf8')
   assert.equal(rectExplicitFuelCrown.badgeText, '62%')
+  assert.equal(rectExplicitFuelCrown.badgePrimaryText, '油 62%')
+  assert.equal(rectExplicitFuelCrown.badgeSecondaryText, '')
 
   const liteSquareFallback = resolveVelaSquareBandSpec({
     profile: 'rect',
@@ -386,12 +394,14 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
 
   const capsuleVisible = runtime.renderVisible()
   const capsuleArcs = capsuleVisible.filter(n => n.tag === 'progress')
-  assert.equal(capsuleArcs.length, 2, 'PHEV capsule crown_arc must mount 2 split <progress type="arc"> nodes')
-  assert.ok(capsuleArcs[0].classes.includes('sb-crown-cap-left'))
-  assert.ok(capsuleArcs[1].classes.includes('sb-crown-cap-right'))
+  assert.equal(capsuleArcs.length, 2, 'PHEV capsule crown_arc must mount Top Electric + Bottom Fuel <progress type="arc"> nodes')
+  assert.ok(capsuleArcs[0].classes.includes('sb-crown-cap-top'))
+  assert.ok(capsuleArcs[1].classes.includes('sb-crown-cap-bottom'))
   assert.equal(Number(capsuleArcs[0].percent), 79)
   assert.equal(Number(capsuleArcs[1].percent), 61)
-  assert.ok(capsuleVisible.some(n => n.text === '电79% · 油61%'))
+  assert.ok(capsuleVisible.some(n => n.classes.includes('sb-watch-badge-pill')))
+  assert.ok(capsuleVisible.some(n => n.text === '电 79%' && n.classes.includes('sb-pill-ev')))
+  assert.ok(capsuleVisible.some(n => n.text === '油 61%' && n.classes.includes('sb-pill-fuel')))
 
   // 4. Compiled Standard Narrow-Rect two-page shell mounts curved <progress type="arc"> crown skyline arcs at Child 0 below watchSwiper
   const fullBundlePath = path.join(__dirname, '../build/pages/garage/index.js')
@@ -464,14 +474,26 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   })
   rectRuntime.advance(300)
   assert.equal(rectRuntime.page.useTwoPageShell, true)
+  // Even when daytime photo theme is active at 09:12 AM, two-page Page 0 keeps high-contrast dark track & vivid colors
+  rectRuntime.page.themeDay = true
+  assert.equal(rectRuntime.page.squareBandDial.trackColor, '#192b40')
+  assert.equal(rectRuntime.page.squareBandDial.secondaryColor, '#38bdf8')
+
   const rectVisible = rectRuntime.renderVisible()
   const rectArcs = rectVisible.filter(n => n.tag === 'progress')
-  assert.equal(rectArcs.length, 2, 'PHEV narrow-rect crown_arc must mount 2 split <progress type="arc"> nodes')
-  assert.ok(rectArcs[0].classes.includes('sb-crown-rect-left'))
-  assert.ok(rectArcs[1].classes.includes('sb-crown-rect-right'))
+  assert.equal(rectArcs.length, 2, 'PHEV narrow-rect crown_arc must mount Top Electric + Bottom Fuel <progress type="arc"> nodes')
+  assert.ok(rectArcs[0].classes.includes('sb-crown-rect-top'))
+  assert.ok(rectArcs[1].classes.includes('sb-crown-rect-bottom'))
   assert.equal(Number(rectArcs[0].percent), 84)
   assert.equal(Number(rectArcs[1].percent), 62)
-  assert.ok(rectVisible.some(n => n.text === '⚡ 电84% · 油62%'))
+  // Vehicle title is centered inside heroHeader (never stuck at top-left watch-model-top-left colliding with top arc)
+  assert.equal(rectVisible.some(n => n.classes.includes('watch-model-top-left')), false)
+  assert.ok(rectVisible.some(n => n.classes.includes('watch-connection-row-sb-center')))
+  assert.ok(rectVisible.some(n => n.text === '星舰7' && n.classes.includes('watch-model-tall')))
+  assert.ok(rectVisible.some(n => n.classes.includes('sb-watch-badge-pill')))
+  assert.ok(rectVisible.some(n => n.text === '⚡ 电 84%' && n.classes.includes('sb-pill-ev')))
+  assert.ok(rectVisible.some(n => n.text === '油 62%' && n.classes.includes('sb-pill-fuel')))
+  assert.ok(rectVisible.some(n => n.classes.includes('watch-home-footer-sb-arc')))
 })
 
 test('Vela Standard and Lite templates mount non-clickable Child 0 square/band perimeter underlays and obey Lite CSS guards', () => {
@@ -487,9 +509,12 @@ test('Vela Standard and Lite templates mount non-clickable Child 0 square/band p
   assert.match(indexUx, /isSquareHudLayout/)
   assert.match(indexUx, /isSquareBentoLayout/)
 
-  // Verify zero legacy straight horizontal crown bars remain in templates
+  // Verify zero legacy straight horizontal crown bars remain in templates, and twin rails are thickened (>= 12px)
   assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(indexUx), false)
   assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(liteUx), false)
+  assert.match(baseCss, /\.sb-watch-rail-track\s*\{[^}]*width:\s*12px;/s)
+  assert.match(baseCss, /\.sb-crown-rect-top\s*\{[^}]*start-angle:\s*306deg;[^}]*total-angle:\s*108deg;/s)
+  assert.match(baseCss, /\.sb-crown-rect-bottom\s*\{[^}]*start-angle:\s*234deg;[^}]*total-angle:\s*-108deg;/s)
 
   assert.match(garagePage, /reply\.carCropHash/)
   assert.match(garagePage, /reply\.carCropChunks/)
@@ -500,4 +525,142 @@ test('Vela Standard and Lite templates mount non-clickable Child 0 square/band p
   assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:|background-color:\s*\{\{/.test(liteUx), false)
   assert.equal(/circleSingleShell|round-dial|\.round-|-circle/.test(liteUx), false)
   assert.equal(/position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:/.test(baseCss), false)
+})
+
+test('Outer perimeter progress ring supports Square (squircle_halo), Narrow-Rect (perimeter_ring), and Capsule Stadium (perimeter_ring) in single-360 and PHEV dual C-ring modes', () => {
+  const { computePerimeterRingSegments, resolveVelaSquareBandSpec } = loadSquareBandModule()
+
+  // 1. Single-channel 360-deg clockwise rounded-rect at 50%: entire right half filled, left half 0%
+  const cw50 = computePerimeterRingSegments({
+    stadium: false,
+    isDual: false,
+    primaryPct: 50
+  })
+  assert.equal(cw50.isStadium, false)
+  assert.equal(cw50.hasHorizBars, true)
+  assert.equal(cw50.topRightPct, 100)
+  assert.equal(cw50.cornerTrPct, 100)
+  assert.equal(cw50.rightEdgePct, 100)
+  assert.equal(cw50.cornerBrPct, 100)
+  assert.equal(cw50.bottomRightPct, 100)
+  assert.equal(cw50.bottomLeftPct, 0)
+  assert.equal(cw50.leftEdgePct, 0)
+  assert.equal(cw50.topLeftPct, 0)
+
+  // 2. Square Watch squircle_halo on PHEV (电 58% · 油 88%): Left Electric C-ring + Right Fuel C-ring
+  const sqDualHalo = resolveVelaSquareBandSpec({
+    profile: 'square',
+    lite: false,
+    dial: { sqStyle: 'squircle_halo', sqLayout: 'bento_2x2' },
+    electricPercent: 58,
+    fuelPercent: 88,
+    motion: '已驻车'
+  })
+  assert.equal(sqDualHalo.isHalo, true)
+  assert.equal(sqDualHalo.isPerimeterRing, true)
+  assert.equal(sqDualHalo.isDualChannel, true)
+  assert.equal(sqDualHalo.perim.isDual, true)
+  assert.equal(sqDualHalo.perim.bottomLeftPct, 100)
+  assert.equal(sqDualHalo.perim.cornerBlPct, 100)
+  assert.ok(sqDualHalo.perim.leftEdgePct > 40 && sqDualHalo.perim.leftEdgePct < 90)
+  assert.equal(sqDualHalo.perim.cornerTlPct, 0)
+  assert.equal(sqDualHalo.perim.bottomRightPct, 100)
+  assert.equal(sqDualHalo.perim.cornerBrPct, 100)
+  assert.equal(sqDualHalo.perim.rightEdgePct, 100)
+  assert.equal(sqDualHalo.perim.cornerTrPct, 100)
+  assert.ok(sqDualHalo.perim.topRightPct > 0)
+  assert.equal(sqDualHalo.badgePrimaryText, '电 58%')
+  assert.equal(sqDualHalo.badgeSecondaryText, '油 88%')
+
+  // 3. Narrow-Rect Band perimeter_ring + Capsule Stadium perimeter_ring (180-deg top/bottom domes + vertical rails)
+  const rectPerim = resolveVelaSquareBandSpec({
+    profile: 'rect',
+    lite: false,
+    dial: { rectStyle: 'perimeter_ring', capStyle: 'crown_arc', ringCh: 'dual', ringPct: 58, ringSubPct: 88 }
+  })
+  assert.equal(rectPerim.isPerimeterRing, true)
+  assert.equal(rectPerim.perim.isStadium, false)
+  assert.equal(rectPerim.perim.hasHorizBars, true)
+  assert.equal(rectPerim.perim.trArcClass, 'sb-parc-tr-ccw')
+
+  const capStadium = resolveVelaSquareBandSpec({
+    profile: 'capsule',
+    lite: true,
+    dial: { rectStyle: 'twin_rail', capStyle: 'perimeter_ring', capCar: 'headlight_crop', ringCh: 'dual', ringPct: 58, ringSubPct: 88 }
+  })
+  assert.equal(capStadium.isPerimeterRing, true)
+  assert.equal(capStadium.perim.isStadium, true)
+  assert.equal(capStadium.perim.hasHorizBars, false)
+  assert.equal(capStadium.perim.tlArcClass, 'sb-parc-cap-tl-dual')
+  assert.equal(capStadium.perim.trArcClass, 'sb-parc-cap-tr-dual')
+  assert.equal(capStadium.perim.blArcClass, 'sb-parc-cap-bl-dual')
+  assert.equal(capStadium.perim.brArcClass, 'sb-parc-cap-br-dual')
+  assert.equal(capStadium.cardPerim.hasHorizBars, true)
+
+  // 4. Boot compiled Standard Capsule Two-Page runtime with perimeter_ring and verify 4 stadium dome arcs mount cleanly
+  const fullBundlePath = path.join(__dirname, '../build/pages/garage/index.js')
+  const capTwoPage = bootCompiledPage(
+    fullBundlePath,
+    { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' },
+    { 'tall-two-page': 'on' }
+  )
+  const capHello = capTwoPage.sent.find(m => m.data && m.data.type === 'hello')
+  capTwoPage.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: capHello.data.id,
+      type: 'hello-reply',
+      protocol: 1,
+      phoneApp: '1.1.2',
+      brand: 'GALAXY',
+      vehicleId: 'v_yao8',
+      bandDisplay: { twoPage: true, revision: 2 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image', 'car_image_v1'],
+      dial: {
+        rev: 6,
+        capStyle: 'perimeter_ring',
+        capCar: 'headlight_crop',
+        ringCh: 'dual',
+        ringPct: 58,
+        ringSubPct: 88
+      }
+    })
+  })
+  capTwoPage.advance(300)
+  const capStatus = capTwoPage.sent.filter(m => m.data && m.data.type === 'status').pop()
+  capTwoPage.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: capStatus.data.id,
+      type: 'reply',
+      mode: 'live',
+      status: 'ready',
+      brand: 'GALAXY',
+      vehicleId: 'v_yao8',
+      vehicleName: '星耀8',
+      vehicle: {
+        totalKm: 1303,
+        electricPercent: 58,
+        fuelPercent: 88,
+        motion: '已驻车',
+        updatedLabel: '刚刚',
+        updatedAt: 1795482900000
+      },
+      mapped: ['lock', 'find', 'climate', 'trunk'],
+      available: ['lock', 'find', 'climate', 'trunk'],
+      dial: {
+        rev: 6,
+        capStyle: 'perimeter_ring',
+        capCar: 'headlight_crop',
+        ringCh: 'dual',
+        ringPct: 58,
+        ringSubPct: 88
+      }
+    })
+  })
+  capTwoPage.advance(300)
+  const visibleNodes = capTwoPage.renderVisible()
+  const stadiumArcs = visibleNodes.filter(n => n.tag === 'progress' && n.classes.includes('sb-parc-cap'))
+  assert.equal(stadiumArcs.length, 4, 'Capsule two-page perimeter_ring must mount 4 semicircular dome quadrant arcs')
+  assert.ok(visibleNodes.some(n => n.classes.includes('sb-perim-cap-vbars-row')))
 })

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /** The phone core is the only caller allowed to dispatch a resolved control. */
@@ -234,6 +235,7 @@ final class ActionRouter {
         final long galaxySession;
         final long manualSequence;
         final long preOfficialUpdatedAtMs;
+        final String preCoreSignature;
         final long diagTraceId;
         final ControlReceipts.Entry receipt;
         boolean sharedConfirmation;
@@ -241,6 +243,32 @@ final class ActionRouter {
         boolean sawNonFailureDetail;
         String observedOfficialFailure = "";
         ReadBackVerdict readBackVerdict = ReadBackVerdict.NO_UPDATE;
+        WidgetReadBackJudge.Verdict unifiedVerdict = WidgetReadBackJudge.Verdict.NO_UPDATE;
+
+        void applyUnifiedVerdict(WidgetReadBackJudge.Verdict next) {
+            if (next == null) return;
+            if (next == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.VEHICLE_MISMATCH;
+                return;
+            }
+            if (next == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
+                return;
+            }
+            if (this.unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                return;
+            }
+            if (next == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+            } else if (next == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
+                    && this.unifiedVerdict != WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+            }
+        }
 
         PendingControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
             this.dispatch = dispatch;
@@ -253,7 +281,9 @@ final class ActionRouter {
             this.exclusive = exclusive;
             this.clicked = clicked;
             this.sawNonFailureDetail = extractOfficialControlFailure(dispatch.initialDetail()).isEmpty();
-            this.preOfficialUpdatedAtMs = app.widgets == null ? 0L : app.widgets.read().updatedAt();
+            VehicleStatus preReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
+            this.preOfficialUpdatedAtMs = preReading.updatedAt();
+            this.preCoreSignature = WidgetReadBackJudge.buildSettledCoreSignature(preReading, dispatch.initialDetail());
             this.diagTraceId = beginControlMicroTrace(dispatch, clicked);
             String vehicle = dispatch.vehicleId();
             if (vehicle == null || vehicle.isBlank()) vehicle = app.activeVehicleId();
@@ -681,43 +711,19 @@ final class ActionRouter {
                 for (PendingControl flight : flights) {
                     Dispatch sent = flight.dispatch;
                     if (sent.cardId() != id) continue;
-                    if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
-                        if (lynkLockReadBack(sent)) {
-                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
-                            finishControlObservation(flight, true);
-                            continue;
-                        }
-                    } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
-                        if (genericLockReadBack(sent)
-                                || (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
-                                && separateProximityLockReadBack(sent, activeVehId, liveReading))) {
-                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
-                            finishControlObservation(flight, true);
-                            continue;
-                        }
-                    } else {
-                        ReadBackVerdict verdict = evaluateReadBack(
-                                current.get(sent.action()),
-                                sent,
-                                activeVehId,
-                                liveReading.updatedAt(),
-                                liveReading.motion(),
-                                app.widgets.hasValidReading(sent.cardId()));
-                        if (verdict == ReadBackVerdict.VEHICLE_MISMATCH) {
-                            inFlight.remove(flight.function, flight);
-                            publishRelayBusy();
-                            flight.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
-                            main.removeCallbacks(flight.timeout);
-                            continue;
-                        }
-                        if (verdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
-                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
-                            finishControlObservation(flight, true);
-                            continue;
-                        }
-                        if (verdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY) {
-                            flight.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
-                        }
+                    WidgetReadBackJudge.Verdict verdict = evaluateLiveFlightReadBack(
+                            flight, current, liveReading, activeVehId);
+                    if (verdict == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                        inFlight.remove(flight.function, flight);
+                        publishRelayBusy();
+                        flight.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
+                        main.removeCallbacks(flight.timeout);
+                        continue;
+                    }
+                    flight.applyUnifiedVerdict(verdict);
+                    if (verdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                        finishControlObservation(flight, true);
+                        continue;
                     }
                     if (flight.clicked) {
                         String currentDetail = liveReading.motion();
@@ -1151,6 +1157,14 @@ final class ActionRouter {
     static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard,
                                           boolean bypassMissingRefreshButton, boolean minutePrecision,
                                           long previousTime, long updatedAt, long ageMs, long elapsedMs) {
+        return canAcceptRefreshResult(state, canUseCachedCard, bypassMissingRefreshButton,
+                minutePrecision, false, previousTime, updatedAt, ageMs, elapsedMs);
+    }
+
+    static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard,
+                                          boolean bypassMissingRefreshButton, boolean minutePrecision,
+                                          boolean contentChanged,
+                                          long previousTime, long updatedAt, long ageMs, long elapsedMs) {
         if (elapsedMs < 0L || elapsedMs > REFRESH_CALLBACK_LIMIT_MS) return false;
         boolean cachedFreshCard = "cached".equals(state) && canUseCachedCard;
         boolean allowStaleWithoutRefreshButton = cachedFreshCard && bypassMissingRefreshButton;
@@ -1160,7 +1174,7 @@ final class ActionRouter {
         }
         if (updatedAt <= 0L || updatedAt < previousTime) return false;
         if (!"refreshed".equals(state) && !cachedFreshCard) return false;
-        boolean sameTimeAllowed = minutePrecision || cachedFreshCard;
+        boolean sameTimeAllowed = minutePrecision || contentChanged || cachedFreshCard;
         return updatedAt > previousTime || sameTimeAllowed;
     }
 
@@ -1195,7 +1209,9 @@ final class ActionRouter {
         String vehicle = hasVehicleName ? widgets.liVehicle() : "";
         CarImage.Packaged beforeImage = hasVehicleName ? null : widgets.carImage();
         String beforeImageHash = beforeImage == null ? "" : beforeImage.hash();
-        long previousTime = widgets.read().updatedAt();
+        VehicleStatus beforeReading = widgets.read();
+        long previousTime = beforeReading.updatedAt();
+        String beforeCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(beforeReading, "");
         long started = SystemClock.elapsedRealtime();
         widgets.refresh((state, note) -> {
             var reading = widgets.read();
@@ -1205,10 +1221,13 @@ final class ActionRouter {
             boolean bypassMissingRefresh = app.brand.controls != null && widgets.canBypassMissingRefreshButton();
             boolean minutePrecision = (app.brand.controls != null && app.brand.controls.minutePrecision())
                     || BrandPack.hasRelativeTimestampPrecision(reading.updatedLabel());
+            String afterCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, beforeReading.motion());
+            boolean contentChanged = !beforeCoreSig.equals(afterCoreSig)
+                    || WidgetReadBackJudge.CONTENT_REFRESHED_NOTE.equals(note);
             if (generation != liGeneration || !entryReady.getAsBoolean() || !app.isArmed()
                     || widgets != app.widgets || card != widgets.primary()
                     || !canAcceptRefreshResult(state, canUseCached, bypassMissingRefresh, minutePrecision,
-                            previousTime, reading.updatedAt(), age, elapsed)) {
+                            contentChanged, previousTime, reading.updatedAt(), age, elapsed)) {
                 result.accept("blocked", refreshFailureMessage(brandName, state, elapsed, age));
                 return;
             }
@@ -1353,8 +1372,9 @@ final class ActionRouter {
             return;
         }
         DispatchResult sent = executeDispatchControl(authorized);
-        recordDispatch(authorized.entry().name(), authorized.action().id, sent.state(), sent.note());
-        boolean waitPrompt = app.brand.requiresSecondTap(authorized.action());
+        recordAuthorizedDispatch(authorized, sent);
+        boolean waitPrompt = authorized != null && authorized.action() != null
+                && app.brand.requiresSecondTap(authorized.action());
         if (!"dispatched".equals(sent.state()) || !waitPrompt) {
             result.accept(sent.state(), sent.note());
             return;
@@ -1813,11 +1833,80 @@ final class ActionRouter {
                 stillEligible, canConfirm, allowStaleForLock, allowDisconnectGrace, false);
     }
 
+    static String nonEmptyAutoLockReason(String reason, String fallback) {
+        return (reason != null && !reason.isEmpty()) ? reason : fallback;
+    }
+
+    static String validateSeparateAutoLockTarget(CarAction checkAction,
+                                                 BrandAdapter.Target checkTarget,
+                                                 ControlDirection requestedDirection,
+                                                 String checkReason,
+                                                 String missingTargetFallback) {
+        if (requestedDirection != ControlDirection.LOCK && requestedDirection != ControlDirection.UNLOCK) {
+            return "不支持的车控方向";
+        }
+        if (checkAction == null || checkTarget == null) {
+            return nonEmptyAutoLockReason(checkReason, missingTargetFallback);
+        }
+        return "";
+    }
+
+    static String validateStatefulAutoLockTarget(CarAction checkAction,
+                                                 BrandAdapter.Target checkTarget,
+                                                 ControlDirection checkDirection,
+                                                 ControlDirection requestedDirection,
+                                                 boolean inferredOverride,
+                                                 String checkReason,
+                                                 String missingTargetFallback,
+                                                 String directionMismatchFallback) {
+        if (requestedDirection != ControlDirection.LOCK && requestedDirection != ControlDirection.UNLOCK) {
+            return "不支持的车控方向";
+        }
+        if (checkAction == null || checkTarget == null) {
+            return nonEmptyAutoLockReason(checkReason, missingTargetFallback);
+        }
+        boolean directionMatches = checkDirection == requestedDirection
+                || (inferredOverride && requestedDirection == ControlDirection.UNLOCK && checkDirection != null);
+        if (!directionMatches) {
+            return nonEmptyAutoLockReason(checkReason, directionMismatchFallback);
+        }
+        return "";
+    }
+
+    static boolean matchesDispatchedProximityWidgetTarget(CarAction authorizedAction,
+                                                          BrandAdapter.Target authorizedTarget,
+                                                          ControlDirection authorizedDirection,
+                                                          boolean allowStaleLock,
+                                                          boolean separateButtons,
+                                                          CarAction liveAction,
+                                                          BrandAdapter.Target liveTarget,
+                                                          ControlDirection liveDirection) {
+        if (authorizedAction == null || authorizedTarget == null || authorizedDirection == null
+                || liveAction == null || liveTarget == null) {
+            return false;
+        }
+        if (liveAction != authorizedAction || !Objects.equals(authorizedTarget, liveTarget)) {
+            return false;
+        }
+        if (separateButtons) {
+            return true;
+        }
+        return liveDirection == authorizedDirection
+                || (allowStaleLock && authorizedDirection == ControlDirection.UNLOCK && liveDirection != null);
+    }
+
+    static boolean hasValidAuthorizedTargetParts(Object entry, CarAction action, BrandAdapter.Target target) {
+        return entry != null && action != null && target != null;
+    }
+
     DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
                                        boolean requireConfirmedLock, long minimumLockObservedAt, BooleanSupplier stillEligible,
                                        BooleanSupplier canConfirm, boolean allowStaleForLock, boolean allowDisconnectGrace,
                                        boolean allowInferredStaleUnlock) {
-        if (!app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
+        if (run == null
+                || (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK)
+                || stillEligible == null
+                || !app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或本车距离证据已失效");
         }
         if (SystemClock.elapsedRealtime() < nextLynkKeyActionAt || controlPause() != ControlPause.NONE
@@ -1831,13 +1920,20 @@ final class ActionRouter {
                 ? direction : null;
         boolean inferredOverride = staleDirection != null && allowInferredStaleUnlock;
         var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection, inferredOverride);
+        if (check == null) {
+            return new DispatchResult("blocked", "领克小组件车锁按钮不可用");
+        }
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
+        if (check.action() == null || check.target() == null) {
+            return new DispatchResult("blocked",
+                    nonEmptyAutoLockReason(check.reason(), "领克小组件车锁按钮不可用"));
+        }
         if (staleDirection == null && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
             return new DispatchResult("readback", "等待连上本车后的官方锁态");
         }
         Dispatch last = lastLynkAutoDispatch;
         long staleCooldownMs = confirmations.switchStateCheckEnabled() ? 45_000L : 15_000L;
-        if (last != null && check.target() != null && check.target().cardId() == last.cardId()
+        if (last != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
             if (staleDirection == null || System.currentTimeMillis() - last.dispatchedWall() < staleCooldownMs) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
@@ -1849,8 +1945,13 @@ final class ActionRouter {
         if (requireConfirmedLock && !Boolean.TRUE.equals(check.locked()) && !inferredOverride) {
             return new DispatchResult("blocked", "领克小组件尚未确认车辆已锁");
         }
-        if ((check.direction() != direction && !inferredOverride) || !stillEligible.getAsBoolean()) {
-            return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或本车距离证据已变化" : check.reason());
+        String statefulTargetBlock = validateStatefulAutoLockTarget(
+                check.action(), check.target(), check.direction(), direction, inferredOverride,
+                check.reason(), "领克小组件车锁按钮不可用", "车锁方向或本车距离证据已变化");
+        if (!statefulTargetBlock.isEmpty() || !stillEligible.getAsBoolean()) {
+            return new DispatchResult("blocked", !statefulTargetBlock.isEmpty()
+                    ? statefulTargetBlock
+                    : nonEmptyAutoLockReason(check.reason(), "车锁方向或本车距离证据已变化"));
         }
         var result = dispatchControl(new AuthorizedTarget(LegacyEntry.LYNK_PROXIMITY, null, check.action(),
                 check.target(), LynkConfirmation.forLockDirection(direction), null, direction, canConfirm,
@@ -1873,7 +1974,11 @@ final class ActionRouter {
                                           boolean allowStaleForLock,
                                           boolean allowDisconnectGrace,
                                           boolean allowInferredStaleUnlock) {
-        if (!app.genericKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
+        if (run == null
+                || (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK)
+                || stillEligible == null
+                || canConfirm == null
+                || !app.genericKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或蓝牙距离证据已失效");
         }
         if (GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)) {
@@ -1893,11 +1998,16 @@ final class ActionRouter {
         boolean inferredOverride = staleDirection != null && allowInferredStaleUnlock;
         long nowWall = System.currentTimeMillis();
         var check = app.widgets.checkGenericAutomaticLock(nowWall, direction, staleDirection, inferredOverride);
+        if (check == null) {
+            return new DispatchResult("blocked", "车锁按钮不可用");
+        }
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
 
         if (check.separateButtons()) {
-            if (check.action() == null || check.target() == null) {
-                return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁按钮不可用" : check.reason());
+            String separateTargetBlock = validateSeparateAutoLockTarget(
+                    check.action(), check.target(), direction, check.reason(), "车锁按钮不可用");
+            if (!separateTargetBlock.isEmpty()) {
+                return new DispatchResult("blocked", separateTargetBlock);
             }
             Dispatch last = lastGenericAutoDispatch;
             boolean sameManualEpoch = ledger.matchesManualSequence(lastGenericSeparateManualSeq);
@@ -1927,12 +2037,15 @@ final class ActionRouter {
             return result;
         }
 
+        if (check.action() == null || check.target() == null) {
+            return new DispatchResult("blocked", nonEmptyAutoLockReason(check.reason(), "车锁按钮不可用"));
+        }
         if (staleDirection == null && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
             return new DispatchResult("readback", "等待接近后的最新官方锁态");
         }
         Dispatch last = lastGenericAutoDispatch;
         long staleCooldownMs = confirmations.switchStateCheckEnabled() ? 45_000L : 15_000L;
-        if (last != null && check.target() != null && check.target().cardId() == last.cardId()
+        if (last != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
             if (staleDirection == null || nowWall - last.dispatchedWall() < staleCooldownMs) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
@@ -1944,8 +2057,13 @@ final class ActionRouter {
         if (requireConfirmedLock && !Boolean.TRUE.equals(check.locked()) && !inferredOverride) {
             return new DispatchResult("blocked", app.brand.name + "小组件尚未确认车辆已锁");
         }
-        if ((check.direction() != direction && !inferredOverride) || !stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
-            return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或距离证据已变化" : check.reason());
+        String statefulTargetBlock = validateStatefulAutoLockTarget(
+                check.action(), check.target(), check.direction(), direction, inferredOverride,
+                check.reason(), "车锁按钮不可用", "车锁方向或距离证据已变化");
+        if (!statefulTargetBlock.isEmpty() || !stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
+            return new DispatchResult("blocked", !statefulTargetBlock.isEmpty()
+                    ? statefulTargetBlock
+                    : nonEmptyAutoLockReason(check.reason(), "车锁方向或距离证据已变化"));
         }
         var result = dispatchGenericProximityControl(new AuthorizedTarget(
                 LegacyEntry.GENERIC_PROXIMITY, null, check.action(), check.target(), null, null,
@@ -1963,8 +2081,10 @@ final class ActionRouter {
     private DispatchResult dispatchGenericQuickOrProximityControl(AuthorizedTarget authorized, String resultPrefix) {
         long started = SystemClock.elapsedRealtime();
         DispatchResult sent = executeDispatchControl(authorized);
-        recordDispatch(authorized.entry().name(), authorized.action().id, sent.state(), sent.note());
-        if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(authorized.action())) {
+        recordAuthorizedDispatch(authorized, sent);
+        if ("dispatched".equals(sent.state())
+                && authorized != null && authorized.action() != null
+                && app.brand.requiresSecondTap(authorized.action())) {
             BooleanSupplier confirmReady = authorized.confirmationSource() != null
                     ? authorized.confirmationSource() : app::isArmed;
             scheduleSecondTapPending(authorized, "", started, confirmReady,
@@ -2226,16 +2346,26 @@ final class ActionRouter {
         if ("dispatched".equals(result.state())) {
             result = new DispatchResult(result.state(), "已转交" + app.brand.name + "，请核对车况");
         }
-        recordDispatch(authorized.entry().name(), authorized.action().id, result.state(), result.note());
+        recordAuthorizedDispatch(authorized, result);
         return result;
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {
-if (app.brand.externalControl())
+        if (app.brand.externalControl()) {
             return new DispatchResult("blocked", "请在手机或穿戴端确认" + externalCarBrand() + "操作");
+        }
         DispatchResult result = executeDispatchControl(authorized);
-        recordDispatch(authorized.entry().name(), authorized.action().id, result.state(), result.note());
+        recordAuthorizedDispatch(authorized, result);
         return result;
+    }
+
+    private void recordAuthorizedDispatch(AuthorizedTarget authorized, DispatchResult result) {
+        if (result == null) return;
+        String entryName = (authorized == null || authorized.entry() == null)
+                ? "UNKNOWN" : authorized.entry().name();
+        String actionId = (authorized == null || authorized.action() == null)
+                ? "unknown" : authorized.action().id;
+        recordDispatch(entryName, actionId, result.state(), result.note());
     }
 
     private void recordDispatch(String entry, String action, String state, String note) {
@@ -2263,6 +2393,10 @@ if (app.brand.externalControl())
     }
 
     private DispatchResult executeDispatchControl(AuthorizedTarget authorized) {
+        if (authorized == null
+                || !hasValidAuthorizedTargetParts(authorized.entry(), authorized.action(), authorized.target())) {
+            return new DispatchResult("blocked", "车控目标无效，请核对卡片按钮");
+        }
         boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME
                 && authorized.voiceTitle() != null && !authorized.voiceTitle().isEmpty();
         GalaxyProximity proximity = app.loadedCarKey();
@@ -2273,7 +2407,9 @@ if (app.brand.externalControl())
             case PHONE_KEY -> canUseGalaxyPhoneKey();
             case QUICK_ISLAND -> canUseQuickIsland();
             case QUICK_TILE -> tileAuthorized();
-            case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
+            case PROXIMITY -> proximity != null && proximity.running()
+                    && authorized.target().direction() != null
+                    && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
             case GENERIC_PROXIMITY -> canDispatchGenericWidget(authorized);
         };
@@ -2311,7 +2447,7 @@ if (app.brand.externalControl())
                 case PHONE_WIDGET -> app::isArmed;
                 case QUICK_TILE -> this::tileAuthorized;
                 case QUICK_ISLAND -> this::canUseQuickIsland;
-                case LYNK_PROXIMITY -> authorized.confirmationSource();
+                case LYNK_PROXIMITY -> authorized.confirmationSource() != null ? authorized.confirmationSource() : () -> false;
                 default -> () -> app.hasService() && app.link.isCurrent(authorized.session());
             };
             attempt = legacyLynk.prepare(target, authorized.expected(), confirmationReady);
@@ -3239,25 +3375,43 @@ if (app.brand.externalControl())
     }
 
     private boolean canDispatchLynkWidget(AuthorizedTarget authorized) {
+        if (authorized == null
+                || !hasValidAuthorizedTargetParts(authorized.entry(), authorized.action(), authorized.target())
+                || authorized.proximityDirection() == null) {
+            return false;
+        }
         var run = app.lynkKey.run();
-        if (!app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
-                || !(app.widgets instanceof LynkWidgets widgets)) return false;
+        if (run == null || !app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
+                || !(app.widgets instanceof LynkWidgets widgets)) {
+            return false;
+        }
         boolean connected = app.lynkKey.connectedForControl(run)
-                || authorized.allowDisconnectLock() && authorized.proximityDirection() == ControlDirection.LOCK
-                        && app.lynkKey.readyForDisconnectLock(run);
+                || (authorized.allowDisconnectLock() && authorized.proximityDirection() == ControlDirection.LOCK
+                        && app.lynkKey.readyForDisconnectLock(run));
         if (!connected) return false;
         ControlDirection staleDirection = authorized.allowStaleLock() ? authorized.proximityDirection() : null;
         var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection,
                 authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK);
-        return (check.direction() == authorized.proximityDirection()
-                || authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK)
-                && check.action() == authorized.action()
-                && authorized.target().equals(check.target());
+        if (check == null) return false;
+        return matchesDispatchedProximityWidgetTarget(
+                authorized.action(),
+                authorized.target(),
+                authorized.proximityDirection(),
+                authorized.allowStaleLock(),
+                false,
+                check.action(),
+                check.target(),
+                check.direction());
     }
 
     private boolean canDispatchGenericWidget(AuthorizedTarget authorized) {
+        if (authorized == null
+                || !hasValidAuthorizedTargetParts(authorized.entry(), authorized.action(), authorized.target())
+                || authorized.proximityDirection() == null) {
+            return false;
+        }
         var run = app.genericKey.run();
-        if (!app.genericKey.current(run) || !run.enabled(authorized.proximityDirection())
+        if (run == null || !app.genericKey.current(run) || !run.enabled(authorized.proximityDirection())
                 || GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)
                 || app.widgets == null) {
             return false;
@@ -3266,13 +3420,16 @@ if (app.brand.externalControl())
         var check = app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(),
                 authorized.proximityDirection(), staleDirection,
                 authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK);
-        if (check.separateButtons()) {
-            return check.action() == authorized.action() && authorized.target().equals(check.target());
-        }
-        return (check.direction() == authorized.proximityDirection()
-                || (authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK))
-                && check.action() == authorized.action()
-                && authorized.target().equals(check.target());
+        if (check == null) return false;
+        return matchesDispatchedProximityWidgetTarget(
+                authorized.action(),
+                authorized.target(),
+                authorized.proximityDirection(),
+                authorized.allowStaleLock(),
+                check.separateButtons(),
+                check.action(),
+                check.target(),
+                check.direction());
     }
 
     private long beginControlMicroTrace(Dispatch dispatch, boolean clicked) {
@@ -3551,12 +3708,40 @@ if (app.brand.externalControl())
         if (!inFlight.remove(pending.function, pending)) return;
         publishRelayBusy();
         main.removeCallbacks(pending.timeout);
-        completeControlMicroTrace(pending, confirming, widgetUpdated, timedOut);
+        if (!confirming
+                && pending.observedOfficialFailure.isEmpty()
+                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                && app != null
+                && app.widgets != null) {
+            Map<CarAction, BrandAdapter.Control> latestControls;
+            try {
+                latestControls = app.activeBrand().resolve();
+            } catch (RuntimeException unavailable) {
+                latestControls = Map.of();
+            }
+            VehicleStatus latestReading = app.widgets.read();
+            WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
+                    pending, latestControls, latestReading, app.activeVehicleId());
+            if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                pending.applyUnifiedVerdict(finalVerdict);
+            }
+        }
+        boolean effectiveWidgetUpdated = widgetUpdated
+                || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED
+                || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM;
+        boolean effectiveTimedOut = timedOut
+                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED;
+        completeControlMicroTrace(pending, confirming, effectiveWidgetUpdated, effectiveTimedOut);
         if (!confirming || pending.confirmationSubmitted || pending.sharedConfirmation) {
-            pending.receipt.finish(ControlReceipts.outcome(confirming, pending.confirmationSubmitted,
+            pending.receipt.finish(ControlReceipts.outcomeForVerdict(
+                    confirming,
+                    pending.confirmationSubmitted,
                     !pending.observedOfficialFailure.isEmpty(),
-                    pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE,
-                    widgetUpdated, timedOut));
+                    pending.unifiedVerdict,
+                    effectiveWidgetUpdated,
+                    effectiveTimedOut));
         }
         if (finished.entry() == LegacyEntry.PROXIMITY && pending.clicked && !confirming && widgetUpdated
                 && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
@@ -3681,7 +3866,12 @@ if (app.brand.externalControl())
             else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
         } else if (voice != null
                 && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
-            app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, "已转交，结果待核对");
+            String voicePendingNote = pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED
+                    ? WidgetReadBackJudge.CONTENT_REFRESHED_NOTE
+                    : (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
+                            ? WidgetReadBackJudge.PENDING_CONFIRM_PROMPT
+                            : "已转交，结果待核对");
+            app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, voicePendingNote);
         } else if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
             if (!lynkObservationCurrent(pending)) return;
             if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
@@ -3779,6 +3969,14 @@ if (app.brand.externalControl())
                 app.changed();
             }
         } else {
+            if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                app.setResult(WidgetReadBackJudge.CONTENT_REFRESHED_NOTE);
+                return;
+            }
+            if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
+                app.setResult(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT);
+                return;
+            }
             if (timedOut) {
                 String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                 if (!weakWifi.isEmpty()) {
@@ -3840,37 +4038,20 @@ if (app.brand.externalControl())
                                                      boolean hasValidReading,
                                                      boolean cardLoading) {
         if (dispatched == null || !hasValidReading || cardLoading) return false;
-        if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) return false;
-        boolean revisionAdvanced = currentRevision > dispatched.widgetRevision();
-        boolean readingAdvanced = currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt > dispatched.initialReadingUpdatedAt();
-        if (!revisionAdvanced && !readingAdvanced) return false;
-        if (dispatched.initialReadingUpdatedAt() > 0L
-                && currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt < dispatched.initialReadingUpdatedAt()) {
-            return false;
-        }
-        if (!extractOfficialControlFailure(currentMotionText).isEmpty()) return false;
-        ControlDirection desired = resolveLockOrUnlockDirection(
-                dispatched.action(),
-                dispatched.phoneLockDirection(),
-                dispatched.targetDirection(),
-                GenericKeyEligibility.LockMode.SEPARATE_BUTTONS);
-        if (desired != ControlDirection.LOCK && desired != ControlDirection.UNLOCK) return false;
-        Boolean preLocked = parseExplicitMotionLockState(dispatched.initialDetail());
-        Boolean postLocked = parseExplicitMotionLockState(currentMotionText);
-        if (desired == ControlDirection.UNLOCK) {
-            return Boolean.FALSE.equals(postLocked)
-                    && (!Boolean.FALSE.equals(preLocked) || readingAdvanced);
-        }
-        if (Boolean.TRUE.equals(postLocked)) {
-            return !Boolean.TRUE.equals(preLocked) || readingAdvanced;
-        }
-        // Brands such as GWM display an explicit unlocked banner ("车辆已解锁") while unlocked
-        // and clear motion text to "" on a newer valid non-loading frame once locking succeeds.
-        return revisionAdvanced
-                && Boolean.FALSE.equals(preLocked)
-                && (currentMotionText == null || currentMotionText.trim().isEmpty());
+        return WidgetReadBackJudge.evaluateControl(
+                dispatched,
+                currentVehicleId,
+                null,
+                currentRevision,
+                currentReadingUpdatedAt,
+                "",
+                "",
+                currentMotionText,
+                hasValidReading,
+                cardLoading,
+                false,
+                true,
+                false) == WidgetReadBackJudge.Verdict.TARGET_MATCHED;
     }
 
     static boolean shouldRollBackSeparateLockStillExplicitlyUnlocked(
@@ -3905,15 +4086,60 @@ if (app.brand.externalControl())
     }
 
     private static Boolean parseExplicitMotionLockState(String motion) {
-        if (motion == null || motion.isEmpty()) return null;
-        if (motion.contains("未锁") || motion.contains("未上锁")
-                || motion.contains("未闭锁") || motion.contains("已解锁")) {
-            return Boolean.FALSE;
+        return WidgetReadBackJudge.parseExplicitMotionLockState(motion);
+    }
+
+    private WidgetReadBackJudge.Verdict evaluateLiveFlightReadBack(
+            PendingControl flight,
+            Map<CarAction, BrandAdapter.Control> currentControls,
+            VehicleStatus liveReading,
+            String activeVehicleId) {
+        Dispatch sent = flight.dispatch;
+        VehicleStatus reading = liveReading == null ? VehicleStatus.EMPTY : liveReading;
+        BrandAdapter.Control updated = currentControls == null ? null : currentControls.get(sent.action());
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        long currentCardRev = (card != null && card.id == sent.cardId())
+                ? app.widgets.revision(card)
+                : -1L;
+        boolean hasValidReading = app.widgets != null && app.widgets.hasValidReading(sent.cardId());
+        boolean cardLoading = app.widgets != null && app.widgets.isLoadingPrimaryCard();
+        boolean slotLoading = updated != null && "loading".equals(updated.slotState());
+        boolean periodicRedrawNoise = app.brand != null && app.brand.hasPeriodicRedrawNoise();
+        String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, sent.initialDetail());
+
+        boolean separateMode = false;
+        boolean externalConfirmed = false;
+        if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
+            externalConfirmed = lynkLockReadBack(sent);
+        } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
+            separateMode = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS;
+            if (!separateMode) {
+                externalConfirmed = genericLockReadBack(sent);
+            }
+        } else if (app.brand == BrandConfig.GALAXY && sent.phoneLockDirection() != null && app.isArmed()) {
+            BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
+            externalConfirmed = observed != null
+                    && observed.cardId() == sent.cardId()
+                    && observed.slot().equals(sent.slot())
+                    && currentCardRev > sent.widgetRevision()
+                    && observed.direction() != null
+                    && observed.direction() != sent.phoneLockDirection();
         }
-        if (motion.contains("已锁") || motion.contains("已上锁") || motion.contains("已闭锁")) {
-            return Boolean.TRUE;
-        }
-        return null;
+
+        return WidgetReadBackJudge.evaluateControl(
+                sent,
+                activeVehicleId,
+                updated,
+                currentCardRev,
+                reading.updatedAt(),
+                flight.preCoreSignature,
+                currentCoreSig,
+                reading.motion(),
+                hasValidReading,
+                cardLoading || slotLoading,
+                externalConfirmed,
+                separateMode,
+                periodicRedrawNoise);
     }
 
     static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
@@ -3922,6 +4148,17 @@ if (app.brand.externalControl())
                                             long currentReadingUpdatedAt,
                                             String currentMotionText,
                                             boolean hasValidReading) {
+        return evaluateReadBack(updated, dispatched, currentVehicleId,
+                currentReadingUpdatedAt, currentMotionText, hasValidReading, false);
+    }
+
+    static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
+                                            Dispatch dispatched,
+                                            String currentVehicleId,
+                                            long currentReadingUpdatedAt,
+                                            String currentMotionText,
+                                            boolean hasValidReading,
+                                            boolean periodicRedrawNoise) {
         if (dispatched == null) return ReadBackVerdict.NO_UPDATE;
         if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) {
             return ReadBackVerdict.VEHICLE_MISMATCH;
@@ -3933,41 +4170,26 @@ if (app.brand.externalControl())
                 || !target.slot().equals(dispatched.slot())) {
             return ReadBackVerdict.NO_UPDATE;
         }
-        boolean revisionAdvanced = target.revision() > dispatched.widgetRevision();
-        boolean slotKeyChanged = !target.key().equals(dispatched.targetKey());
-        boolean readingAdvanced = hasValidReading
-                && currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt > dispatched.initialReadingUpdatedAt();
-        if (!slotKeyChanged && !readingAdvanced && !revisionAdvanced) {
-            return ReadBackVerdict.NO_UPDATE;
-        }
-        boolean timestampRegressed = hasValidReading
-                && dispatched.initialReadingUpdatedAt() > 0L
-                && currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt < dispatched.initialReadingUpdatedAt();
-        if (timestampRegressed) {
-            return ReadBackVerdict.REFRESHED_PENDING_VERIFY;
-        }
-        // 1. Stateful single-button toggle: verify actual direction flip (not merely icon/title loading redraw).
-        if (dispatched.targetDirection() != null
-                && !updated.statelessTap()
-                && target.direction() != null
-                && target.direction() != dispatched.targetDirection()) {
-            return ReadBackVerdict.VERIFIED_TARGET_STATE;
-        }
-        // 2. Dedicated separate lock/unlock buttons: verify fresh reading motion explicitly matches target.
-        if (readingAdvanced && (dispatched.action() == CarAction.LOCK || dispatched.action() == CarAction.UNLOCK)) {
-            ControlDirection desired = dispatched.action() == CarAction.UNLOCK
-                    ? ControlDirection.UNLOCK : dispatched.targetDirection();
-            Boolean locked = parseExplicitMotionLockState(currentMotionText);
-            if (desired == ControlDirection.LOCK && Boolean.TRUE.equals(locked)) {
-                return ReadBackVerdict.VERIFIED_TARGET_STATE;
-            }
-            if (desired == ControlDirection.UNLOCK && Boolean.FALSE.equals(locked)) {
-                return ReadBackVerdict.VERIFIED_TARGET_STATE;
-            }
-        }
-        return ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+        WidgetReadBackJudge.Verdict verdict = WidgetReadBackJudge.evaluateControl(
+                dispatched,
+                currentVehicleId,
+                updated,
+                target.revision(),
+                currentReadingUpdatedAt,
+                "",
+                "",
+                currentMotionText,
+                hasValidReading,
+                false,
+                false,
+                false,
+                periodicRedrawNoise);
+        return switch (verdict) {
+            case VEHICLE_MISMATCH -> ReadBackVerdict.VEHICLE_MISMATCH;
+            case TARGET_MATCHED -> ReadBackVerdict.VERIFIED_TARGET_STATE;
+            case REFRESHED_CONTENT_CHANGED, REDRAWN_PENDING_CONFIRM -> ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+            case OFFICIAL_FAILURE, NO_UPDATE -> ReadBackVerdict.NO_UPDATE;
+        };
     }
 
     private void receipt(WearTransport.Session session, BandMessage request, String state, String note) {
@@ -4098,8 +4320,9 @@ if (app.brand.externalControl())
         if (control == null) return unmappedMessage;
         if (liveNotice != null && !liveNotice.isEmpty()) return liveNotice;
         if (isControlUsableWithStatePolicy(control, switchStateCheck)) return "";
-        return ControlPolicy.decorateWearDirectionBlockReason(
+        String decorated = ControlPolicy.decorateWearDirectionBlockReason(
                 control.blockedReason(), GarageApp.isDirectionUnknownBlock(control), switchStateCheck);
+        return (decorated == null || decorated.isEmpty()) ? unmappedMessage : decorated;
     }
 
     private String wearBlockedReason(BrandAdapter.Control control) {
@@ -4113,7 +4336,10 @@ if (app.brand.externalControl())
     private String voiceBlockedReason(CarAction action, BrandAdapter.Control control) {
         String notice = liveControlNotice(manualControlPause(action, control), false);
         if (!notice.isEmpty()) return notice;
-        return control == null ? UNMAPPED.replace("银河", app.brand.name) : control.blockedReason();
+        String unmapped = UNMAPPED.replace("银河", app.brand.name);
+        if (control == null) return unmapped;
+        String blocked = control.blockedReason();
+        return (control.target() == null && (blocked == null || blocked.isEmpty())) ? unmapped : blocked;
     }
 
     private PowerManager.WakeLock acquireScreenOffRefreshWakeLock() {

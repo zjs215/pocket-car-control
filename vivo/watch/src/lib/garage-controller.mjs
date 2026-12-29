@@ -153,6 +153,7 @@ export function createGarageController(options) {
     squareSecondaryFillClass: 'sq-fill-ev',
     squareBadgeText: '',
     squareBadgeToneClass: 'sq-badge-ev',
+    squarePerim: initialSquareDial.perim,
     isSquareBentoLayout: false,
     isSquareHudLayout: false,
     squareHudSlots: [],
@@ -351,6 +352,7 @@ export function createGarageController(options) {
         view.squareSecondaryFillClass = nextSq.secondaryFillClass
         view.squareBadgeText = nextSq.badgeText
         view.squareBadgeToneClass = nextSq.badgeToneClass
+        view.squarePerim = nextSq.perim
         view.isSquareBentoLayout = !!(!isRound && nextSq.sqLayout === 'bento_2x2')
         const hudActive = !!(!isRound && nextSq.sqLayout === 'hud_dock')
         view.isSquareHudLayout = hudActive

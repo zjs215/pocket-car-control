@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "AVATR",
   "name": "阿维塔",
-  "version": 1,
-  "minPhoneVersionCode": 185,
+  "version": 2,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "4.9.3",
   "packageName": "com.avatar.buyer.client",
   "provider": "com.avatar.car.ui.widget.CarWidgetProvider",
@@ -11,10 +11,10 @@
   "certificate": "2378587d71f6feb44575567889367c16d34112844d6cb52b62ffefb10197b596",
   "layout": "widget_car",
   "icon": {
-    "path": "avatr/v1/icon.webp",
+    "path": "avatr/v2/icon.webp",
     "sha256": "457ec9a77d9d92eb411e13211b2f074075c835d95b5c92f443869af184bff8f4"
   },
-  "changeNotes": "新增阿维塔 4x2 车控小组件试装适配：支持纯电与增程综合/分项续航、电量、哨兵与状态提示回读，支持车锁、空调、车窗、后备箱、前备厢、寻车六项车控，以及米家/小布语音与快捷磁贴。",
+  "changeNotes": "阿维塔 v2：补齐官方 4.9.3 4x2 小组件「充电口盖」（ic_charge_port_off_widget / ic_charge_port_off / ic_charge_port_on）开关识别与米家分方向语音指令支持（FB-261228-3VY2）。",
   "fields": {
     "login": "rl_no_login",
     "total": "tv_drive_km",
@@ -115,6 +115,17 @@
         ],
         "close": [
           "front_hatch_on"
+        ]
+      },
+      {
+        "id": "charge_port",
+        "label": "充电口盖",
+        "open": [
+          "charge_port_off_widget",
+          "charge_port_off"
+        ],
+        "close": [
+          "charge_port_on"
         ]
       },
       {

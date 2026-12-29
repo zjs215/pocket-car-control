@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "FENGSHEN",
   "name": "东风风神",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "4.8.3",
   "packageName": "com.dfcyc.app.dffs",
@@ -11,10 +11,10 @@
   "certificate": "67efecceffba214e1bfa41da26d407f8bf7e1ff19856c66c764873f83f14552e",
   "layout": "quickcontrol_app_middle_widget",
   "icon": {
-    "path": "fengshen/v1/icon.webp",
+    "path": "fengshen/v2/icon.webp",
     "sha256": "339673b579cdcb442130180ecbdf6d90194558eb014ad497bc3c35c02b29f439"
   },
-  "changeNotes": "新增东风风神 4.8.3 4x2 车控小组件（MiddleWidget）试装适配：支持续航、充电状态与电量、实车图及更新时间同步，支持车锁、后备箱、空调、降温、升温、除霜、车窗、天窗/遮阳帘、远程启动、哨兵与寻车十一项后台车控。",
+  "changeNotes": "东风风神 v2：补齐 MiddleWidget 四槽标签节点声明（tv1..tv4），配合手机端支持官方 tvEndurance 为 -- 时的无续航控制态车况兜底与四槽车控识别（FB-261228-B6HF/2NQP/WWAK/4Q5S）。",
   "fields": {
     "vehicleName": "tvName",
     "vehicleImage": "pic",
@@ -42,19 +42,23 @@
     "slots": [
       {
         "container": "llButton1",
-        "icon": "iv1"
+        "icon": "iv1",
+        "label": "tv1"
       },
       {
         "container": "llButton2",
-        "icon": "iv2"
+        "icon": "iv2",
+        "label": "tv2"
       },
       {
         "container": "llButton3",
-        "icon": "iv3"
+        "icon": "iv3",
+        "label": "tv3"
       },
       {
         "container": "llButton4",
-        "icon": "iv4"
+        "icon": "iv4",
+        "label": "tv4"
       }
     ],
     "actions": [

@@ -287,8 +287,9 @@ final class WearDialConfig {
 
     enum BandStyle {
         NONE("none", "关闭光轨", "无光轨"),
+        PERIMETER_RING("perimeter_ring", "贴边外圈环", "外圈环"),
         TWIN_RAIL("twin_rail", "双翼能量侧轨", "双翼侧轨"),
-        CROWN_ARC("crown_arc", "顶冠天际弧", "顶冠弧"),
+        CROWN_ARC("crown_arc", "上下天际弧", "天际弧"),
         SIDE_PILLAR("side_pillar", "胶囊液态立柱", "液态立柱");
 
         final String id;
@@ -398,12 +399,14 @@ final class WearDialConfig {
         STAR_RING("star_ring", "星环座舱", "270° 电量外圈 · 居中车图 · 沉浸底栏", PresetGroup.ROUND),
         DUAL_ORBIT("dual_orbit", "双能分弧", "左电右油双外弧 · 综合续航 · 增程插混推荐", PresetGroup.ROUND),
         CHRONO_TICKS("chrono_ticks", "极简环岛", "360° 刻度外圈 · 无车图大字 · 首屏环岛圆钮", PresetGroup.ROUND),
-        SQUIRCLE_BENTO("squircle_bento", "澎湃超椭圆", "G2 超椭圆流光框 · 2×2 毛玻璃方格", PresetGroup.SQUARE),
+        SQUIRCLE_BENTO("squircle_bento", "澎湃超椭圆", "G2 贴边外圈进度环 · 2×2 毛玻璃方格", PresetGroup.SQUARE),
         SQUARE_HUD("square_hud", "双轨全景舱", "左右电油双侧轨 · 全景车图 · 底部 HUD 坞", PresetGroup.SQUARE),
+        PRO_PERIMETER_RING("pro_perimeter_ring", "外圈窄矩舱", "贴边圆角外圈进度 · 左电右油双C环抱 · 标准整车", PresetGroup.RECT_BAND),
         PRO_TWIN_RAIL("pro_twin_rail", "双轨窄矩舱", "双翼油电侧轨 · 标准整车 · 手环 Pro 推荐", PresetGroup.RECT_BAND),
-        PRO_CROWN_AERO("pro_crown_aero", "天际窄矩舱", "顶冠油电天际弧 · 极简轮廓舱", PresetGroup.RECT_BAND),
+        PRO_CROWN_AERO("pro_crown_aero", "天际窄矩舱", "上电下油天际双弧 · 极简轮廓舱", PresetGroup.RECT_BAND),
         PRO_PILLAR_HUD("pro_pillar_hud", "窄矩立柱舱", "窄矩双能液态柱 · 大字续航 · 无车图", PresetGroup.RECT_BAND),
-        CAPSULE_HEADLIGHT("capsule_headlight", "胶囊前脸舱", "顶冠油电天际弧 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
+        CAPSULE_PERIMETER_RING("capsule_perimeter_ring", "胶囊跑道舱", "贴边跑道外圈进度 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
+        CAPSULE_HEADLIGHT("capsule_headlight", "胶囊前脸舱", "上电下油天际双弧 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
         CAPSULE_TWIN_RAIL("capsule_twin_rail", "胶囊双翼舱", "双翼油电侧轨 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
         CAPSULE_PILLAR("capsule_pillar", "胶囊立柱舱", "胶囊双能液态柱 · 大字续航 · 无车图省传输", PresetGroup.CAPSULE_BAND);
 
@@ -434,11 +437,11 @@ final class WearDialConfig {
         }
 
         static List<Preset> rectBandPresets() {
-            return List.of(PRO_TWIN_RAIL, PRO_CROWN_AERO, PRO_PILLAR_HUD);
+            return List.of(PRO_PERIMETER_RING, PRO_TWIN_RAIL, PRO_CROWN_AERO, PRO_PILLAR_HUD);
         }
 
         static List<Preset> capsuleBandPresets() {
-            return List.of(CAPSULE_HEADLIGHT, CAPSULE_TWIN_RAIL, CAPSULE_PILLAR);
+            return List.of(CAPSULE_PERIMETER_RING, CAPSULE_HEADLIGHT, CAPSULE_TWIN_RAIL, CAPSULE_PILLAR);
         }
 
         static List<Preset> smartBandPresets() {
@@ -900,6 +903,16 @@ final class WearDialConfig {
                                 SquareStyle.DUAL_RAIL, SquareLayout.HUD_DOCK,
                                 brandProfile.rectStyle(), brandProfile.rectCarView(),
                                 brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case PRO_PERIMETER_RING -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                BandStyle.PERIMETER_RING, BandCarView.STANDARD,
+                                brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
                 case PRO_TWIN_RAIL -> new Snapshot(
                         TextScale.MEDIUM,
                         revision + 1,
@@ -930,6 +943,16 @@ final class WearDialConfig {
                                 brandProfile.squareStyle(), brandProfile.squareLayout(),
                                 BandStyle.SIDE_PILLAR, BandCarView.STANDARD,
                                 brandProfile.capsuleStyle(), brandProfile.capsuleCarView()));
+                case CAPSULE_PERIMETER_RING -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, false, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels(),
+                                brandProfile.showSettings(),
+                                brandProfile.ringStyle(), RingMetric.AUTO, brandProfile.roundLayout(),
+                                brandProfile.squareStyle(), brandProfile.squareLayout(),
+                                brandProfile.rectStyle(), brandProfile.rectCarView(),
+                                BandStyle.PERIMETER_RING, BandCarView.HEADLIGHT_CROP));
                 case CAPSULE_HEADLIGHT -> new Snapshot(
                         TextScale.MEDIUM,
                         revision + 1,
@@ -1487,7 +1510,7 @@ final class WearDialConfig {
                 : active.ringMetric();
 
         boolean stylePrefersDual = active.ringStyle() == RingStyle.DUAL_SPLIT
-                || active.squareStyle() == SquareStyle.DUAL_RAIL
+                || active.squareStyle().isEnabled()
                 || active.rectStyle().isEnabled()
                 || active.capsuleStyle().isEnabled();
 
