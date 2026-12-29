@@ -466,6 +466,31 @@ final class WatchProtocol {
         return clean.isEmpty() ? "锁屏待续发已过期或已结束" : clean;
     }
 
+    static final String WATCH_APK_RELAY_FEATURE = "watch_apk_relay";
+    static final String WATCH_UPDATE_OFFER_TYPE = "watch_update_offer";
+    static final String WATCH_UPDATE_REQUEST_TYPE = "watch_update_request";
+    static final String WATCH_UPDATE_PROGRESS_TYPE = "watch_update_progress";
+    static final String PLATFORM_ANDROID_WATCH = "android_watch";
+
+    static boolean isWatchUpdateOffer(JSONObject message) {
+        return message != null
+                && message.optInt("v") == PROTOCOL
+                && WATCH_UPDATE_OFFER_TYPE.equals(message.optString("type"));
+    }
+
+    static JSONObject buildHelloRequest(String id, String watchVersion, int watchCode, boolean canInstallPackages)
+            throws JSONException {
+        JSONObject req = buildRequest(id, "hello", null, null, null, watchVersion);
+        if (watchCode > 0) {
+            req.put("bandCode", watchCode);
+        }
+        req.put("platform", PLATFORM_ANDROID_WATCH);
+        req.put("selfUpdate", new JSONObject()
+                .put("v", 1)
+                .put("canInstall", canInstallPackages));
+        return req;
+    }
+
     static JSONObject buildRequest(String id, String type, String action, String token,
                                    String controlDirection, String watchVersion) throws JSONException {
         JSONObject request = new JSONObject()
