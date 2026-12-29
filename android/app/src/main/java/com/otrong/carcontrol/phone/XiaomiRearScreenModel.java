@@ -91,7 +91,7 @@ final class XiaomiRearScreenModel {
 
     static String buildStep4VersionGuideBody() {
         return "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x）。"
-                + "若仍为 1.0.261210 之前的早期版本，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
+                + "背屏软件不是最新版的，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
                 + "』目录下载官方更新包（" + BrandCatalog.QUARK_SHARE_URL + "）。";
     }
     static final long DOUBLE_TAP_WINDOW_MS = 3_500L;
