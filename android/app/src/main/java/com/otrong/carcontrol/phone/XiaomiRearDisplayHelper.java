@@ -221,8 +221,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     private volatile int matchedRearDisplayId = -1;
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
-    private volatile int matchedRearWidthPx = 976;
-    private volatile int matchedRearHeightPx = 596;
+    private volatile int matchedRearWidthPx = 904;
+    private volatile int matchedRearHeightPx = 572;
     private volatile List<int[]> cachedRearCutoutRects = Collections.emptyList();
     private volatile Boolean cachedFocusAllowed;
     private volatile Boolean cachedMiuiKeyguardAllowed;
@@ -349,8 +349,12 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                         for (Rect r : rects) {
                             if (r == null || r.isEmpty()) continue;
                             if (portrait) {
-                                // Normalize portrait cutout coordinates into landscape rear-card orientation
-                                converted.add(new int[]{r.top, rawW - r.right, r.bottom, rawW - r.left});
+                                // Normalize portrait cutout coordinates into left-Deco landscape rear-card orientation
+                                if (r.top >= rawH * 0.55f) {
+                                    converted.add(new int[]{rawH - r.bottom, r.left, rawH - r.top, r.right});
+                                } else {
+                                    converted.add(new int[]{r.top, rawW - r.right, r.bottom, rawW - r.left});
+                                }
                             } else {
                                 converted.add(new int[]{r.left, r.top, r.right, r.bottom});
                             }

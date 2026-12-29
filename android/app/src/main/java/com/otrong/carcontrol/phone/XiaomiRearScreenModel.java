@@ -113,11 +113,13 @@ final class XiaomiRearScreenModel {
     static final int LENS_RING_BMP_W_PX = 136;
     static final int LENS_RING_BMP_H_PX = 252;
 
-    /** Calibrated baseline normalized dual-camera cutout centers & ring radius on Xiaomi 17/18 Pro (976x596 / 904x572). */
-    static final float DEFAULT_LENS_CX_RATIO = 0.1545f;
-    static final float DEFAULT_TOP_LENS_CY_RATIO = 0.2420f;
-    static final float DEFAULT_BOT_LENS_CY_RATIO = 0.7530f;
-    static final float DEFAULT_LENS_RING_RADIUS_H_RATIO = 0.2245f;
+    /** Hardware-verified dual-camera cutout centers & ring radius calibrated on real Xiaomi 17 Pro (904x572) & 17 Pro Max / 18 Pro (976x596). */
+    static final float DEFAULT_LENS_CX_HEIGHT_RATIO = 0.2628f;
+    static final float DEFAULT_LENS_CX_RATIO = 0.1663f;
+    static final float DEFAULT_TOP_LENS_CY_RATIO = 0.2595f;
+    static final float DEFAULT_BOT_LENS_CY_RATIO = 0.7320f;
+    static final float DEFAULT_LENS_RING_RADIUS_H_RATIO = 0.2275f;
+    static final float DEFAULT_REAR_DISPLAY_ASPECT = 904f / 572f;
 
     /** Logical rear display proportions on Xiaomi 17/18 Pro Max (976x596 @ 450dpi = 347x212dp, left 105dp cutout). */
     static final float REAR_TOTAL_WIDTH_DP = 347f;
@@ -197,9 +199,9 @@ final class XiaomiRearScreenModel {
     }
 
     enum LensRingScale {
-        COMPACT("compact", "紧凑", 0.94f),
+        COMPACT("compact", "紧凑", 0.97f),
         STANDARD("standard", "标准", 1.00f),
-        EXPANDED("expanded", "舒展", 1.06f);
+        EXPANDED("expanded", "舒展", 1.035f);
 
         final String id;
         final String label;
@@ -303,10 +305,20 @@ final class XiaomiRearScreenModel {
             float topCyRatio,
             float botCxRatio,
             float botCyRatio,
-            float ringRadiusHeightRatio) {
+            float ringRadiusHeightRatio,
+            float displayAspect) {
+
+        LensGeometry(
+                float topCxRatio,
+                float topCyRatio,
+                float botCxRatio,
+                float botCyRatio,
+                float ringRadiusHeightRatio) {
+            this(topCxRatio, topCyRatio, botCxRatio, botCyRatio, ringRadiusHeightRatio, DEFAULT_REAR_DISPLAY_ASPECT);
+        }
 
         static LensGeometry baseline(LensRingScale scale, LensRingOffset offset) {
-            return resolveLensGeometryFromCutoutRects(976, 596, Collections.emptyList(), scale, offset);
+            return resolveLensGeometryFromCutoutRects(904, 572, Collections.emptyList(), scale, offset);
         }
 
         String signature() {
@@ -314,7 +326,8 @@ final class XiaomiRearScreenModel {
                     + ":" + Math.round(topCyRatio * 10000)
                     + ":" + Math.round(botCxRatio * 10000)
                     + ":" + Math.round(botCyRatio * 10000)
-                    + ":" + Math.round(ringRadiusHeightRatio * 10000);
+                    + ":" + Math.round(ringRadiusHeightRatio * 10000)
+                    + ":" + Math.round(displayAspect * 1000);
         }
     }
 
@@ -523,14 +536,15 @@ final class XiaomiRearScreenModel {
             List<int[]> cutoutRects,
             LensRingScale scale,
             LensRingOffset offset) {
-        int w = rawDisplayW > 0 && rawDisplayH > 0 ? Math.max(rawDisplayW, rawDisplayH) : 976;
-        int h = rawDisplayW > 0 && rawDisplayH > 0 ? Math.min(rawDisplayW, rawDisplayH) : 596;
+        int w = rawDisplayW > 0 && rawDisplayH > 0 ? Math.max(rawDisplayW, rawDisplayH) : 904;
+        int h = rawDisplayW > 0 && rawDisplayH > 0 ? Math.min(rawDisplayW, rawDisplayH) : 572;
+        float aspect = w / (float) h;
         LensRingScale safeScale = scale == null ? LensRingScale.STANDARD : scale;
         LensRingOffset safeOffset = offset == null ? LensRingOffset.CENTER : offset;
 
-        float topCx = DEFAULT_LENS_CX_RATIO;
+        float topCx = (DEFAULT_LENS_CX_HEIGHT_RATIO * h) / w;
         float topCy = DEFAULT_TOP_LENS_CY_RATIO;
-        float botCx = DEFAULT_LENS_CX_RATIO;
+        float botCx = topCx;
         float botCy = DEFAULT_BOT_LENS_CY_RATIO;
         float radiusH = DEFAULT_LENS_RING_RADIUS_H_RATIO;
 
@@ -549,15 +563,29 @@ final class XiaomiRearScreenModel {
                 leftCutouts.sort(Comparator.comparingInt(a -> (a[1] + a[3])));
                 int[] rTop = leftCutouts.get(0);
                 int[] rBot = leftCutouts.get(leftCutouts.size() - 1);
-                if ((rTop[3] - rTop[1]) < h * 0.55f && (rBot[3] - rBot[1]) < h * 0.55f) {
-                    topCx = ((rTop[0] + rTop[2]) * 0.5f) / w;
-                    topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
-                    botCx = ((rBot[0] + rBot[2]) * 0.5f) / w;
-                    botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
-                    float holeDiamPx = Math.max(
-                            Math.max(rTop[2] - rTop[0], rTop[3] - rTop[1]),
-                            Math.max(rBot[2] - rBot[0], rBot[3] - rBot[1]));
-                    radiusH = (holeDiamPx * 0.5f) / h + 0.015f;
+                int topW = rTop[2] - rTop[0];
+                int topH = rTop[3] - rTop[1];
+                int botW = rBot[2] - rBot[0];
+                int botH = rBot[3] - rBot[1];
+                if (topH < h * 0.55f && botH < h * 0.55f) {
+                    if (rTop[0] > 6 && rBot[0] > 6) {
+                        topCx = ((rTop[0] + rTop[2]) * 0.5f) / w;
+                        topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
+                        botCx = ((rBot[0] + rBot[2]) * 0.5f) / w;
+                        botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
+                        float holeDiamPx = Math.max(Math.max(topW, topH), Math.max(botW, botH));
+                        radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
+                    } else if (rTop[1] > 6 && rBot[3] < h - 6) {
+                        topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
+                        botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
+                        float holeDiamPx = Math.max(topH, botH);
+                        topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
+                        botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
+                        radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
+                    } else {
+                        topCx = (rTop[2] * 0.511f) / w;
+                        botCx = (rBot[2] * 0.511f) / w;
+                    }
                 }
             } else if (leftCutouts.size() == 1) {
                 int[] merged = leftCutouts.get(0);
@@ -568,29 +596,28 @@ final class XiaomiRearScreenModel {
                         topCx = ((merged[0] + merged[2]) * 0.5f) / w;
                         botCx = topCx;
                         float holeR = (mw * 0.5f) / h;
-                        if (holeR >= 0.16f && holeR <= 0.25f) {
-                            radiusH = holeR + 0.014f;
+                        if (holeR >= 0.19f && holeR <= 0.24f) {
+                            radiusH = holeR + 0.013f;
                         }
                     } else {
-                        topCx = (merged[2] * 0.509f) / w;
+                        topCx = (merged[2] * 0.511f) / w;
                         botCx = topCx;
                     }
                 }
             }
         }
 
-        float aspect = w / (float) h;
-        radiusH = clampFloat(radiusH * safeScale.multiplier, 0.175f, 0.242f);
+        radiusH = clampFloat(radiusH * safeScale.multiplier, 0.195f, 0.242f);
         float radiusW = radiusH / aspect;
-        float maxSafeRightRatio = LENS_RING_STRIP_WIDTH_RATIO - 0.014f;
-        float minSafeLeftRatio = 0.010f;
+        float maxSafeRightRatio = LENS_RING_STRIP_WIDTH_RATIO - 0.012f;
+        float minSafeLeftRatio = 0.008f;
 
         topCx = clampFloat(topCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
         botCx = clampFloat(botCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
-        topCy = clampFloat(topCy, radiusH + 0.014f, 0.490f);
-        botCy = clampFloat(botCy, 0.510f, 1.0f - radiusH - 0.014f);
+        topCy = clampFloat(topCy, radiusH + 0.012f, 0.492f);
+        botCy = clampFloat(botCy, 0.508f, 1.0f - radiusH - 0.012f);
 
-        return new LensGeometry(topCx, topCy, botCx, botCy, radiusH);
+        return new LensGeometry(topCx, topCy, botCx, botCy, radiusH, aspect);
     }
 
     /**
@@ -937,17 +964,70 @@ final class XiaomiRearScreenModel {
     }
 
     static String formatRearHeroLine(PhoneCockpitCard.Model model) {
+        return formatRearHeroLine(model, null);
+    }
+
+    static String formatRearHeroLine(PhoneCockpitCard.Model model, VehicleStatus rawStatus) {
         if (model == null) return "--";
         String num = model.heroNumber() == null ? "--" : model.heroNumber().trim();
         String unit = model.heroUnit() == null ? "" : model.heroUnit().trim();
         String base = unit.isEmpty() ? num : (num + " " + unit);
-        if (model.energyBars() != null && !model.energyBars().isEmpty()) {
-            PhoneCockpitCard.EnergyBarModel primaryBar = model.energyBars().get(0);
-            if (primaryBar != null && primaryBar.hasPercent() && primaryBar.percent() > 0 && !unit.contains("%")) {
-                return base + " · " + primaryBar.percent() + "%";
+
+        boolean twoWheel = model.vehicleType() != null && model.vehicleType().isTwoWheel();
+        Integer elecPct = rawStatus != null ? sanitizePositivePercent(rawStatus.electricPercent()) : null;
+        Integer fuelPct = (!twoWheel && rawStatus != null) ? sanitizePositivePercent(rawStatus.fuelPercent()) : null;
+
+        if (model.energyBars() != null) {
+            for (PhoneCockpitCard.EnergyBarModel bar : model.energyBars()) {
+                if (bar == null || !bar.hasPercent() || bar.percent() <= 0) continue;
+                if (!bar.fuel() && elecPct == null) {
+                    elecPct = sanitizePositivePercent(bar.percent());
+                } else if (bar.fuel() && !twoWheel && fuelPct == null) {
+                    fuelPct = sanitizePositivePercent(bar.percent());
+                }
             }
         }
+
+        if (elecPct != null && fuelPct != null) {
+            if (!unit.contains("%")) {
+                return base + " · 电" + elecPct + "% 油" + fuelPct + "%";
+            }
+            return base + " · 油" + fuelPct + "%";
+        }
+        Integer singlePct = elecPct != null ? elecPct : fuelPct;
+        if (singlePct != null && !unit.contains("%")) {
+            return base + " · " + singlePct + "%";
+        }
         return base;
+    }
+
+    private static Integer sanitizePositivePercent(Integer raw) {
+        if (raw == null || raw <= 0) return null;
+        return Math.min(100, raw);
+    }
+
+    /**
+     * Deterministically selects an explicit {@code sp} text size that keeps single-energy and
+     * dual-energy PHEV hero lines (e.g. {@code 168 km · 电95% 油8%}) 100% untruncated inside the
+     * ~145dp clock-safe header width on compact 904x572 (Xiaomi 17 Pro) rear displays.
+     */
+    static float recommendRearHeroTextSizeSp(String heroLine) {
+        if (heroLine == null || heroLine.isEmpty()) return 16.5f;
+        float emUnits = 0f;
+        for (int i = 0; i < heroLine.length(); i++) {
+            char c = heroLine.charAt(i);
+            if (c == ' ' || c == '·' || c == '.') {
+                emUnits += 0.34f;
+            } else if (c <= 0x7F) {
+                emUnits += 0.58f;
+            } else {
+                emUnits += 1.00f;
+            }
+        }
+        float maxSafeWidthDp = 136f;
+        float fitted = emUnits <= 0.1f ? 16.5f : (maxSafeWidthDp / emUnits);
+        float stepped = Math.round(fitted * 2f) * 0.5f;
+        return clampFloat(stepped, 11.5f, 16.5f);
     }
 
     static String formatRearSubtitle(
@@ -968,6 +1048,17 @@ final class XiaomiRearScreenModel {
             return "未开启允许车控 · 点此打开主屏";
         }
         String motion = model.motionText() == null ? "" : model.motionText().trim();
+        if (motion.isEmpty() && model.tiles() != null) {
+            for (PhoneCockpitCard.TileModel tile : model.tiles()) {
+                if (tile != null && (tile.slotAction() == CarAction.LOCK || tile.iconAction() == CarAction.LOCK)) {
+                    String sub = tile.subtitle() == null ? "" : tile.subtitle().trim();
+                    if ("已上锁".equals(sub) || "当前未锁".equals(sub) || "未上锁".equals(sub)) {
+                        motion = "当前未锁".equals(sub) ? "未上锁" : sub;
+                        break;
+                    }
+                }
+            }
+        }
         String updated = PhoneCockpitCard.compactCapsuleTimeText(model.updatedText());
         if (!motion.isEmpty() && !updated.isEmpty() && !"刷新车况".equals(updated)) {
             return motion + " · " + updated;

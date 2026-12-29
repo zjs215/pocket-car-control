@@ -136,6 +136,15 @@ public final class XiaomiRearScreenCockpitTest {
             assertNotNull(layoutName + " must contain xiaomi_rear_hero", heroEl);
             assertEquals("match_parent", heroEl.getAttribute("android:layout_width"));
             assertEquals("uniform", heroEl.getAttribute("android:autoSizeTextType"));
+            assertFalse(layoutName + " xiaomi_rear_hero must NOT set singleLine=true (breaks AOSP autoSizeText horizontal shrink)",
+                    "true".equalsIgnoreCase(heroEl.getAttribute("android:singleLine")));
+            assertFalse(layoutName + " xiaomi_rear_hero must use fixed dp height rather than wrap_content for reliable uniform autoSize",
+                    "wrap_content".equalsIgnoreCase(heroEl.getAttribute("android:layout_height")));
+
+            Element titleEl = byId.get("xiaomi_rear_title");
+            assertNotNull(layoutName + " must contain xiaomi_rear_title", titleEl);
+            assertFalse(layoutName + " xiaomi_rear_title must NOT set singleLine=true",
+                    "true".equalsIgnoreCase(titleEl.getAttribute("android:singleLine")));
 
             Element ringsHostEl = byId.get("xiaomi_rear_lens_rings_host");
             Element ringsImgEl = byId.get("xiaomi_rear_lens_rings");
@@ -307,6 +316,99 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(XiaomiRearScreenModel.LensRingScale.COMPACT, loaded.lensRingScale());
         assertEquals(XiaomiRearScreenModel.LensRingOffset.LEFT, loaded.lensRingOffset());
     }
+    @Test
+    public void calibratesXiaomi17ProMergedCutoutCentersPreventsFitXyEllipseSquishAndFormatsDualEnergyHeroWithoutTruncation() {
+        // 1. Real Xiaomi 17 Pro (904x572) merged left-edge DisplayCutout [0, 0, 294, 572]:
+        // Must align to true physical camera centers (topCy ~ 0.2595, botCy ~ 0.7320) and clear physical 0.2148f black hole
+        XiaomiRearScreenModel.LensGeometry merged17Pro = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Collections.singletonList(new int[]{0, 0, 294, 572}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals(904f / 572f, merged17Pro.displayAspect(), 0.001f);
+        assertEquals(0.1662f, merged17Pro.topCxRatio(), 0.003f);
+        assertEquals(0.2595f, merged17Pro.topCyRatio(), 0.002f);
+        assertEquals(0.7320f, merged17Pro.botCyRatio(), 0.002f);
+        assertTrue("Standard ring radius must clear 0.2148f physical camera mask on all 360 degrees",
+                merged17Pro.ringRadiusHeightRatio() >= 0.224f);
+        assertTrue("Top and bottom rings must keep clean separation inside inter-camera AMOLED bridge",
+                (merged17Pro.topCyRatio() + merged17Pro.ringRadiusHeightRatio())
+                        < (merged17Pro.botCyRatio() - merged17Pro.ringRadiusHeightRatio() - 0.012f));
+
+        // Even COMPACT scale must stay strictly outside the 0.2148f physical camera mask
+        XiaomiRearScreenModel.LensGeometry compact17Pro = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Collections.singletonList(new int[]{0, 0, 294, 572}),
+                XiaomiRearScreenModel.LensRingScale.COMPACT,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertTrue("Compact ring radius must still clear 0.2148f physical camera cutout",
+                compact17Pro.ringRadiusHeightRatio() > 0.218f);
+
+        // Left-edge-extended Android dual safe-inset cutouts [0, 26, 273, 271] & [0, 296, 273, 541] must NOT pull cx left by 13px
+        XiaomiRearScreenModel.LensGeometry edgeExtendedDual = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                904, 572,
+                Arrays.asList(new int[]{0, 26, 273, 271}, new int[]{0, 296, 273, 541}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals((273f - 245f * 0.5f) / 904f, edgeExtendedDual.topCxRatio(), 0.003f);
+
+        // Verify fitXY pre-compensation yields exact 1:1 on-screen circularity (rx_screen == ry_screen) on both 904x572 and 976x596
+        for (int[] dims : Arrays.asList(new int[]{904, 572}, new int[]{976, 596})) {
+            int dw = dims[0];
+            int dh = dims[1];
+            XiaomiRearScreenModel.LensGeometry g = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                    dw, dh, Collections.<int[]>emptyList(),
+                    XiaomiRearScreenModel.LensRingScale.STANDARD,
+                    XiaomiRearScreenModel.LensRingOffset.CENTER);
+            float stripRatio = XiaomiRearScreenModel.LENS_RING_STRIP_WIDTH_RATIO;
+            float rxBmp = (g.ringRadiusHeightRatio() / (stripRatio * g.displayAspect())) * XiaomiRearScreenModel.LENS_RING_BMP_W_PX;
+            float ryBmp = g.ringRadiusHeightRatio() * XiaomiRearScreenModel.LENS_RING_BMP_H_PX;
+            float rxScreen = rxBmp * ((stripRatio * dw) / XiaomiRearScreenModel.LENS_RING_BMP_W_PX);
+            float ryScreen = ryBmp * ((float) dh / XiaomiRearScreenModel.LENS_RING_BMP_H_PX);
+            assertEquals("On-screen fitXY horizontal radius must equal vertical radius on " + dw + "x" + dh,
+                    ryScreen, rxScreen, 0.02f);
+        }
+
+        // 2. Dual-energy PHEV (大叔的宋pro: 168 km, 95% EV + 8% Fuel) complete hero telemetry & adaptive text sizing
+        VehicleStatus songProPhev = new VehicleStatus(
+                168, 98, 70, 95, 8, "", 1700000000L, "12-29 12:36");
+        List<PhoneCockpitCard.TileModel> bydSplitLockTiles = Arrays.asList(
+                new PhoneCockpitCard.TileModel(CarAction.UNLOCK, CarAction.UNLOCK, "解锁", "", true, false, true, ""),
+                new PhoneCockpitCard.TileModel(CarAction.TRUNK, CarAction.TRUNK, "后备箱", "", true, false, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.LOCK, CarAction.LOCK, "上锁", "", true, false, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.CLIMATE, CarAction.CLIMATE, "空调", "", true, false, false, ""));
+        PhoneCockpitCard.Model songProBarsHiddenModel = new PhoneCockpitCard.Model(
+                true, "大叔的宋pro", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "168", "km", "综合续航", true, WearDialConfig.CarMode.CUSTOM, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "12-29 12:36", true, false, true, bydSplitLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+
+        String phevHero = XiaomiRearScreenModel.formatRearHeroLine(songProBarsHiddenModel, songProPhev);
+        assertEquals("168 km · 电95% 油8%", phevHero);
+        assertEquals("12-29 12:36", XiaomiRearScreenModel.formatRearSubtitle(songProBarsHiddenModel, "", ""));
+
+        float singleSp = XiaomiRearScreenModel.recommendRearHeroTextSizeSp("168 km · 95%");
+        float phevSp = XiaomiRearScreenModel.recommendRearHeroTextSizeSp(phevHero);
+        float longPhevSp = XiaomiRearScreenModel.recommendRearHeroTextSizeSp("1303 km · 电100% 油100%");
+        assertEquals(16.5f, singleSp, 0.01f);
+        assertTrue("Dual-energy PHEV hero text size should step down smoothly to fit clock-safe header",
+                phevSp >= 13.5f && phevSp <= 15.0f);
+        assertTrue("4-digit dual-100% PHEV hero text size should step down further without truncation",
+                longPhevSp >= 11.5f && longPhevSp <= 13.0f);
+
+        // Stateful lock tile enriches empty motion subtitle without inventing state for stateless split-lock
+        List<PhoneCockpitCard.TileModel> statefulLockTiles = Collections.singletonList(
+                new PhoneCockpitCard.TileModel(CarAction.LOCK, CarAction.LOCK, "解锁", "已上锁", true, false, false, ""));
+        PhoneCockpitCard.Model statefulParkedModel = new PhoneCockpitCard.Model(
+                true, "吉利汽车", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "482", "km", "纯电续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.singletonList(new PhoneCockpitCard.EnergyBarModel("纯电", "482 km · 86%", 86, false)),
+                "12-28 22:25", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("已上锁 · 12-28 22:25", XiaomiRearScreenModel.formatRearSubtitle(statefulParkedModel, "", ""));
+    }
+
 
     @Test
     public void manifestDeclaresSubScreenCenterVisibilityAndUiContainsZeroRootOrShizukuJargon() throws Exception {
