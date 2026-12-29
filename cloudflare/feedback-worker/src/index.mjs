@@ -11,6 +11,38 @@
  *    supporting Admin API batch reply, Feishu Bitable 2-way sync, and Cloud Drive (Google Docs / JSON) reply feed pull.
  */
 
+import {
+  AGENT_DETAIL_ITEM_WHITELIST,
+  AGENT_ENDPOINT_BASE,
+  AGENT_LIST_ITEM_WHITELIST,
+  AGENT_SQL_TEMPLATES,
+  MAX_AGENT_PAGE_LIMIT,
+  formatBeijingTimestamp,
+  handleAgentFeedbackRequest,
+  isAgentFeedbackPath,
+  parseAgentQueryTimestampSec,
+  parseWebsiteCreatedAtSec,
+  redactAgentTextPii,
+  redactSnapshotObject,
+  resetAgentRateLimitForTests,
+  wrapReadOnlyD1,
+} from "./agent-readonly.mjs";
+
+export {
+  AGENT_DETAIL_ITEM_WHITELIST,
+  AGENT_ENDPOINT_BASE,
+  AGENT_LIST_ITEM_WHITELIST,
+  AGENT_SQL_TEMPLATES,
+  MAX_AGENT_PAGE_LIMIT,
+  formatBeijingTimestamp,
+  parseAgentQueryTimestampSec,
+  parseWebsiteCreatedAtSec,
+  redactAgentTextPii,
+  redactSnapshotObject,
+  resetAgentRateLimitForTests,
+  wrapReadOnlyD1,
+};
+
 const CLIENT_HEADER = "android-v1";
 const MAX_RAW_BODY_BYTES = 192 * 1024;
 const MAX_STATUS_BODY_BYTES = 16 * 1024;
@@ -107,6 +139,16 @@ export default {
 
       if (request.method === "POST" && path === "/v1/admin/reply") {
         return await handleAdminReply(request, env);
+      }
+
+      if (isAgentFeedbackPath(path)) {
+        return await handleAgentFeedbackRequest(request, env, {
+          normalizeTicketStatus,
+          redactDiagnosticPii,
+          gunzipBounded,
+          toUint8Array,
+          clampInt,
+        });
       }
 
       if (request.method === "GET" && path.startsWith("/v1/view/")) {

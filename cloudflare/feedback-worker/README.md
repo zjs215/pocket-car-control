@@ -48,6 +48,8 @@ npx wrangler secret put FEISHU_BITABLE_APP_TOKEN
 npx wrangler secret put FEISHU_BITABLE_TABLE_ID
 # 管理端 / 狗子推送云盘回复所需的 Bearer Token（建议 32 位以上随机串）：
 npx wrangler secret put ADMIN_API_TOKEN
+# Agent 只读脱敏拉取反馈所需的独立 Bearer Token（至少 24 位随机串；未配置时 /api/agent/feedback 返回 503）：
+npx wrangler secret put AGENT_READ_TOKEN
 # 可选：若需 Worker 直接定时拉取云盘只读回复链接（如 Google Docs export?format=txt 或 JSON 直链）：
 # npx wrangler secret put DRIVE_REPLIES_URL
 
@@ -62,6 +64,7 @@ npx wrangler deploy
    (http.host eq "feedback.otrong.com") and not (
      (http.request.method eq "GET" and starts_with(http.request.uri.path, "/v1/view/")) or
      (http.request.method eq "POST" and http.request.uri.path eq "/v1/admin/reply" and any(http.request.headers["authorization"][*] ne "")) or
+     (http.request.method eq "GET" and starts_with(http.request.uri.path, "/api/agent/feedback") and any(http.request.headers["authorization"][*] ne "")) or
      (
        (ip.src.country eq "CN") and (
          (http.request.method eq "GET" and http.request.uri.path eq "/v1/challenge" and any(http.request.headers["x-pcc-client"][*] eq "android-v1")) or
@@ -104,3 +107,19 @@ npx wrangler deploy
 ```bash
 node --test cloudflare/feedback-worker/test/worker.test.mjs
 ```
+
+## 7. Agent 只读脱敏查询接口（`GET /api/agent/feedback`）
+
+供授权排查 Agent 直接拉取已脱敏的用户反馈数据（无需下发 Cloudflare 账号级 API Token）：
+
+- **鉴权与安全开关**：
+  - 独立 Worker Secret `AGENT_READ_TOKEN`（长度 `>= 24`，与 `ADMIN_API_TOKEN` 物理隔离），请求头携带 `Authorization: Bearer <AGENT_READ_TOKEN>`，服务端采用 SHA-256 + 长度恒定时间比对。
+  - 未配置 `AGENT_READ_TOKEN`（或长度不足 24 位）时端点自动禁用并返回 `503`（`AGENT_API_DISABLED`）；缺失或错误凭证统一返回 `401`（`UNAUTHORIZED`）；非 `GET` 请求统一返回 `405`（`METHOD_NOT_ALLOWED`）。
+- **双库只读覆盖**：
+  - `DB`（默认已绑定 `pcc-feedback-db`，表 `feedback_items`）→ `source: "app"`。
+  - `WEBSITE_DB`（同账号可选绑定 `pocket-car-control-feedback`，表 `feedback`，部署时取消 `wrangler.toml` 中 `WEBSITE_DB` 注释并填入 `database_id`）→ `source: "website"`。
+  - 所有查询均通过只读代理 `wrapReadOnlyD1` 执行固定参数化 `SELECT` 语句，物理禁用 `.run()` / `.exec()` / `.batch()` 及任意写操作。
+- **端点与查询参数（所有格式化时间统一为北京时间 `UTC+8` / `+08:00`）**：
+  - `GET /api/agent/feedback`：按水位/时间窗分页拉取列表。支持固定参数：`source`（`all` | `app` | `website`）、`since` / `until`（Unix 秒/毫秒、ISO-8601 或北京时间 `YYYY-MM-DD HH:mm:ss`）、`order`（`desc` | `asc`）、`limit`（默认 `20`，硬上限 `50`）、`cursor`（翻页游标）、`category`、`status`、`brand_id`、`has_diag`、`has_snap`。未知参数一律返回 `400`。
+  - `GET /api/agent/feedback/:id`：拉取单条反馈详情（含解压并二次脱敏后的 `diagText` 与 `snapJson`；支持 `source=auto|app|website` 与 `include_blobs=true|false`）。
+- **字段白名单与深度脱敏**：严格按白名单序列化输出，永不查询或返回 `contact`、`email`、`ip_day_hash`、`read_token_hash`、`user_token_hash`、`feishu_record_id`、`sync_error` 等字段，并对文本、日志与快照执行二次 PII / Token / 密钥 / UDID 脱敏。

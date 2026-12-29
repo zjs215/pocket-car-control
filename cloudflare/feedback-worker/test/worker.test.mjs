@@ -11,6 +11,16 @@ import worker, {
   resetFeishuTokenCacheForTests,
   syncRepliesFromDriveUrl,
   syncRepliesFromFeishu,
+  AGENT_DETAIL_ITEM_WHITELIST,
+  AGENT_LIST_ITEM_WHITELIST,
+  AGENT_SQL_TEMPLATES,
+  MAX_AGENT_PAGE_LIMIT,
+  formatBeijingTimestamp,
+  parseAgentQueryTimestampSec,
+  parseWebsiteCreatedAtSec,
+  redactAgentTextPii,
+  resetAgentRateLimitForTests,
+  wrapReadOnlyD1,
 } from "../src/index.mjs";
 
 class FakeD1 {
@@ -205,9 +215,84 @@ class FakeD1 {
           return { day_total: dayTotal, hour_total: hourTotal };
         }
         if (s.includes("FROM feedback_items WHERE id = ?1")) {
-          return db.items.get(this._args[0]) || null;
+          const row = db.items.get(this._args[0]);
+          if (!row) return null;
+          if (s.includes("AS has_diag_blob")) {
+            return {
+              id: row.id,
+              created_at: row.created_at,
+              day_utc: row.day_utc,
+              category: row.category,
+              brand_id: row.brand_id,
+              brand_name: row.brand_name,
+              wear_mode: row.wear_mode,
+              app_version: row.app_version,
+              wear_version: row.wear_version,
+              device_model: row.device_model,
+              summary: row.summary,
+              ticket_status: row.ticket_status,
+              reply_content: row.reply_content,
+              replied_at: row.replied_at,
+              status_updated_at: row.status_updated_at,
+              diag_txt_bytes: row.diag_txt_bytes,
+              snap_json_bytes: row.snap_json_bytes,
+              blobs_purged_at: row.blobs_purged_at,
+              has_diag_blob: row.diag_txt_gzip != null ? 1 : 0,
+              has_snap_blob: row.snap_json_gzip != null ? 1 : 0,
+            };
+          }
+          return row;
         }
         return null;
+      },
+      async all() {
+        const s = sql.trim().replace(/\s+/g, " ");
+        if (s.includes("FROM feedback_items WHERE (?1 IS NULL OR created_at >= ?1)")) {
+          const [sinceSec, untilSec, cat, status, brandId, diagBit, snapBit, limit] = this._args;
+          const asc = s.includes("ORDER BY created_at ASC, id ASC");
+          const rows = [];
+          for (const row of db.items.values()) {
+            const hasDiag = row.diag_txt_gzip != null ? 1 : 0;
+            const hasSnap = row.snap_json_gzip != null ? 1 : 0;
+            if (sinceSec != null && row.created_at < sinceSec) continue;
+            if (untilSec != null && row.created_at > untilSec) continue;
+            if (cat != null && row.category !== cat) continue;
+            if (status != null && row.ticket_status !== status) continue;
+            if (brandId != null && row.brand_id !== brandId) continue;
+            if (diagBit != null && hasDiag !== diagBit) continue;
+            if (snapBit != null && hasSnap !== snapBit) continue;
+            rows.push({
+              id: row.id,
+              created_at: row.created_at,
+              day_utc: row.day_utc,
+              category: row.category,
+              brand_id: row.brand_id,
+              brand_name: row.brand_name,
+              wear_mode: row.wear_mode,
+              app_version: row.app_version,
+              wear_version: row.wear_version,
+              device_model: row.device_model,
+              summary: row.summary,
+              ticket_status: row.ticket_status,
+              reply_content: row.reply_content,
+              replied_at: row.replied_at,
+              status_updated_at: row.status_updated_at,
+              diag_txt_bytes: row.diag_txt_bytes,
+              snap_json_bytes: row.snap_json_bytes,
+              blobs_purged_at: row.blobs_purged_at,
+              has_diag_blob: hasDiag,
+              has_snap_blob: hasSnap,
+            });
+          }
+          rows.sort((a, b) => {
+            if (a.created_at !== b.created_at) {
+              return asc ? a.created_at - b.created_at : b.created_at - a.created_at;
+            }
+            return asc ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : (a.id > b.id ? -1 : a.id < b.id ? 1 : 0);
+          });
+          return { success: true, results: rows.slice(0, limit) };
+        }
+        return { success: true, results: [] };
       },
     };
   }
@@ -1143,3 +1228,757 @@ test("migrate-feishu-reply-columns idempotently adds 处理状态(待处理)+标
   assert.equal(run2.defaultPendingNormalizedCount, 0);
   assert.equal(run2.unchangedCount, 5);
 });
+
+class FakeWebsiteD1 {
+  constructor() {
+    this.feedback = new Map();
+    this.queries = [];
+  }
+
+  prepare(sql) {
+    const db = this;
+    const normalized = sql.trim().replace(/\s+/g, " ");
+    db.queries.push(normalized);
+    return {
+      _args: [],
+      bind(...args) {
+        this._args = args;
+        return this;
+      },
+      async run() {
+        throw new Error("FakeWebsiteD1 must never receive .run() mutations from feedback-worker");
+      },
+      async first() {
+        if (normalized.includes("FROM feedback WHERE id = ?1")) {
+          const row = db.feedback.get(this._args[0]);
+          if (!row) return null;
+          return {
+            id: row.id,
+            category: row.category,
+            device: row.device,
+            version: row.version,
+            description: row.description,
+            context: row.context,
+            status: row.status,
+            created_at: row.created_at,
+          };
+        }
+        return null;
+      },
+      async all() {
+        if (normalized.includes("FROM feedback WHERE (?1 IS NULL")) {
+          const [sinceSec, untilSec, cat, status, limit] = this._args;
+          const asc = normalized.includes("ASC, id ASC");
+          const out = [];
+          for (const row of db.feedback.values()) {
+            const ts = parseWebsiteCreatedAtSec(row.created_at);
+            if (sinceSec != null && ts < sinceSec) continue;
+            if (untilSec != null && ts > untilSec) continue;
+            if (cat != null && row.category !== cat) continue;
+            if (status != null && row.status !== status) continue;
+            out.push({
+              id: row.id,
+              category: row.category,
+              device: row.device,
+              version: row.version,
+              description: row.description,
+              context: row.context,
+              status: row.status,
+              created_at: row.created_at,
+            });
+          }
+          out.sort((a, b) => {
+            const ta = parseWebsiteCreatedAtSec(a.created_at);
+            const tb = parseWebsiteCreatedAtSec(b.created_at);
+            if (ta !== tb) return asc ? ta - tb : tb - ta;
+            return asc ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : (a.id > b.id ? -1 : a.id < b.id ? 1 : 0);
+          });
+          return { success: true, results: out.slice(0, limit) };
+        }
+        return { success: true, results: [] };
+      },
+    };
+  }
+}
+
+test("Agent read-only API auth: 503 when AGENT_READ_TOKEN unconfigured/short, uniform 401 on bad/ADMIN token, 405 on writes", async () => {
+  resetAgentRateLimitForTests();
+  const db = new FakeD1();
+  const validAgentToken = "agent-readonly-token-0123456789abcdef";
+  const adminToken = "admin-write-token-abcdef012345678900";
+
+  // 1. Missing AGENT_READ_TOKEN -> 503 (even when ADMIN_API_TOKEN is present)
+  const envNoSecret = baseEnv(db, { ADMIN_API_TOKEN: adminToken });
+  const r503a = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback", {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    envNoSecret,
+    {}
+  );
+  assert.equal(r503a.status, 503);
+  const j503a = await r503a.json();
+  assert.equal(j503a.code, "AGENT_API_DISABLED");
+
+  // 2. Too-short AGENT_READ_TOKEN (<24 chars) -> 503
+  const envShort = baseEnv(db, { AGENT_READ_TOKEN: "short-token-123" });
+  const r503b = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback", {
+      headers: { Authorization: "Bearer short-token-123" },
+    }),
+    envShort,
+    {}
+  );
+  assert.equal(r503b.status, 503);
+
+  // 3. Configured AGENT_READ_TOKEN: missing header, wrong scheme, wrong length, 1-char diff, or ADMIN_API_TOKEN -> uniform 401
+  const envReady = baseEnv(db, {
+    ADMIN_API_TOKEN: adminToken,
+    AGENT_READ_TOKEN: validAgentToken,
+  });
+
+  const authFailCases = [
+    {},
+    { Authorization: "Basic dXNlcjpwYXNz" },
+    { Authorization: "Bearer " },
+    { Authorization: "Bearer wrong-token" },
+    { Authorization: `Bearer ${validAgentToken.slice(0, -1)}x` },
+    { Authorization: `Bearer ${adminToken}` },
+  ];
+
+  let baseline401Text = null;
+  for (const headers of authFailCases) {
+    const respList = await worker.fetch(
+      new Request("https://feedback.otrong.com/api/agent/feedback", { headers }),
+      envReady,
+      {}
+    );
+    assert.equal(respList.status, 401);
+    assert.match(respList.headers.get("www-authenticate") || "", /^Bearer /);
+    const bodyText = await respList.text();
+    if (baseline401Text === null) baseline401Text = bodyText;
+    assert.equal(bodyText, baseline401Text, "401 response body must be uniform");
+
+    // Nonexistent detail ID with bad auth must ALSO return identical 401 (no 404 existence leak)
+    const respDetail = await worker.fetch(
+      new Request("https://feedback.otrong.com/api/agent/feedback/FB-261229-NOPE", { headers }),
+      envReady,
+      {}
+    );
+    assert.equal(respDetail.status, 401);
+    assert.equal(await respDetail.text(), baseline401Text);
+  }
+
+  // 4. Write HTTP methods (POST / PUT / PATCH / DELETE) with valid token -> 405 Method Not Allowed
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const writeResp = await worker.fetch(
+      new Request("https://feedback.otrong.com/api/agent/feedback", {
+        method,
+        headers: { Authorization: `Bearer ${validAgentToken}` },
+      }),
+      envReady,
+      {}
+    );
+    assert.equal(writeResp.status, 405);
+    assert.equal(writeResp.headers.get("allow"), "GET");
+  }
+});
+
+test("Agent read-only API strict read-only invariants: wrapReadOnlyD1 blocks mutations & SQL templates omit all sensitive columns", async () => {
+  const db = new FakeD1();
+  const ro = wrapReadOnlyD1(db, "unit-test-db");
+
+  for (const badSql of [
+    "INSERT INTO feedback_items (id) VALUES ('x')",
+    "UPDATE feedback_items SET summary = 'x'",
+    "DELETE FROM feedback_items",
+    "DROP TABLE feedback_items",
+    "PRAGMA table_info(feedback_items)",
+    "SELECT id FROM feedback_items; DELETE FROM feedback_items",
+  ]) {
+    assert.throws(() => ro.prepare(badSql), /READONLY_SQL_VIOLATION/);
+  }
+
+  const selStmt = ro.prepare("SELECT id FROM feedback_items WHERE id = ?1").bind("FB-261229-TEST");
+  await assert.rejects(() => selStmt.run(), /READONLY_MUTATION_FORBIDDEN/);
+  await assert.rejects(() => selStmt.raw(), /READONLY_MUTATION_FORBIDDEN/);
+  await assert.rejects(() => ro.batch([]), /READONLY_MUTATION_FORBIDDEN/);
+  await assert.rejects(() => ro.exec("SELECT 1"), /READONLY_MUTATION_FORBIDDEN/);
+  await assert.rejects(() => ro.dump(), /READONLY_MUTATION_FORBIDDEN/);
+
+  const forbiddenSqlColumns = [
+    "contact",
+    "email",
+    "ip_day_hash",
+    "read_token_hash",
+    "user_token_hash",
+    "feishu_record_id",
+    "sync_status",
+    "sync_error",
+    "voter_hash",
+    "sponsor_ref",
+  ];
+  for (const [name, sql] of Object.entries(AGENT_SQL_TEMPLATES)) {
+    assert.match(sql.trim(), /^SELECT\b/i, `${name} must start with SELECT`);
+    assert.equal(sql.includes(";"), false, `${name} must be single-statement`);
+    for (const col of forbiddenSqlColumns) {
+      assert.equal(
+        new RegExp(`\\b${col}\\b`, "i").test(sql),
+        false,
+        `${name} must NEVER select forbidden column ${col}`
+      );
+    }
+  }
+});
+
+test("Agent read-only API whitelist & deep PII/secret/UDID redaction across app (diag+snap) and website while preserving icon/cert hashes", async () => {
+  resetAgentRateLimitForTests();
+  const db = new FakeD1();
+  const webDb = new FakeWebsiteD1();
+  const agentToken = "agent-readonly-token-whitelist-9876543210";
+
+  const certSha256 = "162fb40e0725bcfcc0932a4d6bcd9606973b6443ebe1d2fa84ae735867286ee7";
+  const iconDigest16 =
+    "000000000000007000d8008800800ff00810099009900ff00ff0000000000000:0002050e2a2a0600";
+
+  const dirtyDiag = [
+    "口袋车控诊断日志",
+    "车主手机=13812345678 邮箱=car_owner@vip.163.com 车架号=LNBSCU3H9PD123456 车牌=粤B12345D",
+    "蓝牙MAC=AA:BB:CC:11:22:33 Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz123456",
+    "api_key=sk-live-secret99887766554433221100 password=mySuperPassword99",
+    "device_udid=9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+    "ios_udid=00008110-00123456789ABCDE",
+    "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
+  ].join("\n");
+
+  const dirtySnap = {
+    schema: "pcc-widget-snapshot/v1",
+    brandId: "XPENG",
+    packageName: "com.xiaopeng.mycarinfo",
+    certificate: certSha256,
+    email: "leak_in_snap@example.com",
+    access_token: "snap-secret-access-token-xyz",
+    udid: "snap-raw-udid-001122334455",
+    frames: [
+      {
+        layout: "widget_wide_v2",
+        nodes: [
+          {
+            id: "plate_number",
+            text: "粤B12345D · 联系 13900001111 · owner2@gmail.com",
+            digest16: iconDigest16,
+          },
+        ],
+      },
+    ],
+  };
+
+  const diagGzip = await gzipBytesRaw(dirtyDiag);
+  const snapGzip = await gzipBytesRaw(JSON.stringify(dirtySnap));
+
+  db.items.set("FB-261229-SEC1", {
+    id: "FB-261229-SEC1",
+    created_at: 1798506000, // 2026-12-29T01:00:00Z -> 2026-12-29T09:00:00+08:00
+    day_utc: "2026-12-29",
+    category: "control",
+    brand_id: "XPENG",
+    brand_name: "小鹏汽车",
+    wear_mode: "android_watch",
+    app_version: "1.1.1 (250)",
+    wear_version: "1.1.0",
+    device_model: "Xiaomi 15 Pro udid=ABCD1234567890",
+    summary: "控车异常，联系我 leak_summary@qq.com 或 13711112222 token=gho_1234567890abcdefghijklmnop",
+    contact: "wx: top_secret_contact_never_return",
+    ip_day_hash: "deadbeefcafebabe",
+    read_token_hash: "a".repeat(64),
+    user_token_hash: "b".repeat(64),
+    feishu_record_id: "rec_secret_internal",
+    ticket_status: "待排查",
+    reply_content: "已收到反馈",
+    replied_at: 1798506600,
+    status_updated_at: 1798506600,
+    diag_txt_gzip: diagGzip,
+    diag_txt_bytes: dirtyDiag.length,
+    snap_json_gzip: snapGzip,
+    snap_json_bytes: JSON.stringify(dirtySnap).length,
+    blobs_purged_at: null,
+    sync_status: "failed",
+    sync_error: "internal feishu secret error token=cli_secret",
+  });
+
+  webDb.feedback.set("550e8400-e29b-41d4-a716-446655440000", {
+    id: "550e8400-e29b-41d4-a716-446655440000",
+    category: "安装或连接问题",
+    device: "vivo",
+    version: "1.1.1",
+    email: "website_private_user@outlook.com",
+    description: "vivo WATCH 5 打开无反应，邮箱 inline_web@gmail.com 手机 13699998888 api_key=my_secret_123",
+    context: "vivo X300 Pro imei=861234567890123",
+    status: "new",
+    created_at: "2026-12-29 01:40:12", // UTC -> 2026-12-29T09:40:12+08:00
+  });
+
+  const env = baseEnv(db, {
+    WEBSITE_DB: webDb,
+    AGENT_READ_TOKEN: agentToken,
+  });
+  const headers = { Authorization: `Bearer ${agentToken}` };
+
+  // 1. List response check
+  const listResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback", { headers }),
+    env,
+    {}
+  );
+  assert.equal(listResp.status, 200);
+  const listText = await listResp.text();
+  const listJson = JSON.parse(listText);
+  assert.equal(listJson.items.length, 2);
+
+  const rawForbiddenSubstrings = [
+    "top_secret_contact_never_return",
+    "deadbeefcafebabe",
+    "a".repeat(64),
+    "b".repeat(64),
+    "rec_secret_internal",
+    "cli_secret",
+    "website_private_user@outlook.com",
+    "inline_web@gmail.com",
+    "leak_summary@qq.com",
+    "13711112222",
+    "13699998888",
+    "gho_1234567890abcdefghijklmnop",
+    "my_secret_123",
+    "ABCD1234567890",
+    "861234567890123",
+  ];
+  for (const leak of rawForbiddenSubstrings) {
+    assert.equal(listText.includes(leak), false, `List response must not leak: ${leak}`);
+  }
+
+  for (const item of listJson.items) {
+    assert.deepEqual(Object.keys(item), [...AGENT_LIST_ITEM_WHITELIST]);
+    assert.equal("diagText" in item, false, "List items must omit heavy diagText");
+    assert.equal("snapJson" in item, false, "List items must omit heavy snapJson");
+  }
+
+  // 2. Single-item app detail (case-insensitive fb-...) with diag + snap
+  const detailResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback/fb-261229-sec1", { headers }),
+    env,
+    {}
+  );
+  assert.equal(detailResp.status, 200);
+  const detailText = await detailResp.text();
+  const detailJson = JSON.parse(detailText);
+  const appItem = detailJson.item;
+
+  assert.deepEqual(Object.keys(appItem), [...AGENT_DETAIL_ITEM_WHITELIST]);
+  assert.equal(appItem.id, "FB-261229-SEC1");
+  assert.equal(appItem.source, "app");
+  assert.equal(appItem.sourceDatabase, "pcc-feedback-db");
+  assert.equal(appItem.createdAtBeijing, "2026-12-29T09:00:00+08:00");
+  assert.equal(appItem.hasDiag, true);
+  assert.equal(appItem.hasSnap, true);
+
+  for (const leak of [
+    ...rawForbiddenSubstrings,
+    "13812345678",
+    "13900001111",
+    "car_owner@vip.163.com",
+    "leak_in_snap@example.com",
+    "owner2@gmail.com",
+    "LNBSCU3H9PD123456",
+    "AA:BB:CC:11:22:33",
+    "粤B12345D",
+    "ghp_abcdefghijklmnopqrstuvwxyz123456",
+    "sk-live-secret99887766554433221100",
+    "mySuperPassword99",
+    "snap-secret-access-token-xyz",
+    "snap-raw-udid-001122334455",
+    "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+    "00008110-00123456789ABCDE",
+    "MIIEvAIBADANBgkqhkiG9w0BAQEFAASC",
+  ]) {
+    assert.equal(detailText.includes(leak), false, `Detail response must not leak: ${leak}`);
+  }
+
+  assert.ok(appItem.diagText.includes("<PHONE>"));
+  assert.ok(appItem.diagText.includes("<EMAIL>"));
+  assert.ok(appItem.diagText.includes("<VIN>"));
+  assert.ok(appItem.diagText.includes("<PLATE>"));
+  assert.ok(appItem.diagText.includes("<MAC>"));
+  assert.ok(appItem.diagText.includes("<REDACTED_SECRET>"));
+  assert.ok(appItem.diagText.includes("<UDID>"));
+  assert.ok(appItem.diagText.includes("<REDACTED_KEY>"));
+
+  // Legitimate 64-hex APK certificate & digest16 icon hash in snapJson MUST stay intact!
+  assert.equal(appItem.snapJson.certificate, certSha256);
+  assert.equal(appItem.snapJson.frames[0].nodes[0].digest16, iconDigest16);
+  assert.equal(appItem.snapJson.email, "<REDACTED>");
+  assert.equal(appItem.snapJson.access_token, "<REDACTED>");
+  assert.equal(appItem.snapJson.udid, "<REDACTED>");
+
+  // 3. include_blobs=false skips inflating blobs
+  const noBlobResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback/FB-261229-SEC1?include_blobs=false", {
+      headers,
+    }),
+    env,
+    {}
+  );
+  assert.equal(noBlobResp.status, 200);
+  const noBlobJson = await noBlobResp.json();
+  assert.equal(noBlobJson.item.hasDiag, true);
+  assert.equal(noBlobJson.item.diagText, null);
+  assert.equal(noBlobJson.item.snapJson, null);
+
+  // 4. Single-item website detail lookup by UUID
+  const webDetailResp = await worker.fetch(
+    new Request(
+      "https://feedback.otrong.com/api/agent/feedback/550e8400-e29b-41d4-a716-446655440000",
+      { headers }
+    ),
+    env,
+    {}
+  );
+  assert.equal(webDetailResp.status, 200);
+  const webDetailJson = await webDetailResp.json();
+  assert.equal(webDetailJson.item.source, "website");
+  assert.equal(webDetailJson.item.sourceDatabase, "pocket-car-control-feedback");
+  assert.equal(webDetailJson.item.createdAtBeijing, "2026-12-29T09:40:12+08:00");
+  assert.equal(webDetailJson.item.wearMode, "blueos");
+  assert.equal(webDetailJson.item.websiteDevice, "vivo");
+  assert.equal(webDetailJson.item.hasDiag, false);
+  assert.equal(webDetailJson.item.diagText, null);
+});
+
+test("Agent read-only API dual-DB Beijing UTC+8 watermarks, source filtering & unbound WEBSITE_DB handling", async () => {
+  resetAgentRateLimitForTests();
+  const db = new FakeD1();
+  const webDb = new FakeWebsiteD1();
+  const agentToken = "agent-readonly-token-dualdb-0123456789";
+  const headers = { Authorization: `Bearer ${agentToken}` };
+
+  // 08:30:00+08:00 -> 00:30:00Z = 1798504200
+  db.items.set("FB-261229-T0830", {
+    id: "FB-261229-T0830",
+    created_at: 1798504200,
+    day_utc: "2026-12-29",
+    category: "wearable",
+    brand_id: "GEELY",
+    brand_name: "吉利汽车",
+    wear_mode: "blueos",
+    app_version: "1.1.1",
+    wear_version: "1.1.0",
+    device_model: "vivo X200",
+    summary: "08:30 旧水位前的工单",
+    contact: "",
+    ip_day_hash: "1111",
+    read_token_hash: "1".repeat(64),
+    user_token_hash: "2".repeat(64),
+    feishu_record_id: "",
+    ticket_status: "待排查",
+    reply_content: "",
+    replied_at: null,
+    status_updated_at: 1798504200,
+    diag_txt_gzip: null,
+    diag_txt_bytes: 0,
+    snap_json_gzip: null,
+    snap_json_bytes: 0,
+    blobs_purged_at: null,
+    sync_status: "synced",
+    sync_error: "",
+  });
+
+  // 09:20:00+08:00 -> 01:20:00Z = 1798507200
+  db.items.set("FB-261229-T0920", {
+    id: "FB-261229-T0920",
+    created_at: 1798507200,
+    day_utc: "2026-12-29",
+    category: "brand_adapt",
+    brand_id: "UNLISTED",
+    brand_name: "福特",
+    wear_mode: "none",
+    app_version: "1.1.1",
+    wear_version: "",
+    device_model: "Xiaomi 15",
+    summary: "09:20 App 新工单",
+    contact: "",
+    ip_day_hash: "2222",
+    read_token_hash: "3".repeat(64),
+    user_token_hash: "4".repeat(64),
+    feishu_record_id: "",
+    ticket_status: "待排查",
+    reply_content: "",
+    replied_at: null,
+    status_updated_at: 1798507200,
+    diag_txt_gzip: null,
+    diag_txt_bytes: 0,
+    snap_json_gzip: null,
+    snap_json_bytes: 0,
+    blobs_purged_at: null,
+    sync_status: "synced",
+    sync_error: "",
+  });
+
+  // 09:40:00+08:00 -> 01:40:00 UTC in SQLite CURRENT_TIMESTAMP
+  webDb.feedback.set("11111111-2222-4333-8444-555555555555", {
+    id: "11111111-2222-4333-8444-555555555555",
+    category: "安装或连接问题",
+    device: "vivo",
+    version: "1.1.1",
+    email: "hidden@example.com",
+    description: "09:40 官网新反馈",
+    context: "vivo X300",
+    status: "new",
+    created_at: "2026-12-29 01:40:00",
+  });
+
+  const envDual = baseEnv(db, { WEBSITE_DB: webDb, AGENT_READ_TOKEN: agentToken });
+
+  // 1. Watermark query in Beijing Time (`since=2026-12-29 08:54:06`, `order=asc`) returns 09:20 (app) then 09:40 (website)
+  const wmResp = await worker.fetch(
+    new Request(
+      "https://feedback.otrong.com/api/agent/feedback?since=2026-12-29%2008:54:06&order=asc",
+      { headers }
+    ),
+    envDual,
+    {}
+  );
+  assert.equal(wmResp.status, 200);
+  const wmJson = await wmResp.json();
+  assert.equal(wmJson.items.length, 2);
+  assert.equal(wmJson.items[0].id, "FB-261229-T0920");
+  assert.equal(wmJson.items[0].source, "app");
+  assert.equal(wmJson.items[0].createdAtBeijing, "2026-12-29T09:20:00+08:00");
+  assert.equal(wmJson.items[1].id, "11111111-2222-4333-8444-555555555555");
+  assert.equal(wmJson.items[1].source, "website");
+  assert.equal(wmJson.items[1].createdAtBeijing, "2026-12-29T09:40:00+08:00");
+  assert.equal(wmJson.sources.app.returned, 1);
+  assert.equal(wmJson.sources.website.returned, 1);
+
+  // 2. Source isolation: source=website vs source=app
+  const onlyWeb = await (
+    await worker.fetch(
+      new Request("https://feedback.otrong.com/api/agent/feedback?source=website", { headers }),
+      envDual,
+      {}
+    )
+  ).json();
+  assert.equal(onlyWeb.items.length, 1);
+  assert.equal(onlyWeb.items[0].source, "website");
+
+  const onlyApp = await (
+    await worker.fetch(
+      new Request("https://feedback.otrong.com/api/agent/feedback?source=app", { headers }),
+      envDual,
+      {}
+    )
+  ).json();
+  assert.equal(onlyApp.items.length, 2);
+  assert.ok(onlyApp.items.every((i) => i.source === "app"));
+
+  // 3. When WEBSITE_DB is NOT bound: source=all succeeds with website.bound=false; source=website returns 503
+  const envSingleDb = baseEnv(db, { AGENT_READ_TOKEN: agentToken });
+  const fallbackAll = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback", { headers }),
+    envSingleDb,
+    {}
+  );
+  assert.equal(fallbackAll.status, 200);
+  const fallbackJson = await fallbackAll.json();
+  assert.equal(fallbackJson.sources.app.bound, true);
+  assert.equal(fallbackJson.sources.website.bound, false);
+  assert.equal(fallbackJson.items.length, 2);
+
+  const unboundWebResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback?source=website", { headers }),
+    envSingleDb,
+    {}
+  );
+  assert.equal(unboundWebResp.status, 503);
+  assert.equal((await unboundWebResp.json()).code, "WEBSITE_DB_NOT_BOUND");
+});
+
+test("Agent read-only API pagination hard cap (limit<=50), cursor traversal & 400 on illegal/SQL params", async () => {
+  resetAgentRateLimitForTests();
+  const db = new FakeD1();
+  const webDb = new FakeWebsiteD1();
+  const agentToken = "agent-readonly-token-pagination-0123456789";
+  const headers = { Authorization: `Bearer ${agentToken}` };
+
+  // Seed 45 app tickets + 20 website tickets = 65 total
+  const baseTs = 1798500000;
+  for (let i = 1; i <= 45; i++) {
+    const id = `FB-261229-P${String(i).padStart(3, "0")}`;
+    db.items.set(id, {
+      id,
+      created_at: baseTs + i * 10,
+      day_utc: "2026-12-29",
+      category: "control",
+      brand_id: "GALAXY",
+      brand_name: "吉利银河",
+      wear_mode: "vela",
+      app_version: "1.1.1",
+      wear_version: "1.1.0",
+      device_model: "Xiaomi 15",
+      summary: `分页测试工单 #${i}`,
+      contact: "",
+      ip_day_hash: "0000",
+      read_token_hash: "a".repeat(64),
+      user_token_hash: "b".repeat(64),
+      feishu_record_id: "",
+      ticket_status: "待排查",
+      reply_content: "",
+      replied_at: null,
+      status_updated_at: baseTs + i * 10,
+      diag_txt_gzip: null,
+      diag_txt_bytes: 0,
+      snap_json_gzip: null,
+      snap_json_bytes: 0,
+      blobs_purged_at: null,
+      sync_status: "synced",
+      sync_error: "",
+    });
+  }
+  for (let j = 1; j <= 20; j++) {
+    const uuid = `00000000-0000-4000-8000-${String(j).padStart(12, "0")}`;
+    const utcIso = new Date((baseTs + j * 20) * 1000).toISOString().slice(0, 19).replace("T", " ");
+    webDb.feedback.set(uuid, {
+      id: uuid,
+      category: "功能建议",
+      device: "phone",
+      version: "1.1.1",
+      email: "hidden@test.com",
+      description: `官网分页测试 #${j}`,
+      context: "Pixel 9",
+      status: "new",
+      created_at: utcIso,
+    });
+  }
+
+  const env = baseEnv(db, {
+    WEBSITE_DB: webDb,
+    AGENT_READ_TOKEN: agentToken,
+    AGENT_RATE_LIMIT_PER_MIN: "200",
+  });
+
+  // 1. Requesting limit=999 clamps strictly to MAX_AGENT_PAGE_LIMIT (50)
+  const page1Resp = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback?limit=999", { headers }),
+    env,
+    {}
+  );
+  assert.equal(page1Resp.status, 200);
+  const page1 = await page1Resp.json();
+  assert.equal(page1.items.length, MAX_AGENT_PAGE_LIMIT);
+  assert.equal(page1.pagination.limit, 50);
+  assert.equal(page1.pagination.maxLimit, 50);
+  assert.equal(page1.pagination.limitClamped, true);
+  assert.equal(page1.pagination.hasMore, true);
+  assert.ok(page1.pagination.nextCursor);
+
+  // 2. Follow nextCursor to get remaining 15 items with zero duplicates
+  const page2Resp = await worker.fetch(
+    new Request(
+      `https://feedback.otrong.com/api/agent/feedback?limit=50&cursor=${encodeURIComponent(
+        page1.pagination.nextCursor
+      )}`,
+      { headers }
+    ),
+    env,
+    {}
+  );
+  assert.equal(page2Resp.status, 200);
+  const page2 = await page2Resp.json();
+  assert.equal(page2.items.length, 15);
+  assert.equal(page2.pagination.hasMore, false);
+  assert.equal(page2.pagination.nextCursor, null);
+
+  const allIds = new Set([...page1.items.map((x) => x.id), ...page2.items.map((x) => x.id)]);
+  assert.equal(allIds.size, 65);
+
+  // 3. Reject arbitrary SQL parameters, bad limits, reversed time windows, tampered cursors & bad IDs
+  const badUrls = [
+    "https://feedback.otrong.com/api/agent/feedback?sql=SELECT+*+FROM+feedback_items",
+    "https://feedback.otrong.com/api/agent/feedback?where=1%3D1",
+    "https://feedback.otrong.com/api/agent/feedback?limit=0",
+    "https://feedback.otrong.com/api/agent/feedback?limit=-5",
+    "https://feedback.otrong.com/api/agent/feedback?limit=abc",
+    "https://feedback.otrong.com/api/agent/feedback?source=feishu",
+    "https://feedback.otrong.com/api/agent/feedback?order=random",
+    "https://feedback.otrong.com/api/agent/feedback?since=not-a-timestamp",
+    "https://feedback.otrong.com/api/agent/feedback?since=2026-12-29T10:00:00%2B08:00&until=2026-12-29T09:00:00%2B08:00",
+    "https://feedback.otrong.com/api/agent/feedback?cursor=tampered_cursor_value",
+    `https://feedback.otrong.com/api/agent/feedback?order=asc&cursor=${encodeURIComponent(
+      page1.pagination.nextCursor
+    )}`,
+    "https://feedback.otrong.com/api/agent/feedback/bad%20id%20with%20spaces",
+    "https://feedback.otrong.com/api/agent/feedback/FB-261229-P001?raw_sql=1",
+  ];
+
+  for (const badUrl of badUrls) {
+    const resp = await worker.fetch(new Request(badUrl, { headers }), env, {});
+    assert.equal(resp.status, 400, `Expected 400 for ${badUrl}, got ${resp.status}`);
+  }
+
+  // 4. Valid ID format that does not exist -> 404
+  const notFoundResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/api/agent/feedback/FB-261229-ZZZZ", { headers }),
+    env,
+    {}
+  );
+  assert.equal(notFoundResp.status, 404);
+});
+
+test("Agent read-only API zero-write rate limiting: per-IP window & Cloudflare Rate Limit binding", async () => {
+  resetAgentRateLimitForTests();
+  const db = new FakeD1();
+  const agentToken = "agent-readonly-token-ratelimit-0123456789";
+
+  const envMemLimit = baseEnv(db, {
+    AGENT_READ_TOKEN: agentToken,
+    AGENT_RATE_LIMIT_PER_MIN: "3",
+  });
+
+  const makeReq = (ip = "203.0.113.77") =>
+    new Request("https://feedback.otrong.com/api/agent/feedback?limit=5", {
+      headers: {
+        Authorization: `Bearer ${agentToken}`,
+        "cf-connecting-ip": ip,
+      },
+    });
+
+  for (let i = 0; i < 3; i++) {
+    const okResp = await worker.fetch(makeReq(), envMemLimit, {});
+    assert.equal(okResp.status, 200);
+  }
+  const blockedResp = await worker.fetch(makeReq(), envMemLimit, {});
+  assert.equal(blockedResp.status, 429);
+  assert.ok(Number(blockedResp.headers.get("retry-after")) >= 1);
+  assert.equal((await blockedResp.json()).code, "RATE_LIMITED");
+
+  // Different IP is unaffected
+  const otherIpResp = await worker.fetch(makeReq("203.0.113.88"), envMemLimit, {});
+  assert.equal(otherIpResp.status, 200);
+
+  // Optional Cloudflare Rate Limit binding rejection
+  resetAgentRateLimitForTests();
+  const envEdgeLimit = baseEnv(db, {
+    AGENT_READ_TOKEN: agentToken,
+    AGENT_READ_RATE_LIMIT: {
+      async limit() {
+        return { success: false };
+      },
+    },
+  });
+  const edgeBlocked = await worker.fetch(makeReq("198.51.100.10"), envEdgeLimit, {});
+  assert.equal(edgeBlocked.status, 429);
+
+  // Confirm zero D1 write tables were touched by any agent API call
+  assert.equal(db.dailyQuota.size, 0);
+  assert.equal(db.usedChallenges.size, 0);
+  assert.equal(db.syncState.size, 0);
+});
+
