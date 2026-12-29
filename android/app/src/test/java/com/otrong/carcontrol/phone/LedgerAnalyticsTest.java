@@ -137,6 +137,65 @@ public class LedgerAnalyticsTest {
     }
 
     @Test
+    public void categorySharesAccountForTheWholeMonthWithoutInflatingSmallExpenses() {
+        var equal = LedgerAnalytics.computeCategoryShares(List.of(
+                expense(LedgerEntry.Category.PARKING, 1000),
+                expense(LedgerEntry.Category.FUEL, 1000),
+                expense(LedgerEntry.Category.CHARGE, 1000)));
+        assertEquals(100, equal.stream().mapToInt(LedgerAnalytics.CategoryShare::percent).sum());
+        assertEquals(LedgerEntry.Category.CHARGE, equal.get(0).category());
+        assertEquals(34, equal.get(0).percent());
+        assertEquals(33, equal.get(1).percent());
+        assertEquals(33, equal.get(2).percent());
+
+        var skewed = LedgerAnalytics.analyzeMonth(List.of(
+                expense(LedgerEntry.Category.PARKING, 1),
+                expense(LedgerEntry.Category.INSURANCE, 99999),
+                expense(LedgerEntry.Category.WASH, 0)), 0).shares();
+        assertEquals(100, skewed.stream().mapToInt(LedgerAnalytics.CategoryShare::percent).sum());
+        assertEquals(1L, skewed.get(1).cents());
+        assertEquals(0, skewed.get(1).percent());
+        assertEquals(0, skewed.get(2).percent());
+        assertEquals(">99%", skewed.get(0).percentLabel(100000));
+        assertEquals("<1%", skewed.get(1).percentLabel(100000));
+        assertEquals("0%", skewed.get(2).percentLabel(100000));
+        assertTrue(LedgerAnalytics.computeCategoryShares(List.of()).isEmpty());
+        var zero = LedgerAnalytics.computeCategoryShares(List.of(expense(LedgerEntry.Category.WASH, 0)));
+        assertEquals("0%", zero.get(0).percentLabel(0));
+        var one = LedgerAnalytics.computeCategoryShares(List.of(expense(LedgerEntry.Category.TOLL, 5)));
+        assertEquals("100%", one.get(0).percentLabel(5));
+    }
+
+    @Test
+    public void categorySubtotalIncludesRowsBeyondTheFirstTimelinePageAndKeepsZeroCostEntries() {
+        List<LedgerEntry> entries = new java.util.ArrayList<>();
+        for (int i = 0; i < 125; i++) entries.add(expense(LedgerEntry.Category.PARKING, 123));
+        entries.add(expense(LedgerEntry.Category.PARKING, 0));
+        entries.add(expense(LedgerEntry.Category.CHARGE, 15375));
+        var month = LedgerAnalytics.analyzeMonth(entries, 0);
+        assertEquals(30750L, month.totalCents());
+        assertEquals(new LedgerAnalytics.CategoryShare(LedgerEntry.Category.PARKING, 15375L, 126, 50),
+                month.shares().get(1));
+    }
+
+    @Test
+    public void percentageRemainderGoesToTheLargestFractionRegardlessOfInputOrder() {
+        var a = expense(LedgerEntry.Category.PARKING, 1);
+        var b = expense(LedgerEntry.Category.FUEL, 2);
+        var c = expense(LedgerEntry.Category.CHARGE, 3);
+        var shares = LedgerAnalytics.computeCategoryShares(List.of(a, b, c));
+        assertEquals(50, shares.get(0).percent());
+        assertEquals(33, shares.get(1).percent());
+        assertEquals(17, shares.get(2).percent());
+        assertEquals(shares, LedgerAnalytics.computeCategoryShares(List.of(c, a, b)));
+    }
+
+    private static LedgerEntry expense(LedgerEntry.Category category, long cents) {
+        return new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 12, 1, 9, 0),
+                category, cents, null, null, null, "", false, false);
+    }
+
+    @Test
     public void chargeSceneTagsRoundTripLosslesslyThroughNoteAndCsv() throws Exception {
         String composed = LedgerAnalytics.composeChargeNote(true, false, true, "星充 4 号桩");
         assertEquals("[超充][充满] 星充 4 号桩", composed);

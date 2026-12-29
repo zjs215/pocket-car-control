@@ -32,7 +32,13 @@ final class LedgerAnalytics {
 
     record MonthPoint(YearMonth month, long cents, int count) {}
 
-    record CategoryShare(LedgerEntry.Category category, long cents, int count, int percent) {}
+    record CategoryShare(LedgerEntry.Category category, long cents, int count, int percent) {
+        String percentLabel(long monthCents) {
+            if (cents > 0 && percent == 0) return "<1%";
+            if (percent == 100 && cents < monthCents) return ">99%";
+            return percent + "%";
+        }
+    }
 
     record MonthlyTelemetry(
             long totalCents,
@@ -219,12 +225,26 @@ final class LedgerAnalytics {
             return cmp != 0 ? cmp : Integer.compare(a.ordinal(), b.ordinal());
         });
 
+        // Allocate the rounding remainder to the largest fractions. Stable ties follow the display order.
+        EnumMap<LedgerEntry.Category, Integer> percents = new EnumMap<>(LedgerEntry.Category.class);
+        if (grandTotal > 0) {
+            int remaining = 100;
+            for (LedgerEntry.Category cat : present) {
+                int whole = (int) (catCents.get(cat) * 100L / grandTotal);
+                percents.put(cat, whole);
+                remaining -= whole;
+            }
+            var byRemainder = new ArrayList<>(present);
+            byRemainder.sort((a, b) -> Long.compare(
+                    catCents.get(b) * 100L % grandTotal, catCents.get(a) * 100L % grandTotal));
+            for (int i = 0; i < remaining; i++) percents.merge(byRemainder.get(i), 1, Integer::sum);
+        }
+
         List<CategoryShare> shares = new ArrayList<>(present.size());
         for (LedgerEntry.Category cat : present) {
             long c = catCents.getOrDefault(cat, 0L);
             int cnt = catCounts.getOrDefault(cat, 0);
-            int pct = (grandTotal > 0L && c > 0L) ? Math.max(1, Math.round(c * 100f / grandTotal)) : 0;
-            shares.add(new CategoryShare(cat, c, cnt, pct));
+            shares.add(new CategoryShare(cat, c, cnt, percents.getOrDefault(cat, 0)));
         }
         return shares;
     }

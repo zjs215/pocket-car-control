@@ -988,6 +988,7 @@ public final class MainActivity extends Activity {
                 getResources().getDisplayMetrics().density);
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
             onHomeTabVerticalScroll(HomeLayoutMode.Tab.COCKPIT, scroll, sy);
+            if (ledger.floatingButton().getVisibility() != View.GONE) ledger.showHomeFabIfClear();
             syncMiuixHeaderScroll();
             invalidateGlassChrome();
         });
@@ -1182,6 +1183,10 @@ public final class MainActivity extends Activity {
         ledgerButtonBounds.setMarginEnd(horizontal);
         ledgerButtonBounds.bottomMargin = dp(14);
         homeRoot.addView(ledgerButton, ledgerButtonBounds);
+        View.OnLayoutChangeListener syncLedgerPosition = (v, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                syncLedgerFabForDeckPosition();
+        ledger.homePanel().addOnLayoutChangeListener(syncLedgerPosition);
+        ledgerButton.addOnLayoutChangeListener(syncLedgerPosition);
 
         Runnable updateLedgerSpacing = () -> {
             int sideL = horizontal + barInsets[0];
@@ -1681,7 +1686,7 @@ public final class MainActivity extends Activity {
             ledgerButton.setScaleX(1f);
             ledgerButton.setScaleY(1f);
             ledgerButton.setTranslationY(0f);
-            ledgerButton.setVisibility(View.VISIBLE);
+            ledger.showHomeFabIfClear();
             return;
         }
         float hideFraction = miuixNavBar != null ? miuixNavBar.hideFraction() : 0f;
@@ -1692,7 +1697,7 @@ public final class MainActivity extends Activity {
         if (weight <= 0.01f) {
             ledgerButton.setVisibility(View.GONE);
         } else {
-            ledgerButton.setVisibility(View.VISIBLE);
+            ledger.showHomeFabIfClear();
             ledgerButton.setAlpha(weight);
             float scale = 0.82f + 0.18f * weight;
             ledgerButton.setScaleX(scale);

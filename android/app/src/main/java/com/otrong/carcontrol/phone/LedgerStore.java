@@ -18,8 +18,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 final class LedgerStore extends SQLiteOpenHelper {
+    private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+
+    static void execute(Runnable work) {
+        WORK.execute(work);
+    }
+
     private static final String TABLE = "expenses";
     private static final String[] COLUMNS = {"id", "recorded_at", "category", "cents", "quantity", "odometer",
             "discount_cents", "note", "full_tank", "low_fuel", "vehicle_id"};
