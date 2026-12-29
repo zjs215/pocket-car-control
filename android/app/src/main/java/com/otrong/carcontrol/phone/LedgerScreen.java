@@ -73,7 +73,7 @@ final class LedgerScreen {
     private final LedgerUi ui;
     private final LedgerStore store;
     private final SharedPreferences homeDisplayPrefs;
-    private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
+    private final LinearLayout homePanel, scrollContent, filterChips, timelineContainer, telemetryContainer;
     private final LinearLayout homeChargeInline, emptyAddWrap;
     private final FrameLayout page, sceneLayer;
     private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
@@ -196,8 +196,6 @@ final class LedgerScreen {
         ui.clickable(summaryTile, 18, open);
         ui.add(homePanel, summaryTile, 10);
 
-        homeEntries = ui.column();
-        homeEntries.setVisibility(View.GONE);
         homeEmpty = ui.text("", 12.2f, LedgerUi.Tone.MUTED, false);
         homeEmpty.setVisibility(View.GONE);
         ui.add(homePanel, homeEmpty, 4);
@@ -615,7 +613,6 @@ final class LedgerScreen {
             homeEnergyBar.setData(summary.monthShares(), null, false);
             homeAllTotal.setText(money(summary.allCents()) + " · "
                     + ui.activity.getString(R.string.ledger_display_count, summary.allCount()));
-            homeEntries.removeAllViews();
             homeEmpty.setVisibility(View.GONE);
         }, message -> {
             if (request == homeRequest) {

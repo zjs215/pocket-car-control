@@ -204,7 +204,7 @@ final class LedgerAnalytics {
         return computeCategoryShares(catCents, catCounts);
     }
 
-    private static List<CategoryShare> computeCategoryShares(
+    static List<CategoryShare> computeCategoryShares(
             EnumMap<LedgerEntry.Category, Long> catCents,
             EnumMap<LedgerEntry.Category, Integer> catCounts) {
         long positiveTotal = 0L;

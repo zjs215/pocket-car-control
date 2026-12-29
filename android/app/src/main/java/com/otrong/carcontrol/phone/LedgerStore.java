@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -40,8 +41,7 @@ final class LedgerStore extends SQLiteOpenHelper {
             long allCents,
             int allCount,
             BigDecimal monthChargeKwh,
-            List<LedgerAnalytics.CategoryShare> monthShares,
-            List<LedgerEntry> recent) {}
+            List<LedgerAnalytics.CategoryShare> monthShares) {}
 
     record Totals(long cents, int count) {}
 
@@ -91,24 +91,44 @@ final class LedgerStore extends SQLiteOpenHelper {
 
     Summary summary(YearMonth month) {
         SQLiteDatabase db = getReadableDatabase();
-        List<LedgerEntry> monthEntries = query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null);
-        LedgerAnalytics.MonthlyTelemetry telemetry = LedgerAnalytics.analyzeMonth(monthEntries, 0L);
+        String range = "recorded_at >= ? AND recorded_at <= ?";
+        String[] bounds = monthBounds(month);
+        var cents = new EnumMap<LedgerEntry.Category, Long>(LedgerEntry.Category.class);
+        var counts = new EnumMap<LedgerEntry.Category, Integer>(LedgerEntry.Category.class);
+        long total = 0L;
+        int count = 0;
+        // The home tile needs category totals, not the timeline's notes, dates and individual records.
+        try (Cursor rows = db.query(TABLE, new String[]{"category", "SUM(cents)", "COUNT(*)"},
+                range, bounds, "category", null, null)) {
+            while (rows.moveToNext()) {
+                var category = LedgerEntry.Category.valueOf(rows.getString(0));
+                long amount = rows.getLong(1);
+                int n = rows.getInt(2);
+                cents.put(category, amount);
+                counts.put(category, n);
+                total += amount;
+                count += n;
+            }
+        }
+        // quantity is decimal text. SQLite SUM would convert it to floating point.
+        BigDecimal charge = BigDecimal.ZERO;
+        if (counts.containsKey(LedgerEntry.Category.CHARGE)) {
+            try (Cursor rows = db.query(TABLE, new String[]{"quantity"},
+                    range + " AND category = ? AND quantity IS NOT NULL",
+                    new String[]{bounds[0], bounds[1], LedgerEntry.Category.CHARGE.name()}, null, null, null)) {
+                while (rows.moveToNext()) charge = charge.add(new BigDecimal(rows.getString(0)));
+            }
+        }
         Totals all = totals(db, new Scope(null));
-        return new Summary(
-                telemetry.totalCents(),
-                telemetry.totalCount(),
-                all.cents(),
-                all.count(),
-                telemetry.chargeKwh(),
-                telemetry.shares(),
-                query(db, null, null, "3"));
+        return new Summary(total, count, all.cents(), all.count(), charge.stripTrailingZeros(),
+                LedgerAnalytics.computeCategoryShares(cents, counts));
     }
 
     MonthSummary monthSummary(YearMonth month, String vehicle) {
         Scope scope = new Scope(vehicle);
         SQLiteDatabase db = getReadableDatabase();
         List<LedgerEntry> entries = query(db, scope.where("recorded_at >= ? AND recorded_at <= ?"),
-                scope.args(monthBounds(month)), null);
+                scope.args(monthBounds(month)));
         Totals all = totals(db, scope);
 
         YearMonth startMonth = month.minusMonths(5);
@@ -153,18 +173,18 @@ final class LedgerStore extends SQLiteOpenHelper {
     }
 
     List<LedgerEntry> month(YearMonth month) {
-        return query(getReadableDatabase(), "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null);
+        return query(getReadableDatabase(), "recorded_at >= ? AND recorded_at <= ?", monthBounds(month));
     }
 
-    List<LedgerEntry> all() { return query(getReadableDatabase(), null, null, null); }
+    List<LedgerEntry> all() { return query(getReadableDatabase(), null, null); }
 
     private static String[] monthBounds(YearMonth month) {
         return new String[]{DB_TIME.format(month.atDay(1).atStartOfDay()), DB_TIME.format(month.atEndOfMonth().atTime(23, 59, 59))};
     }
 
-    private static List<LedgerEntry> query(SQLiteDatabase db, String where, String[] args, String limit) {
+    private static List<LedgerEntry> query(SQLiteDatabase db, String where, String[] args) {
         List<LedgerEntry> entries = new ArrayList<>();
-        try (Cursor cursor = db.query(TABLE, COLUMNS, where, args, null, null, NEWEST, limit)) {
+        try (Cursor cursor = db.query(TABLE, COLUMNS, where, args, null, null, NEWEST)) {
             while (cursor.moveToNext()) {
                 entries.add(new LedgerEntry(UUID.fromString(cursor.getString(0)),
                         LocalDateTime.parse(cursor.getString(1), DB_TIME), LedgerEntry.Category.valueOf(cursor.getString(2)),
