@@ -464,6 +464,7 @@ final class BluetoothKeyPanelController {
                     this::configureLynkKey);
         }
         ui.addSettingsRow(switches, "自动车锁方案", "地点、时段和控锁设置", () -> showUnlockProfiles(backend, proximity));
+        ui.addSettingsRow(switches, "锁屏靠近与行程复盘", "锁屏测距偏好、自动车锁记录和官方回读", this::showJourney);
         ui.add(card, switches, 2);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -808,6 +809,20 @@ final class BluetoothKeyPanelController {
                 }
             }
         }
+    }
+
+    private void showJourney() {
+        boolean priority = app.lockedApproachPriority();
+        String mode = priority ? "锁屏靠近优先已开启" : "当前使用均衡测距";
+        dialogs.builder().setTitle("行程复盘 · " + app.vehicleName())
+                .setMessage(mode + "\n开启后，锁屏时在返车过渡区每秒测距一次，有返车弱信号时缩短至 0.5 秒。长时间停在该区间会增加耗电。"
+                        + "此偏好适用于所有车辆，不改变解锁距离。\n\n"
+                        + app.keyJourneys.describe(app.activeVehicleId()))
+                .setNeutralButton(priority ? "改用均衡测距" : "开启靠近优先", (dialog, which) -> {
+                    app.setLockedApproachPriority(!priority);
+                    host.toast(priority ? "已切换到均衡测距" : "已开启锁屏靠近优先");
+                })
+                .setPositiveButton("关闭", null).show();
     }
 
     private void runKeyAction(Backend backend, GalaxyProximity galaxy) {

@@ -276,6 +276,7 @@ public final class LynkKeyService extends Service {
             return false;
         }
         engine = new CarProximityEngine(TUNING);
+        engine.trackJourney(app.keyJourneys.begin(app.activeVehicleId()));
         pocket = new PocketDetector(this, main, runtime.charging::charging, this::scheduleNow,
                 () -> app.note("口袋补偿传感器降级", "1.5 秒内未收到接近传感器数据，继续普通测距", false));
         broadcastDistance = new CarProximityEngine(TUNING);
@@ -429,6 +430,7 @@ public final class LynkKeyService extends Service {
                 runtime.hasPendingCarAudioDeparture()
                         || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK),
                 nowCheck);
+        engine.recordGate(env.outcome(), runtime.arbiter.home(), app.washMode.blocked());
         if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
             pauseForCharging(env);
             return;
@@ -824,7 +826,7 @@ public final class LynkKeyService extends Service {
                     now);
             boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
             boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
-                    screenOn, home, passiveStandby, connectedDwell && !engine.guardWeakReturn(now), autoUnlockActive);
+                    screenOn, home, passiveStandby, connectedDwell && !engine.hasWeakReturnEvidence(now), autoUnlockActive);
             broadcast.update(now, home || passiveStandby, home, awayIdle, keepBalancedForUnlock, discoverByName,
                     this::recordBroadcast, this::recordReconnectBroadcast);
             broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(),
@@ -876,9 +878,14 @@ public final class LynkKeyService extends Service {
                 screenOffSinceMs,
                 effectiveKeyConnectedSinceMs(),
                 now);
-        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell,
-                connectedDwell && !runtime.arbiter.home() && engine.guardWeakReturn(now)),
-                KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
+        boolean guarded = connectedDwell && !runtime.arbiter.home() && engine.guardWeakReturn(now);
+        long priorityInterval = runtime.lockedReturnIntervalMs(app, engine, now,
+                connectedDwell && run.unlock() && verified
+                        && profiles.canUnlockAt(LocalDateTime.now()));
+        connectedRssi.setPollIntervalMs(priorityInterval > 0 ? priorityInterval
+                : runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell, guarded),
+                priorityInterval > 0 ? KeyRuntimeHistory.FastReason.LOCKED_RETURN
+                        : KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
                         screenOffSinceMs, effectiveKeyConnectedSinceMs(), now));
         connectedRssi.update(bluetooth == null ? null : bluetooth.getAdapter(), now, verified,
                 this::boundPeerConnected);
@@ -1157,6 +1164,7 @@ public final class LynkKeyService extends Service {
 
     @SuppressLint("MissingPermission")
     private void evaluateWash(long now, LynkKeyAutomation.CardState card) {
+        engine.recordGate(ProximityMonitorRuntime.GateOutcome.ACTIVE, false, true);
         var snapshot = CarKeyConnections.read(this);
         boolean btOn = snapshot.state() != CarKeyConnections.State.BLUETOOTH_OFF;
         boolean canRange = app.lynkKey.nearQuickNoticeEnabled() && !app.lynkKey.noticeDismissed()
@@ -1344,6 +1352,7 @@ public final class LynkKeyService extends Service {
                             engine.activePolicy(ControlDirection.LOCK).signalBand());
                 },
                 widgetStaleAllowed, direction == ControlDirection.LOCK, allowInferredStaleUnlock);
+        engine.recordDispatch(direction, result.state());
         if ("waiting".equals(result.state())) {
             engine.setWaitingReason(result.note());
             return;

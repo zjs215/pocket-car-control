@@ -74,6 +74,7 @@ final class WatchSelfUpdater {
         CHECKING,
         AVAILABLE,
         AHEAD_PREVIEW,
+        WAITING_PHONE,
         TRANSFERRING,
         VERIFYING,
         READY_TO_INSTALL,
@@ -183,7 +184,46 @@ final class WatchSelfUpdater {
     private boolean previewChannelAllowed;
     private volatile boolean cancelled;
     private volatile BluetoothSocket activeBulkSocket;
-    private Thread workerThread;
+    private volatile Thread workerThread;
+    private static final Object FILE_TRANSFER = new Object();
+    private final WatchUpdateSession session = new WatchUpdateSession();
+    private WatchUpdateSession.Mode mode = WatchUpdateSession.Mode.AUTO;
+    private Runnable waitTimeout;
+    private boolean destroyed;
+
+    WatchUpdateSession.Mode mode() { return mode; }
+
+    void setMode(WatchUpdateSession.Mode next) {
+        if (isTransferInProgress() || next == mode) return;
+        mode = next;
+        if (host.isPhoneSppConnected()) sendPhoneUpdateRequest("set_preference", 0);
+        host.onUpdateUiChanged();
+    }
+
+    private boolean currentWorker() {
+        return !cancelled && Thread.currentThread() == workerThread;
+    }
+
+    private void postFromWorker(Runnable action) {
+        Thread owner = Thread.currentThread();
+        main.post(() -> {
+            if (!destroyed && !cancelled && owner == workerThread) action.run();
+        });
+    }
+
+    private void clearWait() {
+        if (waitTimeout != null) main.removeCallbacks(waitTimeout);
+        waitTimeout = null;
+    }
+
+    void onPhoneConnected() {
+        if (phase != Phase.WAITING_PHONE || !session.samePhone(host.connectedPhoneAddress())) return;
+        session.begin(host.connectedPhoneAddress());
+        requestRelay(currentOffer);
+    }
+
+    boolean waitingForPhone() { return phase == Phase.WAITING_PHONE; }
+
     private int lastReportedPhonePercent = -1;
 
     WatchSelfUpdater(Activity activity, Handler main, Host host) {
@@ -248,7 +288,8 @@ final class WatchSelfUpdater {
     }
 
     boolean isTransferInProgress() {
-        return phase == Phase.CHECKING || phase == Phase.TRANSFERRING || phase == Phase.VERIFYING;
+        return phase == Phase.CHECKING || phase == Phase.WAITING_PHONE
+                || phase == Phase.TRANSFERRING || phase == Phase.VERIFYING;
     }
 
     void onHostResumed() {
@@ -268,11 +309,13 @@ final class WatchSelfUpdater {
     }
 
     void onHostDestroyed() {
+        destroyed = true;
+        if (activeInstance.get() == this) activeInstance.clear();
         cancelTransferQuietly();
     }
 
     void receivePhoneOffer(JSONObject message) {
-        if (message == null) return;
+        if (destroyed || message == null) return;
         if (message.has("previewChannel")) {
             previewChannelAllowed = message.optBoolean("previewChannel", false);
         }
@@ -289,31 +332,37 @@ final class WatchSelfUpdater {
             }
             return;
         }
-        boolean alreadyDownloadingSame = isTransferInProgress()
-                && currentOffer != null
-                && currentOffer.sha256.equals(parsed.sha256);
+        WatchUpdateSession.Decision decision = session.receive(phase, currentOffer, parsed,
+                host.connectedPhoneAddress(), message.optString("requestId", ""),
+                message.optBoolean("autoStart", false), message.optString("phoneStart", ""));
+        if (decision == WatchUpdateSession.Decision.IGNORE) return;
         currentOffer = parsed;
-        if (!alreadyDownloadingSame) {
-            File ready = WatchSelfInstaller.finalFile(activity, parsed.versionCode, parsed.sha256);
-            if (ready.isFile() && ready.length() == parsed.size) {
-                verifiedApkFile = ready;
-                phase = Phase.READY_TO_INSTALL;
-                progressPercent = 100;
-                statusDetail = "新版本已缓存就绪 · 点击立即安装";
-            } else if (phase != Phase.READY_TO_INSTALL && phase != Phase.AWAITING_SYSTEM_CONFIRM) {
-                phase = Phase.AVAILABLE;
-                progressPercent = 0;
-                statusDetail = summarizeOfferNotes(parsed);
-            }
-            host.onUpdateUiChanged();
+        if (decision == WatchUpdateSession.Decision.RELAY) {
+            clearWait();
+            runBackgroundTransfer(parsed, TransportRoute.SPP_BULK);
+            return;
         }
-        if (message.optBoolean("autoStart", false) && !alreadyDownloadingSame) {
+        if (phase == Phase.CHECKING) cancelTransferQuietly();
+        verifiedApkFile = null;
+        File ready = WatchSelfInstaller.finalFile(activity, parsed.versionCode, parsed.sha256);
+        if (ready.isFile() && ready.length() == parsed.size) {
+            verifiedApkFile = ready;
+            phase = Phase.READY_TO_INSTALL;
+            progressPercent = 100;
+            statusDetail = "新版本已缓存就绪 · 点击立即安装";
+        } else if (phase != Phase.READY_TO_INSTALL && phase != Phase.AWAITING_SYSTEM_CONFIRM) {
+            phase = Phase.AVAILABLE;
+            progressPercent = 0;
+            statusDetail = summarizeOfferNotes(parsed);
+        }
+        host.onUpdateUiChanged();
+        if (decision == WatchUpdateSession.Decision.START) {
             startOrContinueUpdate();
         }
     }
 
     void onPrimaryActionClicked() {
-        if (phase == Phase.CHECKING || phase == Phase.TRANSFERRING || phase == Phase.VERIFYING) {
+        if (isTransferInProgress()) {
             cancelActiveTransfer();
             return;
         }
@@ -348,23 +397,40 @@ final class WatchSelfUpdater {
         if (isTransferInProgress()) return;
         cancelled = false;
         phase = Phase.CHECKING;
+        session.begin(host.connectedPhoneAddress());
+        long generation = session.generation();
         statusDetail = "正在检查新版本…";
         host.onUpdateUiChanged();
 
         if (host.isPhoneSppConnected() && host.phoneSupportsBulkRelay()) {
             sendPhoneUpdateRequest("query_offer", 0L);
         }
+        if (!mode.allowsWatchNetwork()) {
+            if (!host.isPhoneSppConnected() || !host.phoneSupportsBulkRelay()) {
+                failOnMain("请先连接支持升级的手机");
+                return;
+            }
+            waitTimeout = () -> {
+                if (session.generation() == generation && phase == Phase.CHECKING) {
+                    phase = Phase.IDLE;
+                    statusDetail = "手机未返回可用更新，可稍后重试";
+                    host.onUpdateUiChanged();
+                }
+            };
+            main.postDelayed(waitTimeout, 12_000L);
+            return;
+        }
         workerThread = new Thread(() -> {
             try {
                 Offer online = fetchOnlineOffer(previewChannelAllowed);
-                main.post(() -> applyManualCheckResult(online, null));
+                postFromWorker(() -> applyManualCheckResult(online, null));
             } catch (IOException netErr) {
-                main.post(() -> {
-                    if (phase == Phase.CHECKING && currentOffer == null) {
+                postFromWorker(() -> {
+                    if (phase == Phase.CHECKING) {
                         if (host.isPhoneSppConnected() && host.phoneSupportsBulkRelay()) {
                             // Give phone 2.5s to reply with watch_update_offer before reporting offline
                             main.postDelayed(() -> {
-                                if (phase == Phase.CHECKING && currentOffer == null) {
+                                if (phase == Phase.CHECKING && session.generation() == generation) {
                                     phase = Phase.IDLE;
                                     statusDetail = "当前已是最新版本";
                                     host.showToast("未发现新版本或手表暂无网络连接");
@@ -385,7 +451,7 @@ final class WatchSelfUpdater {
     }
 
     private void applyManualCheckResult(Offer online, String error) {
-        if (cancelled) return;
+        if (cancelled || destroyed || phase != Phase.CHECKING) return;
         if (error != null || online == null) {
             phase = Phase.IDLE;
             statusDetail = "当前已是最新版本";
@@ -444,6 +510,8 @@ final class WatchSelfUpdater {
             return;
         }
 
+        boolean resuming = session.wasPaused(offer.sha256);
+        session.begin(host.connectedPhoneAddress());
         cancelled = false;
         lastReportedPhonePercent = -1;
         phase = Phase.TRANSFERRING;
@@ -456,83 +524,117 @@ final class WatchSelfUpdater {
         }
         progressPercent = offer.size > 0 ? (int) (existing * 100L / offer.size) : 0;
 
-        boolean hasActiveFastNet = hasActiveFastWatchNetwork();
-        TransportRoute route = chooseTransportRoute(
-                host.isPhoneSppConnected(),
-                host.phoneSupportsBulkRelay(),
-                offer.phoneCached,
-                hasActiveFastNet);
-
-        if (route == TransportRoute.REQUEST_PHONE_CACHE_AND_RELAY) {
-            activeRouteLabel = "等待手机预拉取";
-            statusDetail = "正在由手机高速拉取安装包…";
-            host.onUpdateUiChanged();
-            sendPhoneUpdateRequest("prepare_and_relay", existing);
-            // Phone will send watch_update_offer(phoneCached=true, autoStart=true) once cached;
-            // also start a fallback check if phone does not respond within 25s.
-            main.postDelayed(() -> {
-                if (phase == Phase.TRANSFERRING && "等待手机预拉取".equals(activeRouteLabel)) {
-                    runBackgroundTransfer(offer, TransportRoute.WAKE_WIFI_HTTPS);
-                }
-            }, 25_000L);
+        boolean canRelay = host.isPhoneSppConnected() && host.phoneSupportsBulkRelay();
+        if (!mode.allowsWatchNetwork() && !canRelay) {
+            failOnMain("请连接支持升级的手机，或改用自动选择");
+            return;
+        }
+        TransportRoute route = chooseTransportRoute(canRelay, canRelay, offer.phoneCached,
+                mode.allowsWatchNetwork() && hasActiveFastWatchNetwork());
+        // A pause closes the phone listener. Re-arm it even for a previously cached offer.
+        if (route == TransportRoute.REQUEST_PHONE_CACHE_AND_RELAY
+                || (resuming && route == TransportRoute.SPP_BULK)) {
+            requestRelay(offer);
             return;
         }
         runBackgroundTransfer(offer, route);
     }
 
+    private void requestRelay(Offer offer) {
+        clearWait();
+        phase = Phase.WAITING_PHONE;
+        boolean wifi = mode == WatchUpdateSession.Mode.PHONE_WIFI;
+        activeRouteLabel = wifi ? "等待手机 Wi-Fi" : "等待手机预拉取";
+        statusDetail = wifi ? "手机接入非计费 Wi-Fi 后下载，再通过蓝牙直传" : "手机准备好后将通过蓝牙直传";
+        host.onUpdateUiChanged();
+        long generation = session.generation();
+        waitTimeout = () -> {
+            if (destroyed || phase != Phase.WAITING_PHONE || generation != session.generation()) return;
+            waitTimeout = null;
+            if (!mode.allowsWatchNetwork()) {
+                cancelActiveTransfer();
+                statusDetail = "手机暂未就绪，已保留进度，点按继续";
+                host.onUpdateUiChanged();
+                return;
+            }
+            runBackgroundTransfer(currentOffer, TransportRoute.WAKE_WIFI_HTTPS);
+        };
+        main.postDelayed(waitTimeout, wifi ? 600_000L : mode.allowsWatchNetwork() ? 25_000L : 120_000L);
+        File part = WatchSelfInstaller.partFile(activity, offer.versionCode, offer.sha256);
+        sendPhoneUpdateRequest(wifi ? "prepare_wifi" : "prepare_and_relay", part.length());
+    }
+
     private void runBackgroundTransfer(Offer offer, TransportRoute primaryRoute) {
+        phase = Phase.TRANSFERRING;
         activeRouteLabel = primaryRoute == TransportRoute.SPP_BULK ? "蓝牙直传" : "WLAN/蜂窝";
         statusDetail = "正在接收 " + offer.displayLabel() + "（" + activeRouteLabel + "）";
         host.onUpdateUiChanged();
         reportProgressToPhone("downloading", progressPercent, statusDetail);
 
         workerThread = new Thread(() -> {
-            PowerManager.WakeLock wakeLock = acquireBoundedWakeLock();
-            try {
-                File staged = executeTransferWithFallback(offer, primaryRoute);
-                if (cancelled) return;
-                main.post(() -> {
-                    phase = Phase.VERIFYING;
-                    progressPercent = 100;
-                    statusDetail = "正在校验 SHA-256 与官方签名…";
-                    host.onUpdateUiChanged();
-                    reportProgressToPhone("verifying", 100, statusDetail);
-                });
-                String actualSha = WatchSelfInstaller.sha256FileHex(staged);
-                if (!offer.sha256.equalsIgnoreCase(actualSha)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    staged.delete();
-                    throw new IOException("安装包 SHA-256 摘要不匹配，已拦截异常包");
-                }
-                File finalApk = WatchSelfInstaller.finalFile(activity, offer.versionCode, offer.sha256);
-                if (finalApk.exists() && !finalApk.equals(staged)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    finalApk.delete();
-                }
-                if (!staged.equals(finalApk) && !staged.renameTo(finalApk)) {
-                    throw new IOException("无法落盘保存手表更新包");
-                }
-                WatchSelfInstaller.verifyStagedApk(activity, finalApk, offer.version, offer.versionCode);
-                main.post(() -> {
-                    verifiedApkFile = finalApk;
-                    phase = Phase.READY_TO_INSTALL;
-                    progressPercent = 100;
-                    statusDetail = "校验通过 · 准备覆盖升级";
-                    host.onUpdateUiChanged();
-                    tryCommitVerifiedApk();
-                });
-            } catch (Exception failed) {
-                if (cancelled) return;
-                String msg = failed.getMessage() == null || failed.getMessage().isEmpty()
-                        ? "更新包传输中断，点击可断点续传"
-                        : failed.getMessage();
-                main.post(() -> failOnMain(msg));
-            } finally {
-                releaseWakeLockQuietly(wakeLock);
+            // A rapid pause/resume must not let two writers share one .part file.
+            synchronized (FILE_TRANSFER) {
+                if (currentWorker()) transferAndVerify(offer, primaryRoute);
             }
         }, "WatchApkSelfUpdate");
         workerThread.setDaemon(true);
         workerThread.start();
+    }
+
+    private void transferAndVerify(Offer offer, TransportRoute primaryRoute) {
+        PowerManager.WakeLock wakeLock = acquireBoundedWakeLock();
+        try {
+            File staged = executeTransferWithFallback(offer, primaryRoute);
+            if (!currentWorker()) return;
+            postFromWorker(() -> {
+                phase = Phase.VERIFYING;
+                progressPercent = 100;
+                statusDetail = "正在校验 SHA-256 与官方签名…";
+                host.onUpdateUiChanged();
+                reportProgressToPhone("verifying", 100, statusDetail);
+            });
+            String actualSha = WatchSelfInstaller.sha256FileHex(staged);
+            if (!offer.sha256.equalsIgnoreCase(actualSha)) {
+                //noinspection ResultOfMethodCallIgnored
+                staged.delete();
+                throw new IOException("安装包 SHA-256 摘要不匹配，已拦截异常包");
+            }
+            File finalApk = WatchSelfInstaller.finalFile(activity, offer.versionCode, offer.sha256);
+            if (!currentWorker()) return;
+            // PackageManager requires an .apk suffix. Only publish a verified file to the UI.
+            File checking = new File(finalApk.getParentFile(), "checking-" + finalApk.getName());
+            if (!staged.renameTo(checking)) throw new IOException("无法暂存手表更新包");
+            try {
+                WatchSelfInstaller.verifyStagedApk(activity, checking, offer.version, offer.versionCode);
+            } catch (Exception invalid) {
+                checking.delete();
+                throw invalid;
+            }
+            if (!currentWorker()) {
+                checking.renameTo(staged);
+                return;
+            }
+            if (!checking.renameTo(finalApk)) {
+                checking.renameTo(staged);
+                throw new IOException("无法落盘保存手表更新包");
+            }
+            postFromWorker(() -> {
+                verifiedApkFile = finalApk;
+                phase = Phase.READY_TO_INSTALL;
+                progressPercent = 100;
+                statusDetail = "校验通过 · 准备覆盖升级";
+                host.onUpdateUiChanged();
+                tryCommitVerifiedApk();
+            });
+        } catch (Exception failed) {
+            if (!currentWorker()) return;
+            String msg = failed.getMessage() == null || failed.getMessage().isEmpty()
+                    ? "更新包传输中断，点击可断点续传"
+                    : failed.getMessage();
+            postFromWorker(() -> failOnMain(msg));
+        } finally {
+            releaseWakeLockQuietly(wakeLock);
+        }
     }
 
     private File executeTransferWithFallback(Offer offer, TransportRoute primaryRoute) throws IOException {
@@ -542,7 +644,7 @@ final class WatchSelfUpdater {
                 streamViaBulkSpp(offer, part);
                 return part;
             } catch (IOException sppFailed) {
-                if (cancelled) throw sppFailed;
+                if (!currentWorker() || !mode.allowsWatchNetwork()) throw sppFailed;
                 if (isTrustedDownloadUrl(offer.downloadUrl)) {
                     updateRouteLabelOnMain("WLAN 续传");
                     downloadViaHttpsWithWifiWake(offer, part, !hasActiveFastWatchNetwork());
@@ -556,7 +658,7 @@ final class WatchSelfUpdater {
                 downloadViaHttpsWithWifiWake(offer, part, needWake);
                 return part;
             } catch (IOException httpsFailed) {
-                if (cancelled) throw httpsFailed;
+                if (!currentWorker()) throw httpsFailed;
                 if (host.isPhoneSppConnected() && host.phoneSupportsBulkRelay() && offer.phoneCached) {
                     updateRouteLabelOnMain("蓝牙断点续传");
                     streamViaBulkSpp(offer, part);
@@ -593,7 +695,6 @@ final class WatchSelfUpdater {
         }
 
         BluetoothSocket socket = connectBulkSocket(adapter, device);
-        activeBulkSocket = socket;
         try {
             InputStream in = new BufferedInputStream(socket.getInputStream(), 16 * 1024);
             OutputStream out = new BufferedOutputStream(socket.getOutputStream(), 1024);
@@ -613,7 +714,7 @@ final class WatchSelfUpdater {
 
             try (FileOutputStream fos = new FileOutputStream(partFile, append)) {
                 while (written < resp.totalBytesOrError) {
-                    if (cancelled || Thread.currentThread().isInterrupted()) {
+                    if (!currentWorker() || Thread.currentThread().isInterrupted()) {
                         throw new IOException("已取消传输");
                     }
                     WatchBulkSppProtocol.ChunkFrame frame;
@@ -656,9 +757,12 @@ final class WatchSelfUpdater {
         for (int i = 0; i < uuids.length; i++) {
             BluetoothSocket socket = null;
             try {
+                if (!currentWorker()) throw new IOException("已暂停");
                 socket = secures[i]
                         ? device.createRfcommSocketToServiceRecord(uuids[i])
                         : device.createInsecureRfcommSocketToServiceRecord(uuids[i]);
+                activeBulkSocket = socket;
+                if (!currentWorker()) throw new IOException("已暂停");
                 adapter.cancelDiscovery();
                 socket.connect();
                 return socket;
@@ -771,7 +875,7 @@ final class WatchSelfUpdater {
                  FileOutputStream fos = new FileOutputStream(partFile, append)) {
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    if (cancelled || Thread.currentThread().isInterrupted()) {
+                    if (!currentWorker() || Thread.currentThread().isInterrupted()) {
                         throw new IOException("已取消下载");
                     }
                     written += n;
@@ -850,9 +954,11 @@ final class WatchSelfUpdater {
         statusDetail = "已暂停传输，再次点击可从断点继续";
         host.onUpdateUiChanged();
         reportProgressToPhone("cancelled", progressPercent, statusDetail);
+        session.pause(currentOffer == null ? "" : currentOffer.sha256);
     }
 
     private void cancelTransferQuietly() {
+        clearWait();
         cancelled = true;
         closeQuietly(activeBulkSocket);
         activeBulkSocket = null;
@@ -872,7 +978,7 @@ final class WatchSelfUpdater {
     }
 
     private void updateRouteLabelOnMain(String route) {
-        main.post(() -> {
+        postFromWorker(() -> {
             activeRouteLabel = route;
             if (currentOffer != null) {
                 statusDetail = "正在接收 " + currentOffer.displayLabel() + "（" + route + "）";
@@ -883,9 +989,8 @@ final class WatchSelfUpdater {
 
     private void publishTransferProgress(long written, long total) {
         int pct = total > 0L ? (int) Math.min(99L, written * 100L / total) : 0;
-        if (pct == progressPercent) return;
-        main.post(() -> {
-            if (phase != Phase.TRANSFERRING) return;
+        postFromWorker(() -> {
+            if (phase != Phase.TRANSFERRING || pct == progressPercent) return;
             progressPercent = pct;
             statusDetail = "正在接收 " + (currentOffer == null ? "" : currentOffer.displayLabel())
                     + " · " + pct + "%（" + activeRouteLabel + "）";
@@ -903,9 +1008,12 @@ final class WatchSelfUpdater {
                     .put("v", WatchProtocol.PROTOCOL)
                     .put("type", WatchProtocol.WATCH_UPDATE_REQUEST_TYPE)
                     .put("mode", mode)
+                    .put("transferMode", this.mode.name())
+                    .put("requestId", session.id())
                     .put("bandApp", BuildConfig.VERSION_NAME)
                     .put("bandCode", BuildConfig.VERSION_CODE)
                     .put("resumeOffset", Math.max(0L, resumeOffset));
+            if (currentOffer != null) req.put("targetSha", currentOffer.sha256);
             if (currentOffer != null && currentOffer.versionCode > 0L) {
                 req.put("targetVersionCode", currentOffer.versionCode);
             }
@@ -921,6 +1029,7 @@ final class WatchSelfUpdater {
                     .put("v", WatchProtocol.PROTOCOL)
                     .put("type", WatchProtocol.WATCH_UPDATE_PROGRESS_TYPE)
                     .put("state", state)
+                    .put("requestId", session.id())
                     .put("percent", Math.max(0, Math.min(100, percent)))
                     .put("bandCode", BuildConfig.VERSION_CODE)
                     .put("canInstall", WatchSelfInstaller.canInstallPackages(activity))
@@ -944,12 +1053,23 @@ final class WatchSelfUpdater {
                 String title = (currentOffer != null && currentOffer.isPreview() ? "发现预览更新 " : "发现新版本 ")
                         + (currentOffer == null ? "" : currentOffer.displayLabel());
                 String action = "立即更新" + (sizeMb.isEmpty() ? "" : " · " + sizeMb);
-                yield new UiSnapshot(phase, currentOffer, 0, title, statusDetail, action, true);
+                boolean cached = currentOffer != null && currentOffer.phoneCached;
+                boolean relay = host.isPhoneSppConnected() && host.phoneSupportsBulkRelay();
+                String path = !relay && !mode.allowsWatchNetwork() ? "请连接手机"
+                        : relay && cached ? "蓝牙直传"
+                        : mode == WatchUpdateSession.Mode.PHONE_WIFI ? "等手机 Wi-Fi 后直传"
+                        : mode == WatchUpdateSession.Mode.BLUETOOTH ? "手机准备后直传"
+                        : !relay || hasActiveFastWatchNetwork() ? "手表联网" : "手机准备后直传";
+                String route = (cached ? "手机已缓存" : "手机未缓存") + " · " + path;
+                yield new UiSnapshot(phase, currentOffer, 0, title,
+                        statusDetail.isEmpty() ? route : route + "\n" + statusDetail, action, true);
             }
             case AHEAD_PREVIEW -> new UiSnapshot(phase, currentOffer, 0,
                     "版本更新 · 预览版 v" + BuildConfig.VERSION_NAME,
                     statusDetail.isEmpty() ? "高于当前正式版，待正式版发布后自动归队" : statusDetail,
                     "重新检查", false);
+            case WAITING_PHONE -> new UiSnapshot(phase, currentOffer, progressPercent,
+                    activeRouteLabel, statusDetail, "暂停", true);
             case TRANSFERRING -> new UiSnapshot(phase, currentOffer, progressPercent,
                     "正在更新 · " + progressPercent + "%", statusDetail, "暂停", true);
             case VERIFYING, COMMITTING -> new UiSnapshot(phase, currentOffer, 100,
@@ -970,7 +1090,8 @@ final class WatchSelfUpdater {
                     currentOffer != null ? "断点重试" : "重新检查", currentOffer != null);
             default -> new UiSnapshot(Phase.IDLE, null, 0,
                     "检查版本更新",
-                    "当前 v" + BuildConfig.VERSION_NAME + "（#" + BuildConfig.VERSION_CODE + "）· 支持蓝牙/WLAN 升级",
+                    statusDetail.isEmpty() ? "当前 v" + BuildConfig.VERSION_NAME + "（#" + BuildConfig.VERSION_CODE + "）· " + mode.label
+                            : statusDetail,
                     "检查更新", false);
         };
     }

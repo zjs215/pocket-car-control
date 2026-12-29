@@ -157,6 +157,15 @@ final class GalaxyKeyPowerSavePolicy {
         return awayIdle ? AWAY_TICK_INTERVAL_MS : IDLE_TICK_INTERVAL_MS;
     }
 
+    // Keep the original 15, 17, 19, 21 ... second samples. Inserting two intermediate
+    // reads costs less than a fast scan and avoids moving the next two-second window.
+    static boolean bridgeFreshConnection(long connectedAt, long now) {
+        if (connectedAt < 0L || now < connectedAt) return false;
+        long age = now - connectedAt;
+        return age >= FRESH_KEY_CONNECTION_RANGING_MS
+                && age < FRESH_KEY_CONNECTION_RANGING_MS + 2 * DRIVING_CONNECTED_RSSI_INTERVAL_MS;
+    }
+
     static long connectedRssiIntervalMs(boolean sustainedNearInCar) {
         return connectedRssiIntervalMs(sustainedNearInCar, false);
     }

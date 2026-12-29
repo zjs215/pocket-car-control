@@ -293,6 +293,7 @@ public final class GalaxyProximityService extends Service {
             refreshCoordinator.clearSnapshot();
         }
         if (selected != null && !sameCard) engine.reset();
+        if (!sameCard) engine.trackJourney(app.keyJourneys.begin(app.activeVehicleId()));
         lastVehicleScanResult = null;
         lastVehicleActivityAtMs = 0L;
         lastUnlockDispatchedWallMs = 0L;
@@ -1421,6 +1422,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void evaluateWash() {
+        engine.recordGate(ProximityMonitorRuntime.GateOutcome.ACTIVE, false, true);
         adoptMigratedBindingIfSamePeer();
         if (selected != proximity.binding()) selectRangingTarget(proximity.binding(), false);
         var card = signatureState();
@@ -1525,6 +1527,7 @@ public final class GalaxyProximityService extends Service {
                         || runtime.hasPendingCarAudioDeparture()
                         || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK),
                 SystemClock.elapsedRealtime());
+        engine.recordGate(env.outcome(), runtime.arbiter.home(), app.washMode.blocked());
         if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
             pauseForCharging(env);
             return;
@@ -1686,7 +1689,8 @@ public final class GalaxyProximityService extends Service {
                         effectiveKeyConnectedSinceMs(),
                         lastEvaluatedAt);
         boolean weakReturn = connectedDwell && !runtime.cabin.saving() && engine.guardWeakReturn(lastEvaluatedAt);
-        boolean lowPowerDwell = connectedDwell && !weakReturn;
+        // Supplemental connected reads must not restart the advertisement scanner.
+        boolean lowPowerDwell = connectedDwell && !(weakReturn && engine.hasWeakReturnEvidence(lastEvaluatedAt));
         boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
                 screenOn, homeSuppressed, passiveStandby, lowPowerDwell, unlock && !app.washMode.blocked());
         boolean lowPowerScan = (awayIdle && !keepBalancedForUnlock) || passiveStandby || lowPowerDwell;
@@ -1737,9 +1741,13 @@ public final class GalaxyProximityService extends Service {
         }
         boolean sustainedNearInCar = connectedNearSinceMs > 0L
                 && lastEvaluatedAt - connectedNearSinceMs >= GalaxyKeyPowerSavePolicy.DRIVING_NEAR_DWELL_MS;
-        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(lastEvaluatedAt,
-                sustainedNearInCar || runtime.arbiter.home() || connectedDwell, weakReturn && !sustainedNearInCar),
-                KeyRuntimeHistory.fastReason(recoveringCabin, pendingProximityWork, motion, screenOn,
+        long priorityInterval = runtime.lockedReturnIntervalMs(app, engine, lastEvaluatedAt,
+                unlock && connectedDwell && !sustainedNearInCar && maySampleConnection);
+        connectedRssi.setPollIntervalMs(priorityInterval > 0 ? priorityInterval
+                : runtime.cabin.rssiInterval(lastEvaluatedAt, sustainedNearInCar || runtime.arbiter.home()
+                        || connectedDwell, weakReturn && !sustainedNearInCar),
+                priorityInterval > 0 ? KeyRuntimeHistory.FastReason.LOCKED_RETURN
+                        : KeyRuntimeHistory.fastReason(recoveringCabin, pendingProximityWork, motion, screenOn,
                         screenOffSinceMs, effectiveKeyConnectedSinceMs(), lastEvaluatedAt));
         boolean mayCheckBond = !passiveStandby
                 && (connectedRssi.hasRotationCandidate() || connectedRssi.checkingOriginalBond())
@@ -1872,7 +1880,9 @@ public final class GalaxyProximityService extends Service {
             long delay = runtime.hasPendingCarAudioDeparture()
                     ? Math.min(TICK_MS, 500L)
                     : GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayBackedOff, false, connectedDwell);
-            if (weakReturn && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+            if ((weakReturn || priorityInterval > 0) && activeRanging) {
+                delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+            }
             delay = runtime.cabin.tickDelay(lastEvaluatedAt, delay, connectedRssi.measuring());
             if (!runtime.cabin.saving() && !sampleFresh(lastEvaluatedAt)
                     && nextWaitingLinkCheckAt > lastEvaluatedAt
@@ -2083,6 +2093,7 @@ public final class GalaxyProximityService extends Service {
                                  && (proposal.pocketUnlock() ? pocketUnlockRangeValid() : canDispatchUnlock(policy.sensitivity(), LocalDateTime.now()))),
                         widgetStaleAllowed, allowInferredStaleUnlock);
         refreshCoordinator.resetAll();
+        engine.recordDispatch(direction, result.state());
         long postDispatchElapsedMs = SystemClock.elapsedRealtime();
         boolean delivered = "dispatched".equals(result.state());
         if (delivered && usedStaleUnlockFallback) {

@@ -94,6 +94,8 @@ final class WatchDashboardViews {
         default void onStepVehiclePickerFocus(int stepDelta) {}
         default void onOpenSettingsFromPicker() { onSettingsOpenRequested(); }
         default void onWatchUpdateActionClicked() {}
+        default WatchUpdateSession.Mode watchTransferMode() { return WatchUpdateSession.Mode.AUTO; }
+        default void onTransferModeChosen(WatchUpdateSession.Mode mode) {}
         default WatchSelfUpdater.UiSnapshot watchUpdateSnapshot() { return null; }
     }
 
@@ -240,6 +242,7 @@ final class WatchDashboardViews {
     private TextView updateSubtitleView;
     private ProgressBar updateProgressBar;
     private TextView updateActionBtn;
+    private TextView transferModeBtn;
     private TextView themeSetting;
     private Switch hapticsSwitch;
     private Switch twoPageSwitch;
@@ -1558,6 +1561,8 @@ final class WatchDashboardViews {
         LinearLayout.LayoutParams upBarParams = new LinearLayout.LayoutParams(-1, u(6, 5));
         upBarParams.topMargin = r(5);
         updateBox.addView(updateProgressBar, upBarParams);
+        transferModeBtn = actionButton("更新方式", META, INK, true, view -> chooseTransferMode());
+        updateBox.addView(transferModeBtn, new LinearLayout.LayoutParams(-1, u(38, 36)));
         updateActionBtn = actionButton("检查更新", Color.rgb(37, 111, 240), INK, true,
                 view -> host.onWatchUpdateActionClicked());
         LinearLayout.LayoutParams upBtnParams = new LinearLayout.LayoutParams(-1, u(36, 34));
@@ -2090,6 +2095,21 @@ final class WatchDashboardViews {
         return page;
     }
 
+    private void chooseTransferMode() {
+        WatchUpdateSession.Mode current = host.watchTransferMode();
+        String[] labels = {"自动选择", "仅蓝牙直传", "等待手机非计费 Wi-Fi，再蓝牙直传"};
+        AlertDialog dialog = new AlertDialog.Builder(themeStyles.dialogContext(activity))
+                .setTitle("更新方式")
+                .setSingleChoiceItems(labels, current.ordinal(), (d, index) -> {
+                    d.dismiss();
+                    host.onTransferModeChosen(WatchUpdateSession.Mode.values()[index]);
+                    renderWatchUpdateCard();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        ThemeDialogs.bindRotaryScroll(dialog, null);
+    }
+
     void renderWatchUpdateCard() {
         WatchSelfUpdater.UiSnapshot snap = host.watchUpdateSnapshot();
         String settingsText = (snap != null && snap.hasBadgeDot) ? "设置 •" : "设置";
@@ -2100,6 +2120,11 @@ final class WatchDashboardViews {
             singleSettingsLabel.setText(settingsText);
         }
         if (updateBox == null || snap == null) return;
+        transferModeBtn.setText("方式 · " + host.watchTransferMode().label);
+        transferModeBtn.setVisibility(switch (snap.phase) {
+            case IDLE, AVAILABLE, AHEAD_PREVIEW, FAILED -> View.VISIBLE;
+            default -> View.GONE;
+        });
         updateTitleView.setText(snap.title);
         updateSubtitleView.setText(snap.subtitle);
         updateSubtitleView.setVisibility(snap.subtitle == null || snap.subtitle.isEmpty() ? View.GONE : View.VISIBLE);

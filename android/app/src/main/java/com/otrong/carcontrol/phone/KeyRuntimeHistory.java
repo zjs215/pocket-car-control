@@ -20,6 +20,7 @@ final class KeyRuntimeHistory {
         RECENT_SCREEN("刚息屏，满 60 秒后可降频"),
         CONNECTION("新连接保护，连接满 15 秒后可降频"),
         MOTION("靠近、离开或重连复核，趋势和确认结束后可降频"),
+        LOCKED_RETURN("锁屏靠近优先，钥匙处于返车过渡区，离开该区间后恢复常规测距"),
         PENDING("等待动作或回读，处理结束后可降频"),
         RECOVERY("车机音频断开，恢复测距保护结束后可降频"),
         VERIFY("等待连接确认，稳定后可降频");

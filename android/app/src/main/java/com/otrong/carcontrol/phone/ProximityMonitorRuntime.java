@@ -165,6 +165,16 @@ final class ProximityMonitorRuntime {
         String message = departure.noticeText();
         return message.isEmpty() ? "离开自动上锁 · 正在复核车况" : message;
     }
+
+    // Only consulted by the connected RSSI scheduler. No additional BLE scans,
+    // location requests, wake locks or changes to the departure path.
+    long lockedReturnIntervalMs(GarageApp app, CarProximityEngine engine, long now, boolean eligible) {
+        if (!eligible || carAudioConnected() || hasPendingCarAudioDeparture() || environmentPaused()
+                || cabin.saving() || cabin.recovering(now) || arbiter.home() || arbiter.blockUnlock()
+                || app.washMode.blocked() || !app.lockedApproachPriority()) return 0L;
+        return engine.lockedReturnIntervalMs(now);
+    }
+
     long burstStart() { return burstStart; }
     boolean inDisconnectBurst(long now) {
         return burstStart >= 0L && now >= burstStart

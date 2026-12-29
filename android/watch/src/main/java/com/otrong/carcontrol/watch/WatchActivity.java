@@ -148,7 +148,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private final Runnable releaseSessionTask = new Runnable() {
         @Override public void run() {
             if (visible) return;
-            if (selfUpdater != null && selfUpdater.isTransferInProgress()) {
+            if (selfUpdater != null && selfUpdater.isTransferInProgress() && !selfUpdater.waitingForPhone()) {
                 main.postDelayed(this, 5_000L);
                 return;
             }
@@ -264,6 +264,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             localTextScale = WatchProtocol.normalizeLocalTextScale(scaleToken);
             prefs.edit().putString(TEXT_SCALE_KEY, localTextScale).apply();
         }
+        @Override public WatchUpdateSession.Mode watchTransferMode() {
+            return selfUpdater == null ? WatchUpdateSession.Mode.AUTO : selfUpdater.mode();
+        }
+        @Override public void onTransferModeChosen(WatchUpdateSession.Mode mode) {
+            if (selfUpdater == null || selfUpdater.isTransferInProgress()) return;
+            prefs.edit().putString("watchTransferMode", mode.name()).apply();
+            selfUpdater.setMode(mode);
+        }
         @Override public void onWatchUpdateActionClicked() {
             if (selfUpdater != null) selfUpdater.onPrimaryActionClicked();
         }
@@ -326,6 +334,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         themeController = new WatchThemeController(this, prefs);
         assetCache = new WatchAssetCache(this, prefs);
         selfUpdater = new WatchSelfUpdater(this, main, selfUpdaterHost);
+        selfUpdater.setMode(WatchUpdateSession.Mode.restore(prefs.getString("watchTransferMode", "")));
         views = new WatchDashboardViews(this, themeController.themeStyles(), roundScreen, narrowScreen,
                 controlColumns, uiScale, hapticsEnabled, twoPageMode, assetCache, dashboardHost);
 
@@ -931,6 +940,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     ? WatchProtocol.buildHelloRequest(id, BuildConfig.VERSION_NAME,
                             BuildConfig.VERSION_CODE, WatchSelfInstaller.canInstallPackages(this))
                     : WatchProtocol.buildRequest(id, type, action, token, direction, BuildConfig.VERSION_NAME);
+            if ("hello".equals(type) && selfUpdater != null) {
+                request.getJSONObject("selfUpdate").put("transferMode", selfUpdater.mode().name());
+            }
             if ("status".equals(type) && supportsRequest("control_icon")) {
                 request.put("themeDay", themeController.isDay());
             }
@@ -1034,6 +1046,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             receiveDial(reply.optJSONObject("dial"));
         }
         handshakeComplete = true;
+        if (selfUpdater != null) selfUpdater.onPhoneConnected();
         syncStatus();
     }
 
