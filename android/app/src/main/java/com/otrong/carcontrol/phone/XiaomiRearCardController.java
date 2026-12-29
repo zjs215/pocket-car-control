@@ -42,18 +42,8 @@ import java.util.Map;
  * <p>Posts and updates an ongoing notification enriched strictly with {@code miui.rear.param}
  * ({@code live_update_progress}), {@code miui.rear.rv}, and {@code miui.rear.rvAOD} (never
  * attaching unwhitelisted focus-notification extras) so {@code com.xiaomi.subscreencenter} renders
- * our interactive car card directly inside Xiaomi's native rear-screen card panel and AOD.
- *
- * <p>Strict architecture guarantees:
- * <ul>
- *   <li>Never detaches or moves {@link PhoneCockpitCard.KeepAliveWidgetContainer};</li>
- *   <li>Reads car thumbnails &amp; official control icons strictly from {@link CustomCarImageStore},
- *       {@link GarageApp#cockpitOfficialCarImage()}, and
- *       {@link GalaxyWidgets#retainedDisplayControlIconsReuseTheme(Map)} (never mutating
- *       {@link GalaxyWidgets#carImage()});</li>
- *   <li>Enforces arming, {@link VehicleIdentityAnchor} anti-crossover fuses, lockscreen policy,
- *       and 3.5-second double-tap anti-mistouch confirmation.</li>
- * </ul>
+ * our interactive car card (with dual-camera EV/Fuel percentage neon rings and 4 borderless pure-icon
+ * quick actions) directly inside Xiaomi's native rear-screen card panel and AOD.
  */
 final class XiaomiRearCardController {
 
@@ -70,8 +60,7 @@ final class XiaomiRearCardController {
             int bgDimId,
             int dotActiveId,
             int dotWarnId,
-            int iconId,
-            int labelId) {}
+            int iconId) {}
 
     private static final SlotViewIds[] SLOT_VIEW_IDS = {
             new SlotViewIds(
@@ -82,8 +71,7 @@ final class XiaomiRearCardController {
                     R.id.xiaomi_rear_slot0_bg_dim,
                     R.id.xiaomi_rear_slot0_dot_active,
                     R.id.xiaomi_rear_slot0_dot_warn,
-                    R.id.xiaomi_rear_slot0_icon,
-                    R.id.xiaomi_rear_slot0_label),
+                    R.id.xiaomi_rear_slot0_icon),
             new SlotViewIds(
                     R.id.xiaomi_rear_slot1_wrap,
                     R.id.xiaomi_rear_slot1_bg_idle,
@@ -92,8 +80,7 @@ final class XiaomiRearCardController {
                     R.id.xiaomi_rear_slot1_bg_dim,
                     R.id.xiaomi_rear_slot1_dot_active,
                     R.id.xiaomi_rear_slot1_dot_warn,
-                    R.id.xiaomi_rear_slot1_icon,
-                    R.id.xiaomi_rear_slot1_label),
+                    R.id.xiaomi_rear_slot1_icon),
             new SlotViewIds(
                     R.id.xiaomi_rear_slot2_wrap,
                     R.id.xiaomi_rear_slot2_bg_idle,
@@ -102,8 +89,16 @@ final class XiaomiRearCardController {
                     R.id.xiaomi_rear_slot2_bg_dim,
                     R.id.xiaomi_rear_slot2_dot_active,
                     R.id.xiaomi_rear_slot2_dot_warn,
-                    R.id.xiaomi_rear_slot2_icon,
-                    R.id.xiaomi_rear_slot2_label)
+                    R.id.xiaomi_rear_slot2_icon),
+            new SlotViewIds(
+                    R.id.xiaomi_rear_slot3_wrap,
+                    R.id.xiaomi_rear_slot3_bg_idle,
+                    R.id.xiaomi_rear_slot3_bg_active,
+                    R.id.xiaomi_rear_slot3_bg_warn,
+                    R.id.xiaomi_rear_slot3_bg_dim,
+                    R.id.xiaomi_rear_slot3_dot_active,
+                    R.id.xiaomi_rear_slot3_dot_warn,
+                    R.id.xiaomi_rear_slot3_icon)
     };
 
     private final GarageApp app;
@@ -125,6 +120,10 @@ final class XiaomiRearCardController {
     private XiaomiRearScreenModel.BackgroundStyle cachedBgStyle;
     private int cachedBgSeedColor;
     private Bitmap cachedBgBitmap;
+
+    private String cachedLensRingBitmapKey = "";
+    private Bitmap cachedLensRingScreenOnBitmap;
+    private Bitmap cachedLensRingAodBitmap;
 
     private String cachedIconsScope = "";
     private final Map<String, String> cachedOfficialIconHashes = new LinkedHashMap<>();
@@ -160,12 +159,6 @@ final class XiaomiRearCardController {
         }
     }
 
-    /**
-     * Resolves the active rear-screen channel ID without destroying existing user channel grants:
-     * reuses {@code xiaomi_rear_cockpit_card_v2} if already created on v1.0.1–v1.0.5, preserves
-     * {@code xiaomi_rear_cockpit_card} for direct upgrades from v1.0.0, and defaults to
-     * {@link #CHANNEL_ID} on fresh installs.
-     */
     static String resolveActiveChannelId(Context context) {
         if (context == null) return CHANNEL_ID;
         try {
@@ -182,11 +175,6 @@ final class XiaomiRearCardController {
         return CHANNEL_ID;
     }
 
-    /**
-     * Ensures the active rear-screen notification channel exists while strictly preserving any
-     * pre-existing v1.0.0 ({@link #LEGACY_CHANNEL_ID}) or v1.0.1+ ({@link #CHANNEL_ID}) user
-     * lockscreen / focus permissions (never deleting pre-existing notification channels).
-     */
     static String ensureNotificationChannel(Context context) {
         if (context == null) return CHANNEL_ID;
         try {
@@ -198,7 +186,6 @@ final class XiaomiRearCardController {
                     ? existing.getImportance()
                     : NotificationManager.IMPORTANCE_DEFAULT;
             if (importance == NotificationManager.IMPORTANCE_NONE) {
-                // Preserve user state; createNotificationChannel won't override importance anyway.
                 importance = NotificationManager.IMPORTANCE_DEFAULT;
             }
             NotificationChannel channel = new NotificationChannel(
@@ -301,12 +288,6 @@ final class XiaomiRearCardController {
         app.changed();
     }
 
-    /**
-     * Forces a clean cancel + repost of the ongoing rear-screen notification so
-     * {@code com.xiaomi.subscreencenter} receives a fresh {@code onNotificationPosted} event
-     * immediately after the user toggles system rear-screen / focus switches or recovers from a
-     * swiped shade notification.
-     */
     void forceRepostNow() {
         userSwipedShadeDismissed = false;
         dismissedForVehicleScope = "";
@@ -322,11 +303,6 @@ final class XiaomiRearCardController {
         syncNow(true);
     }
 
-    /**
-     * Invoked when {@link MainActivity} returns to foreground (e.g. after visiting Xiaomi System
-     * Settings). Re-probes HyperOS focus/subscreen switches and automatically re-pushes the rear
-     * card if permissions just became ready or the status-bar entry disappeared unexpectedly.
-     */
     void onHostResumed(Runnable onUiRefresh) {
         if (!shouldShowStudioRearScope() && !isEnabled()) return;
         displayHelper.refreshFocusPermissionAsync(true, () -> {
@@ -375,6 +351,21 @@ final class XiaomiRearCardController {
         syncNow(true);
     }
 
+    void setLensRingMode(XiaomiRearScreenModel.LensRingMode mode) {
+        XiaomiRearScreenModel.saveLensRingMode(rearPrefs, mode);
+        syncNow(true);
+    }
+
+    void setLensRingScale(XiaomiRearScreenModel.LensRingScale scale) {
+        XiaomiRearScreenModel.saveLensRingScale(rearPrefs, scale);
+        syncNow(true);
+    }
+
+    void setLensRingOffset(XiaomiRearScreenModel.LensRingOffset offset) {
+        XiaomiRearScreenModel.saveLensRingOffset(rearPrefs, offset);
+        syncNow(true);
+    }
+
     void setPreferredSlots(List<CarAction> slots) {
         XiaomiRearScreenModel.savePreferredSlots(rearPrefs, currentVehicleScope(), slots);
         doubleTapGate.clear();
@@ -406,6 +397,21 @@ final class XiaomiRearCardController {
         return resolveNightAdaptedOfficialControlIcons(controls, busy);
     }
 
+    XiaomiRearScreenModel.LensRingsSpec currentLensRingsSpec(
+            PhoneCockpitCard.Model cockpitModel,
+            XiaomiRearScreenModel.LensRingMode mode) {
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        VehicleStatus status = app.cockpitEffectiveReading(antiCrossover);
+        VehicleType vt = app.brand == null ? VehicleType.CAR : app.brand.vehicleType();
+        return XiaomiRearScreenModel.resolveLensRings(mode, vt, status, cockpitModel);
+    }
+
+    XiaomiRearScreenModel.LensGeometry currentLensGeometry(
+            XiaomiRearScreenModel.LensRingScale scale,
+            XiaomiRearScreenModel.LensRingOffset offset) {
+        return displayHelper.resolveHardwareLensGeometry(scale, offset);
+    }
+
     void handleBroadcastIntent(Intent intent) {
         String action = intent.getAction();
         if (action == null) return;
@@ -426,6 +432,7 @@ final class XiaomiRearCardController {
             case XiaomiRearActionReceiver.ACTION_SLOT_0 -> 0;
             case XiaomiRearActionReceiver.ACTION_SLOT_1 -> 1;
             case XiaomiRearActionReceiver.ACTION_SLOT_2 -> 2;
+            case XiaomiRearActionReceiver.ACTION_SLOT_3 -> 3;
             default -> -1;
         };
         if (slotIdx >= 0) {
@@ -497,7 +504,7 @@ final class XiaomiRearCardController {
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
             String reason = (tile.blockedReason() == null || tile.blockedReason().isEmpty())
-                    ? "该按键暂不可用，请点右侧刷新"
+                    ? "该按键暂不可用，请点上方刷新"
                     : tile.blockedReason();
             showTransientFeedback(reason);
             return;
@@ -639,8 +646,6 @@ final class XiaomiRearCardController {
                     cachedOfficialIconHashes.getOrDefault(s.iconAction().id, ""));
             slotSig.append(s.slotAction().id)
                     .append(':')
-                    .append(XiaomiRearScreenModel.formatSlotButtonText(s, waitTap))
-                    .append(':')
                     .append(vState.name())
                     .append(':')
                     .append(s.unlockedIcon())
@@ -651,6 +656,11 @@ final class XiaomiRearCardController {
 
         Bitmap carThumb = model.showCarStage() ? resolveScaledSoftwareCarThumbnail(model.carMode()) : null;
         String thumbKey = carThumb == null ? "none" : cachedThumbKey;
+
+        XiaomiRearScreenModel.LensRingsSpec ringsSpec = currentLensRingsSpec(model, cfg.lensRingMode());
+        XiaomiRearScreenModel.LensGeometry lensGeo = currentLensGeometry(cfg.lensRingScale(), cfg.lensRingOffset());
+        String ringsKey = ringsSpec.isVisible() ? (lensGeo.signature() + "|" + ringsSpec.signature()) : "off";
+
         boolean needsCleanPayloadReset = !rearPrefs.getBoolean(
                 XiaomiRearScreenModel.KEY_CLEAN_PAYLOAD_MIGRATED_V3, false);
         boolean urgent = forceUrgent || needsCleanPayloadReset || pendingConfirm != null || !transientFeedback.isEmpty();
@@ -663,6 +673,7 @@ final class XiaomiRearCardController {
                 slotSig.toString(),
                 thumbKey,
                 cfg.backgroundStyle(),
+                ringsKey,
                 urgent);
 
         boolean rearInteractive = displayHelper.isRearDisplayInteractive();
@@ -684,6 +695,9 @@ final class XiaomiRearCardController {
             }
 
             Bitmap bgBitmap = resolveBackgroundFrame(cfg.backgroundStyle(), cachedDominantColor);
+            Bitmap lensRingsScreenOn = resolveLensRingsBitmap(lensGeo, ringsSpec, false);
+            Bitmap lensRingsAod = resolveLensRingsBitmap(lensGeo, ringsSpec, true);
+
             PendingIntent openApp = PendingIntent.getActivity(
                     app,
                     NOTIFICATION_ID,
@@ -696,6 +710,7 @@ final class XiaomiRearCardController {
             PendingIntent piSlot2 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_2, 3);
             PendingIntent piRefresh = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_REFRESH, 4);
             PendingIntent piDismiss = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_DISMISSED, 5);
+            PendingIntent piSlot3 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_3, 6);
 
             List<Bitmap> renderedSlotIcons = new ArrayList<>(SLOT_VIEW_IDS.length);
             for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
@@ -711,10 +726,10 @@ final class XiaomiRearCardController {
             }
 
             RemoteViews rv = buildScreenOnRemoteViews(
-                    title, heroLine, subtitleLine, carThumb, bgBitmap,
+                    title, heroLine, subtitleLine, carThumb, bgBitmap, lensRingsScreenOn,
                     slots, renderedSlotIcons, modelArmed, pendingConfirm,
-                    openApp, piSlot0, piSlot1, piSlot2, piRefresh);
-            RemoteViews rvAod = buildAodRemoteViews(title, heroLine, subtitleLine, carThumb);
+                    openApp, piSlot0, piSlot1, piSlot2, piSlot3, piRefresh);
+            RemoteViews rvAod = buildAodRemoteViews(title, heroLine, subtitleLine, carThumb, lensRingsAod);
 
             Bundle pics = new Bundle();
             if (carThumb != null) {
@@ -746,7 +761,6 @@ final class XiaomiRearCardController {
             lastPostedKey = nextKey;
             notificationPosted = true;
         } catch (RuntimeException ignored) {
-            // Never disrupt core vehicle key or widget hosting if vendor notification manager rejects extras.
         }
     }
 
@@ -777,6 +791,7 @@ final class XiaomiRearCardController {
             String subtitleLine,
             Bitmap carThumb,
             Bitmap bgBitmap,
+            Bitmap lensRingsBitmap,
             List<PhoneCockpitCard.TileModel> slots,
             List<Bitmap> renderedSlotIcons,
             boolean modelArmed,
@@ -785,11 +800,12 @@ final class XiaomiRearCardController {
             PendingIntent piSlot0,
             PendingIntent piSlot1,
             PendingIntent piSlot2,
+            PendingIntent piSlot3,
             PendingIntent piRefresh) {
         RemoteViews rv = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card);
         rv.setOnClickPendingIntent(R.id.xiaomi_rear_root, openApp);
         rv.setTextViewText(R.id.xiaomi_rear_title, title);
-        rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+        rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
         rv.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rv.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
         rv.setTextColor(R.id.xiaomi_rear_subtitle, pendingConfirm != null ? 0xFFFFD166 : 0xB8FFFFFF);
@@ -801,6 +817,13 @@ final class XiaomiRearCardController {
             rv.setViewVisibility(R.id.xiaomi_rear_bg, View.GONE);
         }
 
+        if (lensRingsBitmap != null) {
+            rv.setImageViewBitmap(R.id.xiaomi_rear_lens_rings, lensRingsBitmap);
+            rv.setViewVisibility(R.id.xiaomi_rear_lens_rings, View.VISIBLE);
+        } else {
+            rv.setViewVisibility(R.id.xiaomi_rear_lens_rings, View.GONE);
+        }
+
         if (carThumb != null) {
             rv.setImageViewBitmap(R.id.xiaomi_rear_car_image, carThumb);
             rv.setViewVisibility(R.id.xiaomi_rear_car_image, View.VISIBLE);
@@ -808,7 +831,7 @@ final class XiaomiRearCardController {
             rv.setViewVisibility(R.id.xiaomi_rear_car_image, View.GONE);
         }
 
-        PendingIntent[] slotIntents = {piSlot0, piSlot1, piSlot2};
+        PendingIntent[] slotIntents = {piSlot0, piSlot1, piSlot2, piSlot3};
         for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
             Bitmap iconBmp = i < renderedSlotIcons.size() ? renderedSlotIcons.get(i) : null;
             bindSlotView(rv, i, slots, iconBmp, modelArmed, pendingConfirm, SLOT_VIEW_IDS[i], slotIntents[i]);
@@ -835,7 +858,6 @@ final class XiaomiRearCardController {
         boolean waitingSecond = pendingConfirm != null && tile.slotAction() == pendingConfirm;
         XiaomiRearScreenModel.SlotVisualState state =
                 XiaomiRearScreenModel.resolveSlotVisualState(tile, modelArmed, waitingSecond);
-        String label = XiaomiRearScreenModel.formatSlotButtonText(tile, waitingSecond);
 
         rv.setViewVisibility(ids.wrapId(), View.VISIBLE);
         rv.setViewVisibility(ids.bgIdleId(),
@@ -859,14 +881,6 @@ final class XiaomiRearCardController {
             rv.setViewVisibility(ids.iconId(), View.GONE);
         }
 
-        int labelColor = switch (state) {
-            case CONFIRM_WAIT -> 0xFFFFFBEB;
-            case ACTIVE -> 0xFFFFFFFF;
-            case READY_IDLE -> 0xF2FFFFFF;
-            case DISABLED -> 0x73FFFFFF;
-        };
-        rv.setTextViewText(ids.labelId(), label);
-        rv.setTextColor(ids.labelId(), labelColor);
         rv.setOnClickPendingIntent(ids.wrapId(), clickIntent);
     }
 
@@ -874,12 +888,19 @@ final class XiaomiRearCardController {
             String title,
             String heroLine,
             String subtitleLine,
-            Bitmap carThumb) {
+            Bitmap carThumb,
+            Bitmap lensRingsAodBitmap) {
         RemoteViews rvAod = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card_aod);
         rvAod.setTextViewText(R.id.xiaomi_rear_title, title);
         rvAod.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
         rvAod.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rvAod.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
+        if (lensRingsAodBitmap != null) {
+            rvAod.setImageViewBitmap(R.id.xiaomi_rear_lens_rings, lensRingsAodBitmap);
+            rvAod.setViewVisibility(R.id.xiaomi_rear_lens_rings, View.VISIBLE);
+        } else {
+            rvAod.setViewVisibility(R.id.xiaomi_rear_lens_rings, View.GONE);
+        }
         if (carThumb != null) {
             rvAod.setImageViewBitmap(R.id.xiaomi_rear_car_image, carThumb);
             rvAod.setViewVisibility(R.id.xiaomi_rear_car_image, View.VISIBLE);
@@ -887,6 +908,187 @@ final class XiaomiRearCardController {
             rvAod.setViewVisibility(R.id.xiaomi_rear_car_image, View.GONE);
         }
         return rvAod;
+    }
+
+    private Bitmap resolveLensRingsBitmap(
+            XiaomiRearScreenModel.LensGeometry geo,
+            XiaomiRearScreenModel.LensRingsSpec spec,
+            boolean aodLowPower) {
+        if (geo == null || spec == null || !spec.isVisible()) {
+            return null;
+        }
+        if (aodLowPower && !spec.hasAnyProgress()) {
+            return null;
+        }
+        String key = geo.signature() + "|" + spec.signature();
+        if (key.equals(cachedLensRingBitmapKey)) {
+            Bitmap hit = aodLowPower ? cachedLensRingAodBitmap : cachedLensRingScreenOnBitmap;
+            if (hit != null && !hit.isRecycled()) {
+                return hit;
+            }
+        } else {
+            cachedLensRingBitmapKey = key;
+            cachedLensRingScreenOnBitmap = null;
+            cachedLensRingAodBitmap = null;
+        }
+
+        Bitmap rendered = renderLensRingsStripBitmap(
+                XiaomiRearScreenModel.LENS_RING_BMP_W_PX,
+                XiaomiRearScreenModel.LENS_RING_BMP_H_PX,
+                geo,
+                spec,
+                aodLowPower);
+        if (aodLowPower) {
+            cachedLensRingAodBitmap = rendered;
+        } else {
+            cachedLensRingScreenOnBitmap = rendered;
+        }
+        return rendered;
+    }
+
+    /**
+     * Renders the left 33.0% transparent overlay bitmap containing neon EV (top camera) and Fuel
+     * (bottom camera) percentage rings aligned to physical display cutout coordinates.
+     */
+    static Bitmap renderLensRingsStripBitmap(
+            int bmpW,
+            int bmpH,
+            XiaomiRearScreenModel.LensGeometry geo,
+            XiaomiRearScreenModel.LensRingsSpec spec,
+            boolean aodLowPower) {
+        Bitmap bmp = Bitmap.createBitmap(Math.max(1, bmpW), Math.max(1, bmpH), Bitmap.Config.ARGB_8888);
+        if (geo == null || spec == null || !spec.isVisible()) {
+            return bmp;
+        }
+        Canvas canvas = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        RectF oval = new RectF();
+
+        float stripRatio = XiaomiRearScreenModel.LENS_RING_STRIP_WIDTH_RATIO;
+        float topCx = (geo.topCxRatio() / stripRatio) * bmpW;
+        float topCy = geo.topCyRatio() * bmpH;
+        float botCx = (geo.botCxRatio() / stripRatio) * bmpW;
+        float botCy = geo.botCyRatio() * bmpH;
+        float radius = geo.ringRadiusHeightRatio() * bmpH;
+        float coreStroke = Math.max(2.2f, bmpH * 0.0135f);
+
+        drawLensRingOnCanvas(canvas, p, oval, topCx, topCy, radius, coreStroke, spec.topRing(), aodLowPower);
+        drawLensRingOnCanvas(canvas, p, oval, botCx, botCy, radius, coreStroke, spec.bottomRing(), aodLowPower);
+        return bmp;
+    }
+
+    /**
+     * Shared neon lens-ring renderer used 1:1 across real {@link RemoteViews} overlay bitmaps,
+     * Stage Page 3 {@link XiaomiRearStagePageView}, and Studio {@link WearDialStudioDialog}.
+     */
+    static void drawLensRingOnCanvas(
+            Canvas canvas,
+            Paint paint,
+            RectF scratchOval,
+            float cx,
+            float cy,
+            float radius,
+            float coreStrokeWidth,
+            XiaomiRearScreenModel.LensRingArc arc,
+            boolean aodLowPower) {
+        if (arc == null || (!arc.showTrack() && !arc.hasProgress()) || radius <= 2f) {
+            return;
+        }
+        scratchOval.set(cx - radius, cy - radius, cx + radius, cy + radius);
+        paint.setShader(null);
+
+        if (arc.showTrack()) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(coreStrokeWidth * 0.86f);
+            paint.setColor(aodLowPower ? 0x10FFFFFF : 0x20FFFFFF);
+            canvas.drawOval(scratchOval, paint);
+        }
+
+        if (!arc.hasProgress()) {
+            return;
+        }
+
+        int pct = Math.max(0, Math.min(100, arc.percent()));
+        if (pct <= 0) {
+            return;
+        }
+        float sweepDeg = Math.max(8f, 360f * (pct / 100f));
+
+        int glowOuterColor;
+        int glowMidColor;
+        int coreStartColor;
+        int coreEndColor;
+        int tipCoreColor;
+
+        switch (arc.theme()) {
+            case ELECTRIC_CHARGING -> {
+                glowOuterColor = 0x4200F5D4;
+                glowMidColor = 0x8810B981;
+                coreStartColor = aodLowPower ? 0xCC2DD4BF : 0xFF5EEAD4;
+                coreEndColor = aodLowPower ? 0xCC10B981 : 0xFF00F5D4;
+                tipCoreColor = 0xFFE6FFFA;
+            }
+            case FUEL_AMBER -> {
+                glowOuterColor = 0x42F59E0B;
+                glowMidColor = 0x85F59E0B;
+                coreStartColor = aodLowPower ? 0xCCF59E0B : 0xFFFDE047;
+                coreEndColor = aodLowPower ? 0xCCD97706 : 0xFFF97316;
+                tipCoreColor = 0xFFFFFBEB;
+            }
+            case LOW_ALERT -> {
+                glowOuterColor = 0x45FB7185;
+                glowMidColor = 0x88F43F5E;
+                coreStartColor = aodLowPower ? 0xCCF97316 : 0xFFFB923C;
+                coreEndColor = aodLowPower ? 0xCCE11D48 : 0xFFF43F5E;
+                tipCoreColor = 0xFFFFF1F2;
+            }
+            default -> {
+                glowOuterColor = 0x3D2DD4BF;
+                glowMidColor = 0x7A10B981;
+                coreStartColor = aodLowPower ? 0xCC2DD4BF : 0xFF5EEAD4;
+                coreEndColor = aodLowPower ? 0xCC0D9488 : 0xFF10B981;
+                tipCoreColor = 0xFFECFDF5;
+            }
+        }
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+
+        // 1. Soft outer neon halo & mid bloom (suppressed in AOD to minimize lit pixels & burn-in)
+        if (!aodLowPower) {
+            paint.setStrokeWidth(coreStrokeWidth * 2.85f);
+            paint.setColor(glowOuterColor);
+            canvas.drawArc(scratchOval, -90f, sweepDeg, false, paint);
+
+            paint.setStrokeWidth(coreStrokeWidth * 1.72f);
+            paint.setColor(glowMidColor);
+            canvas.drawArc(scratchOval, -90f, sweepDeg, false, paint);
+        }
+
+        // 2. Crisp high-luminance gradient core arc starting at 12 o'clock (-90 deg) clockwise
+        paint.setStrokeWidth(coreStrokeWidth);
+        paint.setColor(0xFFFFFFFF);
+        paint.setAlpha(255);
+        paint.setShader(new LinearGradient(
+                cx - radius, cy - radius, cx + radius, cy + radius,
+                coreStartColor, coreEndColor, Shader.TileMode.CLAMP));
+        canvas.drawArc(scratchOval, -90f, sweepDeg, false, paint);
+        paint.setShader(null);
+
+        // 3. Precision luminous tip bead at clockwise progress endpoint
+        if (!aodLowPower && pct < 99) {
+            double endRad = Math.toRadians(-90.0 + sweepDeg);
+            float tx = cx + (float) Math.cos(endRad) * radius;
+            float ty = cy + (float) Math.sin(endRad) * radius;
+            paint.setStyle(Paint.Style.FILL);
+            if (arc.theme() == XiaomiRearScreenModel.LensRingTheme.ELECTRIC_CHARGING) {
+                paint.setColor(0x6600F5D4);
+                canvas.drawCircle(tx, ty, coreStrokeWidth * 1.35f, paint);
+            }
+            paint.setColor(tipCoreColor);
+            canvas.drawCircle(tx, ty, coreStrokeWidth * 0.48f, paint);
+        }
     }
 
     private Bundle buildMirrorActionsBundle(
@@ -1000,11 +1202,6 @@ final class XiaomiRearCardController {
         }
     }
 
-    /**
-     * Renders a crisp 64x64 ARGB_8888 software icon bitmap for a control slot, preferring the
-     * vehicle's official widget control icon (matching {@link PhoneCockpitCard}) and falling back
-     * to {@link QuickTiles#iconFor(CarAction)} / {@code ic_tile_unlocked}.
-     */
     Bitmap renderSlotIconBitmap(
             PhoneCockpitCard.TileModel tile,
             Map<String, Bitmap> officialIcons,
@@ -1013,7 +1210,7 @@ final class XiaomiRearCardController {
         Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
         if (tile == null) return out;
         Canvas canvas = new Canvas(out);
-        int alpha = state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 115 : 255;
+        int alpha = state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 110 : 255;
 
         Bitmap official = officialIcons == null ? null : officialIcons.get(tile.slotAction().id);
         if (official == null && officialIcons != null && tile.iconAction() != null) {
@@ -1046,7 +1243,7 @@ final class XiaomiRearCardController {
             int tintRgb = state == XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT ? 0xFFFFFBEB : 0xFFFFFFFF;
             copy.setColorFilter(new PorterDuffColorFilter(tintRgb, PorterDuff.Mode.SRC_IN));
             copy.setAlpha(alpha);
-            int inset = 6;
+            int inset = 5;
             copy.setBounds(inset, inset, side - inset, side - inset);
             copy.draw(canvas);
         }
@@ -1164,28 +1361,28 @@ final class XiaomiRearCardController {
                 : 0xFF0D6EFD;
         float[] hsv = new float[3];
         Color.colorToHSV(effectiveSeed, hsv);
-        int topColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.65f, hsv[1]), 0.08f});
-        int baseColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.70f, hsv[1]), 0.15f});
+        int topColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.60f, hsv[1]), 0.06f});
+        int baseColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.68f, hsv[1]), 0.14f});
 
         Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         basePaint.setAlpha(255);
         basePaint.setShader(new LinearGradient(0, 0, 0, h, topColor, baseColor, Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h, basePaint);
 
-        int glowMain = Color.HSVToColor(190, new float[]{hsv[0], Math.max(0.55f, hsv[1]), 0.72f});
-        int glowAccent = Color.HSVToColor(150, new float[]{(hsv[0] + 48f) % 360f, 0.55f, 0.78f});
+        int glowMain = Color.HSVToColor(175, new float[]{hsv[0], Math.max(0.52f, hsv[1]), 0.70f});
+        int glowAccent = Color.HSVToColor(140, new float[]{(hsv[0] + 44f) % 360f, 0.52f, 0.76f});
 
         Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         glowPaint.setAlpha(255);
         glowPaint.setShader(new RadialGradient(
-                w * 0.42f, h * 1.05f, h * 0.85f,
+                w * 0.45f, h * 1.04f, h * 0.90f,
                 new int[]{glowMain, Color.TRANSPARENT},
                 new float[]{0f, 1f},
                 Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h, glowPaint);
 
         glowPaint.setShader(new RadialGradient(
-                w * 0.88f, h * 0.96f, h * 0.68f,
+                w * 0.88f, h * 0.94f, h * 0.72f,
                 new int[]{glowAccent, Color.TRANSPARENT},
                 new float[]{0f, 1f},
                 Shader.TileMode.CLAMP));
@@ -1241,7 +1438,7 @@ final class XiaomiRearCardController {
         if (actions.isEmpty()) {
             VehicleType vt = app.brand == null ? VehicleType.CAR : app.brand.vehicleType();
             for (CarAction fallback : List.of(
-                    CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK, CarAction.FIND, CarAction.WINDOW_VENT)) {
+                    CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK, CarAction.WINDOW_VENT)) {
                 if (vt.allowsAction(fallback)) actions.add(fallback);
             }
         }

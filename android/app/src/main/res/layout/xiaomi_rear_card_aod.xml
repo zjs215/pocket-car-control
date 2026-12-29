@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Xiaomi 17 Pro / 18 Pro AOD rear-screen card (miui.rear.rvAOD).
      Zero animations, zero buttons, pure low-power static display clearing left 105dp camera cutout
-     with enlarged 160x84dp vehicle showcase and full-width non-folding telemetry. -->
+     with subtle low-luminance dual-lens EV/Fuel percentage rings and 160x84dp vehicle showcase. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/xiaomi_rear_aod_root"
     android:layout_width="match_parent"
@@ -15,6 +15,24 @@
         android:importantForAccessibility="no"
         android:scaleType="centerCrop"
         android:visibility="gone" />
+
+    <!-- Low-power AOD dual-lens EV & Fuel percentage ring overlay -->
+    <LinearLayout
+        android:id="@+id/xiaomi_rear_lens_rings_host"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:weightSum="1000">
+
+        <android.widget.ImageView
+            android:id="@+id/xiaomi_rear_lens_rings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="330"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
