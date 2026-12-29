@@ -20,6 +20,9 @@ final class WearVersionTracker {
     static final String KEY_HELLO_AT_VELA = "wearHelloAt_VELA";
     static final String KEY_VERSION_SPP = "wearHelloVersion_SPP";
     static final String KEY_HELLO_AT_SPP = "wearHelloAt_SPP";
+    static final String KEY_CODE_SPP = "wearHelloCode_SPP";
+    static final String KEY_SELF_UPDATE_V1_SPP = "wearHelloSelfUpdateV1_SPP";
+    static final String KEY_CAN_INSTALL_SPP = "wearHelloCanInstall_SPP";
     static final String KEY_VERSION_BLUEOS = "wearHelloVersion_BLUEOS_BLE";
     static final String KEY_BLUEOS_LITE = "wearHelloLite_BLUEOS_BLE";
     static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
@@ -105,6 +108,51 @@ final class WearVersionTracker {
                 else backing.put(key, value);
             }
         };
+    }
+
+    static boolean recordWatchSelfUpdateHello(Store store,
+                                              int bandCode,
+                                              boolean selfUpdateSupported,
+                                              boolean canInstall) {
+        if (store == null) return false;
+        boolean changed = false;
+        String codeStr = bandCode > 0 ? Integer.toString(bandCode) : "";
+        if (!codeStr.equals(store.get(KEY_CODE_SPP))) {
+            store.put(KEY_CODE_SPP, codeStr);
+            changed = true;
+        }
+        String supStr = selfUpdateSupported ? "1" : "";
+        if (!supStr.equals(store.get(KEY_SELF_UPDATE_V1_SPP))) {
+            store.put(KEY_SELF_UPDATE_V1_SPP, supStr);
+            changed = true;
+        }
+        String instStr = (selfUpdateSupported && canInstall) ? "1" : "";
+        if (!instStr.equals(store.get(KEY_CAN_INSTALL_SPP))) {
+            store.put(KEY_CAN_INSTALL_SPP, instStr);
+            changed = true;
+        }
+        return changed;
+    }
+
+    static int sppBandCode(Store store) {
+        if (store == null) return 0;
+        long parsed = parsePositiveLong(store.get(KEY_CODE_SPP));
+        return parsed > Integer.MAX_VALUE ? 0 : (int) parsed;
+    }
+
+    static boolean sppSupportsSelfUpdate(Store store) {
+        return store != null && "1".equals(store.get(KEY_SELF_UPDATE_V1_SPP));
+    }
+
+    static boolean sppCanInstallPackages(Store store) {
+        return store != null && "1".equals(store.get(KEY_CAN_INSTALL_SPP));
+    }
+
+    static boolean isAndroidWatchContext(WearDeviceMode mode, Snapshot snap) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.ANDROID_WATCH) return true;
+        if (effective != WearDeviceMode.AUTO) return false;
+        return snap != null && LABEL_ANDROID_WATCH.equals(snap.channelLabel());
     }
 
     static boolean recordHello(Store store, ModuleRegistry.Wear transport, String rawBandApp) {
@@ -209,6 +257,10 @@ final class WearVersionTracker {
         }
 
         String confirmed = validOrEmpty(store.get(versionKey(transport)));
+        if (transport == ModuleRegistry.Wear.SPP && !normalized.equals(confirmed) && !store.get(KEY_CODE_SPP).isEmpty()) {
+            store.put(KEY_CODE_SPP, "");
+            changed = true;
+        }
         if (normalized.equals(confirmed)) {
             changed |= clearPendingForTransport(store, transport);
             return changed;

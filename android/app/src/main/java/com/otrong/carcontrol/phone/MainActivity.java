@@ -493,7 +493,24 @@ public final class MainActivity extends Activity {
                         return app.needsBrandSelection() ? "" : app.brand.name;
                     }
                     @Override public void onLatestWearVersionKnown(String latestWearVersion) {
+                        app.maybeRefreshWatchSelfUpdateCache();
                         wearableSection.refreshStatus();
+                    }
+                    @Override public boolean canDirectUpgradeAndroidWatch() {
+                        PhoneWatchSelfUpdateCoordinator.PhoneUiState s = app.watchSelfUpdateUiState();
+                        return s.shouldShowDirectWatchUpdateCta() && !s.needsInstallerAppopsOnce;
+                    }
+                    @Override public String directUpgradeAndroidWatchLabel() {
+                        PhoneWatchSelfUpdateCoordinator.PhoneUiState s = app.watchSelfUpdateUiState();
+                        return s.phoneCached ? "蓝牙一键升级手表" : "一键升级手表";
+                    }
+                    @Override public void triggerDirectUpgradeAndroidWatch() {
+                        if (!app.hasService()) {
+                            wearableSection.requestWearCommunication();
+                        }
+                        app.triggerOneTapWatchUpgrade();
+                        Toast.makeText(MainActivity.this, "已发起手表蓝牙升级，可在穿戴卡片查看实时进度",
+                                Toast.LENGTH_SHORT).show();
                     }
                 });
         wearableSection.bindInstallerActions(

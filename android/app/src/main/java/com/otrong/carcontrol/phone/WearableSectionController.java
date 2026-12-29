@@ -232,7 +232,7 @@ final class WearableSectionController {
         zeppWatchStatus.setVisibility(View.GONE);
         ui.add(bandPanel, zeppWatchStatus, 4);
 
-        wearInstallerButton = ui.button("打开安装助手 · 安装手表 / 手环端", () -> openOrDownloadInstaller.run());
+        wearInstallerButton = ui.button("打开安装助手 · 安装手表 / 手环端", this::handleTopLevelWearUpdateOrInstallerClick);
         wearInstallerButton.setVisibility(View.GONE);
         ui.add(bandPanel, wearInstallerButton, 8);
 
@@ -457,6 +457,25 @@ final class WearableSectionController {
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, null));
     }
 
+    private void handleTopLevelWearUpdateOrInstallerClick() {
+        PhoneWatchSelfUpdateCoordinator.PhoneUiState directWatch = app.watchSelfUpdateUiState();
+        if (directWatch.shouldShowDirectWatchUpdateCta()) {
+            if (directWatch.needsInstallerAppopsOnce) {
+                openOrDownloadInstaller.run();
+                return;
+            }
+            if (!app.hasService()) {
+                requestWearCommunication();
+            }
+            app.triggerOneTapWatchUpgrade();
+            if (!directWatch.detailLine.isEmpty()) {
+                toast.accept(directWatch.detailLine);
+            }
+            return;
+        }
+        openOrDownloadInstaller.run();
+    }
+
     private void onInteractionTileClicked() {
         openInteractionSettingsDialog();
     }
@@ -612,14 +631,23 @@ final class WearableSectionController {
         updateZeppWatchUi(mode);
 
         if (wearInstallerButton != null) {
-            boolean showInstallerCta = WearableCardModel.shouldShowTopLevelInstallerCta(
-                    mode, wearSnap, latestWear, hasConnectedDevice);
-            wearInstallerButton.setVisibility(showInstallerCta ? View.VISIBLE : View.GONE);
-            if (showInstallerCta) {
-                boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
-                wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, wearSnap, latestWear));
-                wearInstallerButton.setActivated(
-                        WearInstallerLink.hasWearUpdate(wearSnap.effectiveVersion(), latestWear));
+            PhoneWatchSelfUpdateCoordinator.PhoneUiState directWatchUpdate = app.watchSelfUpdateUiState();
+            if (directWatchUpdate.shouldShowDirectWatchUpdateCta()) {
+                wearInstallerButton.setVisibility(View.VISIBLE);
+                wearInstallerButton.setText(directWatchUpdate.primaryButtonLabel);
+                wearInstallerButton.setActivated(true);
+                wearInstallerButton.setEnabled(!directWatchUpdate.isBusy());
+            } else {
+                wearInstallerButton.setEnabled(true);
+                boolean showInstallerCta = WearableCardModel.shouldShowTopLevelInstallerCta(
+                        mode, wearSnap, latestWear, hasConnectedDevice);
+                wearInstallerButton.setVisibility(showInstallerCta ? View.VISIBLE : View.GONE);
+                if (showInstallerCta) {
+                    boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+                    wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, wearSnap, latestWear));
+                    wearInstallerButton.setActivated(
+                            WearInstallerLink.hasWearUpdate(wearSnap.effectiveVersion(), latestWear));
+                }
             }
         }
 
@@ -1074,11 +1102,23 @@ final class WearableSectionController {
         ui.add(modeCard, changeModeBtn, 8);
         ui.add(root, modeCard, 8);
 
-        // 3. Installer Helper Card (Vela / Android Watch / Auto)
+        // 3. Installer & One-Tap Watch Upgrade Card (Vela / Android Watch / Auto)
         LinearLayout installerCard = buildDialogSectionCard();
-        installerCard.addView(ui.text("腕上车控表端安装", 14, PhoneUiKit.INK, true));
+        installerCard.addView(ui.text("腕上车控表端安装与升级", 14, PhoneUiKit.INK, true));
         TextView installerDesc = ui.text("", 12, PhoneUiKit.MUTED, false);
         ui.add(installerCard, installerDesc, 4);
+        Button directWatchUpgradeBtn = ui.button("", () -> {
+            PhoneWatchSelfUpdateCoordinator.PhoneUiState state = app.watchSelfUpdateUiState();
+            if (state.needsInstallerAppopsOnce) {
+                if (holder[0] != null) holder[0].dismiss();
+                openOrDownloadInstaller.run();
+                return;
+            }
+            if (!app.hasService()) requestWearCommunication();
+            app.triggerOneTapWatchUpgrade();
+        });
+        directWatchUpgradeBtn.setVisibility(View.GONE);
+        ui.add(installerCard, directWatchUpgradeBtn, 8);
         Button openInstallerBtn = ui.button("", () -> {
             if (holder[0] != null) holder[0].dismiss();
             openOrDownloadInstaller.run();
@@ -1184,18 +1224,32 @@ final class WearableSectionController {
             installerCard.setVisibility(showInstaller ? View.VISIBLE : View.GONE);
             if (showInstaller) {
                 boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
-                boolean hasUpdate = WearInstallerLink.hasWearUpdate(effectiveWear, latestWear);
-                if (wearSnap.hasPendingInstall() && effectiveWear.equals(wearSnap.pendingInstalledVersion())) {
-                    installerDesc.setText("安装助手已刷入表端 v" + effectiveWear
-                            + "（在穿戴设备上打开一次「腕上车控」即可完成连接同步）");
-                } else if (AppUpdater.isVersion(installedWear)) {
-                    installerDesc.setText("已记录表端版本：v" + installedWear.trim()
-                            + (hasUpdate ? "（检测到新版本 v" + latestWear.trim() + "）" : "，可随时重装或切换穿戴端"));
+                PhoneWatchSelfUpdateCoordinator.PhoneUiState directWatch = app.watchSelfUpdateUiState();
+                if (directWatch.shouldShowDirectWatchUpdateCta()) {
+                    directWatchUpgradeBtn.setVisibility(View.VISIBLE);
+                    directWatchUpgradeBtn.setText(directWatch.primaryButtonLabel);
+                    directWatchUpgradeBtn.setActivated(true);
+                    directWatchUpgradeBtn.setEnabled(!directWatch.isBusy());
+                    installerDesc.setText(directWatch.detailLine.isEmpty()
+                            ? ("已记录表端版本：v" + effectiveWear + " · 支持蓝牙直传免无线调试升级")
+                            : directWatch.detailLine);
+                    openInstallerBtn.setText(hasInstaller ? "打开车控安装助手（备用升级 / 重装）" : "下载车控安装助手（备用）");
+                    openInstallerBtn.setActivated(false);
                 } else {
-                    installerDesc.setText("首次使用或更换手表 / 手环时，可通过车控安装助手一键刷入表端安装包");
+                    directWatchUpgradeBtn.setVisibility(View.GONE);
+                    boolean hasUpdate = WearInstallerLink.hasWearUpdate(effectiveWear, latestWear);
+                    if (wearSnap.hasPendingInstall() && effectiveWear.equals(wearSnap.pendingInstalledVersion())) {
+                        installerDesc.setText("安装助手已刷入表端 v" + effectiveWear
+                                + "（在穿戴设备上打开一次「腕上车控」即可完成连接同步）");
+                    } else if (AppUpdater.isVersion(installedWear)) {
+                        installerDesc.setText("已记录表端版本：v" + installedWear.trim()
+                                + (hasUpdate ? "（检测到新版本 v" + latestWear.trim() + "）" : "，可随时重装或切换穿戴端"));
+                    } else {
+                        installerDesc.setText("首次使用或更换手表 / 手环时，可通过车控安装助手一键刷入表端安装包");
+                    }
+                    openInstallerBtn.setText(WearInstallerLink.buttonLabel(hasInstaller, wearSnap, latestWear));
+                    openInstallerBtn.setActivated(hasUpdate);
                 }
-                openInstallerBtn.setText(WearInstallerLink.buttonLabel(hasInstaller, wearSnap, latestWear));
-                openInstallerBtn.setActivated(hasUpdate);
             }
 
             if (mode.showsBlueOsControls()) {
@@ -1680,7 +1734,7 @@ final class WearableSectionController {
         return List.copyOf(permissions);
     }
 
-    private void requestWearCommunication() {
+    void requestWearCommunication() {
         boolean needsBlueOsScan = app.wearDeviceMode().runsBlueOs() || app.link.hasBlueOsTarget();
         boolean shouldAskNotifications = Build.VERSION.SDK_INT >= 33
                 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
