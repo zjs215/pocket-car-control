@@ -77,6 +77,7 @@ final class BlueOsWatchLink implements WearTransport {
     static final long COEXIST_DIRECT_CONNECT_WATCHDOG_MS = 10_000L;
     static final long ACTIVE_SCAN_WINDOW_MS = 5_000L;
     static final long ACTIVE_SCAN_COOLDOWN_MS = 25_000L;
+    static final long INTERACTIVE_UNCACHED_ACTIVE_SCAN_COOLDOWN_MS = 10_000L;
     static final long SCAN_THROTTLE_WINDOW_MS = 30_500L;
     static final int MAX_SCAN_STARTS_PER_WINDOW = 4;
     static final long SCAN_THROTTLE_RECOVERY_DELAY_MS = 30_500L;
@@ -348,10 +349,24 @@ final class BlueOsWatchLink implements WearTransport {
         return !connectingViaScanDevice && !targetBleGattConnected && hasScanPermission;
     }
 
+    static long activeScanCooldownMs(boolean screenInteractive, boolean hasCachedBleAddress) {
+        return (screenInteractive && !hasCachedBleAddress)
+                ? INTERACTIVE_UNCACHED_ACTIVE_SCAN_COOLDOWN_MS
+                : ACTIVE_SCAN_COOLDOWN_MS;
+    }
+
     static boolean isActiveScanOnCooldown(long nowMs, long lastActiveScanEndMs) {
+        return isActiveScanOnCooldown(nowMs, lastActiveScanEndMs, false, true);
+    }
+
+    static boolean isActiveScanOnCooldown(long nowMs,
+                                          long lastActiveScanEndMs,
+                                          boolean screenInteractive,
+                                          boolean hasCachedBleAddress) {
+        long cooldownMs = activeScanCooldownMs(screenInteractive, hasCachedBleAddress);
         return lastActiveScanEndMs > 0L
                 && nowMs >= lastActiveScanEndMs
-                && (nowMs - lastActiveScanEndMs) < ACTIVE_SCAN_COOLDOWN_MS;
+                && (nowMs - lastActiveScanEndMs) < cooldownMs;
     }
 
     static boolean canStartBleScan(long nowMs, Iterable<Long> recentStartsMs) {
@@ -382,10 +397,24 @@ final class BlueOsWatchLink implements WearTransport {
                                                  long nowMs,
                                                  long lastActiveScanEndMs,
                                                  boolean scanBudgetAvailable) {
+        return shouldEscalateToActiveRpaScan(
+                connectingViaScanDevice, hasScanPermission, targetBleGattConnected,
+                nowMs, lastActiveScanEndMs, scanBudgetAvailable, false, true);
+    }
+
+    static boolean shouldEscalateToActiveRpaScan(boolean connectingViaScanDevice,
+                                                 boolean hasScanPermission,
+                                                 boolean targetBleGattConnected,
+                                                 long nowMs,
+                                                 long lastActiveScanEndMs,
+                                                 boolean scanBudgetAvailable,
+                                                 boolean screenInteractive,
+                                                 boolean hasCachedBleAddress) {
         if (!shouldEscalateToActiveRpaScan(connectingViaScanDevice, hasScanPermission, targetBleGattConnected)) {
             return false;
         }
-        return scanBudgetAvailable && !isActiveScanOnCooldown(nowMs, lastActiveScanEndMs);
+        return scanBudgetAvailable
+                && !isActiveScanOnCooldown(nowMs, lastActiveScanEndMs, screenInteractive, hasCachedBleAddress);
     }
 
     static boolean shouldKeepPassiveWakeScanDuringDirectConnect(boolean viaScan,
@@ -1644,7 +1673,9 @@ final class BlueOsWatchLink implements WearTransport {
                 targetBleConnected,
                 now,
                 lastActiveScanEndMs,
-                canStartBleScan(now, recentScanStartsMs));
+                canStartBleScan(now, recentScanStartsMs),
+                screenInteractive,
+                !effectiveCachedBleAddress().isEmpty());
         if (!shouldKeepPassiveWakeScanDuringDirectConnect(viaScan, passiveWakeRunning, willEscalate)) {
             stopBleScan();
         }
@@ -1704,7 +1735,9 @@ final class BlueOsWatchLink implements WearTransport {
                     liveBleNow,
                     now,
                     lastActiveScanEndMs,
-                    canStartBleScan(now, recentScanStartsMs))) {
+                    canStartBleScan(now, recentScanStartsMs),
+                    screenInteractive,
+                    !effectiveCachedBleAddress().isEmpty())) {
                 boolean initialAttempt = consecutiveConnectFailures == 0;
                 teardownGatt("direct_connect_watchdog", false);
                 if (initialAttempt) {
@@ -1868,7 +1901,9 @@ final class BlueOsWatchLink implements WearTransport {
                                     liveBleNow,
                                     now,
                                     lastActiveScanEndMs,
-                                    canStartBleScan(now, recentScanStartsMs))) {
+                                    canStartBleScan(now, recentScanStartsMs),
+                                    screenInteractive,
+                                    !effectiveCachedBleAddress().isEmpty())) {
                                 teardownGatt("conn_status_" + status, false);
                                 logEvent("conn_fallback_scan_" + status, false);
                                 startActiveConnectScan();
@@ -2519,25 +2554,66 @@ final class BlueOsWatchLink implements WearTransport {
         return buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
     }
 
+    private static void addUniqueDeviceNameFilterSpec(List<WakeFilterSpec> specs, String candidateName) {
+        if (candidateName == null) return;
+        String trimmed = candidateName.trim();
+        if (trimmed.isEmpty()) return;
+        for (WakeFilterSpec existing : specs) {
+            if (existing.kind() == WakeFilterKind.DEVICE_NAME
+                    && existing.value() != null
+                    && existing.value().equalsIgnoreCase(trimmed)) {
+                return;
+            }
+        }
+        specs.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, trimmed));
+    }
+
+    private static String truncatedBrandPrefixWatchName(String rawName) {
+        if (rawName == null) return "";
+        String trimmed = rawName.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("vivo watch") && trimmed.length() > 10) {
+            return trimmed.substring(0, 10);
+        }
+        if (lower.startsWith("iqoo watch") && trimmed.length() > 10) {
+            return trimmed.substring(0, 10);
+        }
+        return "";
+    }
+
     static List<WakeFilterSpec> buildExtendedWakeScanFilterSpecs(String boundAddress,
                                                                  String cachedBleAddress,
                                                                  String boundName) {
         List<WakeFilterSpec> base = buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
-        String shortened = shortenedBleAdvWatchName(boundName);
-        String altShort = alternateSpacingWatchModelName(!shortened.isEmpty() ? shortened : boundName);
-        if (shortened.isEmpty() && altShort.isEmpty()) return base;
-        List<WakeFilterSpec> extended = new ArrayList<>(base.size() + 2);
-        extended.addAll(base);
-        if (!shortened.isEmpty()) {
-            extended.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, shortened));
-        }
         String normalizedBound = boundName == null ? "" : boundName.trim();
-        if (!altShort.isEmpty()
-                && !altShort.equalsIgnoreCase(normalizedBound)
-                && !altShort.equalsIgnoreCase(shortened)) {
-            extended.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, altShort));
+        String normalizedCached = cachedBleAddress == null ? "" : cachedBleAddress.trim();
+        String shortened = shortenedBleAdvWatchName(boundName);
+        String altFull = alternateSpacingWatchModelName(normalizedBound);
+        String altShort = alternateSpacingWatchModelName(!shortened.isEmpty() ? shortened : boundName);
+        boolean uncachedDualMode = normalizedCached.isEmpty()
+                && BlueOsBleFrames.isLikelyBlueOsWatchName(normalizedBound);
+        if (shortened.isEmpty() && altFull.isEmpty() && altShort.isEmpty() && !uncachedDualMode) {
+            return base;
         }
-        return List.copyOf(extended);
+        List<WakeFilterSpec> extended = new ArrayList<>(base.size() + 6);
+        extended.addAll(base);
+        addUniqueDeviceNameFilterSpec(extended, shortened);
+        addUniqueDeviceNameFilterSpec(extended, altShort);
+        addUniqueDeviceNameFilterSpec(extended, altFull);
+        if (uncachedDualMode) {
+            String stem = !shortened.isEmpty() ? shortened : normalizedBound;
+            if (!stem.toLowerCase(Locale.ROOT).endsWith("-ble")
+                    && !stem.toLowerCase(Locale.ROOT).endsWith("_ble")
+                    && !stem.toLowerCase(Locale.ROOT).endsWith(" ble")) {
+                addUniqueDeviceNameFilterSpec(extended, stem + "-BLE");
+            }
+            if (!altShort.isEmpty()
+                    && !altShort.toLowerCase(Locale.ROOT).endsWith("-ble")) {
+                addUniqueDeviceNameFilterSpec(extended, altShort + "-BLE");
+            }
+            addUniqueDeviceNameFilterSpec(extended, truncatedBrandPrefixWatchName(normalizedBound));
+        }
+        return extended.size() == base.size() ? base : List.copyOf(extended);
     }
 
     private List<ScanFilter> buildWakeScanFilters(String boundAddress, String boundName) {

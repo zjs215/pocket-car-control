@@ -154,6 +154,7 @@ final class WearConnectionDiagnostics {
         DEVICE_UNSUPPORTED_REDMI_WATCH_4,
         DEVICE_UNSUPPORTED_XIAOMI_RTOS,
         DEVICE_UNSUPPORTED_OTHER_RTOS,
+        BLUEOS_VIVO_HEALTH_RESTRICTED_OR_STOPPED,
         WAITING_NON_VELA_CHANNEL
     }
 
@@ -458,6 +459,40 @@ final class WearConnectionDiagnostics {
         }
 
         if (!effectiveMode.runsVela()) {
+            if (effectiveMode == WearDeviceMode.BLUEOS) {
+                CompanionAppSnapshot vivo = snap.vivoHealth();
+                boolean vivoRestricted = vivo != null && vivo.batteryRestricted();
+                boolean vivoStopped = vivo != null && vivo.forceStopped();
+                boolean hasLiveBlueOsGatt = false;
+                if (snap.peers() != null) {
+                    for (ObservedWearablePeer p : snap.peers()) {
+                        if (p != null && p.family() == PeerFamily.BLUEOS_WATCH && p.gattConnected()) {
+                            hasLiveBlueOsGatt = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasLiveBlueOsGatt && (vivoRestricted || vivoStopped)) {
+                    String vivoPkg = vivo.packageName();
+                    String vivoLabel = (vivo.label() == null || vivo.label().trim().isEmpty())
+                            ? "vivo 运动健康" : vivo.label().trim();
+                    ObservedWearablePeer bluePeer = findFirstPeerAnyState(snap.peers(), PeerFamily.BLUEOS_WATCH);
+                    String peerName = bluePeer != null ? bluePeer.displayName() : "蓝河手表";
+                    String stateDesc = vivoStopped ? "处于强行停止态" : "省电未设为「无限制」";
+                    String guide = "① 异厂系统回收「" + vivoLabel + "」后台会断开共享低功耗蓝牙通道（gatt=false），请点下方按钮将「"
+                            + vivoLabel + "」省电策略设为「无限制」（允许后台运行），并打开一次确认手表已连接；\n"
+                            + "② 在手表上打开「腕上车控」（v1.1.2 及以上）并保持在前台亮屏 5~10 秒，切回口袋车控即可自动扫描握手。";
+                    return new Diagnosis(
+                            Verdict.BLUEOS_VIVO_HEALTH_RESTRICTED_OR_STOPPED,
+                            "蓝河手表待连接（" + vivoLabel + "后台受限）",
+                            "未检测到 " + peerName + " 车控 GATT 通道，且「" + vivoLabel + "」" + stateDesc,
+                            guide,
+                            true,
+                            vivoPkg,
+                            vivoLabel,
+                            vivoStopped ? "打开「" + vivoLabel + "」应用设置" : "设置「" + vivoLabel + "」省电无限制");
+                }
+            }
             return new Diagnosis(
                     Verdict.WAITING_NON_VELA_CHANNEL,
                     "",
