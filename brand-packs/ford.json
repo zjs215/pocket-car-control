@@ -1,0 +1,50 @@
+{
+  "schema": 2,
+  "id": "FORD",
+  "name": "福特派互联",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "6.19.0",
+  "packageName": "com.ford.fordpasscn",
+  "provider": "com.ford.fordpasscn.MiddleHomeWidgetProvider",
+  "officialVersion": 20850,
+  "certificate": "222c72cd8f6e3fc05635be1aded79f0d7450f707df786ec91e07871160d5554b",
+  "layout": "ford_home_widget_middle",
+  "icon": {
+    "path": "ford/v1/icon.webp",
+    "sha256": "71a2b23bb267a2b354c7ca2ac020b11cb92e951909aafac86236a32993beae7c"
+  },
+  "changeNotes": "新增福特派互联 6.19.0 4x2 小组件（MiddleHomeWidgetProvider）只读车况试装适配：支持续航里程、电量/油量进度条、车型图与更新时间同步，未登录与未激活态自动拦截（官方组件无远控按钮，按只读车况包处理）。",
+  "fields": {
+    "vehicleImage": "iv_vehicle",
+    "login": "tv_start_ford_trip",
+    "noCar": [
+      "tv_go_to_activate_vehicle",
+      "tv_unSupport_connection_function"
+    ],
+    "total": "tv_mileage",
+    "battery": "vehicle_dte_electricity_value",
+    "electricBars": [
+      "vehicle_electricity_progress_bar_normal",
+      "vehicle_electricity_progress_bar_low"
+    ],
+    "fuelPercent": "vehicle_dte_oil_value",
+    "fuelBars": [
+      "vehicle_oil_progress_bar_normal",
+      "vehicle_oil_progress_bar_low"
+    ],
+    "motion": "tv_motion_unused",
+    "time": "tv_update_time"
+  },
+  "ownerLayout": {
+    "panel": "rl_vehicle_authed_detail",
+    "loading": "pb_loading_unused",
+    "electricUnit": "tv_electric_unit_unused",
+    "fuelUnit": "tv_fuel_unit_unused",
+    "batteryUnit": "tv_battery_unit_unused",
+    "batteryBars": [
+      "vehicle_electricity_progress_bar_normal",
+      "vehicle_electricity_progress_bar_low"
+    ]
+  }
+}

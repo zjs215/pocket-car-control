@@ -1,0 +1,150 @@
+{
+  "schema": 2,
+  "id": "LINCOLN",
+  "name": "林肯之道",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "6.9.0",
+  "packageName": "com.lincoln.lincolnwaycn",
+  "provider": "com.lincoln.lincolnwaycn.MiddleHomeWidgetProvider",
+  "officialVersion": 2020734,
+  "certificate": "222c72cd8f6e3fc05635be1aded79f0d7450f707df786ec91e07871160d5554b",
+  "layout": "home_widget_middle",
+  "icon": {
+    "path": "lincoln/v1/icon.webp",
+    "sha256": "36f9f4e43cad2e9c19079ebfc8f92a5ab96a686fec27442a7060e7fb0de417b1"
+  },
+  "changeNotes": "新增林肯之道 6.9.0 4x2 车控小组件（MiddleHomeWidgetProvider）试装适配（后台直控不跳前台）：支持续航、电量/油量、锁车状态、车型图与刷新时间回读，支持启动/熄火、解锁、上锁、寻车四项车控及米家语音与无感钥匙。",
+  "fields": {
+    "vehicleImage": "iv_active_default_vehicle",
+    "login": "item_not_active_middle_widget",
+    "noCar": [
+      "item_un_tcu_middle_widget",
+      "unbind_tv_start_trip"
+    ],
+    "total": "tv_active_title_km",
+    "totalUnit": "tv_active_title_km_unit",
+    "battery": "tv_active_charging",
+    "electricBars": [
+      "progress_battery",
+      "progress_battery_red"
+    ],
+    "fuelPercent": "tv_active_fuel",
+    "fuelBars": [
+      "progress_fuel",
+      "progress_fuel_red"
+    ],
+    "motion": "tv_active_lock_status",
+    "time": "tv_active_title_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": false,
+    "vehicleContainer": "item_active_middle_widget",
+    "alternateLayout": [
+      "home_widget_middle_dark"
+    ],
+    "refresh": [
+      "item_update_status_middle_widget",
+      "iv_active_title_time",
+      "tv_active_title_time"
+    ],
+    "loading": [
+      "toast_layout"
+    ],
+    "iconPrefix": "middle_widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "start_layout",
+        "icon": "iv_active_start",
+        "label": "tv_active_start"
+      },
+      {
+        "container": "unlock_layout",
+        "icon": "iv_active_unlock",
+        "label": "tv_active_unlock"
+      },
+      {
+        "container": "lock_layout",
+        "icon": "iv_active_lock",
+        "label": "tv_active_lock"
+      },
+      {
+        "container": "horn_layout",
+        "icon": "iv_active_horn",
+        "label": "tv_active_horn"
+      }
+    ],
+    "actions": [
+      {
+        "id": "engine",
+        "label": "启动",
+        "open": [
+          "start_default",
+          "start_default_dark",
+          "start_failure",
+          "start_failure_dark"
+        ],
+        "openLabels": [
+          "启动",
+          "已熄火"
+        ],
+        "close": [
+          "start_successful",
+          "start_successful_dark"
+        ],
+        "closeLabels": [
+          "熄火",
+          "已启动"
+        ]
+      },
+      {
+        "id": "unlock",
+        "label": "解锁",
+        "tap": [
+          "unlock_default",
+          "unlock_default_dark",
+          "unlock_successful",
+          "unlock_successful_dark",
+          "unlock_failure",
+          "unlock_failure_dark"
+        ],
+        "tapLabels": [
+          "解锁"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "上锁",
+        "direction": "lock",
+        "tap": [
+          "lock_default",
+          "lock_default_dark",
+          "lock_successful",
+          "lock_successful_dark",
+          "lock_failure",
+          "lock_failure_dark"
+        ],
+        "tapLabels": [
+          "上锁"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "horn_default",
+          "horn_default_dark",
+          "horn_successful",
+          "horn_successful_dark",
+          "horn_failure",
+          "horn_failure_dark"
+        ],
+        "tapLabels": [
+          "寻车"
+        ]
+      }
+    ]
+  }
+}
