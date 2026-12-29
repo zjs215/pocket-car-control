@@ -353,7 +353,7 @@ export function resolveVelaSquareBandSpec(options) {
     let fuelPct = (!twoWheel && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent))
       ? clampPct(opts.fuelPercent)
       : ((!twoWheel && typeof opts.fuelBarPercent === 'number' && isFinite(opts.fuelBarPercent)) ? clampPct(opts.fuelBarPercent) : null)
-    if (evPct === null && opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || ''))) {
+    if (evPct === null && fuelPct === null && opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || ''))) {
       evPct = clampPct(Number(opts.total))
     }
     if (evPct !== null || fuelPct !== null) {
@@ -455,9 +455,9 @@ export function resolveVelaSquareBandSpec(options) {
     primaryEstimated = dial.ringEst === true
     secondaryEstimated = isDualChannel && dial.ringSubEst === true
   } else {
-    const hasExactEv = (typeof opts.electricPercent === 'number' && isFinite(opts.electricPercent))
-      || (opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || '')))
     const hasExactFuel = !twoWheel && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent)
+    const hasExactEv = (typeof opts.electricPercent === 'number' && isFinite(opts.electricPercent))
+      || (!hasExactFuel && opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || '')))
     if (hasExactEv || hasExactFuel || typeof opts.electricBarPercent === 'number' || typeof opts.fuelBarPercent === 'number') {
       if (isDualChannel) {
         primaryEstimated = !hasExactEv

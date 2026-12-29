@@ -975,6 +975,9 @@ final class WatchProtocol {
         int fuelPercent = validPercent(vehicle, "fuelPercent");
         if (electricPercent < 0 && !"—".equals(fuelKm)) return fuelKm + " km";
         if (electricPercent >= 0 && fuelPercent < 0 && "—".equals(fuelKm)) return electricPercent + "%";
+        if (fuelPercent >= 0 && electricPercent < 0 && "—".equals(electricKm) && "—".equals(fuelKm)) {
+            return fuelPercent + "%";
+        }
         return "— km";
     }
 

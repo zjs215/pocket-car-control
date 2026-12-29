@@ -287,6 +287,9 @@ public final class WatchProtocolTest {
         assertEquals("540 km", WatchProtocol.heroDisplay(new JSONObject().put("fuelKm", 540)));
 
         assertEquals("84% · 电 84%", WatchProtocol.singleScreenRangeSummary(ev));
+        JSONObject gwmPureFuelPctOnly = new JSONObject().put("fuelPercent", 50);
+        assertEquals("50%", WatchProtocol.heroDisplay(gwmPureFuelPctOnly));
+        assertEquals("50% · 油 50%", WatchProtocol.singleScreenRangeSummary(gwmPureFuelPctOnly));
     }
 
     @Test public void adaptsRoundWatchHomeMetricsByDialSizeAndPreservesRectDefault() {

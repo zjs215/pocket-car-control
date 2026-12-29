@@ -302,6 +302,12 @@ test('formatVehicleDisplay honors dial hero elec_pct, evKm preservation, hidden 
     fuelPercent: 75
   }, 'CHERY', { rev: 1 })
   assert.equal(iceFuelOnly.heroValue, '540')
+
+  const gwmFuelPctOnly = formatVehicleDisplay({
+    fuelPercent: 50
+  }, 'GWM', { rev: 1 })
+  assert.equal(gwmFuelPctOnly.heroValue, '50')
+  assert.equal(gwmFuelPctOnly.heroUnit, '%')
   assert.equal(hiddenBars.energyItems.length, 0)
   assert.equal(hiddenBars.motion, '车门未锁')
 })
