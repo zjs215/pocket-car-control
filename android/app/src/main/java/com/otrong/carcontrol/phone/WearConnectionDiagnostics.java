@@ -207,8 +207,35 @@ final class WearConnectionDiagnostics {
             List<String> competingVelaTools,
             boolean hasPendingVelaInstall,
             String pendingVelaVersion,
-            String pendingVelaDeviceLabel
-    ) {}
+            String pendingVelaDeviceLabel,
+            VendorKeepAlive.RomFamily hostRomFamily
+    ) {
+        RuntimeSnapshot(
+                boolean bluetoothEnabled,
+                boolean btConnectGranted,
+                List<ObservedWearablePeer> peers,
+                CompanionAppSnapshot miHealth,
+                CompanionAppSnapshot vivoHealth,
+                CompanionAppSnapshot zeppApp,
+                List<String> competingVelaTools,
+                boolean hasPendingVelaInstall,
+                String pendingVelaVersion,
+                String pendingVelaDeviceLabel
+        ) {
+            this(
+                    bluetoothEnabled,
+                    btConnectGranted,
+                    peers,
+                    miHealth,
+                    vivoHealth,
+                    zeppApp,
+                    competingVelaTools,
+                    hasPendingVelaInstall,
+                    pendingVelaVersion,
+                    pendingVelaDeviceLabel,
+                    VendorKeepAlive.RomFamily.GENERIC);
+        }
+    }
 
     record Diagnosis(
             Verdict verdict,
@@ -461,8 +488,9 @@ final class WearConnectionDiagnostics {
         if (!effectiveMode.runsVela()) {
             if (effectiveMode == WearDeviceMode.BLUEOS) {
                 CompanionAppSnapshot vivo = snap.vivoHealth();
-                boolean vivoRestricted = vivo != null && vivo.batteryRestricted();
+                boolean ownVivoRom = snap.hostRomFamily() == VendorKeepAlive.RomFamily.VIVO_ORIGINOS;
                 boolean vivoStopped = vivo != null && vivo.forceStopped();
+                boolean vivoRestricted = !ownVivoRom && vivo != null && vivo.batteryRestricted();
                 boolean hasLiveBlueOsGatt = false;
                 if (snap.peers() != null) {
                     for (ObservedWearablePeer p : snap.peers()) {
@@ -478,6 +506,20 @@ final class WearConnectionDiagnostics {
                             ? "vivo 运动健康" : vivo.label().trim();
                     ObservedWearablePeer bluePeer = findFirstPeerAnyState(snap.peers(), PeerFamily.BLUEOS_WATCH);
                     String peerName = bluePeer != null ? bluePeer.displayName() : "蓝河手表";
+                    if (ownVivoRom) {
+                        String ownGuide = "① 检测到本机「" + vivoLabel + "」处于强行停止态，共享低功耗蓝牙通道已断开（gatt=false），请点下方按钮打开应用设置或启动一次「"
+                                + vivoLabel + "」恢复手表连接（如需核对后台耗电，路径为系统「设置 → 电池 → 后台耗电管理 → 允许后台高耗电」，系统内置免管控无此项可跳过）；\n"
+                                + "② 在手表上打开「腕上车控」（v1.1.2 及以上）并保持在前台亮屏 5~10 秒，切回口袋车控即可自动扫描握手。";
+                        return new Diagnosis(
+                                Verdict.BLUEOS_VIVO_HEALTH_RESTRICTED_OR_STOPPED,
+                                "蓝河手表待连接（" + vivoLabel + "已强行停止）",
+                                "未检测到 " + peerName + " 车控 GATT 通道，且「" + vivoLabel + "」处于强行停止态",
+                                ownGuide,
+                                true,
+                                vivoPkg,
+                                vivoLabel,
+                                "打开「" + vivoLabel + "」应用设置");
+                    }
                     String stateDesc = vivoStopped ? "处于强行停止态" : "省电未设为「无限制」";
                     String guide = "① 异厂系统回收「" + vivoLabel + "」后台会断开共享低功耗蓝牙通道（gatt=false），请点下方按钮将「"
                             + vivoLabel + "」省电策略设为「无限制」（允许后台运行），并打开一次确认手表已连接；\n"
@@ -1022,7 +1064,8 @@ final class WearConnectionDiagnostics {
                 competingTools,
                 pendingVela,
                 pendingVer,
-                pendingDev);
+                pendingDev,
+                VendorKeepAlive.currentRomFamily());
     }
 
     static Diagnosis collectAndEvaluate(Context context,
