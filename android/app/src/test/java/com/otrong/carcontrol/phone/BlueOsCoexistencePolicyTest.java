@@ -11,6 +11,16 @@ import static org.junit.Assert.assertTrue;
 public final class BlueOsCoexistencePolicyTest {
 
     @Test
+    public void onlyAnAlreadyConnectedPeerWithTheSameConfirmedAddressGetsTheSharedProbe() {
+        assertTrue(BlueOsCoexistencePolicy.isConfirmedSharedPeer(true, false, "watch-A", "watch-a"));
+        assertFalse(BlueOsCoexistencePolicy.isConfirmedSharedPeer(false, false, "watch-a", "watch-a"));
+        assertFalse(BlueOsCoexistencePolicy.isConfirmedSharedPeer(true, true, "watch-a", "watch-a"));
+        assertFalse(BlueOsCoexistencePolicy.isConfirmedSharedPeer(true, false, "watch-b", "watch-a"));
+        assertFalse(BlueOsCoexistencePolicy.isConfirmedSharedPeer(true, false, "watch-a", ""));
+        assertFalse(BlueOsCoexistencePolicy.isConfirmedSharedPeer(true, false, "", ""));
+    }
+
+    @Test
     public void resolvesDualModeWatchRotatedBleRpaFromVivoHealthConnectedGattPeers() {
         String boundClassicMac = "B4:C1:88:22:FC:5F";
         String staleBleRpa = "5A:10:20:30:40:50";
