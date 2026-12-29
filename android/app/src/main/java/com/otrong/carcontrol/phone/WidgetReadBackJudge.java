@@ -297,6 +297,34 @@ final class WidgetReadBackJudge {
                 false));
     }
 
+    // GWM v3 has separate buttons with fixed directions. Only a new, explicit lock-state
+    // transition on the same settled card confirms a foreground hand-off. Its time label,
+    // a disappearing banner or a button redraw alone are not proof of a successful command.
+    static Verdict evaluateGwmLock(ActionRouter.Dispatch sent, String vehicleId, BrandAdapter.Control control,
+                                   long revision, long updatedAt, String motion, boolean valid, boolean loading,
+                                   String baselineCore, String currentCore) {
+        BrandAdapter.Target target = control != null && control.ready() ? control.target() : null;
+        boolean sameSlot = target != null && target.cardId() == sent.cardId()
+                && target.revision() == revision && target.slot() != null && target.slot().equals(sent.slot());
+        boolean locking = sent.action() == CarAction.LOCK;
+        ControlDirection expected = locking ? ControlDirection.LOCK : ControlDirection.UNLOCK;
+        boolean consistent = sameSlot && (locking || sent.action() == CarAction.UNLOCK)
+                && (sent.phoneLockDirection() == null || sent.phoneLockDirection() == expected)
+                && (sent.targetDirection() == null || sent.targetDirection() == expected)
+                && (target.direction() == null || target.direction() == expected);
+        Boolean before = parseExplicitMotionLockState(sent.initialDetail());
+        Boolean after = parseExplicitMotionLockState(motion);
+        boolean conflicting = Boolean.FALSE.equals(after)
+                && (motion.contains("已锁") || motion.contains("已上锁") || motion.contains("已闭锁"));
+        boolean matched = consistent && valid && !loading && !conflicting && sent.widgetRevision() >= 0
+                && revision > sent.widgetRevision() && sent.vehicleId() != null && !sent.vehicleId().isBlank()
+                && after != null && after == locking && !after.equals(before);
+        boolean failure = !extractNewOfficialFailure(sent.initialDetail(), motion).isEmpty();
+        return evaluate(new Input(sent.vehicleId(), vehicleId, failure,
+                sent.widgetRevision(), revision, false, sent.initialReadingUpdatedAt(), updatedAt, valid,
+                "", "", baselineCore, currentCore, "", "", loading, false, matched, false, false));
+    }
+
     static boolean matchesSeparateButtonMotionTransition(
             ActionRouter.Dispatch dispatched,
             boolean revisionAdvanced,

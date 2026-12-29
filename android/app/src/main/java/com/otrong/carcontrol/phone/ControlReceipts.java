@@ -11,7 +11,7 @@ final class ControlReceipts {
         WAITING("已转交官方，等待回读"), UNKNOWN("转交结果未知，请到官方应用核对"),
         BLOCKED("官方按钮不可用，未转交"), CONFIRM("请在官方组件核对确认"),
         SUBMITTED("已提交确认，结果待核对"), FAILURE("官方组件报告失败"),
-        VERIFIED("小组件回读符合目标"), REFRESHED("车况已刷新"),
+        VERIFIED("小组件回读符合目标"), REFRESHED("车况已刷新，执行结果待核对"),
         UPDATED(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT),
         TIMEOUT("回读超时，请刷新核对"), INTERRUPTED("已停止核对");
         final String text;

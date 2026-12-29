@@ -37,6 +37,8 @@ final class ActionRouter {
     private static final String UNMAPPED = "请在手机核对银河小组件配置";
     private static final String DISPATCHED = "已发送命令";
     private static final long CONTROL_WAIT_MS = 5_000;
+    // Passive observation only. Do not extend the wearable acknowledgement or the display lease.
+    private static final long GWM_LOCK_READBACK_MS = 10_000;
     private static final long LYNK_PROXIMITY_WAIT_MS = 9_000;
 
     enum ControlPause {
@@ -2848,8 +2850,7 @@ final class ActionRouter {
             boolean sent = "dispatched".equals(state);
             boolean official = ForegroundLaunchPolicy.requiresXiaomiOfficialConfirm(
                     slot.brandId(), slot.action(), slot.expectedDirection());
-            String result = sent ? (official ? "已点按组件，请解锁后前往官方 App 确认" : "已点按官方组件，等待车况回读")
-                    : "请解锁后在官方 App 核对，勿重复操作";
+            String result = jumpReceipt(sent, official);
             jump.record(result);
             if (sent && official) {
                 postLockedReceiptStageNotice(LockedActionQueue.ReceiptStage.HANDED_OFF_PENDING_VERIFY,
@@ -2862,19 +2863,24 @@ final class ActionRouter {
         }
     }
 
+    static String jumpReceipt(boolean sent, boolean officialConfirmation) {
+        if (!sent) return "结果未知，请解锁核对，勿重复操作";
+        return officialConfirmation ? "已点按组件，请解锁后前往官方 App 确认"
+                : "已点按组件，车况待核实，请勿重发";
+    }
+
     private boolean beginJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget target,
                               Dispatch dispatch, Intent launch) {
-        if (!jump.enabled() || !confirmations.foregroundLaunchEnabled()
-                || !LockedActionQueue.jumpEligible(slot) || !jump.lockedOff()) return false;
+        if (!jump.enabled()) return false;
         // Automatic proximity policies and their existing timing stay untouched.
         if (target.entry() == LegacyEntry.PROXIMITY || target.entry() == LegacyEntry.LYNK_PROXIMITY
                 || target.entry() == LegacyEntry.GENERIC_PROXIMITY) return false;
-        PendingJump attempt = new PendingJump(slot, target, dispatch, launch);
-        if (!jump.start(false, attempt)) {
-            String error = jump.readiness();
-            if (error != null) jump.record(error + "，已转回解锁续跑");
+        if (!confirmations.foregroundLaunchEnabled() || !LockedActionQueue.jumpEligible(slot)) {
+            jump.skipped(!confirmations.foregroundLaunchEnabled() ? "允许跳转开关已关闭" : "当前队列需解锁后处理");
             return false;
         }
+        PendingJump attempt = new PendingJump(slot, target, dispatch, launch);
+        if (!jump.start(false, attempt)) return false;
         preparingJump = attempt;
         return true;
     }
@@ -3583,10 +3589,10 @@ final class ActionRouter {
             clearQueuedObserveMeta(cancelled.id());
             unregisterLockedQueueReceiverAndDismissNotice();
             if (meta != null && meta.voice() != null) {
-                app.reportMiHomeControl(meta.voice().title(), ControlStage.CANCELLED, "车主已取消锁屏解锁");
+                app.reportMiHomeControl(meta.voice().title(), ControlStage.CANCELLED, "解锁接力已取消");
             }
             app.note("已取消锁屏车控续发",
-                    (reason == null ? "车主已取消锁屏解锁" : reason)
+                    (reason == null ? "解锁接力已取消" : reason)
                             + "，已作废「" + cancelled.actionLabel() + "」",
                     false);
         }
@@ -3861,6 +3867,11 @@ final class ActionRouter {
                 postRev,
                 pending.preOfficialUpdatedAtMs,
                 postUpdatedAt);
+        if (isGwmForegroundLock(app.brand, pending.dispatch)
+                && pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY
+                && pending.observedOfficialFailure.isEmpty() && !confirming) {
+            traceNote = "长城组件已刷新，未观察到目标锁态变化";
+        }
         LegacyEntry traceEntry = pending.dispatch.entry();
         if (traceEntry == LegacyEntry.GENERIC_PROXIMITY
                 || traceEntry == LegacyEntry.PROXIMITY
@@ -3933,10 +3944,17 @@ final class ActionRouter {
         if (relay != null) pending.jumpGeneration = jump.generation();
         inFlight.add(function, pending, exclusive);
         publishRelayBusy();
-        main.postDelayed(pending.timeout, controlWaitMs(dispatch));
+        main.postDelayed(pending.timeout, controlWaitMs(app.brand, dispatch));
     }
 
-    private static long controlWaitMs(Dispatch dispatch) {
+    static boolean isGwmForegroundLock(BrandConfig brand, Dispatch dispatch) {
+        return brand != null && "GWM".equals(brand.id) && "com.gwm.fusion".equals(brand.packageName)
+                && dispatch.foregroundLaunch()
+                && (dispatch.action() == CarAction.LOCK || dispatch.action() == CarAction.UNLOCK);
+    }
+
+    static long controlWaitMs(BrandConfig brand, Dispatch dispatch) {
+        if (isGwmForegroundLock(brand, dispatch)) return GWM_LOCK_READBACK_MS;
         return dispatch.entry() == LegacyEntry.LYNK_PROXIMITY
                 || dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY
                 ? LYNK_PROXIMITY_WAIT_MS : CONTROL_WAIT_MS;
@@ -4135,8 +4153,9 @@ final class ActionRouter {
                 app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, note);
             }
         } else if (finished.foregroundLaunch()
-                && widgetUpdated
-                && !timedOut
+                && pending.clicked
+                && ((widgetUpdated && !timedOut)
+                        || (isGwmForegroundLock(app.brand, finished) && effectiveWidgetUpdated && !effectiveTimedOut))
                 && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
             String appName = externalCarApp();
             String actionLabel = resolvedLockscreenActionLabel(finished.action(), null);
@@ -4165,7 +4184,10 @@ final class ActionRouter {
                             ? LockedActionQueue.ReceiptStage.HANDED_OFF_PENDING_VERIFY
                             : LockedActionQueue.ReceiptStage.UNVERIFIED_TIMEOUT;
             String note = LockedActionQueue.receiptTitle(receiptStage, appName, actionLabel, "");
-            jump.observed(pending.jumpGeneration, "车辆结果未核实，请解锁后查看官方 App");
+            jump.observed(pending.jumpGeneration,
+                    (pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY
+                            ? "组件已刷新，目标状态未确认" : "未收到有效车况回读")
+                            + "，请解锁核对，勿重复操作");
             postLockedReceiptStageNotice(
                     receiptStage,
                     appName,
@@ -4417,6 +4439,12 @@ final class ActionRouter {
         boolean slotLoading = updated != null && "loading".equals(updated.slotState());
         boolean periodicRedrawNoise = app.brand != null && app.brand.hasPeriodicRedrawNoise();
         String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, sent.initialDetail());
+
+        if (isGwmForegroundLock(app.brand, sent)) {
+            return WidgetReadBackJudge.evaluateGwmLock(sent, activeVehicleId, updated, currentCardRev,
+                    reading.updatedAt(), reading.motion(), hasValidReading, cardLoading || slotLoading,
+                    flight.preCoreSignature, currentCoreSig);
+        }
 
         boolean separateMode = false;
         boolean externalConfirmed = false;

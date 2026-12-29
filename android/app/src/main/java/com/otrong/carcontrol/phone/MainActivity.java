@@ -3117,6 +3117,7 @@ public final class MainActivity extends Activity {
                 if (focused && jumpStatus.isAttachedToWindow()) refreshJumpStatus.run();
             });
             add(fields, jumpStatus, 6);
+
             add(fields, button("检查环境（不发送车控）", () -> {
                 if (jump.readiness() != null) {
                     jump.request(this, this::toast);
@@ -3131,13 +3132,34 @@ public final class MainActivity extends Activity {
                 jumpStatus.setText("正在检查临时屏幕…");
                 jump.check(message -> { refreshJumpStatus.run(); toast(message); });
             }), 4);
+            Button lockedCheck = button("锁屏自检（不发送车控）", () -> {});
+            Runnable refreshCheck = () -> {
+                lockedCheck.setText(jump.checkingLock() ? "取消锁屏自检" : "锁屏自检（不发送车控）");
+                refreshJumpStatus.run();
+            };
+            lockedCheck.setOnClickListener(v -> {
+                if (!jump.checkingLock() && (!launchToggleRef.isChecked() || !jumpToggleRef.isChecked()
+                        || !jump.enabled() || !app.actions.confirmations.foregroundLaunchEnabled())) {
+                    toast("请先勾选允许跳转和增强模式，并点击保存");
+                    return;
+                }
+                jump.toggleLockedCheck(message -> {
+                    if (isFinishing() || isDestroyed() || !lockedCheck.isAttachedToWindow()) return;
+                    refreshCheck.run();
+                    if (lockedCheck.hasWindowFocus()) toast(message);
+                });
+                refreshCheck.run();
+                if (jump.checkingLock()) toast("请在 15 秒内按电源键锁屏，保持息屏，稍后解锁查看结果");
+            });
+            if (jump.checkingLock()) lockedCheck.setText("取消锁屏自检");
+            add(fields, lockedCheck, 4);
             String targetOfficialName = (app.brand.appName == null || app.brand.appName.isBlank())
                     ? "官方车控 App" : app.brand.appName;
-            Button hostJumpPermButton = button("设置「口袋车控」锁屏显示 / 后台弹出权限",
+            Button hostJumpPermButton = button("查看「口袋车控」后台与显示权限",
                     () -> JumpPermissionInspector.openHostJumpPermissionSettings(this, this::toast));
             add(fields, hostJumpPermButton, 4);
             Button targetJumpPermButton = !app.brand.packageName.isBlank()
-                    ? button("设置「" + targetOfficialName + "」锁屏显示 / 后台弹出权限",
+                    ? button("查看「" + targetOfficialName + "」后台与显示权限",
                             () -> JumpPermissionInspector.openTargetJumpPermissionSettings(
                                     this, app.brand.packageName, targetOfficialName, this::toast))
                     : null;

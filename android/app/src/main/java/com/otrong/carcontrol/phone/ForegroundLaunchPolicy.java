@@ -249,9 +249,16 @@ final class ForegroundLaunchPolicy {
                 + "1. 开启「允许跳转官方 App 执行」；\n"
                 + "2. 安装并启动 Shizuku 服务（无线调试 / ADB 模式）；\n"
                 + "3. 在 Shizuku 中授权「口袋车控」，开启「Shizuku 增强模式」并点击保存；\n"
-                + "4. 为「口袋车控」与「" + name + "」同时开启系统「锁屏显示」和「后台弹出界面」（及悬浮窗、后台无限制/允许自启动；"
-                + "ColorOS 路径：设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 锁屏显示 / 后台弹出界面）。\n\n"
+                + "4. 分别核对口袋车控与" + name + "实际列出的后台弹出、锁屏显示和后台运行设置。未列出的项目可跳过。\n\n"
                 + "是否现在同步勾选「允许跳转官方 App 执行」？（点击授权确认页「保存」后正式生效）";
+    }
+
+    static String colorOsJumpHint(String appName) {
+        String name = appName == null || appName.isBlank() ? "车企 App" : appName;
+        return "ColorOS 的权限按应用显示。口袋车控没有「锁屏显示」时可跳过，"
+                + "可在「特殊应用权限」查看悬浮窗和后台弹出界面。"
+                + "若" + name + "有「锁屏显示」，请在它自己的权限页核对。"
+                + "「息屏显示」是主屏状态，锁屏自检需要主屏完全关闭。";
     }
 
     static String lockedFallbackNoteWithShizukuHint(String baseQueuedNote,
@@ -400,7 +407,7 @@ final class ForegroundLaunchPolicy {
     static String overlayPermissionStatusCopy(boolean overlayGranted, String appName) {
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
         if (overlayGranted) {
-            return "后台自动拉起权限：悬浮窗已开启（小米/vivo/OPPO 等系统请同时允许口袋车控与" + name + "「后台弹出界面」）";
+            return "后台自动拉起权限：悬浮窗已开启（小米/vivo/OPPO 等系统请分别核对口袋车控与" + name + "实际列出的「后台弹出界面」权限）";
         }
         return "后台自动拉起权限：未开启悬浮窗（语音或手表在后台触发后无法自动拉起" + name + "，请点击下方按钮开启）";
     }
@@ -408,7 +415,7 @@ final class ForegroundLaunchPolicy {
     static String overlayPermissionPromptMessage(String appName) {
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
         return "要在米家语音或手环/手表控车时自动拉起「" + name + "」完成发包（免去手动点开官方 App），请授予口袋车控「显示在其他应用上层（悬浮窗）」权限。\n\n"
-                + "若使用小米澎湃/MIUI、vivo OriginOS 或 OPPO ColorOS，请同时在系统应用权限中允许口袋车控与" + name + "「后台弹出界面」。";
+                + "若使用小米澎湃/MIUI、vivo OriginOS 或 OPPO ColorOS，请分别核对口袋车控与" + name + "实际列出的「后台弹出界面」权限。";
     }
 
     static String blockedHint(Readiness readiness, String appName) {
@@ -428,13 +435,13 @@ final class ForegroundLaunchPolicy {
             return "该操作需跳转" + name + "前台执行（当前允许跳转：未开启；Shizuku：已就绪，增强模式：" + jumpToggleLabel + "）。"
                     + "请在「授权确认」开启「允许跳转官方 App 执行」"
                     + (shizuku.jumpSwitchEnabled()
-                            ? "并保存（锁屏跳转请同时确认口袋车控与" + name + "已开启「锁屏显示」和「后台弹出界面」）"
-                            : "（如需锁屏息屏跳转，请同时开启「Shizuku 增强模式」并确认口袋车控与" + name + "已开启「锁屏显示」和「后台弹出界面」）");
+                            ? "并保存，锁屏跳转可先用锁屏自检核对"
+                            : "（如需锁屏息屏跳转，请同时开启「Shizuku 增强模式」并保存，再进行锁屏自检）");
         }
         return "该操作需跳转" + name + "前台执行（当前允许跳转：未开启；Shizuku：" + state.shortLabel()
                 + "，增强模式：" + jumpToggleLabel + "）。前置步骤：1.在「授权确认」开启「允许跳转官方 App 执行」；"
                 + "2.如需锁屏息屏跳转，请" + state.actionHint() + "并开启「Shizuku 增强模式」；"
-                + "3.为口袋车控与" + name + "开启「锁屏显示」「后台弹出界面」及后台无限制";
+                + "3.按应用核对后台与显示权限，未列出的项目可跳过";
     }
 
     static String wearBlockedHint(Readiness readiness, String appName) {

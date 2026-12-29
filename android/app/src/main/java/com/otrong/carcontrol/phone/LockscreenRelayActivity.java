@@ -87,7 +87,8 @@ public final class LockscreenRelayActivity extends Activity {
 
             @Override
             public void onDismissCancelled() {
-                completeUserCancelled(app, "车主已取消锁屏解锁");
+                // Android also reports this when the system hides its credential prompt.
+                completeUserCancelled(app, "系统解锁流程已取消");
             }
 
             @Override

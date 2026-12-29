@@ -12,6 +12,19 @@ public final class JumpRelayActivity extends Activity {
     private String nonce;
     private FrameLayout content;
     private boolean resumed;
+    private final Runnable recheck = this::checkFrame;
+    private final Runnable firstFrame = () -> content.postOnAnimation(recheck);
+
+    private void checkFrame() {
+        if (!resumed || isFinishing() || isDestroyed()
+                || !owner.preparing(this, JumpPreparation.Stage.DRAWING)) return;
+        if (canLaunch()) {
+            owner.visible(this, nonce, displayId());
+        } else {
+            // A new display can take more than two frames to attach or lay out.
+            content.postOnAnimationDelayed(recheck, 50);
+        }
+    }
 
     int displayId() {
         Display display = getWindowManager().getDefaultDisplay();
@@ -22,12 +35,11 @@ public final class JumpRelayActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if (state != null || displayId() <= 0) { finish(); return; }
         nonce = getIntent().getStringExtra("run");
         ActionRouter router = ((GarageApp) getApplication()).actions;
         if (router == null) { finish(); return; }
         owner = router.jump;
-        owner.attached(this, nonce, displayId());
+        owner.attached(this, nonce, displayId(), state != null);
         if (isFinishing()) return;
         content = new FrameLayout(this);
         setContentView(content);
@@ -36,18 +48,25 @@ public final class JumpRelayActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (content != null) content.postOnAnimation(() -> content.postOnAnimation(() -> {
-            if (canLaunch()) owner.visible(this, nonce, displayId());
-        }));
+        if (content != null && owner.preparing(this, JumpPreparation.Stage.RESUMED)) {
+            content.postOnAnimation(firstFrame);
+        }
     }
 
     boolean canLaunch() {
         return resumed && !isFinishing() && !isDestroyed() && content != null
                 && content.isAttachedToWindow() && content.isShown() && content.getWindowVisibility() == android.view.View.VISIBLE
-                && content.getWidth() > 0 && displayId() > 0;
+                && content.getWidth() > 0 && content.getHeight() > 0 && displayId() > 0;
     }
 
-    @Override protected void onPause() { resumed = false; super.onPause(); }
+    @Override protected void onPause() {
+        resumed = false;
+        if (content != null) {
+            content.removeCallbacks(firstFrame);
+            content.removeCallbacks(recheck);
+        }
+        super.onPause();
+    }
     @Override protected void onDestroy() {
         if (owner != null) owner.detached(this);
         super.onDestroy();

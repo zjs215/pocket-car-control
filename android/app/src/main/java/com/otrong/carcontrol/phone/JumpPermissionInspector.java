@@ -78,7 +78,7 @@ final class JumpPermissionInspector {
                 "ColorOS",
                 "ColorOS（OPPO / 一加 / 真我）",
                 true,
-                "设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 开启「锁屏显示」和「后台弹出界面」"
+                "设置 → 应用 → 应用管理 → 对应应用 → 权限管理，按实际列项核对"
                         + "（同时在「耗电管理」开启「完全允许后台行为」，并在手机管家允许「自启动」）"),
         XIAOMI_HYPEROS(
                 "XIAOMI_HYPEROS",
@@ -345,6 +345,10 @@ final class JumpPermissionInspector {
         }
 
         List<String> listIssues(RomProfile rom) {
+            return listIssues(rom, true);
+        }
+
+        private List<String> listIssues(RomProfile rom, boolean includeUnreadable) {
             List<String> issues = new ArrayList<String>();
             if (!installed) {
                 if (!packageName.isEmpty()) {
@@ -377,11 +381,11 @@ final class JumpPermissionInspector {
             if (hostApp && standbyBucket >= FeedbackDiagnosticProbes.STANDBY_BUCKET_RARE) {
                 issues.add("待机分桶受限(" + standbyBucket + ")");
             }
-            if (hasUnreadableVendorSwitches(rom)) {
+            if (includeUnreadable && hasUnreadableVendorSwitches(rom)) {
                 List<String> manual = new ArrayList<String>();
                 if (lockscreenDisplay == PermStatus.UNREADABLE) manual.add("锁屏显示");
                 if (backgroundPopup == PermStatus.UNREADABLE) manual.add("后台弹出界面");
-                issues.add(String.join("/", manual) + "待手动确认开启");
+                issues.add(String.join("/", manual) + "无法读取（仅核对已列出的选项）");
             }
             return issues;
         }
@@ -392,13 +396,13 @@ final class JumpPermissionInspector {
             }
             List<String> issues = listIssues(rom);
             if (issues.isEmpty()) {
-                return "已通过校验（锁屏显示/后台弹出/悬浮窗/电池无限制均正常）";
+                return "已读取的项目未发现限制";
             }
             if (!hasConfirmedBlocker() && hasUnreadableVendorSwitches(rom)) {
                 String baseOk = hostApp
                         ? ("悬浮窗=" + overlay.label() + "、电池无限制=已开启")
                         : ("电池无限制=已开启" + (forceStopped ? "" : "、未强停"));
-                return baseOk + "；系统未公开「锁屏显示/后台弹出界面」读取接口，请按下方路径确认已设为允许";
+                return baseOk + "；" + String.join("、", issues);
             }
             return String.join("、", issues);
         }
@@ -450,10 +454,10 @@ final class JumpPermissionInspector {
 
             List<String> confirmed = new ArrayList<String>();
             if (host != null && host.hasConfirmedBlocker()) {
-                confirmed.add("口袋车控[" + String.join("/", host.listIssues(rom)) + "]");
+                confirmed.add("口袋车控[" + String.join("/", host.listIssues(rom, false)) + "]");
             }
             if (target != null && !target.packageName().isEmpty() && target.hasConfirmedBlocker()) {
-                confirmed.add(carApp + "[" + String.join("/", target.listIssues(rom)) + "]");
+                confirmed.add(carApp + "[" + String.join("/", target.listIssues(rom, false)) + "]");
             }
             String detectedPrefix = confirmed.isEmpty()
                     ? ""
@@ -530,9 +534,7 @@ final class JumpPermissionInspector {
         String carApp = (officialAppName == null || officialAppName.trim().isEmpty())
                 ? "车企官方 App" : officialAppName.trim();
         if (profile == RomProfile.COLOROS) {
-            return "请分别检查「口袋车控」与「" + carApp + "」的「锁屏显示」和「后台弹出界面」权限"
-                    + "（ColorOS 路径：设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 锁屏显示 / 后台弹出界面"
-                    + "，同时在耗电管理开启「完全允许后台行为」并允许自启动；这是 ColorOS 限制锁屏临时屏幕拉起时的常见前置项）";
+            return ForegroundLaunchPolicy.colorOsJumpHint(carApp) + "路径：" + profile.settingsPathHint() + "。";
         }
         if (profile.hasDedicatedLockAndBgPopupSwitches()) {
             return "请分别检查「口袋车控」与「" + carApp + "」的「锁屏显示」「后台弹出界面」与后台无限制/自启动权限"
@@ -1216,7 +1218,11 @@ final class JumpPermissionInspector {
         out.append('\n');
     }
 
-    /** Opens permission settings for 口袋车控 tailored to the active Android / OEM ROM. */
+    static String colorOsPermissionTip(boolean host, String name) {
+        return host ? "请在特殊应用权限查看悬浮窗和后台弹出界面，口袋车控没有「锁屏显示」时可跳过"
+                : "请在「" + name + "」权限页核对「锁屏显示」和「后台弹出界面」，未列出的项目可跳过";
+    }
+
     static void openHostJumpPermissionSettings(Activity activity, Consumer<String> toast) {
         if (activity == null) return;
         openSubjectJumpPermissionSettings(
@@ -1261,12 +1267,10 @@ final class JumpPermissionInspector {
 
         // 2. ColorOS (OPPO / OnePlus / Realme): try per-package permission manager or Application Details
         if (profile == RomProfile.COLOROS) {
-            if (tryOpenColorOsPackagePermissionPage(activity, pkg)) {
-                safeToast.accept("请在「" + safeName + "」权限管理中开启「锁屏显示」与「后台弹出界面」，并保持耗电管理完全允许后台行为");
-                return;
+            if (!tryOpenColorOsPackagePermissionPage(activity, pkg)) {
+                VendorKeepAlive.openPackageApplicationDetails(activity, pkg, safeName, safeToast);
             }
-            VendorKeepAlive.openPackageApplicationDetails(activity, pkg, safeName, safeToast);
-            safeToast.accept("ColorOS 请点「权限管理 → 开启锁屏显示、后台弹出界面」，并在「耗电管理」允许后台行为与自启动");
+            safeToast.accept(colorOsPermissionTip(isHost, safeName));
             return;
         }
 

@@ -67,8 +67,11 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
     }
 
     @Override public synchronized void open(IJumpEvents events, boolean checkRemoval) {
-        if (events == null || Process.myUid() != 2000 || Build.VERSION.SDK_INT < 34
-                || !used.compareAndSet(false, true)) return;
+        if (events == null) return;
+        if (Process.myUid() != 2000 || Build.VERSION.SDK_INT < 34 || !used.compareAndSet(false, true)) {
+            try { events.stopped(0); } catch (RemoteException ignored) {}
+            return;
+        }
         int uid = Binder.getCallingUid();
         worker = new Thread(() -> runOnce(uid, events, checkRemoval), "PCC-display");
         worker.start();
@@ -154,6 +157,7 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
         VirtualDisplay vd = null;
         int phase = 0;
         try {
+            events.progress(IJumpEvents.OPEN);
             Context context = resolveVerifiedShell(uid);
             events.asBinder().linkToDeath(this::destroy, 0);
             if (stopped) return;
@@ -178,14 +182,17 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
             DisplayManager dm = context.getSystemService(DisplayManager.class);
             if (checkRemoval) {
                 phase = 2;
+                events.progress(IJumpEvents.PROBE);
                 boolean clean = removalWorks(dm, sink, flags);
                 if (stopped) return;
                 events.removalChecked(clean);
                 if (!clean) return;
             }
             phase = 3;
+            events.progress(IJumpEvents.CREATING);
             vd = dm.createVirtualDisplay("Pocket Car Control", 720, 1280, 320, sink.getSurface(), flags);
             if (vd == null || stopped) return;
+            events.progress(IJumpEvents.VALIDATING);
             Display d = vd.getDisplay();
             int required = flag(Display.class, "FLAG_TRUSTED") | flag(Display.class, "FLAG_ALWAYS_UNLOCKED");
             if (d == null || d.getDisplayId() <= 0 || (d.getFlags() & required) != required
@@ -200,8 +207,10 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
                     : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
             ActivityOptions opts = ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId())
                     .setPendingIntentBackgroundActivityStartMode(bal);
+            events.progress(IJumpEvents.SENDING);
             own.send(context, 0, null, null, null, null, opts.toBundle());
             phase = 5;
+            events.progress(IJumpEvents.SENT);
             Thread.sleep(ACTIVE_DISPLAY_HOLD_MS);
         } catch (Exception | LinkageError unavailable) {
             // The app owns fallback and never receives window data or exception text.

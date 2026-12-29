@@ -24,7 +24,8 @@ final class JumpDisplaySmoke {
         GarageApp app = (GarageApp) runner.getTargetContext().getApplicationContext();
         if (Build.VERSION.SDK_INT < 34 || !Build.FINGERPRINT.contains("generic")
                 && !Build.MODEL.contains("sdk_gphone")) throw new AssertionError("requires test AVD");
-        if (!"check".equals(mode) && !"locked".equals(mode) && !"guard".equals(mode))
+        if (!"check".equals(mode) && !"locked".equals(mode) && !"guard".equals(mode)
+                && !"lockedCheck".equals(mode))
             throw new AssertionError("invalid jump smoke mode");
         ShizukuJump jump = app.actions.jump;
         boolean enabled = jump.enabled();
@@ -41,6 +42,36 @@ final class JumpDisplaySmoke {
         app.registerReceiver(receiver, new IntentFilter("com.otrong.carcontrol.phone.JUMP_FIXTURE"), Context.RECEIVER_EXPORTED);
         try {
             for (int i = 0; i < 50 && !rikka.shizuku.Shizuku.pingBinder(); i++) Thread.sleep(100);
+            if ("lockedCheck".equals(mode)) {
+                String missing = jump.readiness();
+                if (missing != null) throw new AssertionError(missing);
+                if (!jump.lockedOff()) throw new AssertionError("requires secure lock and display off");
+                boolean original = app.actions.confirmations.foregroundLaunchEnabled();
+                try {
+                    runner.runOnMainSync(() -> {
+                        app.actions.confirmations.setForegroundLaunchEnabled(true);
+                        jump.enable(true);
+                        jump.toggleLockedCheck(events::add);
+                        jump.toggleLockedCheck(events::add);
+                    });
+                    if (!"锁屏检查已取消".equals(events.poll(1, TimeUnit.SECONDS))) {
+                        throw new AssertionError("cancel before probe");
+                    }
+                    runner.runOnMainSync(() -> jump.toggleLockedCheck(events::add));
+                    String message = events.poll(8, TimeUnit.SECONDS);
+                    boolean guarded = jump.cleanupBlocked() && message != null
+                            && message.startsWith("系统未正常回收临时屏幕");
+                    if (!guarded && !"锁屏临时页检查通过，未发送车控".equals(message)) {
+                        throw new AssertionError("check failed: " + message);
+                    }
+                    if (events.poll(500, TimeUnit.MILLISECONDS) != null || !jump.lockedOff()
+                            || jump.checkingLock() || app.actions.activeLockedQueueSnapshot() != null
+                            || app.actions.hasPendingWidgetObservation()) throw new AssertionError("leaked session");
+                    return "PASS mode=lockedCheck guarded=" + guarded + " cancelled=1 fixture=0 queued=0 mainLockedOff=true";
+                } finally {
+                    runner.runOnMainSync(() -> app.actions.confirmations.setForegroundLaunchEnabled(original));
+                }
+            }
             if ("guard".equals(mode)) {
                 if (!jump.lockedOff()) throw new AssertionError("requires secure lock and display off");
                 boolean cached = jump.cleanupBlocked();

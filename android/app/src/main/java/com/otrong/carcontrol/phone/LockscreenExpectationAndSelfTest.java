@@ -81,10 +81,10 @@ final class LockscreenExpectationAndSelfTest {
                 "息屏状态下已成功唤醒解锁界面并取得接力前台令牌。日常配合手环/手表蓝牙解锁或人脸识别即可顺畅续跑（本次为零控车演练，未发送任何车控指令）。"),
         PASSED_WAKE_ONLY(
                 "锁屏唤醒已打通 · 未完成解锁",
-                "后台弹出界面与锁屏显示权限已正常工作（刚才未完成密码/生物识别解锁）。日常解锁手机后即可自动单次续跑（本次未发送任何车控指令）。"),
+                "手机已显示解锁界面，本次未完成解锁。日常解锁手机后可按原设置续跑。本次未发送车控指令。"),
         BLOCKED_BY_ROM_BG_START(
-                "自测检出拦截 · 后台弹出界面或锁屏显示受阻",
-                "手机锁屏后发起了唤醒测试，但系统拦截了锁屏界面弹出（未在 4.5 秒内进入中继页）。请点击下方按钮开启「后台弹出界面」与「锁屏显示」权限后重测。"),
+                "自测超时 · 未收到解锁接力页回调",
+                "锁屏后 4.5 秒内未进入接力页。请检查口袋车控的「后台弹出界面」和悬浮窗权限。部分系统不提供「锁屏显示」，没有此项可跳过。本次未发送车控。"),
         NOT_LOCKED_TIMEOUT(
                 "未检测到手机锁屏",
                 "8 秒内未检测到系统锁屏状态（Keyguard 未上锁）。请点击重新自测并在提示后立即按电源键锁屏（请勿停留在免锁屏常亮模式）。");
@@ -594,7 +594,7 @@ final class LockscreenExpectationAndSelfTest {
                     .setMessage(outcome.detail)
                     .setNegativeButton("关闭", null);
             if (outcome == DryRunOutcome.BLOCKED_BY_ROM_BG_START) {
-                resultDialog.setPositiveButton("去开启后台弹出/锁屏显示", (d, w) -> {
+                resultDialog.setPositiveButton("查看应用权限", (d, w) -> {
                     if (!ForegroundLaunchPolicy.canDrawOverlays(activity)) {
                         ForegroundLaunchPolicy.openOverlayPermissionSettings(activity,
                                 msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());

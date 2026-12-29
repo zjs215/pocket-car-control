@@ -85,6 +85,36 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
     }
 
     @Test
+    public void colorOsDoesNotRequireAnUnlistedHostLockSwitchWhenGwmHasItsOwn() {
+        JumpPermissionInspector.RomProfile rom = JumpPermissionInspector.RomProfile.COLOROS;
+        JumpPermissionInspector.PermStatus allowed = JumpPermissionInspector.PermStatus.ALLOWED;
+        JumpPermissionInspector.SubjectPermAudit pocket = new JumpPermissionInspector.SubjectPermAudit(
+                "口袋车控", "com.otrong.carcontrol.phone", true, true, true, false,
+                JumpPermissionInspector.PermStatus.UNREADABLE, "coloros_private",
+                allowed, "popup", allowed, true, allowed, true, allowed, allowed,
+                false, 10, true, Collections.emptyList());
+        JumpPermissionInspector.SubjectPermAudit gwm = new JumpPermissionInspector.SubjectPermAudit(
+                "长城汽车", "com.gwm.fusion", false, true, true, false,
+                allowed, "lock", allowed, "popup", JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                false, JumpPermissionInspector.PermStatus.NOT_APPLICABLE, true, allowed, allowed,
+                false, 10, true, Collections.emptyList());
+        JumpPermissionInspector.AuditReport report = new JumpPermissionInspector.AuditReport(
+                new JumpPermissionInspector.SystemValidation(37, "17", rom, false, false, true, "test"),
+                pocket, gwm);
+        assertFalse(report.hasAnyConfirmedBlocker());
+        assertTrue(pocket.settingsStatusLine(rom).contains("锁屏显示无法读取"));
+        assertFalse(pocket.settingsStatusLine(rom).contains("已拒绝"));
+        assertFalse(report.conciseTimeoutGuidance("长城汽车").contains("待修复"));
+        String status = ShizukuJump.formatSettingsStatus(null, true, true, true, "长城汽车", "", report);
+        assertTrue(status.contains("口袋车控没有「锁屏显示」时可跳过"));
+        assertTrue(status.contains("若长城汽车有「锁屏显示」"));
+        assertTrue(status.contains("锁屏自检（不发送车控）"));
+        assertFalse(status.contains("双端「锁屏显示"));
+        assertTrue(JumpPermissionInspector.colorOsPermissionTip(true, "口袋车控").contains("可跳过"));
+        assertTrue(JumpPermissionInspector.colorOsPermissionTip(false, "长城汽车").contains("「长城汽车」权限页"));
+    }
+
+    @Test
     public void timeoutAndPermissionBlockedFallbackIncludeStageTimingAndDualAppGuidanceInLogsAndReceipts() {
         long t0 = 50_000L;
         ShizukuJump.StageTimeline relayStall = new ShizukuJump.StageTimeline(t0);
@@ -125,14 +155,17 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(detailed.contains("bindUserService connected=880ms"));
         assertTrue(detailed.contains("display created=1490ms[+610ms]"));
         assertTrue(detailed.contains("检测到待修复项：长城汽车[电池未设为无限制/系统后台运行权限受限"));
-        assertTrue(detailed.contains("请分别检查「口袋车控」与「长城汽车」的「锁屏显示」和「后台弹出界面」权限"));
-        assertTrue(detailed.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 锁屏显示 / 后台弹出界面"));
+        assertTrue(detailed.contains("口袋车控没有「锁屏显示」时可跳过"));
+        assertTrue(detailed.contains("长城汽车有「锁屏显示」"));
+        assertTrue(detailed.contains("仅凭此阶段无法判断是否被权限拦截"));
+        assertFalse(detailed.contains("同时开启"));
+        assertTrue(detailed.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理"));
 
         String wearCompact = relayStall.formatCompactWearFallbackReceipt(
                 "临时屏幕准备超时", t0 + 6415L, "长城汽车", JumpPermissionInspector.RomProfile.COLOROS);
         assertTrue(wearCompact.contains("临时屏幕准备超时（卡在拉起临时中继页[relay attached]·6415ms）"));
         assertTrue(wearCompact.contains("未点击，按原设置解锁后继续"));
-        assertTrue(wearCompact.contains("请检查口袋车控与长城汽车「锁屏显示/后台弹出界面」与后台无限制权限"));
+        assertTrue(wearCompact.contains("请核对长城汽车的锁屏显示，口袋车控无此项可跳过"));
 
         // ActionRouter uses compact receipt for wearable when matching current failure, never leaking stale text
         assertEquals(wearCompact,

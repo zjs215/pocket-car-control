@@ -47,6 +47,9 @@ final class ShizukuJump {
 
     private static final String KEY = "jump_enabled";
     private static final String BLOCKED_BOOT = "unsafe_cleanup_boot";
+    private static final long LOCK_WAIT_MS = 15_000;
+    private enum Mode { CONTROL, CHECK, LOCKED_CHECK }
+    private LockedCheck waitingCheck;
 
     private boolean removalVerified;
     private boolean removalFailed;
@@ -215,7 +218,7 @@ final class ShizukuJump {
         }
 
         static boolean isPermissionSuspectFailure(String baseReason, PrepareStage stuck) {
-            if ("系统未允许打开临时页面".equals(baseReason)) return true;
+            if ("未能发起临时页面请求".equals(baseReason)) return true;
             if (!"临时屏幕准备超时".equals(baseReason)) return false;
             return stuck == PrepareStage.RELAY_ATTACHED || stuck == PrepareStage.VISIBLE;
         }
@@ -234,8 +237,8 @@ final class ShizukuJump {
             String guidance = audit != null
                     ? audit.conciseTimeoutGuidance(officialAppName)
                     : JumpPermissionInspector.buildDualAppPermissionGuide(
-                            JumpPermissionInspector.RomProfile.COLOROS, officialAppName);
-            return cleanReason + " · " + breakdown + "；" + guidance;
+                            JumpPermissionInspector.RomProfile.STOCK_ANDROID, officialAppName);
+            return cleanReason + " · " + breakdown + "。仅凭此阶段无法判断是否被权限拦截。" + guidance;
         }
 
         String formatCompactWearFallbackReceipt(String baseReason,
@@ -254,6 +257,10 @@ final class ShizukuJump {
             if (isPermissionSuspectFailure(cleanReason, stuck)) {
                 JumpPermissionInspector.RomProfile profile =
                         rom == null ? JumpPermissionInspector.RomProfile.STOCK_ANDROID : rom;
+                if (profile == JumpPermissionInspector.RomProfile.COLOROS) {
+                    return cleanReason + "（" + stageClause + "），未点击，按原设置解锁后继续；"
+                            + "请核对" + carApp + "的锁屏显示，口袋车控无此项可跳过";
+                }
                 String permLabel = profile.hasDedicatedLockAndBgPopupSwitches()
                         ? "「锁屏显示/后台弹出界面」与后台无限制权限"
                         : "「悬浮窗」与电池无限制权限";
@@ -545,6 +552,8 @@ final class ShizukuJump {
         } else if (state == State.READY) {
             if (permAudit != null && permAudit.hasAnyConfirmedBlocker()) {
                 out.append("前置待补齐：Shizuku 与双开关已就绪，但检测到下方系统权限/保活项未满足（锁屏临时屏拉起可能超时）");
+            } else if (permAudit != null && permAudit.needsManualVendorPermissionConfirm()) {
+                out.append("Shizuku 与双开关已就绪，部分厂商选项无法读取。仅需核对系统实际列出的项目。");
             } else {
                 out.append("前置状态：全部满足（允许跳转已开启 + Shizuku 已就绪 + 增强模式已开启，保存后锁屏息屏可尝试临时屏跳转）");
             }
@@ -578,8 +587,8 @@ final class ShizukuJump {
 
             JumpPermissionInspector.RomProfile rom = (permAudit != null && permAudit.system() != null)
                     ? permAudit.system().romProfile()
-                    : JumpPermissionInspector.RomProfile.COLOROS;
-            out.append("\n⑤ 双端「锁屏显示 / 后台弹出界面」与后台保活（ColorOS 等系统限制临时屏拉起的常见前置项）：");
+                    : JumpPermissionInspector.RomProfile.STOCK_ANDROID;
+            out.append("\n⑤ 后台与显示权限（按各应用实际列项核对）：");
             if (permAudit != null && permAudit.host() != null) {
                 out.append("\n   · 口袋车控：")
                         .append(permAudit.host().hasConfirmedBlocker() ? "[待修复] " : "[核对] ")
@@ -590,11 +599,14 @@ final class ShizukuJump {
                             .append(permAudit.target().settingsStatusLine(rom));
                 }
             } else {
-                out.append("\n   · 请分别开启「口袋车控」与「").append(targetApp)
-                        .append("」的「锁屏显示」「后台弹出界面」（及悬浮窗、后台无限制/允许自启动）");
+                out.append("\n   · 请查看「口袋车控」与「").append(targetApp)
+                        .append("」的后台运行与弹出权限，未列出的项目可跳过");
+            }
+            if (rom == JumpPermissionInspector.RomProfile.COLOROS) {
+                out.append("\n   · ").append(ForegroundLaunchPolicy.colorOsJumpHint(targetApp));
             }
             out.append("\n   · 路径提示（").append(rom.displayName()).append("）：").append(rom.settingsPathHint());
-            out.append("\n⑥ 息屏实测：先点下方「检查环境（不发送车控）」验证临时屏幕通路，通过后锁屏息屏用穿戴/语音实测");
+            out.append("\n⑥ 息屏实测：点「锁屏自检（不发送车控）」，15 秒内锁屏，息屏约 8 秒再解锁查看结果。自检只验证口袋车控临时页。");
         }
 
         String recent = (lastEvent == null || lastEvent.trim().isEmpty()) ? "暂无记录" : lastEvent.trim();
@@ -630,6 +642,7 @@ final class ShizukuJump {
         prefs.edit().putBoolean(KEY, enabled).apply();
         if (!enabled) {
             releasePrewarm();
+            if (waitingCheck != null) waitingCheck.stop("增强模式已关闭，自检已取消");
             if (current != null) current.finish("已关闭增强模式");
         }
     }
@@ -786,13 +799,25 @@ final class ShizukuJump {
         } catch (RuntimeException ignored) { notify.accept("请打开 Shizuku 检查服务和授权"); }
     }
 
-    boolean lockedOff() {
+    private JumpPreparation.Screen screen() {
         KeyguardManager guard = app.getSystemService(KeyguardManager.class);
         PowerManager power = app.getSystemService(PowerManager.class);
         DisplayManager manager = app.getSystemService(DisplayManager.class);
         Display d = manager == null ? null : manager.getDisplay(Display.DEFAULT_DISPLAY);
-        return guard != null && guard.isDeviceLocked() && guard.isKeyguardLocked()
-                && power != null && !power.isInteractive() && d != null && d.getState() == Display.STATE_OFF;
+        return new JumpPreparation.Screen(guard != null && guard.isDeviceLocked(),
+                guard != null && guard.isKeyguardLocked(), power == null || power.isInteractive(),
+                d == null ? Display.STATE_UNKNOWN : d.getState());
+    }
+
+    boolean lockedOff() { return screen().blockedReason().isEmpty(); }
+
+    void skipped(String reason) {
+        skipped(reason, screen());
+    }
+
+    private void skipped(String reason, JumpPreparation.Screen state) {
+        last = reason + "，已转回解锁续跑";
+        app.appendEvent("Shizuku 跳过增强", last + " · " + state.summary(), false);
     }
 
     /**
@@ -826,12 +851,23 @@ final class ShizukuJump {
     }
 
     void check(Consumer<String> result) {
+        if (waitingCheck != null) { result.accept("正在等待锁屏自检，请先取消或完成自检"); return; }
+        check(Mode.CHECK, result);
+    }
+
+    private void check(Mode mode, Consumer<String> result) {
         if (!enabled()) { result.accept("请先勾选「允许跳转官方 App 执行」与「Shizuku 增强模式」并点击保存"); return; }
         String error = readiness();
         if (error != null) { result.accept(error); return; }
         if (current != null) { result.accept("正在使用临时屏幕，请稍后再试"); return; }
-        boolean started = start(true, new Listener() {
+        boolean started = start(mode, new Listener() {
             @Override public void visible(JumpRelayActivity relay) {
+                if (mode == Mode.LOCKED_CHECK) {
+                    String passed = "锁屏临时页检查通过，未发送车控";
+                    current.finish(passed);
+                    result.accept(passed);
+                    return;
+                }
                 Session active = current;
                 String breakdown = active == null ? "" : active.timeline.formatStageBreakdown(SystemClock.elapsedRealtime());
                 if (active != null) {
@@ -854,14 +890,105 @@ final class ShizukuJump {
         if (!started) result.accept("当前无法检查，请稍后重试");
     }
 
+    boolean checkingLock() {
+        return waitingCheck != null || (current != null && current.mode == Mode.LOCKED_CHECK);
+    }
+
+    private boolean checkAllowed() {
+        return enabled() && app.actions != null && app.actions.confirmations.foregroundLaunchEnabled()
+                && !app.actions.busyForRelay() && !app.actions.hasPendingWidgetObservation()
+                && app.actions.activeLockedQueueSnapshot() == null;
+    }
+
+    // Only exercises the private blank page. Never creates a continuation or holds a control target.
+    @SuppressLint("WakelockTimeout")
+    void toggleLockedCheck(Consumer<String> result) {
+        if (waitingCheck != null) { waitingCheck.stop("锁屏检查已取消"); return; }
+        if (current != null && current.mode == Mode.LOCKED_CHECK) {
+            current.finish("锁屏检查已取消");
+            return;
+        }
+        if (current != null || !checkAllowed()) {
+            result.accept("请先保存两个开关，并等待当前车控或续跑结束");
+            return;
+        }
+        String error = readiness();
+        if (error != null) { result.accept(error); return; }
+        LockedCheck task = new LockedCheck(result);
+        waitingCheck = task;
+        try {
+            task.wake = app.getSystemService(PowerManager.class).newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "PocketCar:JumpCheck");
+            task.wake.acquire(LOCK_WAIT_MS + 1_000);
+            last = "请在 15 秒内锁屏并保持息屏，检查后解锁查看结果";
+            main.postDelayed(task, 300);
+        } catch (RuntimeException unavailable) {
+            task.stop("无法准备锁屏检查");
+        }
+    }
+
+    private final class LockedCheck implements Runnable {
+        final long deadline = SystemClock.elapsedRealtime() + LOCK_WAIT_MS;
+        final Consumer<String> result;
+        PowerManager.WakeLock wake;
+
+        LockedCheck(Consumer<String> result) { this.result = result; }
+
+        @Override public void run() {
+            if (waitingCheck != this) return;
+            if (current != null || !checkAllowed()) { stop("车控或设置已变化，锁屏检查已取消"); return; }
+            JumpPreparation.Screen state = screen();
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                stop("等待锁屏超时" + (state.blockedReason().isEmpty() ? "" : "，" + state.blockedReason()));
+            } else if (!state.blockedReason().isEmpty()) {
+                main.postDelayed(this, 300);
+            } else {
+                waitingCheck = null;
+                try {
+                    check(Mode.LOCKED_CHECK, message -> {
+                        last = message;
+                        result.accept(message);
+                    });
+                } finally { release(); }
+            }
+        }
+
+        void stop(String reason) {
+            waitingCheck = null;
+            main.removeCallbacks(this);
+            release();
+            last = reason;
+            app.appendEvent("Shizuku 锁屏检查", reason + " · " + screen().summary(), false);
+            result.accept(reason);
+        }
+
+        void release() {
+            if (wake != null && wake.isHeld()) {
+                try { wake.release(); } catch (RuntimeException ignored) {}
+            }
+        }
+    }
+
     boolean start(boolean check, Listener listener) {
-        if (!enabled() || current != null || (!check && !lockedOff()) || readiness() != null) return false;
+        return start(check ? Mode.CHECK : Mode.CONTROL, listener);
+    }
+
+    private boolean start(Mode mode, Listener listener) {
+        if (!enabled()) return false;
+        if (mode == Mode.CONTROL && waitingCheck != null) waitingCheck.stop("收到车控，已取消锁屏检查");
+        JumpPreparation.Screen state = screen();
+        String reason = current != null ? "临时屏正忙"
+                : mode != Mode.CHECK && !state.blockedReason().isEmpty() ? state.blockedReason() : readiness();
+        if (reason != null) {
+            if (mode == Mode.CONTROL) skipped(reason, state);
+            return false;
+        }
         generation++;
         lastFailure = "";
         lastWearFallbackReceipt = "";
         WarmLease adopted = warmLease;
         warmLease = null;
-        current = new Session(check, listener, adopted);
+        current = new Session(mode, listener, state, adopted);
         main.post(current::bind);
         return true;
     }
@@ -881,27 +1008,45 @@ final class ShizukuJump {
         if (expected != 0 && generation == expected) record(text);
     }
 
-    void attached(JumpRelayActivity activity, String nonce, int id) {
+    void attached(JumpRelayActivity activity, String nonce, int id, boolean restored) {
         Session owner = current;
-        if (owner == null || !owner.valid(nonce, id) || owner.relay != null) {
+        if (owner == null || !owner.nonce.equals(nonce) || owner.relay != null) {
             activity.finish();
+            return;
+        }
+        owner.mark(JumpPreparation.Stage.CREATED);
+        if (restored || !owner.valid(nonce, id)) {
+            activity.finish();
+            owner.finish(restored ? "临时页面已重建" : "临时页面的显示器或会话无效");
             return;
         }
         owner.timeline.markRelayAttached(SystemClock.elapsedRealtime());
         owner.relay = activity;
+        owner.mark(JumpPreparation.Stage.ATTACHED);
+    }
+
+    boolean preparing(JumpRelayActivity activity, JumpPreparation.Stage stage) {
+        Session owner = current;
+        if (owner == null || owner.relay != activity || owner.accepted || owner.closed) return false;
+        owner.mark(stage);
+        if (owner.progress.remaining(SystemClock.elapsedRealtime()) > 0) return true;
+        owner.timeout.run();
+        return false;
     }
 
     void visible(JumpRelayActivity activity, String nonce, int id) {
         Session owner = current;
         if (owner == null || owner.accepted || owner.relay != activity) return;
         if (!owner.valid(nonce, id) || readiness() != null || !enabled()
-                || (!owner.check && !lockedOff())) {
+                || (owner.mode != Mode.CHECK && !lockedOff())
+                || (owner.mode == Mode.LOCKED_CHECK && !checkAllowed())) {
             owner.finish("临时屏幕或锁屏状态已变化");
             return;
         }
         long now = SystemClock.elapsedRealtime();
         owner.timeline.markVisible(now);
         lastStageSummary = owner.timeline.formatStageBreakdown(now);
+        owner.mark(JumpPreparation.Stage.READY);
         owner.accepted = true;
         main.removeCallbacks(owner.timeout);
         main.postDelayed(owner.release, RELEASE_AFTER_VISIBLE_MS);
@@ -999,11 +1144,13 @@ final class ShizukuJump {
     }
 
     private final class Session implements ServiceConnection {
+        final Mode mode;
+        final JumpPreparation.Screen initial;
         final boolean check;
         final Listener listener;
         final String nonce = UUID.randomUUID().toString();
         final long started = SystemClock.elapsedRealtime();
-        final long deadline = started + PREPARE_MS;
+        final JumpPreparation progress = new JumpPreparation(started);
         final StageTimeline timeline = new StageTimeline(started);
         final Runnable timeout = () -> finish("临时屏幕准备超时");
         final Runnable release = () -> finish("临时屏幕已释放");
@@ -1019,23 +1166,32 @@ final class ShizukuJump {
         PendingIntent intent;
         PowerManager.WakeLock wake;
 
-        Session(boolean check, Listener listener, WarmLease adoptedWarm) {
-            this.check = check;
-            this.listener = listener;
+        Session(Mode mode, Listener listener, JumpPreparation.Screen initial, WarmLease adoptedWarm) {
+            this.mode = mode;
+            this.initial = initial;
             this.adoptedWarm = adoptedWarm;
+            check = mode != Mode.CONTROL;
+            this.listener = listener;
+        }
+
+        void mark(JumpPreparation.Stage stage) {
+            if (!closed) progress.mark(stage, SystemClock.elapsedRealtime());
         }
 
         boolean valid(String key, int display) {
             return !closed && nonce.equals(key) && display > 0 && displayId == display
-                    && SystemClock.elapsedRealtime() < deadline;
+                    && progress.remaining(SystemClock.elapsedRealtime()) > 0;
         }
 
         @SuppressLint("WakelockTimeout")
         void bind() {
             if (closed) return;
-            main.postDelayed(timeout, PREPARE_MS);
+            long remaining = progress.remaining(SystemClock.elapsedRealtime());
+            if (remaining == 0) { timeout.run(); return; }
+            mark(JumpPreparation.Stage.BINDING);
+            main.postDelayed(timeout, remaining);
             try {
-                if (!check) {
+                if (mode != Mode.CHECK) {
                     wake = app.getSystemService(PowerManager.class).newWakeLock(
                             PowerManager.PARTIAL_WAKE_LOCK, "PocketCar:Jump");
                     wake.acquire(WAKE_LOCK_MS);
@@ -1083,6 +1239,8 @@ final class ShizukuJump {
         @SuppressLint("ApplySharedPref")
         private void openDisplayWithWorker(IJumpDisplay connectedWorker) {
             if (closed || worker != null) return;
+            if (progress.remaining(SystemClock.elapsedRealtime()) == 0) { timeout.run(); return; }
+            mark(JumpPreparation.Stage.CONNECTED);
             if (connectedWorker == null) {
                 finish("临时屏幕创建失败");
                 return;
@@ -1090,11 +1248,22 @@ final class ShizukuJump {
             try {
                 worker = connectedWorker;
                 worker.open(new IJumpEvents.Stub() {
+                    @Override public void progress(int stage) {
+                        switch (stage) {
+                            case OPEN -> mark(JumpPreparation.Stage.OPEN);
+                            case PROBE -> mark(JumpPreparation.Stage.PROBE);
+                            case CREATING -> mark(JumpPreparation.Stage.CREATING);
+                            case VALIDATING -> mark(JumpPreparation.Stage.VALIDATING);
+                            case SENDING -> mark(JumpPreparation.Stage.SENDING);
+                            case SENT -> mark(JumpPreparation.Stage.SENT);
+                        }
+                    }
                     @Override public synchronized PendingIntent relay(int display) {
                         long now = SystemClock.elapsedRealtime();
-                        if (closed || display <= 0 || displayId != -1 || now >= deadline) return null;
+                        if (closed || display <= 0 || displayId != -1 || progress.remaining(now) == 0) return null;
                         displayId = display;
                         timeline.markDisplayCreated(now);
+                        mark(JumpPreparation.Stage.REQUESTED);
                         return intent;
                     }
                     @Override public void removalChecked(boolean clean) {
@@ -1117,7 +1286,7 @@ final class ShizukuJump {
                             case 1 -> "系统不支持临时屏幕";
                             case 2 -> "无法验证临时屏幕回收";
                             case 3 -> "临时屏幕不满足独立显示条件";
-                            case 4 -> "系统未允许打开临时页面";
+                            case 4 -> "未能发起临时页面请求";
                             default -> "临时屏幕已关闭";
                         }));
                     }
@@ -1146,23 +1315,30 @@ final class ShizukuJump {
             if (wake != null && wake.isHeld()) {
                 try { wake.release(); } catch (RuntimeException ignored) {}
             }
+            String label = mode == Mode.LOCKED_CHECK ? "Shizuku 锁屏检查"
+                    : check ? "Shizuku 环境检查" : "Shizuku 临时屏幕";
 
             String stageBreakdown = timeline.formatStageBreakdown(finishedAt);
-            lastStageSummary = reason + " · " + stageBreakdown;
+            String trace = initial.summary() + " · " + progress.summary();
+            String diagnosis = "临时屏幕准备超时".equals(reason) ? progress.timeoutReason() : reason;
+            lastStageSummary = diagnosis + " · " + stageBreakdown + " · " + trace;
 
             if (accepted) {
                 if (check) last = reason + "（" + stageBreakdown + "）";
-                app.appendEvent(check ? "Shizuku 环境检查" : "Shizuku 临时屏幕",
-                        reason + " · " + (finishedAt - started) + " 毫秒（" + stageBreakdown + "）", false);
+                app.appendEvent(label,
+                        reason + " · " + (finishedAt - started) + " 毫秒（" + stageBreakdown + "） · " + trace, false);
                 return;
             }
 
             String officialAppName = (app.brand == null || app.brand.appName == null || app.brand.appName.isEmpty())
                     ? "车企官方 App" : app.brand.appName;
             JumpPermissionInspector.AuditReport audit = null;
-            try {
-                audit = permissionAudit(prereqSnapshot());
-            } catch (Throwable ignored) {
+            if (StageTimeline.isPermissionSuspectFailure(reason, timeline.stuckStage())) {
+                try {
+                    audit = permissionAudit(prereqSnapshot());
+                } catch (RuntimeException ignored) {
+                    // An unavailable permission report must never block the unlock continuation.
+                }
             }
             JumpPermissionInspector.RomProfile rom = (audit != null && audit.system() != null)
                     ? audit.system().romProfile()
@@ -1173,10 +1349,13 @@ final class ShizukuJump {
             String wearCompactNote = timeline.formatCompactWearFallbackReceipt(
                     reason, finishedAt, officialAppName, rom);
 
+            if (!diagnosis.equals(reason)) {
+                detailedFailure = diagnosis + detailedFailure.substring(reason.length());
+            }
             last = detailedFailure;
             lastFailure = detailedFailure;
             lastWearFallbackReceipt = wearCompactNote;
-            app.appendEvent(check ? "Shizuku 环境检查" : "Shizuku 临时屏幕", detailedFailure, true);
+            app.appendEvent(label, detailedFailure + " · " + trace, true);
             listener.unavailable(detailedFailure);
         }
     }
