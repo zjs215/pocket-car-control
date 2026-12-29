@@ -52,6 +52,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private boolean liveSmoke;
     private boolean keyPanelSmoke;
     private boolean pocketDetectorSmoke;
+    private String jumpSmoke;
     private boolean widgetClickSmoke;
     private boolean wakeSmoke;
     private boolean wakeCallbacks;
@@ -61,6 +62,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        jumpSmoke = arguments == null ? null : arguments.getString("jumpSmoke");
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
         cacheSmoke = arguments != null && "true".equals(arguments.getString("wearCache"));
         tileIconsSmoke = arguments != null && "true".equals(arguments.getString("tileIcons"));
@@ -81,6 +83,16 @@ public final class LynkCardInstrumentation extends Instrumentation {
 
     @Override public void onStart() {
         Bundle result = new Bundle();
+        if (jumpSmoke != null) {
+            try {
+                result.putString("stream", "\n" + JumpDisplaySmoke.exercise(this, jumpSmoke) + "\n");
+                finish(Activity.RESULT_OK, result);
+            } catch (Throwable failure) {
+                result.putString("stream", "\nFAIL jump smoke " + failure + "\n");
+                finish(Activity.RESULT_CANCELED, result);
+            }
+            return;
+        }
         if (parkingSmoke) {
             try {
                 ParkingSmoke.run(getTargetContext());

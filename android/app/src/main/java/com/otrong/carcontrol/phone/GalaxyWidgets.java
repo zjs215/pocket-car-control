@@ -360,7 +360,7 @@ class GalaxyWidgets implements BrandAdapter {
         host = new AppWidgetHost(context, config.hostId) {
             @Override protected AppWidgetHostView onCreateView(Context viewContext, int id,
                                                               AppWidgetProviderInfo info) {
-                return new HostedView(new WidgetClickContext(viewContext));
+                return createHostedView(viewContext);
             }
 
             @Override public void onAppWidgetRemoved(int id) {
@@ -404,6 +404,10 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private boolean inLayoutForScan;
+
+    HostedView createHostedView(Context hostContext) {
+        return new HostedView(new WidgetClickContext(hostContext));
+    }
 
     final class HostedView extends AppWidgetHostView {
         private String layout = "";
@@ -565,6 +569,36 @@ class GalaxyWidgets implements BrandAdapter {
         return lastClickTargetKind;
     }
 
+    boolean boundForJump(int cardId) {
+        try {
+            Card selected = primary();
+            if (selected == null || selected.id != cardId) return false;
+            AppWidgetProviderInfo info = manager.getAppWidgetInfo(cardId);
+            return info != null && providerName.equals(info.provider)
+                    && android.os.Process.myUserHandle().equals(info.getProfile());
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
+    // Scoped to one synchronous widget call. Never replace the live host or its listener.
+    private JumpRelayActivity jumpCaller;
+
+    <T> T withJumpCaller(JumpRelayActivity caller, java.util.function.Supplier<T> click) {
+        if (caller == null) return click.get();
+        if (!caller.canLaunch()) throw new IllegalStateException("Inactive display");
+        JumpRelayActivity previous = jumpCaller;
+        jumpCaller = caller;
+        try { return click.get(); }
+        finally { jumpCaller = previous; }
+    }
+
+    private Bundle jumpOptions(Bundle existing) {
+        if (!jumpCaller.canLaunch()) throw new IllegalStateException("Inactive display");
+        Bundle options = new Bundle(existing == null ? Bundle.EMPTY : existing);
+        options.putAll(android.app.ActivityOptions.makeBasic()
+                .setLaunchDisplayId(jumpCaller.displayId()).toBundle());
+        return ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options);
+    }
+
     private final class WidgetClickContext extends ContextWrapper {
         WidgetClickContext(Context base) {
             super(base);
@@ -572,6 +606,10 @@ class GalaxyWidgets implements BrandAdapter {
 
         @Override public void startActivity(Intent intent) {
             recordObservedClickTarget(ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY);
+            if (jumpCaller != null) {
+                jumpCaller.startActivity(intent, jumpOptions(null));
+                return;
+            }
             if (allowForegroundLaunchClick) {
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
@@ -584,6 +622,10 @@ class GalaxyWidgets implements BrandAdapter {
 
         @Override public void startActivity(Intent intent, Bundle options) {
             recordObservedClickTarget(ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY);
+            if (jumpCaller != null) {
+                jumpCaller.startActivity(intent, jumpOptions(options));
+                return;
+            }
             super.startActivity(intent, allowForegroundLaunchClick
                     ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
                     : options);
@@ -593,6 +635,10 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags)
                 throws IntentSender.SendIntentException {
             recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
+            if (jumpCaller != null) {
+                jumpCaller.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, jumpOptions(null));
+                return;
+            }
             if (allowForegroundLaunchClick) {
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
@@ -608,6 +654,10 @@ class GalaxyWidgets implements BrandAdapter {
                                                 Bundle options)
                 throws IntentSender.SendIntentException {
             recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
+            if (jumpCaller != null) {
+                jumpCaller.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, jumpOptions(options));
+                return;
+            }
             super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags,
                     allowForegroundLaunchClick
                             ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
@@ -2874,7 +2924,8 @@ class GalaxyWidgets implements BrandAdapter {
         boolean previous = allowForegroundLaunchClick;
         allowForegroundLaunchClick = allowForegroundLaunch;
         sawActivityIntentSender = false;
-        lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT;
+        lastClickTargetKind = jumpCaller == null ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
+                : ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN;
         try {
             boolean clicked = WidgetTree.performViewOrAdapterItemClick(targetView);
             if (clicked && config.hasCollectionSlots()) {

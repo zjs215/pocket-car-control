@@ -535,6 +535,21 @@ final class LockedActionQueue {
         return activeSlot;
     }
 
+    // A claim removes the one live continuation BEFORE calling into another process.
+    // Neither an unlock broadcast nor a late cancel can become a second sender.
+    synchronized boolean claimForJump(QueuedContinuation expected, long nowElapsedMs) {
+        if (!jumpEligible(expected) || peek(nowElapsedMs) != expected) return false;
+        activeSlot = null;
+        lastDispatchedSlotId = expected.id();
+        return true;
+    }
+
+    static boolean jumpEligible(QueuedContinuation slot) {
+        return slot != null && slot.shouldClickWidget() && !slot.awaitingPostUnlockConfirm()
+                && !slot.requiresExplicitConfirmOnUnlock(false)
+                && !shouldBlockInUnlockedOnlyMode(slot.riskTier(), slot.highRiskMode(), true);
+    }
+
     synchronized void markDispatched(long slotId) {
         if (slotId > 0L) {
             lastDispatchedSlotId = slotId;
