@@ -308,6 +308,9 @@ export function formatVehicleDisplay(rawVehicle, brand, dial, vehicleType) {
   } else if (electricPercent !== null && fuelPercent === null && fuelKm === null) {
     heroValue = String(electricPercent)
     heroUnit = '%'
+  } else if (!isTwoWheel && fuelPercent !== null && electricPercent === null && rawElectricKm === null && fuelKm === null) {
+    heroValue = String(fuelPercent)
+    heroUnit = '%'
   }
 
   function estimateRangeBarPct(km, refSpan) {

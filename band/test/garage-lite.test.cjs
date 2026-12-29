@@ -1122,6 +1122,53 @@ test('garage templates label cruising range as 总续航 instead of 总里程', 
   }
 })
 
+test('GWM pure-fuel 4x2 without range km (FB-261229-Y625/PY3Z) falls back to fuelPercent hero across Lite 9 Pro and Standard instead of — km', () => {
+  const liteBand9Pro = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' }
+  })
+  liteBand9Pro.hello({ brand: 'GWM', brandName: '长城汽车' })
+  liteBand9Pro.reply({
+    brand: 'GWM',
+    brandName: '长城汽车',
+    vehicleName: '哈弗大狗',
+    dial: { rev: 1, rectStyle: 'crown_arc' },
+    vehicle: {
+      fuelPercent: 50,
+      motion: '已锁车',
+      updatedLabel: '19:22',
+      updatedAt: 1800000050000
+    }
+  })
+  assert.equal(liteBand9Pro.page.total, '50')
+  assert.equal(liteBand9Pro.page.totalUnit, '%')
+  assert.equal(liteBand9Pro.page.isPureFuelPercentHero, true)
+  const scrollNodes = walkVisible([liteBand9Pro.page.template(liteBand9Pro.page)])
+  assert.ok(scrollNodes.some(n => typeof n.text === 'string' && n.text.includes('当前油量:')))
+  assert.ok(scrollNodes.some(n => n.text === '50'))
+  assert.equal(scrollNodes.some(n => typeof n.text === 'string' && n.text.includes('总续航:')), false)
+
+  // Switching Band 9 Pro to two-page crown_arc keeps hero 50% and maps perimeter arc to fuel channel (never ev!)
+  liteBand9Pro.page.refresh()
+  liteBand9Pro.reply({
+    brand: 'GWM',
+    brandName: '长城汽车',
+    vehicleName: '哈弗大狗',
+    bandDisplay: { twoPage: true, revision: 2 },
+    dial: { rev: 2, rectStyle: 'crown_arc' },
+    vehicle: {
+      fuelPercent: 50,
+      motion: '已锁车',
+      updatedLabel: '19:22',
+      updatedAt: 1800000051000
+    }
+  })
+  assert.equal(liteBand9Pro.page.useTwoPageShell, true)
+  assert.equal(liteBand9Pro.page.total, '50')
+  assert.equal(liteBand9Pro.page.totalUnit, '%')
+  assert.equal(liteBand9Pro.page.squareBandDial.channel, 'fuel')
+  assert.equal(liteBand9Pro.page.squareBandDial.primaryPct, 50)
+})
+
 test('GWM PHEV falls back to electricKm + fuelKm when totalKm is omitted due to odometer label', () => {
   const link = startLite()
   link.hello({ brand: 'GWM', brandName: '长城汽车' })

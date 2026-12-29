@@ -268,6 +268,9 @@ function totalReading(data, electricPercent, fuelPercent, dial) {
   if (electricPercent !== null && fuelPercent === null && fuelKm === '—') {
     return { value: String(electricPercent), unit: '%' }
   }
+  if (fuelPercent !== null && electricPercent === null && electricKm === '—' && fuelKm === '—') {
+    return { value: String(fuelPercent), unit: '%' }
+  }
   return { value: '—', unit: '\u00a0km' }
 }
 
@@ -726,6 +729,9 @@ export function createGaragePage(options = {}) {
     dialScrollTotalScale() {
       const s = this.dialScaleTag
       return s ? (' dial-range-total-' + s) : ''
+    },
+    isPureFuelPercentHero() {
+      return this.totalUnit === '%' && this.fuelPercent !== null && this.electricPercent === null
     },
     dialRoundNameScale() {
       const s = this.dialScaleTag
