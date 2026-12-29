@@ -217,6 +217,52 @@ final class ForegroundLaunchPolicy {
         return launchSettingChanged && foregroundLaunchEnabled && !overlayPermissionGranted;
     }
 
+    /**
+     * Explicit, non-silent UI linkage check when the user turns on "Shizuku 增强模式" while
+     * "允许跳转官方 App 执行" is currently unchecked. We never silently mutate storage; instead,
+     * the UI presents a transparent confirmation dialog explaining the dual-switch prerequisite.
+     */
+    static boolean shouldPromptForegroundLinkageOnJumpEnable(boolean jumpSwitchChecked,
+                                                             boolean foregroundSwitchChecked) {
+        return jumpSwitchChecked && !foregroundSwitchChecked;
+    }
+
+    static String jumpForegroundLinkagePromptTitle() {
+        return "需同时开启「允许跳转官方 App 执行」";
+    }
+
+    static String jumpForegroundLinkagePromptMessage(boolean brandRequiresForeground,
+                                                     String appName,
+                                                     ShizukuJump.PrereqSnapshot shizuku) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        String shizukuSummary = shizuku == null
+                ? "待检查"
+                : (shizuku.state().shortLabel() + "（" + shizuku.state().actionHint() + "）");
+        if (!brandRequiresForeground) {
+            return "当前品牌默认支持后台直控，通常无需开启跳转或 Shizuku 增强模式（开启跳转后锁屏控车反而需要走跳转/解锁流程）。\n\n"
+                    + "当前 Shizuku 状态：" + shizukuSummary + "\n\n"
+                    + "若您确认需要测试跳转模式，必须同步开启「允许跳转官方 App 执行」（点击授权确认页「保存」后生效，不保存任何密码）。是否同步勾选？";
+        }
+        return "Shizuku 增强模式仅在允许跳转「" + name + "」的前提下生效，用于锁屏息屏时通过临时屏幕转交指令（保留原有确认，不保存任何密码）。\n\n"
+                + "当前 Shizuku 状态：" + shizukuSummary + "\n\n"
+                + "完整前置步骤：\n"
+                + "1. 开启「允许跳转官方 App 执行」；\n"
+                + "2. 安装并启动 Shizuku 服务（无线调试 / ADB 模式）；\n"
+                + "3. 在 Shizuku 中授权「口袋车控」，开启「Shizuku 增强模式」并点击保存。\n\n"
+                + "是否现在同步勾选「允许跳转官方 App 执行」？（点击授权确认页「保存」后正式生效）";
+    }
+
+    static String lockedFallbackNoteWithShizukuHint(String baseQueuedNote,
+                                                    boolean jumpSwitchEnabled,
+                                                    boolean jumpEligible,
+                                                    ShizukuJump.PrereqSnapshot shizuku) {
+        String base = baseQueuedNote == null ? "" : baseQueuedNote;
+        if (!jumpSwitchEnabled || !jumpEligible || shizuku == null || shizuku.isReady()) {
+            return base;
+        }
+        return base + "（" + shizuku.state().watchBadge() + "，已转回解锁续跑）";
+    }
+
     static boolean shouldPostFallbackNoticeAfterLaunchAttempt(boolean launchedViaForegroundRelay,
                                                               boolean appVisible,
                                                               boolean overlayGranted,
@@ -364,19 +410,58 @@ final class ForegroundLaunchPolicy {
     }
 
     static String blockedHint(Readiness readiness, String appName) {
+        return blockedHint(readiness, appName, null);
+    }
+
+    static String blockedHint(Readiness readiness, String appName, ShizukuJump.PrereqSnapshot shizuku) {
+        if (readiness != Readiness.DISABLED) return "";
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
-        return switch (readiness) {
-            case DISABLED -> "该操作会跳转" + name + "前台执行，请在授权确认中开启「允许跳转官方 App 执行」";
-            case SCREEN_OFF, LOCKED, READY -> "";
-        };
+        if (shizuku == null) {
+            return "该操作会跳转" + name + "前台执行，请在「授权确认」开启「允许跳转官方 App 执行」"
+                    + "（如需锁屏息屏跳转，请同时安装并启动 Shizuku 服务、完成 ADB 授权并开启「Shizuku 增强模式」）";
+        }
+        String jumpToggleLabel = shizuku.jumpSwitchEnabled() ? "已开启" : "未开启";
+        ShizukuJump.State state = shizuku.state();
+        if (state == ShizukuJump.State.READY) {
+            return "该操作需跳转" + name + "前台执行（当前允许跳转：未开启；Shizuku：已就绪，增强模式：" + jumpToggleLabel + "）。"
+                    + "请在「授权确认」开启「允许跳转官方 App 执行」"
+                    + (shizuku.jumpSwitchEnabled() ? "并保存" : "（如需锁屏息屏跳转，请同时开启「Shizuku 增强模式」并保存）");
+        }
+        return "该操作需跳转" + name + "前台执行（当前允许跳转：未开启；Shizuku：" + state.shortLabel()
+                + "，增强模式：" + jumpToggleLabel + "）。前置步骤：1.在「授权确认」开启「允许跳转官方 App 执行」；"
+                + "2.如需锁屏息屏跳转，请" + state.actionHint() + "并开启「Shizuku 增强模式」";
     }
 
     static String wearBlockedHint(Readiness readiness, String appName) {
+        return wearBlockedHint(readiness, appName, null);
+    }
+
+    static String wearBlockedHint(Readiness readiness, String appName, ShizukuJump.PrereqSnapshot shizuku) {
+        if (readiness != Readiness.DISABLED) return "";
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
-        return switch (readiness) {
-            case DISABLED -> "未发送：需跳" + name + "执行，请在手机开启「允许跳转官方 App 执行」";
-            case SCREEN_OFF, LOCKED, READY -> "";
-        };
+        if (shizuku == null) {
+            return "未发送：需跳" + name + "执行，请在手机开启「允许跳转官方 App 执行」"
+                    + "（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）";
+        }
+        ShizukuJump.State state = shizuku.state();
+        switch (state) {
+            case NOT_INSTALLED:
+                return "未发送：需跳" + name + "执行（Shizuku未安装）。请在手机开启「允许跳转官方 App 执行」；"
+                        + "锁屏跳转需安装并启动 Shizuku、授权后开启增强模式";
+            case NOT_RUNNING:
+                return "未发送：需跳" + name + "执行（Shizuku未运行）。请在手机开启「允许跳转官方 App 执行」；"
+                        + "锁屏跳转需启动 Shizuku 服务、授权后开启增强模式";
+            case UNAUTHORIZED:
+                return "未发送：需跳" + name + "执行（Shizuku未授权）。请在手机开启「允许跳转官方 App 执行」；"
+                        + "锁屏跳转需在 Shizuku 授权口袋车控并开启增强模式";
+            case READY:
+                return shizuku.jumpSwitchEnabled()
+                        ? "未发送：需跳" + name + "执行（Shizuku已就绪）。请在手机开启「允许跳转官方 App 执行」"
+                        : "未发送：需跳" + name + "执行（Shizuku已就绪/增强未开）。请在手机开启「允许跳转官方 App 执行」及「Shizuku 增强模式」";
+            default:
+                return "未发送：需跳" + name + "执行（" + state.watchBadge() + "）。请在手机开启「允许跳转官方 App 执行」"
+                        + "（" + state.actionHint() + "）";
+        }
     }
 
     static String prepareBlockedHint(BrandConfig brand,
@@ -384,7 +469,7 @@ final class ForegroundLaunchPolicy {
                                      ControlDirection direction,
                                      boolean userForegroundSwitchEnabled,
                                      String appName) {
-        return prepareBlockedHint(brand, action, direction, true, userForegroundSwitchEnabled, appName, false);
+        return prepareBlockedHint(brand, action, direction, true, userForegroundSwitchEnabled, appName, false, null);
     }
 
     static String prepareBlockedHint(BrandConfig brand,
@@ -394,6 +479,18 @@ final class ForegroundLaunchPolicy {
                                      boolean userForegroundSwitchEnabled,
                                      String appName,
                                      boolean forWearable) {
+        return prepareBlockedHint(
+                brand, action, direction, directionResolved, userForegroundSwitchEnabled, appName, forWearable, null);
+    }
+
+    static String prepareBlockedHint(BrandConfig brand,
+                                     CarAction action,
+                                     ControlDirection direction,
+                                     boolean directionResolved,
+                                     boolean userForegroundSwitchEnabled,
+                                     String appName,
+                                     boolean forWearable,
+                                     ShizukuJump.PrereqSnapshot shizuku) {
         if (brand == null || brand.controls == null) return "";
         boolean definitivelyDeclared = directionResolved || direction != null
                 ? brand.controls.requiresForegroundForAction(action, direction)
@@ -403,7 +500,7 @@ final class ForegroundLaunchPolicy {
         if (!decision.requiresForegroundGate()) return "";
         Readiness readiness = checkReadiness(decision.effectiveForegroundLaunch(), true, false);
         if (!shouldBlock(readiness)) return "";
-        return forWearable ? wearBlockedHint(readiness, appName) : blockedHint(readiness, appName);
+        return forWearable ? wearBlockedHint(readiness, appName, shizuku) : blockedHint(readiness, appName, shizuku);
     }
 
     static String settingsHint(boolean brandDeclares, String appName) {

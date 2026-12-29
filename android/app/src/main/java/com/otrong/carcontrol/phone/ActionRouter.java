@@ -1150,7 +1150,7 @@ final class ActionRouter {
         }
         String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 app.brand, request.action(), request.direction(), false,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), true);
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot());
         if (!earlyFgBlock.isEmpty()) {
             app.reply(session, request, "blocked", earlyFgBlock);
             return;
@@ -1342,7 +1342,7 @@ final class ActionRouter {
         ControlDirection selDir = selected.target() == null ? null : selected.target().direction();
         String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 brand, action, selDir, selected.target() != null,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), false);
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), false, jump.prereqSnapshot());
         if (!earlyFgBlock.isEmpty()) {
             result.accept("blocked", earlyFgBlock);
             return;
@@ -1442,7 +1442,7 @@ final class ActionRouter {
         }
         String fgBlocked = ForegroundLaunchPolicy.prepareBlockedHint(
                 app.brand, request.action(), target.direction(), true,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), true);
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot());
         if (!fgBlocked.isEmpty()) {
             app.reply(session, request, "blocked", fgBlocked);
             return;
@@ -2506,9 +2506,10 @@ final class ActionRouter {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
                     foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {
+                ShizukuJump.PrereqSnapshot shizuku = jump.prereqSnapshot();
                 String hint = authorized.entry() == LegacyEntry.WEAR
-                        ? ForegroundLaunchPolicy.wearBlockedHint(readiness, externalCarApp())
-                        : ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp());
+                        ? ForegroundLaunchPolicy.wearBlockedHint(readiness, externalCarApp(), shizuku)
+                        : ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp(), shizuku);
                 return new DispatchResult("blocked", hint);
             }
             foregroundWakeAttempt = ForegroundLaunchPolicy.needsWakeAttempt(readiness);
@@ -2551,9 +2552,19 @@ final class ActionRouter {
             if (!trying) showLockedFallback(slot, launchIntent);
             confirmations.clearWearable();
             confirmations.clearMiHome();
-            return new DispatchResult(CoreDispatchStage.WAITING_UNLOCK.code,
-                    trying ? "已排队，正在尝试锁屏跳转" : LockedActionQueue.queuedDispatchNoteForLabel(
-                            externalCarApp(), displayActionLabel, riskTier, highRiskMode, unnecessaryForegroundLaunch));
+            boolean jumpEligibleEntry = authorized.entry() != LegacyEntry.PROXIMITY
+                    && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
+                    && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
+                    && LockedActionQueue.jumpEligible(slot);
+            String queuedNote = trying
+                    ? "已排队，正在尝试锁屏跳转"
+                    : ForegroundLaunchPolicy.lockedFallbackNoteWithShizukuHint(
+                            LockedActionQueue.queuedDispatchNoteForLabel(
+                                    externalCarApp(), displayActionLabel, riskTier, highRiskMode, unnecessaryForegroundLaunch),
+                            jump.enabled(),
+                            jumpEligibleEntry,
+                            jump.enabled() ? jump.prereqSnapshot() : null);
+            return new DispatchResult(CoreDispatchStage.WAITING_UNLOCK.code, queuedNote);
         }
         return clickAuthorized(authorized, dispatch, function, exclusive, foregroundLaunch,
                 perActionOfficialConfirm, unnecessaryForegroundLaunch, null);
