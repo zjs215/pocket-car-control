@@ -112,7 +112,7 @@ public final class BrandDirectoryTest {
                 .containsAll(Set.of("volvo", "jiyue")));
 
         assertTrue(sectionById.get("saic").totalCount() >= 7);
-        assertEquals(5, sectionById.get("chery").totalCount());
+        assertEquals(6, sectionById.get("chery").totalCount());
         assertEquals(4, sectionById.get("changan").totalCount());
         assertEquals(6, sectionById.get("dongfeng").totalCount());
         assertEquals(3, sectionById.get("faw").totalCount());

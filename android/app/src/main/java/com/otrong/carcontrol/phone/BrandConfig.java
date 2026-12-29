@@ -405,6 +405,7 @@ final class BrandConfig {
     static final String FORD_NAMESPACE = "FORD_EXTERNAL";
     static final String LINCOLN_NAMESPACE = "LINCOLN_EXTERNAL";
     static final String BENDA_NAMESPACE = "BENDA_EXTERNAL";
+    static final String FREELANDER_NAMESPACE = "FREELANDER_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

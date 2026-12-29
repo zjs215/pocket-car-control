@@ -450,3 +450,9 @@
 - 对应官方 App：`奔达` `1.9.1`（`versionCode=10031`，`com.benda.motor`，奔达摩托杭州土星动力科技有限公司官方关联智能车联主体：浙江拾伍机车有限公司，备案号 `浙ICP备2022026679号-3A`），签名证书 SHA-256：`36ee46239bc979ca53afe0214145fa5f62158784d4dc6159e7c582c68c88f523`。
 - 目标组件：`com.benda.motor.widget.BendaCarWidget4x2Provider`（4×2 车控布局 `widget_current_car_4x2`；同时避免绑定小尺寸布局）。
 - 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 250`，字节码确认按钮采用 `PendingIntent.getActivity` 拉起 `bendamotor://widget?action=toggleLock` 前台深链控车，标 `foregroundLaunch: true`）：支持燃油油量百分比与进度条（`widget_fuel_value` + `widget_fuel_progress`，纯燃油两轮模式不在缺省 `--` 时伪造 50% 占位油量）、实车图（`widget_car_image`）及分钟级刷新时间（`widget_data_time`）回读，未登录/未绑车空状态层（`widget_empty_container`）可见时自动拦截，并显式剔除 `widget_car_address` 街道定位文本映射以防止位置隐私外露。右下角单圆形槽位（`widget_btn_lock`，前缀 `widget_`）按官方资源语义 `@string/widget_lock_status` 映射「车辆开关机」（`power_on` -> `ENGINE`），接入米家语音（`BENDA_EXTERNAL`）与系统快捷磁贴。
+
+## FREELANDER神行者 v1（`freelander-v1.brandpack`，待真车验证）
+
+- 对应官方 App：`FREELANDER神行者` `1.3.1`（`versionCode=1111241028`，`com.chery.app.fr`，开发者与运营主体：奇瑞捷豹路虎汽车销售有限公司，备案号 `苏ICP备2026001256号-3A`），签名证书 SHA-256：`056bef899675929db084771e5938d3ec878fd77afbb937016b6bb5b7ffa02d2f`。
+- 目标组件：`com.chery.ldk.plugin.widget.view.WidgetProviderM`（4×2 快捷车控布局 `widget_layout_m`，兼容 4×4 `widget_layout_l`；请勿绑定无控车按钮的 2×2 `WidgetProviderS` / `widget_layout_s`）。
+- 试装适配（`minPhoneVersionCode: 203`，基于奇瑞 LDK 组件架构与真机快照 `FB-261229-24FR` 实证 `redirectedToOfficialApp: true` 标记 `foregroundLaunch: true`）：支持车型名称（`car_name`）、综合续航（`car_number` + `car_unit`）、插混/纯电/燃油车型的油电分项续航与双进度条百分比（`car_oil` + `progress_oil`、`car_electric` + `progress_electric`）、充电状态（`charging`）、锁态告警（`car_warning`）、实车图（`iv_car`）及更新时间（`car_time` / `ll_update`）同步，未登录/未绑车层（`ll_nocar`）可见时自动拦截。底部四自定义槽位 `icon_buttons`（`car_action1..4` + `car_pb1..4`，前缀 `ctl_`，并内置真机快照 `digest16` 渲染指纹兜底）支持车锁（`ctl_lock_off` 闭锁态点击解锁 / `ctl_lock_on` 开锁态点击上锁）、空调、后备箱/尾门、前备箱、车窗与寻车六项车控，接入米家语音（`FREELANDER_EXTERNAL` 共 14 条指令）、OPPO 小布确认页与系统快捷磁贴。

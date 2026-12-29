@@ -132,6 +132,15 @@ final class WidgetIcons {
             new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
             "000000000006001e003e3fe6ff86c006fe06ffc6c6f67e3e780e000400000000:0001029c9c926100",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> FREELANDER_4X2_DIGEST16 = Map.of(
+            "00000000000003c00660042004200ff010081188118810080fd0000000000000:000c161329290b00",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff:01182b1716120401",
+            new Match(CarAction.CLIMATE, "", ControlDirection.CLOSE),
+            "0000000000000180024004481c68106810681c68064802400180000000000000:000c157777150c00",
+            new Match(CarAction.FIND, ""),
+            "00000000000007f809c003c00dc0080019c012400e20025801c0000000000000:00072c2424170c00",
+            new Match(CarAction.TRUNK, "", ControlDirection.OPEN));
     private static final Map<String, Match> XPENG_WIDE_V2_DIGEST16 = createXpengWideV2Digest16();
 
     private static Map<String, Match> createXpengWideV2Digest16() {
@@ -243,6 +252,9 @@ final class WidgetIcons {
             }
             if ("YADEA".equals(config.id)) {
                 return matchRenderedDigest16(drawable, YADEA_VEHICLE_DIGEST16);
+            }
+            if ("FREELANDER".equals(config.id)) {
+                return matchRenderedDigest16(drawable, FREELANDER_4X2_DIGEST16, true);
             }
             if ("JINJIAN".equals(config.id)) {
                 return matchJinjianRendered(image, drawable);
@@ -454,6 +466,10 @@ final class WidgetIcons {
 
     static Match matchYadeaVehicleDigest16(String digest16) {
         return matchDigest16(digest16, YADEA_VEHICLE_DIGEST16);
+    }
+
+    static Match matchFreelander4x2Digest16(String digest16) {
+        return matchDigest16AllowingDirectionalPair(digest16, FREELANDER_4X2_DIGEST16);
     }
 
     private static final int XPENG_MIN_OPAQUE_ALPHA = 64;
