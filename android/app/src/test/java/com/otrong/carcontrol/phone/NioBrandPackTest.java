@@ -402,19 +402,17 @@ public final class NioBrandPackTest {
         return out;
     }
 
-    // Real 48x48 PNGs captured in FB-261229-9KR4 (520dpi) & FB-261227-34ER (640dpi) NIO 6.11.1 snapshots
-    private static final String NIO_9KR4_IC3_PNG48_B64 =
-            "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARzQklUCAgICHwIZIgAAAJqSURBVGiB7Zi9axRRFMXPdaMJfnQiEoIIooIiAVGwEBQ7GxEELSxiZ2NtYWthIXZW/gFqIQZMs5AuINhYiGBhtBAVBBUk0WyyXz+L3LDjujM783Zmd4s5MLxh3pxzz2Xfu3P3SSVKlCgRBbAXWACWgV/AD+Aj8BDYNmp/sQDOAHX64x1wcNR+/wHwCGi5wXXgKXAeOAHMApeAV0DT32kC10ftW5IEPIuYmu/z7g6gCrSdMzcsn3GGbrmZJnAhA++O81rAbJEek0xUIuv6RgB/0bl/ivCXxsBzN/B2AI0117iap7e0wX978NMDaMy5xps8vaUJfMTX79ogtR2Y8f1TByxEIzT4Yed+MrN2oIYkfZVUl2SSpkMEQhOY9PFbIF+SZGZI2pA0IWlXiEZoAjsDeb2w3cdKjpoSMAW88C9r97Xqm28lZj7petAVZ0trI+b9BWAqJIFl8kcD2NcVZykF732cz9idDyBpXdLFzNn3RtvMlmJinZK0O4ZXlTRpZtmqlGf+M5vH/MFmO07c/Pj25ylRJhAHYJrNKlYFzhUVJ8lA8B4A7mWpJH20EvdAEjEoAeAynV5/HnhM56/m/QC9oSfwwbl3I8/O+rMaGZu2USSw4tyjPfTqQKaWYRRl9KWPtyMmbvpt28xaBcT8HwP8AsfpnFB8Bz77fRu4EqA33CXk3AN0mrStpXMtUGv4CUQ0Gm5+ZgCNspUYa5QJpEDDzL4UJV50Ak8kHSo4Rm/kUYVy8lFWobHGRJ/5CrB/KE7ikegx6VSiJin7eUwxqJlZz8O0pOyOSXotaU8hltJjVdLJEXsoUaJEUfgLsAiHZsvhx3MAAAAASUVORK5CYII=";
-    private static final String NIO_34ER_IC3_PNG48_B64 =
-            "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAABHNCSVQICAgIfAhkiAAAAAFzUkdCAK7OHOkAAAGUSURBVGiB7Zg9LwRRFIbPEVHqUOj9AFFugk6lUvkD+wN0olWJyv9BI2qVkEiUSJQK1uRRuMPN7O583S8r90m22Zlz3vedmTMfVySTyWSqAOd882l+AMchtNRXI2BBRN5biap6053z0QS4k3Hz62oQkZ3K/gB7PrSdAZ745abF/jbDGB7rzBxZZtY61J1adYshPTYZKdntUXtvaj9CeGtj4NEYeHPoUbLp01snccceh8nOgo8APvq43kZfHevTAGz8lzOQnNpHOvAsIsueNa9UdWBpNB39F1VdmbZxagCgkABnqPoeBIxEZL6hrFDVifvUBSiPzHYnhzWo6uUUra2asgtT2+0F0NeQutLkY+aHOAeoAzgAzkJq1In3ngHglnFGUX30LQQGE8yXXMfy4RKgZGj9t+Tar2udc4DQ/UpCDPHICD9YJvbtbVFwHOKfwa3MQOcvr+iXkKldBYqK+ZOeveIHiNkjP4lTkwOkJngAnyvRkwgaILR5kXwJpWfmAzQtZ7RZt0lK08LWnzAf42aQyWQS8QVr6RPl+zFQfQAAAABJRU5ErkJggg==";
+    // Real 48x48 ARGB pixel arrays (deflate+base64) captured in FB-261229-9KR4 (520dpi) & FB-261227-34ER (640dpi)
+    private static final String NIO_9KR4_IC3_ARGB48_ZLIB_B64 = "eNrtmbFLw0AUxlsL0j9ARLSILhURcVFwEBVXQURBB4W6ufgXuDo4iJuT4OIgDqKgg4KD4NRVBAWrk6O1hqpttdbzHX6FI9BUL0fuQu+Dj5Ym773fJZfLSxqJWFlZWf2qhTF2Qs6QHXKW/EDeIjeRTeUeJrZPVl835C7DxrFNPBXwlcj75HFyP3mAPEVOk7+wD/9cMGQMBwLTUR2mZtp+Rv5GTErzGFbAwtkn/sGyirgKzo8O9pgwp5ckGM4R+66J/xD1r33ULyDHnIYxvKH2kI/aKeS4Cpg/iblb8LmmJ3Dt8HU3GuAYJnHcbn3WjOIYlMkdAfLPgP9CQc0X5EoGyL+okL96HfUq5o9TvmPcT91+Rc18je1e3nRxVnN91Nif91JxibFlmHrxed7qYrn8Q9ydBD+PK6KPUeFRD4ZBj7gSxiDD/2xAj5W1/A3J3471i/fLYz7y6OBfV7SG6OCfFnp7/jyzJzxXbkjkC5r/HvXWhNgR/FaU6NOC5s+jXo8rluE8xAznP0W9HSF2WXi2N33+9AnvIp7Ij/jOr4nZEPBzdQo9XnXezIdk/RFVBnsiZOu/5bf8qvj9vp/Syb9L8W0h5rf9f2PzO5i/Ou1I8heZOSpI8HdTTA7vbHQ6Z+D/ZVZWVmr0A76QjhU=";
+    private static final String NIO_34ER_IC3_ARGB48_ZLIB_B64 = "eNpjYBgFo2AUjAIE2PcfAv5AMQi0AvFgdjPbf+LBYHP7TSxuNERypzsW+ZBB4o8XSG66SISbkP2QPsB+qEFyixoJbulF0sc3gH6AucGPDDfcgur9NUDufwC1/ysF9sP8bz8AfqBGWVI1gHFArbJwoMpUkJ1vhqj7TahYF426Hzd4+Z/64AiaWwmpf0mm3/7+pw1At+c3EXr+kOEHmF4HKmJcduHTQ276GixtxVH3j1z3FwP1T6bQjIFw/3UsZchvMs2it/tt8JSDx+noDkr1IfetRAegHKS2vqHi/l9QfXeR9EZR0M4fiPyLnGeRgf0Qcb80UB96+6l7iJQ/g8WMUfePun/U/ZTbPdp+HnX/qPsHzv2DBVDi96Ho9lEwCkbB4AcAyDXQRg==";
 
     @Test public void recognizesNio6111ThinStrokeClosedPadlockAndNeverInvertsOpenShackle() throws Exception {
         WidgetIcons.Match expectedLocked =
                 new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK);
 
-        // 1) Verify both real 520dpi (9KR4) & 640dpi (34ER) captured PNG48 icons directly
-        int[] real9kr4 = decodePng48(NIO_9KR4_IC3_PNG48_B64);
-        int[] real34er = decodePng48(NIO_34ER_IC3_PNG48_B64);
+        // 1) Verify both real 520dpi (9KR4) & 640dpi (34ER) captured 48x48 icons directly
+        int[] real9kr4 = unpackArgb48(NIO_9KR4_IC3_ARGB48_ZLIB_B64);
+        int[] real34er = unpackArgb48(NIO_34ER_IC3_ARGB48_ZLIB_B64);
         assertEquals("0000018007e004200c303fbc3f9c2004218423c42184218420043ffc3ffc0000:0c163b494c4c4901",
                 SnapshotRedactor.computeIconDigest16(real9kr4));
         assertEquals("0000018007e004200c303ffc3f9c200421c423c42184218420043ffc3ffc0000:0c162b494c4c4901",
@@ -435,8 +433,8 @@ public final class NioBrandPackTest {
         assertFalse(WidgetIcons.isClosedNioThinPadlockShackle(openRightNio));
         assertNull(WidgetIcons.matchNioLayoutAPixels(openRightNio));
 
-        // Also mutate real 9KR4 by unhooking right shackle leg (y=13..16, x=31..34 -> transparent): must return null!
-        int[] real9kr4Unhooked = Arrays.copyOf(real9kr4, real9kr4.length);
+        // Mutate real 9KR4 by unhooking right shackle leg (y=13..16, x=31..34 -> transparent): must return null!
+        int[] real9kr4Unhooked = java.util.Arrays.copyOf(real9kr4, real9kr4.length);
         for (int y = 13; y <= 16; y++) {
             for (int x = 31; x <= 34; x++) {
                 real9kr4Unhooked[y * 48 + x] = 0;
@@ -463,18 +461,33 @@ public final class NioBrandPackTest {
         assertEquals(lockOpenMatch, WidgetIcons.alphaMatchForPixels(openRightNio, nioCatalog, false));
     }
 
-    private static int[] decodePng48(String base64Png) throws Exception {
-        byte[] raw = java.util.Base64.getDecoder().decode(base64Png);
-        java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(raw));
-        assertEquals(48, img.getWidth());
-        assertEquals(48, img.getHeight());
-        return img.getRGB(0, 0, 48, 48, null, 0, 48);
+    private static int[] unpackArgb48(String zlibBase64) throws Exception {
+        byte[] compressed = java.util.Base64.getDecoder().decode(zlibBase64);
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(48 * 48 * 4);
+        java.util.zip.InflaterInputStream iis =
+                new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(compressed));
+        byte[] chunk = new byte[1024];
+        int n;
+        while ((n = iis.read(chunk)) != -1) {
+            bos.write(chunk, 0, n);
+        }
+        iis.close();
+        byte[] raw = bos.toByteArray();
+        assertEquals(48 * 48 * 4, raw.length);
+        int[] pixels = new int[48 * 48];
+        for (int i = 0; i < pixels.length; i++) {
+            int o = i * 4;
+            pixels[i] = ((raw[o] & 0xff) << 24)
+                    | ((raw[o + 1] & 0xff) << 16)
+                    | ((raw[o + 2] & 0xff) << 8)
+                    | (raw[o + 3] & 0xff);
+        }
+        return pixels;
     }
 
     private static int[] nio6111ThinPadlock48(boolean closedRightLeg, boolean swungExteriorRight, int rgb) {
         int color = (0xff << 24) | (rgb & 0xffffff);
         int[] out = new int[48 * 48];
-        // Top arch (y=5..10) matching real 9KR4/34ER coordinates
         for (int x = 21; x <= 26; x++) out[5 * 48 + x] = color;
         for (int x = 19; x <= 28; x++) out[6 * 48 + x] = color;
         for (int x = 18; x <= 21; x++) out[7 * 48 + x] = color;
@@ -483,12 +496,10 @@ public final class NioBrandPackTest {
         for (int x = 28; x <= 31; x++) out[8 * 48 + x] = color;
         out[9 * 48 + 16] = color; out[9 * 48 + 17] = color; out[9 * 48 + 30] = color; out[9 * 48 + 31] = color;
         out[10 * 48 + 15] = color; out[10 * 48 + 16] = color; out[10 * 48 + 31] = color; out[10 * 48 + 32] = color;
-        // Left 2px vertical shackle leg (y=11..16, x=14..15)
         for (int y = 11; y <= 16; y++) {
             out[y * 48 + 14] = color;
             out[y * 48 + 15] = color;
         }
-        // Right 2px vertical shackle leg: closed goes y=11..16, open stops at y=12 (4px gap y=13..16)
         int rightEndY = closedRightLeg ? 16 : 12;
         for (int y = 11; y <= rightEndY; y++) {
             out[y * 48 + 32] = color;
@@ -500,7 +511,6 @@ public final class NioBrandPackTest {
                 out[y * 48 + 41] = color;
             }
         }
-        // Outlined padlock body (y=17..42, x=7..41) with NIO's 4px top decorative notch at x=28..31, y=17..18
         for (int x = 7; x <= 41; x++) {
             if (x < 28 || x > 31) {
                 out[17 * 48 + x] = color;
@@ -515,7 +525,6 @@ public final class NioBrandPackTest {
             out[y * 48 + 40] = color;
             out[y * 48 + 41] = color;
         }
-        // Hollow ring keyhole (y=24..30) + stem (y=31..35, x=23..24) matching real NIO icon
         for (int x = 22; x <= 26; x++) {
             out[24 * 48 + x] = color;
             out[30 * 48 + x] = color;
