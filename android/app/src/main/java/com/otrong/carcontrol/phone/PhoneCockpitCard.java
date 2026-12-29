@@ -733,14 +733,17 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         VehicleType vType = activeBrand.vehicleType();
+        boolean pureFuelTwoWheel = activeBrand.isPureFuelTwoWheel();
         boolean hasValidMetricsForType = vType.isTwoWheel()
-                ? (status.totalKm() != null || status.electricKm() != null || status.electricPercent() != null)
+                ? (pureFuelTwoWheel
+                        ? (status.totalKm() != null || status.fuelKm() != null || status.fuelPercent() != null)
+                        : (status.totalKm() != null || status.electricKm() != null || status.electricPercent() != null))
                 : hasAnyMetric;
 
         VehicleStatus displayStatus = WearDialConfig.normalizeStatusForHero(status, profile.heroMetric(), vType);
-        HeroResolved hero = resolveHero(displayStatus, profile, hasValidMetricsForType, vType);
+        HeroResolved hero = resolveHero(displayStatus, profile, hasValidMetricsForType, vType, pureFuelTwoWheel);
         List<EnergyBarModel> bars = profile.showEnergyBars()
-                ? compileEnergyBars(displayStatus, profile.heroMetric(), vType)
+                ? compileEnergyBars(displayStatus, profile.heroMetric(), vType, pureFuelTwoWheel)
                 : List.of();
 
         String updatedLabel = status.updatedLabel() == null ? "" : status.updatedLabel().trim();
@@ -790,12 +793,36 @@ final class PhoneCockpitCard extends LinearLayout {
             VehicleStatus status,
             WearDialConfig.BrandProfile profile,
             boolean hasAnyMetric,
-            VehicleType vehicleType) {
+            VehicleType vehicleType,
+            boolean pureFuelTwoWheel) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
         if (!hasAnyMetric) {
+            if (pureFuelTwoWheel) {
+                return new HeroResolved("—", "", status.updatedAt() > 0L ? "油量 / 续航" : "暂无车况数据");
+            }
             return twoWheel
                     ? new HeroResolved("—", "", status.updatedAt() > 0L ? "电量 / 续航" : "暂无车况数据")
                     : new HeroResolved("--", "km", "暂无车况数据");
+        }
+        if (pureFuelTwoWheel) {
+            if (status.fuelPercent() != null
+                    && (profile.heroMetric() == WearDialConfig.HeroMetric.AUTO
+                    || profile.heroMetric() == WearDialConfig.HeroMetric.ELEC_PCT)) {
+                String caption = status.fuelKm() != null
+                        ? ("当前油量 · 预估续航 " + status.fuelKm() + " km")
+                        : "当前油量";
+                return new HeroResolved(String.valueOf(status.fuelPercent()), "%", caption);
+            }
+            if (status.fuelKm() != null) {
+                return new HeroResolved(String.valueOf(status.fuelKm()), "km", "剩余续航");
+            }
+            if (status.totalKm() != null && status.totalKm() >= 0) {
+                return new HeroResolved(String.valueOf(status.totalKm()), "km", "续航里程");
+            }
+            if (status.fuelPercent() != null) {
+                return new HeroResolved(String.valueOf(status.fuelPercent()), "%", "当前油量");
+            }
+            return new HeroResolved("—", "", "暂无车况数据");
         }
         WearDialConfig.HeroMetric preferred = profile.heroMetric();
         if (twoWheel && preferred == WearDialConfig.HeroMetric.FUEL_KM) {
@@ -870,9 +897,19 @@ final class PhoneCockpitCard extends LinearLayout {
     private static List<EnergyBarModel> compileEnergyBars(
             VehicleStatus status,
             WearDialConfig.HeroMetric heroMetric,
-            VehicleType vehicleType) {
+            VehicleType vehicleType,
+            boolean pureFuelTwoWheel) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
         List<EnergyBarModel> bars = new ArrayList<>(2);
+        if (pureFuelTwoWheel) {
+            if (status.fuelPercent() != null) {
+                String value = status.fuelKm() != null
+                        ? ("续航 " + status.fuelKm() + " km · 油量 " + status.fuelPercent() + "%")
+                        : (status.fuelPercent() + "% · 续航 —");
+                bars.add(new EnergyBarModel("油量与续航", value, clampPercent(status.fuelPercent()), true, true));
+            }
+            return List.copyOf(bars);
+        }
         boolean shouldShowElectricBar = twoWheel
                 ? status.electricPercent() != null
                 : (status.electricKm() != null || status.electricPercent() != null);

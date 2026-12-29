@@ -141,8 +141,10 @@ final class BrandDirectory {
             "mazda", "马自达中国", "马自达", "长安马自达（悦马星空）· EZ-6 · EZ-60", 225);
     static final AutomakerGroup GROUP_VW_ANHUI = new AutomakerGroup(
             "vw-anhui", "大众汽车集团", "大众安徽", "大众安徽（ID. 与众）", 228);
+    static final AutomakerGroup GROUP_FORD = new AutomakerGroup(
+            "ford", "福特汽车集团", "福特/林肯", "福特派互联（长安福特 · 江铃福特）· 林肯之道", 229);
     static final AutomakerGroup GROUP_TWO_WHEEL = new AutomakerGroup(
-            "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动 · 金箭智行", 230);
+            "two-wheel", "两轮电动车与摩托车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动 · 金箭智行 · 奔达摩托", 230);
     static final AutomakerGroup GROUP_OTHER = new AutomakerGroup(
             "other", "其他车企", "其他车企", "其他已验签车控品牌", 999);
 
@@ -344,6 +346,10 @@ final class BrandDirectory {
                 "马自达 长安马自达 悦马星空 mazda changanmazda yuemaxk mazida mzd ez6 ez-6 ez60 ez-60 cx5 cx-5 cx50 昂克赛拉", 1);
         register(map, "vwanhui", GROUP_VW_ANHUI, "大众安徽官方 App（ID. 与众）",
                 "大众安徽 大众 与众 idunyx id与众 unyx vwanhui volkswagenanhui dssomobile dzah", 1);
+        register(map, "ford", GROUP_FORD, "长安福特 / 江铃福特 / 福特进口官方车联",
+                "福特 福特派 福特派互联 长安福特 江铃福特 ford fordpass fordpasscn fute ft 蒙迪欧 锐界 探险者 烈马 电马 mustang mache", 1);
+        register(map, "lincoln", GROUP_FORD, "林肯中国官方车联 App",
+                "林肯 林肯之道 林肯中国 lincoln lincolnway lincolnwaycn linken lk 冒险家 航海家 飞行家 领航员 z", 2);
         register(map, "ninebot", GROUP_TWO_WHEEL, "九号公司两轮电动车",
                 "九号 九号出行 九号电动车 ninebot segway jiuhao 两轮 电动车 电摩", 1);
         register(map, "yadea", GROUP_TWO_WHEEL, "雅迪科技两轮电动车",
@@ -362,6 +368,8 @@ final class BrandDirectory {
                 "新日 新日出行 锂享出行 sunra lixfz xinri 两轮 电动车 电摩", 8);
         register(map, "xiaodao", GROUP_TWO_WHEEL, "小刀新能源两轮电动车",
                 "小刀 小刀智行 xiaodao xdaoebike 两轮 电动车 电摩", 9);
+        register(map, "benda", GROUP_TWO_WHEEL, "奔达摩托官方车联（浙江拾伍机车）",
+                "奔达 奔达摩托 拾伍机车 benda bendamotor 金吉拉 灰石 拿破仑 黑旗 燎 两轮 摩托 机车", 10);
 
         return Map.copyOf(map);
     }
@@ -401,7 +409,7 @@ final class BrandDirectory {
     }
 
     private static AutomakerGroup inferGroup(String combined) {
-        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀")) {
+        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "benda", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀", "奔达")) {
             return GROUP_TWO_WHEEL;
         }
         if (containsAny(combined, "geely", "lynk", "zeekr", "volvo", "jidu", "jiyue", "polestar", "吉利", "领克", "极氪", "沃尔沃", "极越", "极星")) {
@@ -478,6 +486,9 @@ final class BrandDirectory {
         }
         if (containsAny(combined, "tesla", "特斯拉")) {
             return GROUP_TESLA;
+        }
+        if (containsAny(combined, "ford", "fordpass", "lincoln", "福特", "林肯")) {
+            return GROUP_FORD;
         }
         return GROUP_OTHER;
     }
@@ -816,6 +827,9 @@ final class BrandDirectory {
         registerPublished(map, "vwanhui", "大众安徽", "com.dssomobile.oneApp");
         registerPublished(map, "feifan", "飞凡汽车", "com.saicmotor.r");
         registerPublished(map, "fengshen", "东风风神", "com.dfcyc.app.dffs");
+        registerPublished(map, "ford", "福特派互联", "com.ford.fordpasscn");
+        registerPublished(map, "lincoln", "林肯之道", "com.lincoln.lincolnwaycn");
+        registerPublishedTwoWheel(map, "benda", "奔达", "com.benda.motor");
         return Map.copyOf(map);
     }
 
