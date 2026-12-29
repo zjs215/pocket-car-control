@@ -137,7 +137,7 @@ final class WidgetIcons {
             new Match(CarAction.FIND, ""));
     private static final Match NIO_CLOSED_PADLOCK_MATCH =
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK);
-    private static final List<String> NIO_LAYOUT_A_CLOSED_LOCK_DIGEST16 = List.of(
+    private static final List<String> NIO_LAYOUT_A_CLOSED_LOCK_DIGEST16 = java.util.Arrays.asList(
             "0000018007e004200c303fbc3f9c2004218423c42184218420043ffc3ffc0000:0c163b494c4c4901",
             "0000018007e004200c303ffc3f9c200421c423c42184218420043ffc3ffc0000:0c162b494c4c4901");
     private static final Map<String, Match> YADEA_VEHICLE_DIGEST16 = Map.of(
