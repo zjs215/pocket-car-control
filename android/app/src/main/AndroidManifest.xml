@@ -53,6 +53,7 @@
         <package android:name="com.xiaomi.subscreencenter" />
         <package android:name="com.coloros.shortcuts" />
         <package android:name="com.oplus.safecenter" />
+        <package android:name="com.oplus.securitypermission" />
         <package android:name="com.coloros.safecenter" />
         <package android:name="com.coloros.oppoguardelf" />
         <package android:name="com.vivo.permissionmanager" />

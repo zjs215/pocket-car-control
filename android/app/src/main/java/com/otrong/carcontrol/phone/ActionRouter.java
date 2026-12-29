@@ -1124,6 +1124,30 @@ final class ActionRouter {
                 .unnecessaryUserForegroundOverride();
     }
 
+    private void maybePrewarmShizukuOnPrepare(CarAction action, ControlDirection direction) {
+        if (!jump.enabled()) return;
+        ForegroundLaunchPolicy.ExecutionDecision decision = ForegroundLaunchPolicy.resolveExecution(
+                app.brand, action, direction, confirmations.foregroundLaunchEnabled());
+        if (decision.deferUntilUnlocked()) {
+            jump.prewarmForUpcomingExecute();
+        }
+    }
+
+    static String resolveJumpFallbackReplyNote(String detailedReason,
+                                               String lastFailureFromJump,
+                                               String compactWearReceipt,
+                                               boolean forWearable) {
+        String cleanDetail = (detailedReason == null || detailedReason.trim().isEmpty())
+                ? "临时屏幕未就绪" : detailedReason.trim();
+        if (forWearable
+                && compactWearReceipt != null
+                && !compactWearReceipt.trim().isEmpty()
+                && cleanDetail.equals(lastFailureFromJump)) {
+            return compactWearReceipt.trim();
+        }
+        return cleanDetail + "，未点击，按原设置解锁后继续";
+    }
+
     private boolean acceptsWearTarget(WearTransport.Session session, BandMessage request) {
         long candidates = request.vehicleId().isEmpty() ? app.boundVehicles().stream()
                 .filter(v -> v.brandId().equals(app.brand.id)).limit(2).count() : 0;
@@ -1155,6 +1179,7 @@ final class ActionRouter {
             app.reply(session, request, "blocked", earlyFgBlock);
             return;
         }
+        maybePrewarmShizukuOnPrepare(request.action(), request.direction());
         if (!confirmations.strictRefreshEnabled()) {
             BrandAdapter.Control current = control(request.action());
             if (!app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
@@ -1447,6 +1472,7 @@ final class ActionRouter {
             app.reply(session, request, "blocked", fgBlocked);
             return;
         }
+        maybePrewarmShizukuOnPrepare(request.action(), target.direction());
         String token = confirmations.prepare(session, request.action(), target);
         LynkConfirmation known = lynkConfirmation(target);
         String title = known == null ? target.title() : "领克 · " + known.label;
@@ -2746,9 +2772,12 @@ final class ActionRouter {
                 return;
             }
             preparingJump = null;
+            String matchingFailure = jump.lastFailure();
+            String compactWear = jump.lastWearFallbackReceipt();
             jump.cancelPreparation();
             jump.record(reason + "，已转回解锁续跑");
-            String note = reason + "，未点击，按原设置解锁后继续";
+            String note = resolveJumpFallbackReplyNote(
+                    reason, matchingFailure, compactWear, wearRequest != null);
             if (wearRequest == null || wearRequest.supportsWaitingUnlock()) {
                 reply(BandMessage.WAITING_UNLOCK_FEATURE, note);
             } else {

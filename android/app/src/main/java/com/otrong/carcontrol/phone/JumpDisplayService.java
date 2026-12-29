@@ -23,11 +23,48 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** One disposable display. The only launch capability accepted here belongs to the phone app. */
 @SuppressLint({"PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi", "NewApi"})
 public final class JumpDisplayService extends IJumpDisplay.Stub {
+    private static final long PREWARM_IDLE_WATCHDOG_MS = 12_000L;
+    private static final long OPEN_WATCHDOG_MS = 16_500L;
+    private static final long ACTIVE_DISPLAY_HOLD_MS = 11_500L;
+
     private final AtomicBoolean used = new AtomicBoolean();
+    private final AtomicBoolean prewarmWatchdogStarted = new AtomicBoolean();
     private volatile Thread worker;
     private volatile boolean stopped;
+    private volatile Context cachedShellContext;
+    private volatile int cachedCallerUid = -1;
 
     public JumpDisplayService() {}
+
+    @Override public synchronized void warmup() {
+        if (Process.myUid() != 2000 || Build.VERSION.SDK_INT < 34 || used.get() || stopped) return;
+        int uid = Binder.getCallingUid();
+        if (prewarmWatchdogStarted.compareAndSet(false, true)) {
+            Thread idleWatchdog = new Thread(() -> {
+                SystemClock.sleep(PREWARM_IDLE_WATCHDOG_MS);
+                if (!used.get()) {
+                    System.exit(0);
+                }
+            }, "PCC-prewarm-deadline");
+            idleWatchdog.setDaemon(true);
+            idleWatchdog.start();
+        }
+        Thread prewarmWorker = new Thread(() -> {
+            try {
+                if (stopped || used.get()) return;
+                Context ctx = shell(uid);
+                cachedCallerUid = uid;
+                cachedShellContext = ctx;
+                Class.forName("android.view.DisplayInfo");
+                Class.forName("android.view.WindowManagerGlobal");
+                Class.forName("android.view.IWindowManager");
+            } catch (Throwable ignored) {
+                // Warmup is strictly best-effort; open() re-verifies caller identity from scratch.
+            }
+        }, "PCC-prewarm");
+        prewarmWorker.setDaemon(true);
+        prewarmWorker.start();
+    }
 
     @Override public synchronized void open(IJumpEvents events, boolean checkRemoval) {
         if (events == null || Process.myUid() != 2000 || Build.VERSION.SDK_INT < 34
@@ -36,7 +73,7 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
         worker = new Thread(() -> runOnce(uid, events, checkRemoval), "PCC-display");
         worker.start();
         Thread watchdog = new Thread(() -> {
-            SystemClock.sleep(14_000);
+            SystemClock.sleep(OPEN_WATCHDOG_MS);
             System.exit(0);
         }, "PCC-display-deadline");
         watchdog.setDaemon(true);
@@ -59,6 +96,14 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
         Object info = cls.getConstructor().newInstance();
         Display.class.getMethod("getDisplayInfo", cls).invoke(display, info);
         return cls.getField("displayGroupId").getInt(info);
+    }
+
+    private Context resolveVerifiedShell(int uid) throws Exception {
+        Context prewarmed = cachedShellContext;
+        if (prewarmed != null && cachedCallerUid == uid) {
+            return prewarmed;
+        }
+        return shell(uid);
     }
 
     private static Context shell(int uid) throws Exception {
@@ -109,7 +154,7 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
         VirtualDisplay vd = null;
         int phase = 0;
         try {
-            Context context = shell(uid);
+            Context context = resolveVerifiedShell(uid);
             events.asBinder().linkToDeath(this::destroy, 0);
             if (stopped) return;
             phase = 1;
@@ -157,7 +202,7 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
                     .setPendingIntentBackgroundActivityStartMode(bal);
             own.send(context, 0, null, null, null, null, opts.toBundle());
             phase = 5;
-            Thread.sleep(10_000);
+            Thread.sleep(ACTIVE_DISPLAY_HOLD_MS);
         } catch (Exception | LinkageError unavailable) {
             // The app owns fallback and never receives window data or exception text.
         } finally {

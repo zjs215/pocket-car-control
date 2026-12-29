@@ -155,15 +155,34 @@ final class FeedbackDiagnosticProbes {
             boolean serviceRunning,
             int serviceVersion,
             boolean authorized,
-            String serviceMode
+            String serviceMode,
+            String lastStageSummary
     ) {
+        ShizukuDiagnosticDigest(
+                String stateLabel,
+                boolean jumpSwitchEnabled,
+                boolean installed,
+                String versionSummary,
+                boolean serviceRunning,
+                int serviceVersion,
+                boolean authorized,
+                String serviceMode) {
+            this(stateLabel, jumpSwitchEnabled, installed, versionSummary,
+                    serviceRunning, serviceVersion, authorized, serviceMode, "");
+        }
+
         ShizukuDiagnosticDigest {
             stateLabel = (stateLabel == null || stateLabel.trim().isEmpty()) ? "未采集" : stateLabel.trim();
             versionSummary = (versionSummary == null || versionSummary.trim().isEmpty()) ? "-" : versionSummary.trim();
             serviceMode = (serviceMode == null || serviceMode.trim().isEmpty()) ? "-" : serviceMode.trim();
+            lastStageSummary = lastStageSummary == null ? "" : lastStageSummary.trim();
         }
 
         static ShizukuDiagnosticDigest fromSnapshot(ShizukuJump.PrereqSnapshot snap) {
+            return fromSnapshot(snap, "");
+        }
+
+        static ShizukuDiagnosticDigest fromSnapshot(ShizukuJump.PrereqSnapshot snap, String lastStageSummary) {
             if (snap == null) return null;
             return new ShizukuDiagnosticDigest(
                     snap.state().shortLabel(),
@@ -173,7 +192,8 @@ final class FeedbackDiagnosticProbes {
                     snap.serviceRunning(),
                     snap.serviceVersion(),
                     snap.authorized(),
-                    snap.formattedServiceMode());
+                    snap.formattedServiceMode(),
+                    lastStageSummary);
         }
     }
 
@@ -444,6 +464,12 @@ final class FeedbackDiagnosticProbes {
     }
 
     static String formatKeepAliveSection(HostKeepAliveHealth host, TargetOfficialAppHealth target) {
+        return formatKeepAliveSection(host, target, null);
+    }
+
+    static String formatKeepAliveSection(HostKeepAliveHealth host,
+                                         TargetOfficialAppHealth target,
+                                         JumpPermissionInspector.AuditReport jumpPerms) {
         StringBuilder out = new StringBuilder();
         if (host != null) {
             out.append("宿主ROM: ").append(sanitizeDiagnosticText(host.romDisplay()))
@@ -496,6 +522,9 @@ final class FeedbackDiagnosticProbes {
                 }
                 out.append('\n');
             }
+        }
+        if (jumpPerms != null) {
+            out.append(JumpPermissionInspector.formatDiagnosticLines(jumpPerms));
         }
         return out.toString();
     }
@@ -569,6 +598,9 @@ final class FeedbackDiagnosticProbes {
             out.append(" | 已授权=").append(sz.authorized())
                     .append(" | 模式=").append(sanitizeDiagnosticText(sz.serviceMode()))
                     .append('\n');
+            if (!sz.lastStageSummary().isEmpty()) {
+                out.append("Shizuku临时屏阶段: ").append(sanitizeDiagnosticText(sz.lastStageSummary())).append('\n');
+            }
         }
         out.append("多车与表盘: 车库数=").append(d.fleetCount())
                 .append(" | 防串车=").append(sanitizeDiagnosticText(d.protectionBadge()))
@@ -1568,7 +1600,16 @@ final class FeedbackDiagnosticProbes {
             targetHealth = new TargetOfficialAppHealth(
                     pkg, app.brand.appName, installed, verName, verCode, targetUnrestricted, enabled, stopped);
         }
-        return formatKeepAliveSection(hostHealth, targetHealth);
+        JumpPermissionInspector.AuditReport jumpPerms = null;
+        try {
+            ShizukuJump jump = app.actions == null ? null : app.actions.jump;
+            ShizukuJump.PrereqSnapshot szSnap = jump == null ? null : jump.prereqSnapshot();
+            boolean removalOk = jump != null && jump.isRemovalVerified();
+            BrandConfig activeBrand = app.needsBrandSelection() ? null : app.brand;
+            jumpPerms = JumpPermissionInspector.inspect(app, activeBrand, szSnap, removalOk);
+        } catch (Throwable ignored) {
+        }
+        return formatKeepAliveSection(hostHealth, targetHealth, jumpPerms);
     }
 
     static String collectTargetProviderCatalogSection(Context context, BrandConfig brand) {
@@ -1723,7 +1764,8 @@ final class FeedbackDiagnosticProbes {
                 dialProfile.diagnosticGaugeSummary(),
                 WearInstallerLink.queryInstallerDiagnosticChannelSummary(app),
                 ShizukuDiagnosticDigest.fromSnapshot(
-                        app.actions == null || app.actions.jump == null ? null : app.actions.jump.prereqSnapshot()));
+                        app.actions == null || app.actions.jump == null ? null : app.actions.jump.prereqSnapshot(),
+                        app.actions == null || app.actions.jump == null ? "" : app.actions.jump.lastStageSummary()));
         return formatActiveConfigDigestSection(digest);
     }
 

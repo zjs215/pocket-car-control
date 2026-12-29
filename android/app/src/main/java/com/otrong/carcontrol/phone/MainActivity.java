@@ -3131,16 +3131,34 @@ public final class MainActivity extends Activity {
                 jumpStatus.setText("正在检查临时屏幕…");
                 jump.check(message -> { refreshJumpStatus.run(); toast(message); });
             }), 4);
+            String targetOfficialName = (app.brand.appName == null || app.brand.appName.isBlank())
+                    ? "官方车控 App" : app.brand.appName;
+            Button hostJumpPermButton = button("设置「口袋车控」锁屏显示 / 后台弹出权限",
+                    () -> JumpPermissionInspector.openHostJumpPermissionSettings(this, this::toast));
+            add(fields, hostJumpPermButton, 4);
+            Button targetJumpPermButton = !app.brand.packageName.isBlank()
+                    ? button("设置「" + targetOfficialName + "」锁屏显示 / 后台弹出权限",
+                            () -> JumpPermissionInspector.openTargetJumpPermissionSettings(
+                                    this, app.brand.packageName, targetOfficialName, this::toast))
+                    : null;
+            if (targetJumpPermButton != null) {
+                add(fields, targetJumpPermButton, 4);
+            }
             add(fields, button("查看 Shizuku 安装与使用指南", () -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE))); }
                 catch (RuntimeException unavailable) { toast("请在口袋车控官网查看使用指南"); }
             }), 4);
             Runnable syncOverlayRow = () -> {
                 boolean relevant = brandRequiresJump || launchToggleRef.isChecked();
+                boolean jumpPermRelevant = relevant || jumpToggleRef.isChecked();
                 boolean grantedNow = ForegroundLaunchPolicy.canDrawOverlays(this);
                 overlayStatus.setText(ForegroundLaunchPolicy.overlayPermissionStatusCopy(grantedNow, app.brand.appName));
                 overlayStatus.setVisibility(relevant ? View.VISIBLE : View.GONE);
                 overlayButton.setVisibility(relevant && !grantedNow ? View.VISIBLE : View.GONE);
+                hostJumpPermButton.setVisibility(jumpPermRelevant ? View.VISIBLE : View.GONE);
+                if (targetJumpPermButton != null) {
+                    targetJumpPermButton.setVisibility(jumpPermRelevant ? View.VISIBLE : View.GONE);
+                }
             };
             syncOverlayRow.run();
             foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -3148,6 +3166,7 @@ public final class MainActivity extends Activity {
                 refreshJumpStatus.run();
             });
             jumpToggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                syncOverlayRow.run();
                 refreshJumpStatus.run();
                 if (ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(
                         isChecked, launchToggleRef.isChecked())) {
