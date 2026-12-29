@@ -169,6 +169,31 @@ record BrandPack(String id, String name, int version, String packageName, String
         return vehicleImages != null && vehicleImages.size() == 1 && VEHICLE_IMAGE_NONE.equals(vehicleImages.get(0));
     }
 
+    boolean isPureFuelTwoWheel() {
+        return isTwoWheel()
+                && electrics.isEmpty()
+                && batteries.isEmpty()
+                && electricBars.isEmpty()
+                && deputyFuel.isEmpty()
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelBars.isEmpty());
+    }
+
+    static JSONObject adaptTwoWheelWireVehicleJson(BrandConfig wireBrand, VehicleStatus reading) throws JSONException {
+        if (reading == null) return new JSONObject();
+        JSONObject json = reading.json();
+        if (wireBrand == null || !wireBrand.isPureFuelTwoWheel() || json == null) {
+            return json;
+        }
+        JSONObject adapted = new JSONObject(json.toString());
+        if (!adapted.has("electricPercent") && reading.fuelPercent() != null) {
+            adapted.put("electricPercent", reading.fuelPercent());
+        }
+        if (!adapted.has("electricKm") && reading.fuelKm() != null) {
+            adapted.put("electricKm", reading.fuelKm());
+        }
+        return adapted;
+    }
+
     static boolean reservedId(String id) {
         return "EXTERNAL".equals(id) || BrandConfig.options().stream().anyMatch(config -> config.id.equals(id));
     }
@@ -285,7 +310,10 @@ record BrandPack(String id, String name, int version, String packageName, String
         String deputyFuel = optionalField(fields, "deputyFuel");
         List<String> electricBars = fields.has("electricBars") ? resources(fields, "electricBars") : List.of();
         List<String> fuelBars = fields.has("fuelBars") ? resources(fields, "fuelBars") : List.of();
-        if (vehicleType == VehicleType.TWO_WHEEL && (!fuels.isEmpty() || !fuelPercentFields.isEmpty()
+        boolean pureFuelTwoWheel = vehicleType == VehicleType.TWO_WHEEL
+                && electrics.isEmpty() && batteries.isEmpty() && electricBars.isEmpty() && deputyFuel.isEmpty()
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelBars.isEmpty());
+        if (vehicleType == VehicleType.TWO_WHEEL && !pureFuelTwoWheel && (!fuels.isEmpty() || !fuelPercentFields.isEmpty()
                 || !deputyFuel.isEmpty() || !fuelBars.isEmpty())) {
             throw new JSONException("两轮电动车适配包不支持燃油字段");
         }
@@ -722,7 +750,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                     || (!totalLabel.isEmpty() && text.apply(totalLabel).contains("总里程"));
             boolean blockedPlaceholderBar = isPlaceholderProgressBarValue(bar)
                     && (fuelPercentPlaceholder || fuelPlaceholder || totalPlaceholder || !hasRealFuelContext);
-            if (bar != null && !blockedPlaceholderBar) {
+            boolean twoWheelHasRealFuelContext = !isTwoWheel() || hasRealFuelContext;
+            if (bar != null && twoWheelHasRealFuelContext && !blockedPlaceholderBar) {
                 fuelPercent = bar;
             }
         }
@@ -796,7 +825,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && hasNegativeNumberToken(rawFuel)) {
             totalDistance = electricDistance;
         }
-        if (isTwoWheel()) {
+        if (isTwoWheel() && !isPureFuelTwoWheel()) {
             fuelDistance = units("", "");
             fuelPercent = null;
         }

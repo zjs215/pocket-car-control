@@ -287,7 +287,7 @@ final class VehicleGarageController {
                     && liveActiveReading != null && liveActiveReading.updatedAt() > 0L)
                     ? liveActiveReading
                     : (cachedReadingLookup != null ? cachedReadingLookup.apply(v.vehicleId()) : VehicleStatus.EMPTY);
-            String telemetry = formatTelemetryLine(st, v.vehicleType());
+            String telemetry = formatTelemetryLine(st, v.vehicleType(), b.isPureFuelTwoWheel());
             VehicleIdentityAnchor.ProtectionDescriptor prot = protectionLookup != null
                     ? protectionLookup.apply(v)
                     : VehicleIdentityAnchor.describeProtection(
@@ -358,17 +358,19 @@ final class VehicleGarageController {
         return carCount + " 汽车";
     }
 
-    private static String formatTelemetryLine(VehicleStatus st, VehicleType type) {
+    private static String formatTelemetryLine(VehicleStatus st, VehicleType type, boolean pureFuelTwoWheel) {
         if (st == null) return "车况待同步";
         List<String> parts = new ArrayList<>(3);
         if (st.electricPercent() != null) {
             parts.add("电量 " + st.electricPercent() + "%");
+        } else if (pureFuelTwoWheel && st.fuelPercent() != null) {
+            parts.add("油量 " + st.fuelPercent() + "%");
         }
         if (st.electricKm() != null) {
             parts.add(st.electricKm() + " km");
         } else if (st.totalKm() != null) {
             parts.add(st.totalKm() + " km");
-        } else if (!type.isTwoWheel() && st.fuelKm() != null) {
+        } else if ((!type.isTwoWheel() || pureFuelTwoWheel) && st.fuelKm() != null) {
             parts.add("油 " + st.fuelKm() + " km");
         }
         if (parts.isEmpty() && st.motion() != null && !st.motion().trim().isEmpty()) {

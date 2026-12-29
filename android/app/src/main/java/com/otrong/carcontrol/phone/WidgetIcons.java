@@ -759,7 +759,7 @@ final class WidgetIcons {
         List<String> bases = new ArrayList<>(2);
         bases.add(key);
         for (String suffix : List.of("_sel", "_selected", "_normal", "_off", "_on", "_close", "_open",
-                "_unselected", "_opened", "_widget")) {
+                "_unselected", "_opened", "_widget", "_default_dark", "_default")) {
             if (key.endsWith(suffix) && key.length() > suffix.length()) {
                 bases.add(key.substring(0, key.length() - suffix.length()));
                 break;
@@ -769,6 +769,8 @@ final class WidgetIcons {
         for (String base : bases) {
             candidates.add(base + "_dis");
             candidates.add(base + "_disable");
+            candidates.add(base + "_disabled");
+            candidates.add(base + "_disabled_dark");
             candidates.add(base + "_g");
             candidates.add(base + "_error");
         }
