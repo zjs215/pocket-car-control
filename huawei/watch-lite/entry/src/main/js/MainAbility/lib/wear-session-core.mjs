@@ -1,3 +1,6 @@
+// @generated from protocol/wear-garage-session-core.mjs — DO NOT EDIT DIRECTLY.
+// Run `node scripts/sync-wear-session-core.mjs` after modifying the canonical source.
+
 // Pure ES2015 shared BandMessage v1 session state machine & protocol helpers for wearable clients.
 // Canonical single source of truth synced to vivo/watch/src/lib/wear-session-core.mjs and
 // zepp/shared/wear-session-core.mjs via scripts/sync-wear-session-core.mjs.
