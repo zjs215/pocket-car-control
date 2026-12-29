@@ -557,7 +557,8 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible)
                 || isVwAnhuiControlOnlyPanel(visible)
-                || isTrumpchiControlOnlyPanel(text, visible);
+                || isTrumpchiControlOnlyPanel(text, visible)
+                || isQuickControlControlOnlyPanel(text, visible);
         String distance = firstText(text, electrics);
         String percent = firstText(text, batteries);
         if (owner == null && percent.isEmpty() && units(distance, "").percent() != null) {
@@ -777,7 +778,11 @@ record BrandPack(String id, String name, int version, String packageName, String
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
             if (updated > now) updated = now;
             String ingeekDetail = detail.isEmpty()
-                    ? ("VWANHUI".equals(id) ? "大众安徽车控" : ("TRUMPCHI".equals(id) ? "广汽传祺车控" : "数字钥匙车控"))
+                    ? ("VWANHUI".equals(id) ? "大众安徽车控"
+                            : ("TRUMPCHI".equals(id) ? "广汽传祺车控"
+                            : ("quickcontrol_app_middle_widget".equals(layout)
+                                    ? ((name == null || name.isEmpty() ? "数字钥匙" : name) + "车控")
+                                    : "数字钥匙车控")))
                     : detail;
             return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
         }
@@ -796,6 +801,30 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
+    }
+
+    private boolean isQuickControlControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
+        if (!"quickcontrol_app_middle_widget".equals(layout)) return false;
+        if (visible.test("llMiddleDefault") || !visible.test("llMiddleBindCar")) return false;
+        boolean hasControlSlot = visible.test("llButton1")
+                || visible.test("llButton2")
+                || visible.test("llButton3")
+                || visible.test("llButton4");
+        if (!hasControlSlot) return false;
+        String rawTime = firstText(text, times);
+        if (isPlaceholderTelemetryText(rawTime)) return false;
+        String trimmedTime = rawTime.trim();
+        if ("05-12 12:45".equals(trimmedTime) || "03-15 12:00".equals(trimmedTime)
+                || WidgetTree.isTimeLoadingText(trimmedTime)) {
+            return false;
+        }
+        if (!vehicleName.isEmpty()) {
+            String rawName = text.apply(vehicleName);
+            if (isPlaceholderTelemetryText(rawName) || LiAuto.isExplicitUnboundName(rawName.trim())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean isTrumpchiControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
