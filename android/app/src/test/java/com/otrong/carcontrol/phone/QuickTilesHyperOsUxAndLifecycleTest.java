@@ -28,7 +28,7 @@ public final class QuickTilesHyperOsUxAndLifecycleTest {
     @Test
     public void qiyuanA07ExposesOnlyFourMappedTilesAndHidesUnmappedWindowVentDefrostFindTrunk() throws Exception {
         Path qiyuanPath = resolveRepoFile("brand-packs/qiyuan.json");
-        String jsonText = new String(Files.readAllBytes(qiyuanPath), StandardCharsets.UTF_8);
+        String jsonText = new String(Files.readAllBytes(qiyuanPath), StandardCharsets.UTF_8).replace("\r\n", "\n");
         BrandConfig qiyuan = new BrandConfig(BrandPack.parse(new JSONObject(jsonText)));
 
         Map<CarAction, BrandAdapter.Control> liveRaw = new LinkedHashMap<CarAction, BrandAdapter.Control>();
@@ -230,14 +230,14 @@ public final class QuickTilesHyperOsUxAndLifecycleTest {
         String garageSrc = new String(
                 Files.readAllBytes(resolveRepoFile(
                         "android/app/src/main/java/com/otrong/carcontrol/phone/GarageApp.java")),
-                StandardCharsets.UTF_8);
+                StandardCharsets.UTF_8).replace("\r\n", "\n");
         assertTrue(garageSrc.contains("boolean activeSurfaceConsumer = QuickTiles.hasListeningTiles()"));
         assertTrue(garageSrc.contains("QuickTiles.syncComponentsEnabled(this);"));
 
         String quickTilesSrc = new String(
                 Files.readAllBytes(resolveRepoFile(
                         "android/app/src/main/java/com/otrong/carcontrol/phone/QuickTiles.java")),
-                StandardCharsets.UTF_8);
+                StandardCharsets.UTF_8).replace("\r\n", "\n");
         assertTrue(quickTilesSrc.contains("if (wasEmpty && ctx instanceof GarageApp app) {\n                app.updateWidgetListening();"));
         assertTrue(quickTilesSrc.contains("Toast.makeText(app, safeMessage, Toast.LENGTH_SHORT).show()"));
     }
