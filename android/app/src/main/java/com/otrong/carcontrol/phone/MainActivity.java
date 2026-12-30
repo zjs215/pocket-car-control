@@ -440,13 +440,7 @@ public final class MainActivity extends Activity {
             @Override public String keepAliveReminderSubtitle() { return currentKeepAliveReminderSubtitle(); }
             @Override public void openKeepAliveReminderManager() { showKeepAliveHealthSheet(true); }
             @Override public void reopenOnboardingChecklist() {
-                setSettingsOpen(false);
-                selectHomeTab(HomeLayoutMode.Tab.COCKPIT, true);
-                if (onboardingSection != null) {
-                    onboardingSection.reopenFromSettings();
-                    updateScreen();
-                    if (homeScroll != null) homeScroll.post(() -> homeScroll.smoothScrollTo(0, 0));
-                }
+                reopenOnboardingChecklistToHome();
             }
             @Override public void openShizukuSettings() {
                 new TripSettings(MainActivity.this, app, dialogs, ui).show(
@@ -2130,10 +2124,7 @@ public final class MainActivity extends Activity {
             toast("当前后台运行与权限状态全部正常");
             return;
         }
-        if (fromSettings && !initialSummary.hasAnyDetectedIssues() && initialSavedIgnored.isEmpty()) {
-            toast("当前后台运行与权限状态全部正常，无已忽略提醒");
-            return;
-        }
+
 
         ScrollView sheetScroll = new ScrollView(dialogs.context());
         sheetScroll.setVerticalScrollBarEnabled(false);
@@ -2231,6 +2222,10 @@ public final class MainActivity extends Activity {
                     ui.add(card, actions, 9);
                     ui.add(box, card, i == 0 ? 12 : 8);
                 }
+            } else if (fromSettings && current.ignoredIssues().isEmpty() && savedIgnored.isEmpty()) {
+                ui.add(box, ui.text(
+                        "当前没有待处理的后台运行提醒。可在下方随时核对省电策略、通知监听与系统权限：",
+                        13, MUTED, false), 0);
             } else {
                 ui.add(box, ui.text(
                         "当前没有待处理的顶栏提醒。下方为已忽略项目，可随时恢复提醒：",
@@ -2294,12 +2289,8 @@ public final class MainActivity extends Activity {
                 Button clearRulesBtn = ui.button("清空规则", () -> {
                     TopHeaderAndCarAudioPolicy.clearAllIgnoredReminders(homeDisplay);
                     syncReminderUiAfterIgnoreChange();
-                    if (fromSettings && computeKeepAliveHealthSummary().issues().isEmpty()) {
-                        if (holder[0] != null) holder[0].dismiss();
-                        toast("已清空历史忽略规则");
-                    } else {
-                        renderSheet[0].run();
-                    }
+                    toast("已清空历史忽略规则");
+                    renderSheet[0].run();
                 }, true);
                 clearRulesBtn.setSingleLine(true);
                 clearRulesBtn.setTextSize(12f);
@@ -2311,6 +2302,53 @@ public final class MainActivity extends Activity {
                 ruleCard.addView(clearRulesBtn, clearLp);
                 ui.add(box, ruleCard, 12);
             }
+
+            if (fromSettings) {
+                ui.add(box, ui.text("权限与后台快捷设置", 13, MUTED, true), 16);
+                boolean exempt = VendorKeepAlive.isIgnoringBatteryOptimizations(this);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "省电策略与自启动",
+                        SettingsPageController.formatBatteryGuideSubtitle(
+                                exempt, rom, app.activeReclaimBanner()),
+                        "去设置",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            runtimeLogs.showBatteryGuide();
+                        },
+                        8);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "通知监听与受限解锁",
+                        SettingsPageController.notificationAccessSubtitle(
+                                MiHomeNotificationListener.hasAccess(this)),
+                        "查看",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            runtimeLogs.showNotificationKeepAliveGuide();
+                        },
+                        8);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "应用权限与系统信息",
+                        "前往系统设置管理蓝牙、位置与通知权限",
+                        "打开",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            VendorKeepAlive.openApplicationDetails(this, this::toast);
+                        },
+                        8);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "新手激活与权限自检向导",
+                        "返回首页重新展开激活与权限自检清单",
+                        "展开",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            reopenOnboardingChecklistToHome();
+                        },
+                        8);
+            }
         };
 
         renderSheet[0].run();
@@ -2318,6 +2356,9 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("后台运行与权限提醒")
                 .setView(sheetScroll);
+        if (fromSettings) {
+            builder.setTitle(SettingsPageController.KEEP_ALIVE_HUB_ROW_TITLE);
+        }
         if (!initialSummary.issues().isEmpty()) {
             builder.setNeutralButton("全部忽略", (d, w) -> {
                 TopHeaderAndCarAudioPolicy.ignoreAllReminders(
@@ -2337,6 +2378,42 @@ public final class MainActivity extends Activity {
         }
         builder.setNegativeButton(fromSettings ? "完成" : "关闭", null);
         holder[0] = builder.show();
+    }
+
+    private void appendKeepAliveHubToolCard(LinearLayout parent,
+                                            String title,
+                                            String subtitle,
+                                            String actionLabel,
+                                            Runnable action,
+                                            int topDp) {
+        LinearLayout rowCard = ui.row();
+        rowCard.setGravity(Gravity.CENTER_VERTICAL);
+        rowCard.setPadding(dp(13), dp(11), dp(12), dp(11));
+        ui.bindSurface(rowCard, PhoneUiKit.CONTROL, 15);
+
+        LinearLayout copy = ui.column();
+        ui.add(copy, ui.text(title, 14, INK, true), 0);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            ui.add(copy, ui.text(subtitle, 12, MUTED, false), 2);
+        }
+        rowCard.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView pill = ui.actionCapsule(actionLabel, action);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
+        pillLp.setMarginStart(dp(8));
+        rowCard.addView(pill, pillLp);
+        rowCard.setOnClickListener(v -> action.run());
+        ui.add(parent, rowCard, topDp);
+    }
+
+    private void reopenOnboardingChecklistToHome() {
+        setSettingsOpen(false);
+        selectHomeTab(HomeLayoutMode.Tab.COCKPIT, true);
+        if (onboardingSection != null) {
+            onboardingSection.reopenFromSettings();
+            updateScreen();
+            if (homeScroll != null) homeScroll.post(() -> homeScroll.smoothScrollTo(0, 0));
+        }
     }
 
     private void addHomeFeature(HomeFeature feature, View card) {

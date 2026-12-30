@@ -1,12 +1,9 @@
 package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
-import android.net.Uri;
 import android.os.Build;
 import android.text.InputFilter;
 import android.view.Gravity;
@@ -35,12 +32,18 @@ import java.util.Map;
 
 /**
  * Builds and synchronizes the secondary phone Settings screen, home-feature visibility/order,
- * recents exclusion, custom vehicle name dialog, onboarding checklist re-entry, and widget/probe menus.
+ * consolidated background keep-alive & permissions hub, combined recents-hide & task-lock card,
+ * and streamlined About section.
  */
 final class SettingsPageController {
     private static final String HOME_FEATURE_ORDER = "order";
     private static final String HOME_LEDGER_VISIBLE = "ledger";
     static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
+
+    static final String KEEP_ALIVE_HUB_ROW_TITLE = "保活体检与权限设置";
+    static final String RECENT_TASKS_CARD_TITLE = "从最近任务中隐藏";
+    static final String RECENT_TASKS_LOCK_PILL_LABEL = "锁定教程";
+    static final String FEEDBACK_HUB_ROW_TITLE = FeedbackDialog.HUB_DIALOG_TITLE;
 
     static List<LauncherIcons.Option> phoneLauncherIconOptions() {
         return LauncherIcons.phoneOptions(
@@ -113,9 +116,7 @@ final class SettingsPageController {
     private TextView layoutModeHintView;
     private Switch hideFromRecentsSwitch;
     private TextView keepAliveReminderSetting;
-    private TextView batteryStatus;
     private TextView lockGuideStatus;
-    private TextView reclaimDiagStatus;
     private TextView shizukuSetting;
     private TextView updateVersionStatus;
     private TextView officialNoticesSetting;
@@ -307,9 +308,7 @@ final class SettingsPageController {
             });
         }
 
-        ui.add(fields, ui.text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
-                BuildConfig.VERSION_CODE), 13, PhoneUiKit.MUTED, false), 0);
-        LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 12);
+        LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 0);
         garageManageSetting = ui.addSettingsRow(vehicle, "我的车库与车辆档案",
                 host.garageSettingsSubtitle(), host::openVehicleGarage);
         smartAlertsSetting = ui.addSettingsRow(vehicle, "智能离车守护", "",
@@ -368,18 +367,9 @@ final class SettingsPageController {
         ui.addSettingsRow(data, "账本管理", "查看记录、导入或导出", host::openLedger);
 
         LinearLayout background = ui.addSettingsGroup(fields, "后台运行", 12);
-        keepAliveReminderSetting = ui.addSettingsRow(background, "后台运行提醒", "",
-                host::openKeepAliveReminderManager);
-        ui.addSettingsRow(background, "新手激活与保活体检", "重新展开首页激活与权限自检向导",
-                host::reopenOnboardingChecklist);
-        ui.addSettingsRow(background, "应用权限与系统信息", "前往系统设置管理蓝牙、位置与通知权限",
-                () -> VendorKeepAlive.openApplicationDetails(
-                        activity, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()));
+        keepAliveReminderSetting = ui.addSettingsRow(background, KEEP_ALIVE_HUB_ROW_TITLE,
+                currentKeepAliveHubSubtitle(), host::openKeepAliveReminderManager);
         ui.add(background, buildHideFromRecentsSetting(), 8);
-        batteryStatus = ui.addSettingsRow(background, "省电策略与自启动", "", host::showBatteryGuide);
-        lockGuideStatus = ui.addSettingsRow(background, "应用锁定引导", "", host::showLockGuide);
-        reclaimDiagStatus = ui.addSettingsRow(background, "通知监听与受限解锁", notificationAccessSubtitle(false),
-                host::showNotificationKeepAliveGuide);
         shizukuSetting = ui.addSettingsRow(background, TripSettings.DIALOG_TITLE,
                 TripSettings.currentSummary(app), host::openShizukuSettings);
         ui.addSettingsRow(background, "运行日志", "查看实时车控、蓝牙与穿戴通信事件记录",
@@ -392,14 +382,11 @@ final class SettingsPageController {
                 host::checkForUpdates);
         officialNoticesSetting = ui.addSettingsRow(about, "消息与公告", host.officialNoticesSubtitle(),
                 host::openOfficialNotices);
-        ui.addSettingsRow(about, AppNotices.SUPPORT_ROW_TITLE, AppNotices.SUPPORT_ROW_SUBTITLE,
-                this::showSupportDialog);
-        ui.addSettingsRow(about, SocialFollowHub.SETTINGS_ROW_TITLE, SocialFollowHub.SETTINGS_ROW_SUBTITLE,
+        myFeedbackSetting = ui.addSettingsRow(about, FEEDBACK_HUB_ROW_TITLE, currentMyFeedbackSubtitle(),
+                this::showFeedbackHubDialog);
+        ui.addSettingsRow(about, SocialFollowHub.COMBINED_SETTINGS_ROW_TITLE,
+                SocialFollowHub.COMBINED_SETTINGS_ROW_SUBTITLE,
                 () -> SocialFollowHub.show(activity, dialogs));
-        ui.addSettingsRow(about, "意见反馈与日志上报", "提交控车异常、功能建议或新车适配申请",
-                this::showFeedbackDialog);
-        myFeedbackSetting = ui.addSettingsRow(about, "我的反馈", currentMyFeedbackSubtitle(),
-                this::showMyFeedbackDialog);
         ui.addSettingsRow(about, LegalDocuments.HUB_ROW_TITLE, LegalDocuments.HUB_ROW_SUBTITLE,
                 () -> LegalDocuments.showHub(activity, dialogs));
         return page;
@@ -525,19 +512,28 @@ final class SettingsPageController {
     }
 
     private View buildHideFromRecentsSetting() {
-        LinearLayout item = ui.column();
-        item.setPaddingRelative(ui.dp(10), 0, ui.dp(10), ui.dp(10));
-        ui.bindSurface(item, PhoneUiKit.CONTROL, 12);
-        hideFromRecentsSwitch = ui.styledSwitch("从最近任务中隐藏");
-        hideFromRecentsSwitch.setText("从最近任务中隐藏");
-        hideFromRecentsSwitch.setTextSize(15);
+        LinearLayout card = ui.column();
+        ui.bindSurface(card, PhoneUiKit.CONTROL, 15);
+
+        LinearLayout topRow = ui.row();
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout labels = ui.column();
+        ui.add(labels, ui.text(RECENT_TASKS_CARD_TITLE, 15, PhoneUiKit.INK, true), 0);
+        ui.add(labels, ui.text(VendorKeepAlive.hideFromRecentsSummary(VendorKeepAlive.isColorOsFamily()),
+                12, PhoneUiKit.MUTED, false), 3);
+        labels.setPadding(ui.dp(12), ui.dp(9), ui.dp(8), ui.dp(8));
+        topRow.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        hideFromRecentsSwitch = ui.styledSwitch(RECENT_TASKS_CARD_TITLE);
         hideFromRecentsSwitch.setMinimumHeight(ui.dp(48));
-        ui.themeStyles().bind(hideFromRecentsSwitch,
-                (view, palette) -> ((Switch) view).setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, palette)));
+        hideFromRecentsSwitch.setPaddingRelative(0, 0, ui.dp(10), 0);
         if (nativeCockpitSwitch != null) {
             nativeCockpitSwitch.setChecked(PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay));
         }
         hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+
+        lockGuideStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
+
         hideFromRecentsSwitch.setOnCheckedChangeListener((button, hide) -> {
             if (app.hideFromRecents() == hide) return;
             app.setHideFromRecents(hide);
@@ -548,10 +544,33 @@ final class SettingsPageController {
                         Toast.LENGTH_LONG).show();
             }
         });
-        ui.add(item, hideFromRecentsSwitch, 0);
-        ui.add(item, ui.text(VendorKeepAlive.hideFromRecentsSummary(VendorKeepAlive.isColorOsFamily()),
-                13, PhoneUiKit.MUTED, false), 0);
-        return item;
+        labels.setOnClickListener(view -> hideFromRecentsSwitch.toggle());
+        topRow.addView(hideFromRecentsSwitch, new LinearLayout.LayoutParams(-2, -2));
+        card.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+
+        View divider = new View(activity);
+        divider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ui.themeStyles().bind(divider,
+                (v, palette) -> v.setBackgroundColor(MiuixUiPrimitives.headerHairlineDividerColor(palette)));
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1)));
+        divLp.setMarginStart(ui.dp(12));
+        divLp.setMarginEnd(ui.dp(12));
+        card.addView(divider, divLp);
+
+        LinearLayout lockRow = ui.row();
+        lockRow.setGravity(Gravity.CENTER_VERTICAL);
+        lockRow.setPaddingRelative(ui.dp(12), ui.dp(8), ui.dp(10), ui.dp(9));
+        lockRow.addView(lockGuideStatus, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView lockPill = ui.actionCapsule(RECENT_TASKS_LOCK_PILL_LABEL, host::showLockGuide);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
+        pillLp.setMarginStart(ui.dp(8));
+        lockRow.addView(lockPill, pillLp);
+        lockRow.setOnClickListener(view -> host.showLockGuide());
+        card.addView(lockRow, new LinearLayout.LayoutParams(-1, -2));
+
+        updateLockGuideStatus();
+        return card;
     }
 
     void applyRecentTaskVisibility(boolean hide) {
@@ -625,19 +644,12 @@ final class SettingsPageController {
         }
         refreshLauncherIconTitle();
         if (keepAliveReminderSetting != null) {
-            keepAliveReminderSetting.setText(host.keepAliveReminderSubtitle());
+            keepAliveReminderSetting.setText(currentKeepAliveHubSubtitle());
         }
-        boolean exempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
-        VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
-        String reclaimBanner = app.activeReclaimBanner();
-        String baseBattery = VendorKeepAlive.batterySettingsSubtitle(exempt, rom);
-        batteryStatus.setText(reclaimBanner.isEmpty() ? baseBattery : (baseBattery + " · 近期曾被系统回收"));
-        hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+        if (hideFromRecentsSwitch != null) {
+            hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+        }
         updateLockGuideStatus();
-        if (reclaimDiagStatus != null) {
-            reclaimDiagStatus.setText(notificationAccessSubtitle(
-                    MiHomeNotificationListener.hasAccess(activity)));
-        }
         if (shizukuSetting != null) {
             shizukuSetting.setText(TripSettings.currentSummary(app));
         }
@@ -651,84 +663,47 @@ final class SettingsPageController {
         maybePollFeedbackRepliesInBackground();
     }
 
+    private String currentKeepAliveHubSubtitle() {
+        boolean exempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
+        return formatKeepAliveHubSubtitle(
+                host.keepAliveReminderSubtitle(), exempt, app.activeReclaimBanner());
+    }
+
+    static String formatBatteryGuideSubtitle(boolean exempt,
+                                             VendorKeepAlive.RomFamily rom,
+                                             String reclaimBanner) {
+        String baseBattery = VendorKeepAlive.batterySettingsSubtitle(exempt, rom);
+        String reclaim = reclaimBanner == null ? "" : reclaimBanner.trim();
+        return reclaim.isEmpty() ? baseBattery : (baseBattery + " · 近期曾被系统回收");
+    }
+
+    static String formatKeepAliveHubSubtitle(String reminderSubtitle,
+                                             boolean batteryExempt,
+                                             String reclaimBanner) {
+        String cleanReminder = reminderSubtitle == null ? "" : reminderSubtitle.trim();
+        boolean hasReclaim = reclaimBanner != null && !reclaimBanner.trim().isEmpty();
+        boolean defaultHealthy = cleanReminder.isEmpty()
+                || "当前后台运行与权限状态正常".equals(cleanReminder);
+        if (!defaultHealthy) {
+            if (hasReclaim && !cleanReminder.contains("回收")) {
+                return cleanReminder + " · 近期曾被回收";
+            }
+            return cleanReminder;
+        }
+        if (hasReclaim) {
+            return "近期曾被系统回收 · 管理省电自启动、通知监听与后台运行提醒";
+        }
+        if (!batteryExempt) {
+            return "省电策略待设为无限制 · 管理后台运行提醒与系统权限";
+        }
+        return "保活已就绪 · 省电自启动、通知监听与后台运行提醒";
+    }
+
     private void updateLockGuideStatus() {
-        lockGuideStatus.setText(VendorKeepAlive.lockGuideSubtitle(
-                app.hideFromRecents(), VendorKeepAlive.currentRomFamily()));
-    }
-
-    private void editVehicleName() {
-        EditText input = new EditText(dialogs.context());
-        dialogs.styleInput(input);
-        input.setSingleLine(true);
-        input.setHint("最多 " + GarageApp.MAX_VEHICLE_NAME_LENGTH + " 个字符");
-        input.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
-            if (start == end) return null;
-            int retained = Character.codePointCount(dest, 0, dstart)
-                    + Character.codePointCount(dest, dend, dest.length());
-            int available = GarageApp.MAX_VEHICLE_NAME_LENGTH - retained;
-            if (available <= 0) return "";
-            if (Character.codePointCount(source, start, end) <= available) return null;
-            return source.subSequence(start, Character.offsetByCodePoints(source, start, available));
-        }});
-        input.setText(app.vehicleName());
-        input.setSelection(input.getText().length());
-        LinearLayout container = ui.column();
-        container.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(4));
-        container.addView(input);
-        dialogs.builder()
-                .setTitle("自定义车辆名称")
-                .setView(container)
-                .setNeutralButton("恢复默认", (dialog, which) -> app.setVehicleName(""))
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (dialog, which) -> app.setVehicleName(input.getText().toString()))
-                .show();
-    }
-
-    private void showWidgetManagement() {
-        if (app.needsBrandSelection()) {
-            host.chooseBrand();
-            return;
+        if (lockGuideStatus != null) {
+            lockGuideStatus.setText(VendorKeepAlive.lockGuideSubtitle(
+                    app.hideFromRecents(), VendorKeepAlive.currentRomFamily()));
         }
-        if (app.widgets == null) return;
-        GalaxyWidgets.Card card = app.widgets.primary();
-        if (card == null) {
-            host.closeSettings();
-            host.bindWidget();
-            return;
-        }
-        boolean canConfig = app.widgets.canConfigure(card);
-        String[] actions = canConfig
-                ? new String[]{"配置小组件", "重新绑定小组件", "导出适配诊断快照", "移除当前小组件"}
-                : new String[]{"重新绑定小组件", "导出适配诊断快照", "移除当前小组件"};
-        dialogs.builder()
-                .setTitle(app.brand.name + "官方小组件")
-                .setItems(actions, (dialog, which) -> {
-                    int index = canConfig ? which : which + 1;
-                    if (index == 0) {
-                        host.closeSettings();
-                        host.openWidgetConfiguration();
-                    } else if (index == 1) {
-                        host.closeSettings();
-                        host.confirmRebindWidget();
-                    } else if (index == 2) {
-                        if (probeSandbox != null) probeSandbox.openActiveBrandSnapshot();
-                    } else {
-                        dialogs.builder()
-                                .setTitle("移除" + app.brand.name + "小组件")
-                                .setMessage((app.isArmed() ? "将关闭当前车控授权，并" : "将")
-                                        + "从口袋车控移除当前小组件卡片。")
-                                .setNegativeButton("取消", null)
-                                .setPositiveButton("移除", (confirm, button) -> {
-                                    app.disarm("移除当前小组件");
-                                    app.widgets.remove(card.id);
-                                    host.closeSettings();
-                                    host.updateScreen();
-                                })
-                                .show();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 
     private void showSnapshotAndSandboxMenu() {
@@ -791,26 +766,19 @@ final class SettingsPageController {
         return formatVersionSubtitle(BuildConfig.VERSION_NAME, app.wearVersionSnapshot());
     }
 
-    private void showSupportDialog() {
-        dialogs.builder()
-                .setTitle(AppNotices.SUPPORT_DIALOG_TITLE)
-                .setMessage(AppNotices.SUPPORT_DIALOG_MESSAGE)
-                .setNegativeButton(AppNotices.SUPPORT_DIALOG_CANCEL, null)
-                .setPositiveButton(AppNotices.SUPPORT_DIALOG_CONFIRM,
-                        (dialog, which) -> openSupportPage())
-                .show();
-    }
-
-    private void openSupportPage() {
-        try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(AppNotices.SUPPORT_URL)));
-        } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(activity, AppNotices.SUPPORT_OPEN_FAILED_TOAST, Toast.LENGTH_LONG).show();
+    static String formatFeedbackHubSubtitle(List<FeedbackHistoryStore.Entry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return "提交控车异常、功能建议或查看开发者回复";
         }
+        int unread = FeedbackHistoryStore.countUnread(entries);
+        if (unread > 0) {
+            return "有 " + unread + " 条新回复或进度更新 · 点击查看";
+        }
+        return "我的反馈 " + entries.size() + " 条（最新：" + entries.get(0).status() + "）· 提交异常或适配";
     }
 
     private String currentMyFeedbackSubtitle() {
-        return FeedbackHistoryStore.settingsRowSubtitle(FeedbackHistoryStore.load(activity));
+        return formatFeedbackHubSubtitle(FeedbackHistoryStore.load(activity));
     }
 
     private void refreshMyFeedbackSummary() {
@@ -845,17 +813,9 @@ final class SettingsPageController {
         worker.start();
     }
 
-    private void showFeedbackDialog() {
-        if (probeSandbox != null) {
-            probeSandbox.openFeedback(FeedbackUploader.Category.CONTROL, "");
-        } else {
-            FeedbackDialog.show(activity, app, dialogs, "", FeedbackUploader.Category.CONTROL, "", false);
-        }
-    }
-
-    private void showMyFeedbackDialog() {
+    private void showFeedbackHubDialog() {
         FeedbackDialog.Host feedbackHost = probeSandbox == null ? null : probeSandbox.feedbackHost();
-        MyFeedbackDialog.show(activity, app, dialogs, feedbackHost,
-                this::refreshMyFeedbackSummary);
+        FeedbackDialog.showHub(
+                activity, app, dialogs, feedbackHost, null, this::refreshMyFeedbackSummary);
     }
 }
