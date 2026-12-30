@@ -41,11 +41,9 @@ public final class SmartVehicleAlertReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-            app.trip.journey.acl(device, false);
             app.smartAlerts().onBluetoothAclDisconnected(device);
         } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-            app.trip.journey.acl(device, true);
             app.smartAlerts().onBluetoothAclConnected(device);
         } else if (ACTION_CHECK_DEPARTURE.equals(action)) {
             app.smartAlerts().onDepartureAlarmFired();

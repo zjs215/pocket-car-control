@@ -12,15 +12,11 @@ import android.os.Binder;
 import android.os.Process;
 import android.os.SystemClock;
 
-import java.lang.reflect.Proxy;
 import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /** ADB UserService. No vehicle commands, app launches, network traffic or arbitrary shell commands. */
 @SuppressLint({"PrivateApi", "SoonBlockedPrivateApi", "MissingPermission", "WifiManagerPotentialLeak"})
@@ -229,50 +225,6 @@ public final class TripSupportService extends ITripSupport.Stub {
     @Override public boolean recover(String pkg, int uid, int route) {
         return run(c -> valid(c, pkg, uid) && (route == CELL ? change(uid, false)
                 : route == WIFI && ap(c) == 11 && wifi(c, true)), false);
-    }
-
-    private static boolean securedHotspot(Context c) throws Exception {
-        Object config = WifiManager.class.getMethod("getSoftApConfiguration")
-                .invoke(c.getSystemService(WifiManager.class));
-        if (config == null) return false;
-        int security = (int) config.getClass().getMethod("getSecurityType").invoke(config);
-        // Restrict automation to WPA2-PSK, WPA3 transition and WPA3-SAE. No password access.
-        return security == 1 || security == 2 || security == 3;
-    }
-
-    // Tethering (with upstream), never startSoftAp. Leave existing hotspots untouched.
-    @Override public int hotspot(boolean enable) {
-        return run(c -> {
-            int state = ap(c);
-            if (enable && state == 13 || !enable && state == 11) return EXISTING;
-            if (state != (enable ? 11 : 13) || enable && !securedHotspot(c)) return DENIED;
-            Class<?> type = Class.forName("android.net.TetheringManager");
-            Object tether = c.getSystemService(type);
-            if (enable) {
-                Class<?> callback = Class.forName("android.net.TetheringManager$StartTetheringCallback");
-                CountDownLatch ready = new CountDownLatch(1);
-                AtomicBoolean success = new AtomicBoolean();
-                Object observer = Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{callback},
-                        (self, method, args) -> {
-                            switch (method.getName()) {
-                                case "onTetheringStarted" -> { success.set(true); ready.countDown(); }
-                                case "onTetheringFailed" -> ready.countDown();
-                                case "hashCode" -> { return System.identityHashCode(self); }
-                                case "equals" -> { return self == args[0]; }
-                                case "toString" -> { return "PCC"; }
-                            }
-                            return null;
-                        });
-                type.getMethod("startTethering", int.class, Executor.class, callback)
-                        .invoke(tether, 0, (Executor) Runnable::run, observer);
-                if (ready.await(5, TimeUnit.SECONDS) && !success.get()) return DENIED;
-            } else type.getMethod("stopTethering", int.class).invoke(tether, 0);
-            for (int i = 0; i < 20; i++) {
-                if (ap(c) == (enable ? 13 : 11)) return 0;
-                Thread.sleep(100);
-            }
-            return DENIED;
-        }, DENIED);
     }
 
     @Override public synchronized void destroy() {

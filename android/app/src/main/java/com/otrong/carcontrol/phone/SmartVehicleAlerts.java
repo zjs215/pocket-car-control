@@ -441,7 +441,7 @@ final class SmartVehicleAlerts {
     }
 
     void syncManifestReceiver() {
-        SmartVehicleAlertReceiver.syncEnabled(app, anyBrandEnabled(prefs) || app.trip != null && app.trip.usesAudio());
+        SmartVehicleAlertReceiver.syncEnabled(app, anyBrandEnabled(prefs));
     }
 
     void onBrandChanged() {
@@ -574,7 +574,7 @@ final class SmartVehicleAlerts {
             return;
         }
         beginTempWidgetListen();
-        app.actions.refreshDeparture((state, note) -> {
+        app.actions.refresh((state, note) -> {
             if (!tempWidgetListening || !round.equals(pending())) return;
             finishTempWidgetListen();
             if (due(round, cfg) && cfg.equals(currentConfig())) app.changed();
@@ -881,8 +881,6 @@ final class SmartVehicleAlerts {
             showCarAudioPicker(activity, dialogs, carAudioAddress, carAudioName, refreshAudioCopy);
         });
         ui.add(container, pickAudioBtn, 6);
-        TripSettings departure = new TripSettings(activity, app, dialogs, ui);
-        departure.addDepartureOptions(container);
 
         unlockSwitch.setOnCheckedChangeListener((btn, checked) -> {
             unlockedEnabled[0] = checked;
@@ -893,36 +891,34 @@ final class SmartVehicleAlerts {
             if (checked) ensureRuntimePermissions(activity, true, true);
         });
 
-        var settings = dialogs.builder()
+        dialogs.builder()
                 .setTitle(app.vehicleName() + " · 智能离车守护")
                 .setView(scroll)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("保存", null).show();
-        settings.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
-            Config updated = new Config(
-                    unlockedEnabled[0],
-                    delayMinutes[0],
-                    lowBatteryEnabled[0],
-                    batteryThreshold[0],
-                    carAudioAddress[0],
-                    carAudioName[0]);
-            if (!owner.equals(currentScope())) {
-                Toast.makeText(activity, "座驾已切换，请重新设置", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (!departure.saveDeparture(carAudioAddress[0])) return;
-            writeConfig(prefs, owner, updated);
-            app.setUnifiedCarAudioForVehicle(app.activeVehicleId(), carAudioAddress[0], carAudioName[0]);
-            prefs.edit().remove(key(owner, "review")).apply();
-            if (!updated.equals(initial) || !updated.anyEnabled()) {
-                cancelPendingCheck(true);
-                dismissNotifications(true, true);
-            }
-            syncManifestReceiver();
-            app.note("智能离车守护设置已保存", settingsSubtitle(), false);
-            if (onSaved != null) onSaved.run();
-            settings.dismiss();
-        });
+                .setPositiveButton("保存", (dialog, which) -> {
+                    Config updated = new Config(
+                            unlockedEnabled[0],
+                            delayMinutes[0],
+                            lowBatteryEnabled[0],
+                            batteryThreshold[0],
+                            carAudioAddress[0],
+                            carAudioName[0]);
+                    if (!owner.equals(currentScope())) {
+                        Toast.makeText(activity, "座驾已切换，请重新设置", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    writeConfig(prefs, owner, updated);
+                    app.setUnifiedCarAudioForVehicle(app.activeVehicleId(), carAudioAddress[0], carAudioName[0]);
+                    prefs.edit().remove(key(owner, "review")).apply();
+                    if (!updated.equals(initial) || !updated.anyEnabled()) {
+                        cancelPendingCheck(true);
+                        dismissNotifications(true, true);
+                    }
+                    syncManifestReceiver();
+                    app.note("智能离车守护设置已保存", settingsSubtitle(), false);
+                    if (onSaved != null) onSaved.run();
+                })
+                .show();
     }
 
     private String formatCarAudioLabel(String explicitAddress, String explicitName) {
@@ -943,7 +939,7 @@ final class SmartVehicleAlerts {
         return "自动识别车载蓝牙音频（无需手动指定）";
     }
 
-    void showCarAudioPicker(Activity activity,
+    private void showCarAudioPicker(Activity activity,
                                     ThemeDialogs dialogs,
                                     String[] selectedAddr,
                                     String[] selectedName,
@@ -978,7 +974,7 @@ final class SmartVehicleAlerts {
                 .show();
     }
 
-    static boolean ensureRuntimePermissions(Activity activity,
+    private static boolean ensureRuntimePermissions(Activity activity,
                                                     boolean needBluetoothConnect,
                                                     boolean needNotifications) {
         if (activity == null) return false;

@@ -29,7 +29,7 @@ final class TripNetwork {
     private Network seen;
     private boolean applied, forceAllowed;
     private EnumSet<TripPolicy.Feature> options;
-    private String recorder, approvedWifi;
+    private String approvedWifi;
     private ControlAuthorizationPrompt.Target identity;
 
     TripNetwork(GarageApp app, Handler main, TripBridge bridge) {
@@ -47,12 +47,10 @@ final class TripNetwork {
                 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
     }
 
-    void begin(EnumSet<TripPolicy.Feature> selection, String recorder, String wifi, boolean allowForce) {
-        if (cm == null || bridge.pending() || !selection.contains(PREFER) && !selection.contains(DISCONNECT)
-                && !selection.contains(RECORDER)) return;
+    void begin(EnumSet<TripPolicy.Feature> selection, String wifi, boolean allowForce) {
+        if (cm == null || bridge.pending() || !selection.contains(PREFER) && !selection.contains(DISCONNECT)) return;
         if (expires == 0) {
             options = selection.clone();
-            this.recorder = recorder;
             approvedWifi = wifi;
             identity = app.authorizationTarget();
             expires = SystemClock.elapsedRealtime() + TripPolicy.LEASE_MS;
@@ -65,10 +63,9 @@ final class TripNetwork {
     @SuppressWarnings("deprecation")
     private boolean canDisconnect(String ssid) {
         if (!forceAllowed || ssid.isEmpty() || !ssid.equals(approvedWifi)
-                || bridge.hotspotOwned() || app.trip.driving()
                 || NetworkSuppressionGate.matchesNetwork(ssid, app.networkSuppressionSsids())) return false;
         AudioManager audio = app.getSystemService(AudioManager.class);
-        if (audio == null || audio.getMode() != AudioManager.MODE_NORMAL || audio.isMusicActive()) return false;
+        if (audio == null || audio.getMode() != AudioManager.MODE_NORMAL || audio.isMusicActive() || audio.isBluetoothA2dpOn()) return false;
         MediaRouter router = app.getSystemService(MediaRouter.class);
         if (router == null) return false;
         MediaRouter.RouteInfo projection = router.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_VIDEO);
@@ -93,9 +90,7 @@ final class TripNetwork {
                 return;
             }
             var wifi = NetworkSuppressionGate.readCurrentSnapshot(app);
-            boolean local = !recorder.isEmpty() && recorder.equals(wifi.ssid());
-            if (local && !options.contains(RECORDER)) { stop(); return; }
-            if (!local && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                     && !wifi.weakSignal(app.networkSuppressionMinDbm())) {
                 firstWeak = 0;
                 return;
@@ -128,8 +123,8 @@ final class TripNetwork {
                 return;
             }
             TripPolicy.Route route = TripPolicy.route(new TripPolicy.Network(true, cell, false,
-                    true, local, wifi.hasSsid(), options.contains(DISCONNECT) && canDisconnect(wifi.ssid())),
-                    options.contains(PREFER), options.contains(DISCONNECT), options.contains(RECORDER));
+                    true, wifi.hasSsid(), options.contains(DISCONNECT) && canDisconnect(wifi.ssid())),
+                    options.contains(PREFER), options.contains(DISCONNECT));
             if (route == TripPolicy.Route.KEEP) return;
             applied = true;
             bridge.request(app.brand.packageName, route, false, false,

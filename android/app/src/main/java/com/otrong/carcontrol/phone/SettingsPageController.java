@@ -307,8 +307,6 @@ final class SettingsPageController {
         LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 12);
         garageManageSetting = ui.addSettingsRow(vehicle, "我的车库与车辆档案",
                 host.garageSettingsSubtitle(), host::openVehicleGarage);
-        ui.addSettingsRow(vehicle, "车机蓝牙联动", "行车模式、地图、媒体音量和手机热点",
-                () -> new TripSettings(activity, app, dialogs, ui).show(TripSettings.Page.AUDIO));
         smartAlertsSetting = ui.addSettingsRow(vehicle, "智能离车守护", "",
                 () -> app.smartAlerts().showSettingsDialog(activity, dialogs, ui, this::updateSettingsSummary));
         brandSetting = ui.addSettingsRow(vehicle, "品牌中心与适配沙盒",
@@ -391,8 +389,6 @@ final class SettingsPageController {
                 this::showSupportDialog);
         ui.addSettingsRow(about, SocialFollowHub.SETTINGS_ROW_TITLE, SocialFollowHub.SETTINGS_ROW_SUBTITLE,
                 () -> SocialFollowHub.show(activity, dialogs));
-        ui.addSettingsRow(about, "帮助与诊断", "出发前检查、车控回执、官方应用体检和运行记录",
-                () -> new TripSettings(activity, app, dialogs, ui).show(TripSettings.Page.HELP));
         ui.addSettingsRow(about, "意见反馈与日志上报", "提交控车异常、功能建议或新车适配申请",
                 this::showFeedbackDialog);
         myFeedbackSetting = ui.addSettingsRow(about, "我的反馈", currentMyFeedbackSubtitle(),

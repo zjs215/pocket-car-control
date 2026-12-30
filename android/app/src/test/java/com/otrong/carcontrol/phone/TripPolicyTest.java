@@ -3,7 +3,6 @@ package com.otrong.carcontrol.phone;
 import org.junit.Test;
 
 import static com.otrong.carcontrol.phone.TripPolicy.Route.*;
-import static com.otrong.carcontrol.phone.TripPolicy.Charge.*;
 import static org.junit.Assert.*;
 
 public class TripPolicyTest {
@@ -15,34 +14,27 @@ public class TripPolicyTest {
     }
 
     @Test public void weakWifiWithNoConfirmedBackupDoesNothing() {
-        for (int m = 0; m < 128; m++) {
+        for (int m = 0; m < 64; m++) {
             TripPolicy.Network n = new TripPolicy.Network((m & 1) != 0, (m & 2) != 0, (m & 4) != 0,
-                    (m & 8) != 0, (m & 16) != 0, (m & 32) != 0, (m & 64) != 0);
-            for (int flags = 0; flags < 8; flags++) {
-                boolean prefer = (flags & 1) != 0, disconnect = (flags & 2) != 0, recorder = (flags & 4) != 0;
-                var route = TripPolicy.route(n, prefer, disconnect, recorder);
+                    (m & 8) != 0, (m & 16) != 0, (m & 32) != 0);
+            for (int flags = 0; flags < 4; flags++) {
+                boolean prefer = (flags & 1) != 0, disconnect = (flags & 2) != 0;
+                var route = TripPolicy.route(n, prefer, disconnect);
                 if (!n.defaultWifi() || !n.cellReady() || n.vpnOrRestricted()) assertEquals(KEEP, route);
                 if (route == WIFI_OFF) {
                     assertTrue(n.weak() && n.knownWifi() && n.safeToDisconnect());
-                    assertTrue(!prefer && disconnect && !n.recorder());
+                    assertTrue(!prefer && disconnect);
                 }
-                if (n.recorder() && !recorder) assertEquals(KEEP, route);
-                if (route == CELL) assertTrue(n.recorder() ? recorder : prefer && n.weak());
+                if (route == CELL) assertTrue(prefer && n.weak());
             }
         }
     }
 
-    @Test public void recorderDoesNotRequireOrPermitDisconnection() {
-        var local = new TripPolicy.Network(true, true, false, false, true, true, true);
-        assertEquals(CELL, TripPolicy.route(local, false, true, true));
-        assertEquals(KEEP, TripPolicy.route(local, true, true, false));
-    }
-
     @Test public void higherPriorityNetworkIsNotEscalated() {
-        var weak = new TripPolicy.Network(true, true, false, true, false, true, true);
-        assertEquals(CELL, TripPolicy.route(weak, true, true, false));
-        assertEquals(WIFI_OFF, TripPolicy.route(weak, false, true, false));
-        assertEquals(KEEP, TripPolicy.route(weak, false, false, false));
+        var weak = new TripPolicy.Network(true, true, false, true, true, true);
+        assertEquals(CELL, TripPolicy.route(weak, true, true));
+        assertEquals(WIFI_OFF, TripPolicy.route(weak, false, true));
+        assertEquals(KEEP, TripPolicy.route(weak, false, false));
     }
 
     @Test public void preferencePreservesOtherAppsAndConcurrentEdits() {
@@ -84,36 +76,6 @@ public class TripPolicyTest {
         assertFalse(p.sample("a", -73, -75, 9600, 9600, true));
         assertFalse(p.sample("a", -88, -75, 9000, 12000, true));
         assertFalse(p.sample("a", -73, -75, 13000, 13000, true));
-    }
-
-    @Test public void chargingRequiresFreshExplicitEvidence() {
-        assertEquals(PLUG_ONLY, TripPolicy.charge("停车 · 已插枪", true));
-        assertEquals(UNPLUGGED, TripPolicy.charge("已拔枪 · 充电中", true));
-        assertEquals(UNKNOWN, TripPolicy.charge("正在充电", false));
-        assertEquals(UNKNOWN, TripPolicy.charge("未在充电中", true));
-        assertEquals(UNKNOWN, TripPolicy.charge("充电暂停 · 充电中", true));
-        assertEquals(UNKNOWN, TripPolicy.charge("充电中 · 充电故障", true));
-        assertEquals(UNKNOWN, TripPolicy.charge("快充中 · 充电中断", true));
-        assertEquals(ACTIVE, TripPolicy.charge("停车 · 正在充电 · 已上锁", true));
-        assertEquals(ACTIVE, TripPolicy.charge("快充中", true));
-        assertEquals(UNKNOWN, TripPolicy.charge(null, true));
-    }
-
-    @Test public void reviewRejectsCachedOrHostTimesAndClockSkew() {
-        long now = 1_000_000L;
-        assertTrue(TripPolicy.freshReading(now - 10_000, now - 20_000, now, "刚刚", false));
-        assertFalse(TripPolicy.freshReading(now, now, now, "", false));
-        assertFalse(TripPolicy.freshReading(now - 200_000, 0, now, "", false));
-        assertFalse(TripPolicy.freshReading(now + 31_000, 0, now, "", false));
-        assertFalse(TripPolicy.freshReading(now, 0, now, "同步于 10:01", false));
-        assertFalse(TripPolicy.freshReading(now, 0, now, null, true));
-    }
-
-    @Test public void changingAudioManuallyPreventsRestore() {
-        assertTrue(TripPolicy.mayRestore(4, 8, 8));
-        assertFalse(TripPolicy.mayRestore(4, 8, 6));
-        assertFalse(TripPolicy.mayRestore(-1, 8, 8));
-        assertFalse(TripPolicy.mayRestore(4, 4, 4));
     }
 
     @Test public void onlyUnlockedManualRequestsUseQuietMode() {

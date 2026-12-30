@@ -2670,7 +2670,6 @@ final class ActionRouter {
             clicked = app.widgets.withJumpCaller(relay, () -> app.widgets.clickAuthorizedControl(
                     action, target, relay == null && authorized.allowStaleLock(),
                     foregroundLaunch || perActionOfficialConfirm));
-            if (clicked) app.trip.clicked();
             if (!clicked) {
                 app.trip.failedClick();
                 boolean forceStopped = app.widgets != null
@@ -5145,10 +5144,6 @@ final class ActionRouter {
         refreshInternal(false, proximityActiveForRefresh(), (state, note, evidence) -> result.accept(state, note));
     }
 
-    void refreshDeparture(GalaxyWidgets.RefreshResult result) {
-        refreshInternal(false, proximityActiveForRefresh(), (state, note, evidence) -> result.accept(state, note), true);
-    }
-
     void refreshWithEvidence(GalaxyWidgets.DetailedRefreshResult result) {
         refreshInternal(true, false, result);
     }
@@ -5156,11 +5151,6 @@ final class ActionRouter {
     private void refreshInternal(boolean userInitiatedForeground,
                                  boolean proximityRefresh,
                                  GalaxyWidgets.DetailedRefreshResult result) {
-        refreshInternal(userInitiatedForeground, proximityRefresh, result, false);
-    }
-
-    private void refreshInternal(boolean userInitiatedForeground, boolean proximityRefresh,
-                                 GalaxyWidgets.DetailedRefreshResult result, boolean departure) {
         if (app.widgets == null) {
             result.accept("blocked", "请先选择车辆品牌");
             return;
@@ -5170,7 +5160,7 @@ final class ActionRouter {
             result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
-        app.trip.refresh(departure, result,
+        app.trip.refresh(result,
                 wrapped -> dispatchTripRefresh(userInitiatedForeground, proximityRefresh, wrapped));
     }
 

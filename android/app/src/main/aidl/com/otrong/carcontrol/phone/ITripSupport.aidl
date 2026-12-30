@@ -5,7 +5,6 @@ interface ITripSupport {
     int prepare(String pkg, int uid, int route, boolean idle, long deadline, String approvedSsid) = 0;
     boolean release() = 1;
     boolean recover(String pkg, int uid, int route) = 2;
-    int hotspot(boolean enable) = 3;
     int standby(String pkg, int uid) = 4;
     oneway void destroy() = 16777114;
 }

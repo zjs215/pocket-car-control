@@ -163,7 +163,7 @@ final class BluetoothKeyPanelController {
     }
 
     private LinearLayout withTripOptions() {
-        ui.add(keyPanel, ui.button("靠近与解锁提醒", () ->
+        ui.add(keyPanel, ui.button("靠近与解锁反馈", () ->
                 new TripSettings(activity, app, dialogs, ui).show(TripSettings.Page.KEY)), 8);
         return keyPanel;
     }

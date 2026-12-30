@@ -1,10 +1,6 @@
 package com.otrong.carcontrol.phone;
 
 import android.content.ComponentName;
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -22,7 +18,6 @@ import rikka.shizuku.Shizuku;
 /** Serializes all shell work off the main thread. One physical lease, no queue of vehicle actions. */
 final class TripBridge {
     private static final String UID = "restore.uid", PKG = "restore.package", MODE = "restore.mode";
-    private static final String AP = "restore.hotspot";
     private final GarageApp app;
     private final Handler main;
     private final SharedPreferences prefs;
@@ -35,16 +30,6 @@ final class TripBridge {
     private Link link; // IO thread only
     private boolean owns;
     private long journalGeneration; // IO thread only
-    private boolean ownsAp;
-    private final BroadcastReceiver apState = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent intent) {
-            if (!isInitialStickyBroadcast() && intent.getIntExtra("wifi_state", -1) == 11)
-                io.execute(() -> {
-                    if (ownsAp) forgetHotspot();
-                });
-        }
-    };
-
     TripBridge(GarageApp app, Handler main, SharedPreferences prefs, Consumer<String> log) {
         this.app = app;
         this.main = main;
@@ -99,7 +84,6 @@ final class TripBridge {
     }
 
     boolean pending() { return prefs.contains(MODE); }
-    boolean hotspotOwned() { return prefs.getBoolean(AP, false); }
 
     private void note(String message) { main.post(() -> log.accept(message)); }
 
@@ -211,45 +195,6 @@ final class TripBridge {
             if (until == 0) unbind();
             int value = bucket;
             main.post(() -> result.accept(value));
-        });
-    }
-
-    private void forgetHotspot() {
-        if (ownsAp) {
-            try { app.unregisterReceiver(apState); } catch (RuntimeException ignored) {}
-        }
-        ownsAp = false;
-        prefs.edit().remove(AP).apply();
-    }
-
-    void hotspot(boolean on) { hotspot(on, false); }
-
-    void hotspot(boolean on, boolean userConfirmed) {
-        io.execute(() -> {
-            if (android.os.Build.VERSION.SDK_INT < 34) return;
-            if (on == hotspotOwned()) return;
-            if (!on && !ownsAp && !userConfirmed) {
-                note("上次热点状态未核实，请在「Shizuku 增强」中手动检查");
-                return;
-            }
-            try {
-                ITripSupport api = obtain();
-                if (on) {
-                    app.registerReceiver(apState, new IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED"),
-                            Context.RECEIVER_NOT_EXPORTED);
-                    ownsAp = true;
-                }
-                int result = api.hotspot(on);
-                if (result == 0 || (!on && result == TripSupportService.EXISTING)) {
-                    if (on) prefs.edit().putBoolean(AP, true).apply();
-                    else forgetHotspot();
-                    note(on ? "车机热点已开启" : "车机热点已关闭");
-                } else if (result != TripSupportService.EXISTING) {
-                    note("热点状态未核实，请在系统中检查");
-                }
-            } catch (Exception e) { note("系统热点操作不可用，请手动检查"); }
-            if (on && !hotspotOwned()) forgetHotspot();
-            if (until == 0) unbind();
         });
     }
 }
