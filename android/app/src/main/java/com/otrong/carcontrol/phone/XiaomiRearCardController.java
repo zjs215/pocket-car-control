@@ -22,6 +22,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -114,6 +115,7 @@ final class XiaomiRearCardController {
     private String dismissedForVehicleScope = "";
     private String transientFeedback = "";
     private String lastObservedEnvReadinessSignature = "";
+    private String lastObservedDisplayMetricsSignature = "";
 
     private String cachedThumbKey = "";
     private Bitmap cachedThumbBitmap;
@@ -147,10 +149,16 @@ final class XiaomiRearCardController {
         this.main = main;
         this.rearPrefs = app.getSharedPreferences(XiaomiRearScreenModel.PREFS_NAME, Context.MODE_PRIVATE);
         this.displayHelper = new XiaomiRearDisplayHelper(app, main, () -> {
-            if (isEnabled() && displayHelper().isRearDisplayInteractive()) {
-                syncNow(false);
+            if (!isEnabled()) return;
+            String metricsSig = displayHelper().displayMetricsSignature();
+            boolean metricsChanged = !lastObservedDisplayMetricsSignature.isEmpty()
+                    && !metricsSig.equals(lastObservedDisplayMetricsSignature);
+            lastObservedDisplayMetricsSignature = metricsSig;
+            if (metricsChanged || displayHelper().isRearDisplayInteractive()) {
+                syncNow(metricsChanged);
             }
         });
+        this.lastObservedDisplayMetricsSignature = this.displayHelper.displayMetricsSignature();
         if (this.displayHelper.isRearScreenSupportedDevice()) {
             XiaomiRearScreenModel.migrateLegacyPreviewPrefIfNeeded(this.rearPrefs, true);
             ensureNotificationChannel(app);
@@ -644,8 +652,12 @@ final class XiaomiRearCardController {
         String subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
         boolean modelArmed = model.armed() && !model.readOnly();
 
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec layoutSpec = displayHelper.resolveRearPhysicalLayout();
+        this.lastObservedDisplayMetricsSignature = displayHelper.displayMetricsSignature();
+
         StringBuilder slotSig = new StringBuilder();
         slotSig.append("btnBg=").append(cfg.showButtonBackground()).append('|');
+        slotSig.append("layout=").append(this.lastObservedDisplayMetricsSignature).append('|');
         for (PhoneCockpitCard.TileModel s : slots) {
             boolean waitTap = pendingConfirm != null && s.slotAction() == pendingConfirm;
             XiaomiRearScreenModel.SlotVisualState vState =
@@ -737,8 +749,10 @@ final class XiaomiRearCardController {
             RemoteViews rv = buildScreenOnRemoteViews(
                     title, heroLine, subtitleLine, carThumb, bgBitmap, lensRingsScreenOn,
                     slots, renderedSlotIcons, modelArmed, cfg.showButtonBackground(), pendingConfirm,
+                    layoutSpec,
                     openApp, piSlot0, piSlot1, piSlot2, piSlot3, piRefresh);
-            RemoteViews rvAod = buildAodRemoteViews(title, heroLine, subtitleLine, carThumb, lensRingsAod);
+            RemoteViews rvAod = buildAodRemoteViews(
+                    title, heroLine, subtitleLine, carThumb, lensRingsAod, layoutSpec);
 
             Bundle pics = new Bundle();
             if (carThumb != null) {
@@ -806,23 +820,57 @@ final class XiaomiRearCardController {
             boolean modelArmed,
             boolean showButtonBackground,
             CarAction pendingConfirm,
+            XiaomiRearScreenModel.RearPhysicalLayoutSpec layoutSpec,
             PendingIntent openApp,
             PendingIntent piSlot0,
             PendingIntent piSlot1,
             PendingIntent piSlot2,
             PendingIntent piSlot3,
             PendingIntent piRefresh) {
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec safeSpec = layoutSpec == null
+                ? XiaomiRearScreenModel.resolveRearPhysicalLayout(
+                        XiaomiRearScreenModel.DEFAULT_REAR_WIDTH_PX,
+                        XiaomiRearScreenModel.DEFAULT_REAR_HEIGHT_PX)
+                : layoutSpec;
         RemoteViews rv = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card);
         rv.setOnClickPendingIntent(R.id.xiaomi_rear_root, openApp);
+
+        rv.setViewPadding(
+                R.id.xiaomi_rear_content_panel,
+                safeSpec.padStartPx(),
+                safeSpec.padTopPx(),
+                safeSpec.padEndPx(),
+                safeSpec.padBottomPx());
+        rv.setViewPadding(
+                R.id.xiaomi_rear_refresh_btn,
+                safeSpec.refreshBtnPadHPx(),
+                safeSpec.refreshBtnPadVPx(),
+                safeSpec.refreshBtnPadHPx(),
+                safeSpec.refreshBtnPadVPx());
+
         rv.setTextViewText(R.id.xiaomi_rear_title, title);
         rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
+        rv.setTextViewTextSize(
+                R.id.xiaomi_rear_title,
+                TypedValue.COMPLEX_UNIT_PX,
+                XiaomiRearScreenModel.recommendRearTitleTextSizePx(title, safeSpec));
+
         rv.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rv.setTextViewTextSize(
                 R.id.xiaomi_rear_hero,
-                TypedValue.COMPLEX_UNIT_SP,
-                XiaomiRearScreenModel.recommendRearHeroTextSizeSp(heroLine));
+                TypedValue.COMPLEX_UNIT_PX,
+                XiaomiRearScreenModel.recommendRearHeroTextSizePx(heroLine, safeSpec));
+
         rv.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
+        rv.setTextViewTextSize(
+                R.id.xiaomi_rear_subtitle,
+                TypedValue.COMPLEX_UNIT_PX,
+                XiaomiRearScreenModel.recommendRearSubtitleTextSizePx(subtitleLine, safeSpec));
         rv.setTextColor(R.id.xiaomi_rear_subtitle, pendingConfirm != null ? 0xFFFFD166 : 0xB8FFFFFF);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            applyScreenOnPhysicalLayoutApi31(rv, safeSpec);
+        }
 
         if (bgBitmap != null) {
             rv.setImageViewBitmap(R.id.xiaomi_rear_bg, bgBitmap);
@@ -856,6 +904,63 @@ final class XiaomiRearCardController {
         rv.setViewVisibility(R.id.xiaomi_rear_refresh_bg, showButtonBackground ? View.VISIBLE : View.GONE);
         rv.setOnClickPendingIntent(R.id.xiaomi_rear_refresh_btn, piRefresh);
         return rv;
+    }
+
+    private static void applyScreenOnPhysicalLayoutApi31(
+            RemoteViews rv,
+            XiaomiRearScreenModel.RearPhysicalLayoutSpec spec) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        int px = TypedValue.COMPLEX_UNIT_PX;
+
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_title, spec.titleHeightPx(), px);
+        rv.setViewLayoutMargin(R.id.xiaomi_rear_title, RemoteViews.MARGIN_END, spec.clockMarginEndPx(), px);
+
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_hero, spec.heroHeightPx(), px);
+        rv.setViewLayoutMargin(R.id.xiaomi_rear_hero, RemoteViews.MARGIN_TOP, spec.heroMarginTopPx(), px);
+        rv.setViewLayoutMargin(R.id.xiaomi_rear_hero, RemoteViews.MARGIN_END, spec.clockMarginEndPx(), px);
+
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_status_row, spec.statusRowHeightPx(), px);
+        rv.setViewLayoutMargin(R.id.xiaomi_rear_status_row, RemoteViews.MARGIN_TOP, spec.statusRowMarginTopPx(), px);
+
+        rv.setViewLayoutWidth(R.id.xiaomi_rear_refresh_btn, spec.refreshBtnWidthPx(), px);
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_refresh_btn, spec.refreshBtnHeightPx(), px);
+        rv.setViewLayoutMargin(R.id.xiaomi_rear_refresh_btn, RemoteViews.MARGIN_START, spec.refreshBtnMarginStartPx(), px);
+        rv.setViewLayoutWidth(R.id.xiaomi_rear_refresh_bg, spec.refreshBgSidePx(), px);
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_refresh_bg, spec.refreshBgSidePx(), px);
+        rv.setViewLayoutWidth(R.id.xiaomi_rear_refresh_icon, spec.refreshIconSidePx(), px);
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_refresh_icon, spec.refreshIconSidePx(), px);
+
+        rv.setViewLayoutWidth(R.id.xiaomi_rear_car_image, spec.carWidthPx(), px);
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_car_image, spec.carHeightPx(), px);
+        rv.setViewLayoutMargin(R.id.xiaomi_rear_car_image, RemoteViews.MARGIN_BOTTOM, spec.carMarginBottomPx(), px);
+
+        rv.setViewLayoutHeight(R.id.xiaomi_rear_button_row, spec.buttonRowHeightPx(), px);
+        float pillRadiusPx = spec.slotCornerRadiusPx();
+        for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
+            SlotViewIds ids = SLOT_VIEW_IDS[i];
+            rv.setViewLayoutHeight(ids.wrapId(), spec.buttonRowHeightPx(), px);
+            if (i > 0) {
+                rv.setViewLayoutMargin(ids.wrapId(), RemoteViews.MARGIN_START, spec.slotGapPx(), px);
+            }
+            rv.setViewOutlinePreferredRadius(ids.wrapId(), pillRadiusPx, px);
+            rv.setViewOutlinePreferredRadius(ids.bgIdleId(), pillRadiusPx, px);
+            rv.setViewOutlinePreferredRadius(ids.bgActiveId(), pillRadiusPx, px);
+            rv.setViewOutlinePreferredRadius(ids.bgWarnId(), pillRadiusPx, px);
+            rv.setViewOutlinePreferredRadius(ids.bgDimId(), pillRadiusPx, px);
+
+            rv.setViewLayoutWidth(ids.dotActiveId(), spec.slotDotSidePx(), px);
+            rv.setViewLayoutHeight(ids.dotActiveId(), spec.slotDotSidePx(), px);
+            rv.setViewLayoutMargin(ids.dotActiveId(), RemoteViews.MARGIN_TOP, spec.slotDotMarginTopPx(), px);
+            rv.setViewLayoutMargin(ids.dotActiveId(), RemoteViews.MARGIN_END, spec.slotDotMarginEndPx(), px);
+
+            rv.setViewLayoutWidth(ids.dotWarnId(), spec.slotDotSidePx(), px);
+            rv.setViewLayoutHeight(ids.dotWarnId(), spec.slotDotSidePx(), px);
+            rv.setViewLayoutMargin(ids.dotWarnId(), RemoteViews.MARGIN_TOP, spec.slotDotMarginTopPx(), px);
+            rv.setViewLayoutMargin(ids.dotWarnId(), RemoteViews.MARGIN_END, spec.slotDotMarginEndPx(), px);
+
+            rv.setViewLayoutWidth(ids.iconId(), spec.slotIconSidePx(), px);
+            rv.setViewLayoutHeight(ids.iconId(), spec.slotIconSidePx(), px);
+        }
     }
 
     private static void bindSlotView(
@@ -915,16 +1020,43 @@ final class XiaomiRearCardController {
             String heroLine,
             String subtitleLine,
             Bitmap carThumb,
-            Bitmap lensRingsAodBitmap) {
+            Bitmap lensRingsAodBitmap,
+            XiaomiRearScreenModel.RearPhysicalLayoutSpec layoutSpec) {
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec safeSpec = layoutSpec == null
+                ? XiaomiRearScreenModel.resolveRearPhysicalLayout(
+                        XiaomiRearScreenModel.DEFAULT_REAR_WIDTH_PX,
+                        XiaomiRearScreenModel.DEFAULT_REAR_HEIGHT_PX)
+                : layoutSpec;
         RemoteViews rvAod = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card_aod);
+        rvAod.setViewPadding(
+                R.id.xiaomi_rear_aod_content_panel,
+                safeSpec.padStartPx(),
+                0,
+                safeSpec.padEndPx(),
+                0);
         rvAod.setTextViewText(R.id.xiaomi_rear_title, title);
         rvAod.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
+        rvAod.setTextViewTextSize(
+                R.id.xiaomi_rear_title,
+                TypedValue.COMPLEX_UNIT_PX,
+                XiaomiRearScreenModel.recommendRearAodTitleTextSizePx(title, safeSpec));
+
         rvAod.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rvAod.setTextViewTextSize(
                 R.id.xiaomi_rear_hero,
-                TypedValue.COMPLEX_UNIT_SP,
-                XiaomiRearScreenModel.recommendRearHeroTextSizeSp(heroLine));
+                TypedValue.COMPLEX_UNIT_PX,
+                XiaomiRearScreenModel.recommendRearAodHeroTextSizePx(heroLine, safeSpec));
+
         rvAod.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
+        rvAod.setTextViewTextSize(
+                R.id.xiaomi_rear_subtitle,
+                TypedValue.COMPLEX_UNIT_PX,
+                XiaomiRearScreenModel.recommendRearAodSubtitleTextSizePx(subtitleLine, safeSpec));
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            applyAodPhysicalLayoutApi31(rvAod, safeSpec);
+        }
+
         if (lensRingsAodBitmap != null) {
             rvAod.setImageViewBitmap(R.id.xiaomi_rear_lens_rings, lensRingsAodBitmap);
             rvAod.setViewVisibility(R.id.xiaomi_rear_lens_rings, View.VISIBLE);
@@ -938,6 +1070,24 @@ final class XiaomiRearCardController {
             rvAod.setViewVisibility(R.id.xiaomi_rear_car_image, View.GONE);
         }
         return rvAod;
+    }
+
+    private static void applyAodPhysicalLayoutApi31(
+            RemoteViews rvAod,
+            XiaomiRearScreenModel.RearPhysicalLayoutSpec spec) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        int px = TypedValue.COMPLEX_UNIT_PX;
+        rvAod.setViewLayoutWidth(R.id.xiaomi_rear_car_image, spec.aodCarWidthPx(), px);
+        rvAod.setViewLayoutHeight(R.id.xiaomi_rear_car_image, spec.aodCarHeightPx(), px);
+
+        rvAod.setViewLayoutHeight(R.id.xiaomi_rear_title, spec.aodTitleHeightPx(), px);
+        rvAod.setViewLayoutMargin(R.id.xiaomi_rear_title, RemoteViews.MARGIN_TOP, spec.aodTitleMarginTopPx(), px);
+
+        rvAod.setViewLayoutHeight(R.id.xiaomi_rear_hero, spec.aodHeroHeightPx(), px);
+        rvAod.setViewLayoutMargin(R.id.xiaomi_rear_hero, RemoteViews.MARGIN_TOP, spec.aodHeroMarginTopPx(), px);
+
+        rvAod.setViewLayoutHeight(R.id.xiaomi_rear_subtitle, spec.aodSubtitleHeightPx(), px);
+        rvAod.setViewLayoutMargin(R.id.xiaomi_rear_subtitle, RemoteViews.MARGIN_TOP, spec.aodSubtitleMarginTopPx(), px);
     }
 
     private Bitmap resolveLensRingsBitmap(
