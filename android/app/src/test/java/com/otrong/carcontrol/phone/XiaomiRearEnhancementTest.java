@@ -1,0 +1,326 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.SharedPreferences;
+
+import org.junit.Test;
+
+import java.io.File;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public final class XiaomiRearEnhancementTest {
+
+    private static File resolveProjectFile(String relativeFromModule) {
+        List<String> candidates = Arrays.asList(
+                relativeFromModule,
+                "app/" + relativeFromModule,
+                "android/app/" + relativeFromModule);
+        for (String path : candidates) {
+            File f = new File(path);
+            if (f.isFile()) return f;
+        }
+        throw new AssertionError("File not found: " + relativeFromModule);
+    }
+
+    private static String readUtf8(String relativeFromModule) throws Exception {
+        File f = resolveProjectFile(relativeFromModule);
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+    }
+
+    private static SharedPreferences createInMemoryPrefs() {
+        final Map<String, Object> store = new HashMap<String, Object>();
+        final SharedPreferences.Editor editor = (SharedPreferences.Editor) Proxy.newProxyInstance(
+                SharedPreferences.Editor.class.getClassLoader(),
+                new Class<?>[]{SharedPreferences.Editor.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        String name = method.getName();
+                        if ("putBoolean".equals(name) || "putString".equals(name)
+                                || "putInt".equals(name) || "putLong".equals(name) || "putFloat".equals(name)) {
+                            store.put((String) args[0], args[1]);
+                            return proxy;
+                        }
+                        if ("remove".equals(name)) {
+                            store.remove((String) args[0]);
+                            return proxy;
+                        }
+                        if ("clear".equals(name)) {
+                            store.clear();
+                            return proxy;
+                        }
+                        if ("commit".equals(name)) {
+                            return Boolean.TRUE;
+                        }
+                        return null;
+                    }
+                });
+        return (SharedPreferences) Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(),
+                new Class<?>[]{SharedPreferences.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        String name = method.getName();
+                        if ("edit".equals(name)) return editor;
+                        if ("contains".equals(name)) return store.containsKey((String) args[0]);
+                        if ("getBoolean".equals(name)) {
+                            Object val = store.get((String) args[0]);
+                            return val instanceof Boolean ? val : args[1];
+                        }
+                        if ("getString".equals(name)) {
+                            Object val = store.get((String) args[0]);
+                            return val instanceof String ? val : args[1];
+                        }
+                        if ("getAll".equals(name)) {
+                            return Collections.unmodifiableMap(new HashMap<String, Object>(store));
+                        }
+                        return null;
+                    }
+                });
+    }
+
+    @Test
+    public void carrierAndConfirmModesPreserveOriginalDefaultsAndAllowFreeSwitching() {
+        SharedPreferences prefs = createInMemoryPrefs();
+        XiaomiRearEnhancementPolicy.EnhancementOptions def = XiaomiRearEnhancementPolicy.loadOptions(prefs);
+        assertTrue(def.isAtDefault());
+        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, def.carrierMode());
+        assertTrue(def.carrierMode().requiresOngoingNotification());
+        assertFalse(def.carrierMode().usesDirectRearOverlay());
+        assertEquals(XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP, def.confirmMode());
+        assertFalse(def.showButtonLabels());
+        assertTrue(def.autoHealDismissed());
+        assertFalse(def.quietShadeNotice());
+
+        // Switch to zero-notification direct rear overlay mode and back
+        XiaomiRearEnhancementPolicy.saveCarrierMode(prefs, XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY);
+        XiaomiRearEnhancementPolicy.EnhancementOptions overlayOpts = XiaomiRearEnhancementPolicy.loadOptions(prefs);
+        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, overlayOpts.carrierMode());
+        assertFalse(overlayOpts.carrierMode().requiresOngoingNotification());
+        assertTrue(overlayOpts.carrierMode().usesDirectRearOverlay());
+        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, overlayOpts.carrierMode().next());
+
+        // Legacy KEY_DOUBLE_TAP=false migration before explicit confirmMode is written
+        SharedPreferences legacySinglePrefs = createInMemoryPrefs();
+        legacySinglePrefs.edit().putBoolean(XiaomiRearScreenModel.KEY_DOUBLE_TAP, false).apply();
+        assertEquals(
+                XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP,
+                XiaomiRearEnhancementPolicy.loadOptions(legacySinglePrefs).confirmMode());
+
+        // Tiered anti-mistouch cycling syncs legacy boolean cleanly
+        XiaomiRearEnhancementPolicy.saveConfirmMode(prefs, XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY);
+        assertEquals(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                XiaomiRearEnhancementPolicy.loadOptions(prefs).confirmMode());
+        assertTrue(prefs.getBoolean(XiaomiRearScreenModel.KEY_DOUBLE_TAP, false));
+
+        XiaomiRearEnhancementPolicy.saveConfirmMode(prefs, XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP);
+        assertEquals(
+                XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP,
+                XiaomiRearEnhancementPolicy.loadOptions(prefs).confirmMode());
+        assertFalse(prefs.getBoolean(XiaomiRearScreenModel.KEY_DOUBLE_TAP, true));
+
+        // Button 2-char labels, auto-heal, and quiet shade flags
+        XiaomiRearEnhancementPolicy.saveShowButtonLabels(prefs, true);
+        XiaomiRearEnhancementPolicy.saveAutoHealDismissed(prefs, false);
+        XiaomiRearEnhancementPolicy.saveQuietShadeNotice(prefs, true);
+        XiaomiRearEnhancementPolicy.EnhancementOptions updated = XiaomiRearEnhancementPolicy.loadOptions(prefs);
+        assertTrue(updated.showButtonLabels());
+        assertFalse(updated.autoHealDismissed());
+        assertTrue(updated.quietShadeNotice());
+    }
+
+    @Test
+    public void multiDisplayLockscreenJumpGateAllowsInteractiveRearScreenWhenPrimaryIsOffAndLocked() {
+        // Classic wearable/BLE trigger: device locked, primary display OFF, global power non-interactive
+        assertTrue(XiaomiRearEnhancementPolicy.isLockedPrimaryOffForJump(true, true, true, false, false));
+
+        // Rear-screen tap on Xiaomi 17/18 Pro: primary display OFF + Keyguard locked, global isInteractive=true because rear display is ON
+        assertTrue(XiaomiRearEnhancementPolicy.isLockedPrimaryOffForJump(true, true, true, true, true));
+
+        // Front screen awake & interactive on Non-Xiaomi or rear screen OFF -> must NOT hijack front screen into virtual display
+        assertFalse(XiaomiRearEnhancementPolicy.isLockedPrimaryOffForJump(true, true, true, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.isLockedPrimaryOffForJump(true, true, false, true, true));
+        assertFalse(XiaomiRearEnhancementPolicy.isLockedPrimaryOffForJump(false, false, true, true, true));
+    }
+
+    @Test
+    public void tieredConfirmAndHighRiskJumpResolutionRespectSafetyBoundaries() {
+        // ALL_DOUBLE_TAP requires second tap for every action including low-risk LOCK/FIND/CLIMATE
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP,
+                BrandConfig.GALAXY, CarAction.FIND, null));
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP,
+                BrandConfig.GALAXY, CarAction.LOCK, ControlDirection.LOCK));
+
+        // HIGH_RISK_ONLY allows 1-tap for L1 low-risk actions (LOCK, FIND, CLIMATE) and forces 2-tap for UNLOCK/TRUNK/WINDOW/ENGINE
+        assertFalse(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.FIND, null));
+        assertFalse(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.CLIMATE, null));
+        assertFalse(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.LOCK, ControlDirection.LOCK));
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.UNLOCK, ControlDirection.UNLOCK));
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.LOCK, ControlDirection.UNLOCK));
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.LOCK, null));
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.TRUNK, null));
+        assertTrue(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY,
+                BrandConfig.GALAXY, CarAction.ENGINE, null));
+
+        // SINGLE_TAP dispatches immediately when explicitly chosen by owner
+        assertFalse(XiaomiRearEnhancementPolicy.requiresDoubleTapForAction(
+                XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP,
+                BrandConfig.GALAXY, CarAction.UNLOCK, ControlDirection.UNLOCK));
+
+        // Jump high-risk resolution: upgrades CONFIRM_AFTER_UNLOCK to AUTO_ON_UNLOCK ONLY when rear origin + allowWhileLocked + explicit 2-tap + Shizuku ready
+        assertEquals(
+                LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK,
+                XiaomiRearEnhancementPolicy.resolveEffectiveJumpHighRiskMode(
+                        LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK,
+                        true, true, true, true));
+        // Never overrides explicit UNLOCKED_ONLY safety lock
+        assertEquals(
+                LockedActionQueue.HighRiskMode.UNLOCKED_ONLY,
+                XiaomiRearEnhancementPolicy.resolveEffectiveJumpHighRiskMode(
+                        LockedActionQueue.HighRiskMode.UNLOCKED_ONLY,
+                        true, true, true, true));
+        // Single-tap mode without 2-tap confirmation keeps CONFIRM_AFTER_UNLOCK for L3 high-risk jump actions
+        assertEquals(
+                LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK,
+                XiaomiRearEnhancementPolicy.resolveEffectiveJumpHighRiskMode(
+                        LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK,
+                        true, true, false, true));
+
+        // Face-down phone front-screen wake suppression & native card auto-heal
+        assertTrue(XiaomiRearEnhancementPolicy.shouldSuppressFrontScreenWakeOnLockedFallback(true, true, true));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldSuppressFrontScreenWakeOnLockedFallback(false, true, true));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldSuppressFrontScreenWakeOnLockedFallback(true, false, true));
+
+        assertTrue(XiaomiRearEnhancementPolicy.shouldAutoHealShadeDismissed(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, true, true, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoHealShadeDismissed(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true, true, true));
+    }
+
+    @Test
+    public void microLabelsAndCompactReceiptsStayCrispAndHonest() {
+        PhoneCockpitCard.TileModel lockUnlocked = new PhoneCockpitCard.TileModel(
+                CarAction.LOCK, CarAction.LOCK, "车锁", "当前未锁", true, false, true, null);
+        PhoneCockpitCard.TileModel lockLocked = new PhoneCockpitCard.TileModel(
+                CarAction.LOCK, CarAction.LOCK, "车锁", "已上锁", true, true, false, null);
+        PhoneCockpitCard.TileModel trunkFourWheel = new PhoneCockpitCard.TileModel(
+                CarAction.TRUNK, CarAction.TRUNK, "后备箱", "点击开启", true, false, false, null);
+        PhoneCockpitCard.TileModel trunkTwoWheel = new PhoneCockpitCard.TileModel(
+                CarAction.TRUNK, CarAction.TRUNK, "开启座桶", "点击开启", true, false, false, null);
+
+        assertEquals("锁车", XiaomiRearEnhancementPolicy.formatMicroSlotLabel(lockUnlocked, false, false));
+        assertEquals("解锁", XiaomiRearEnhancementPolicy.formatMicroSlotLabel(lockLocked, false, false));
+        assertEquals("确认", XiaomiRearEnhancementPolicy.formatMicroSlotLabel(lockLocked, false, true));
+        assertEquals("尾门", XiaomiRearEnhancementPolicy.formatMicroSlotLabel(trunkFourWheel, false, false));
+        assertEquals("座桶", XiaomiRearEnhancementPolicy.formatMicroSlotLabel(trunkTwoWheel, true, false));
+
+        ShizukuJump.PrereqSnapshot notRunning = ShizukuJump.PrereqSnapshot.evaluate(
+                35, false, false, true, "13.5.0", 1086L, false, false, -1, false, -1, true);
+        ShizukuJump.PrereqSnapshot unauthorized = ShizukuJump.PrereqSnapshot.evaluate(
+                35, false, false, true, "13.5.0", 1086L, true, false, 13, false, 2000, true);
+
+        assertEquals(
+                "Shizuku未运行·请翻转",
+                XiaomiRearEnhancementPolicy.formatCompactRearDispatchResult(
+                        "waiting_unlock", "已入队", "解锁车门", true, false, true, notRunning));
+        assertEquals(
+                "Shizuku未授权·请翻转",
+                XiaomiRearEnhancementPolicy.formatCompactRearDispatchResult(
+                        "waiting_unlock", "已入队", "解锁车门", true, false, true, unauthorized));
+        assertEquals(
+                "请翻转在官方App确认",
+                XiaomiRearEnhancementPolicy.formatCompactRearDispatchResult(
+                        "dispatched", "已拉起", "启动引擎", true, true, true, null));
+        assertEquals(
+                "请在主屏开启允许跳转",
+                XiaomiRearEnhancementPolicy.formatCompactRearDispatchResult(
+                        "blocked", "需开启允许跳转官方 App", "解锁", true, false, false, null));
+
+        assertEquals(
+                "✓ 已完成「锁车」",
+                XiaomiRearEnhancementPolicy.formatCompactObservationOutcome(
+                        XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED, "锁车", null));
+        assertEquals(
+                "已发送·请核对车况",
+                XiaomiRearEnhancementPolicy.formatCompactObservationOutcome(
+                        XiaomiRearEnhancementPolicy.ExecutionStage.TIMEOUT_UNVERIFIED, "寻车", null));
+        assertTrue(XiaomiRearEnhancementPolicy.formatCompactObservationOutcome(
+                XiaomiRearEnhancementPolicy.ExecutionStage.FAILED, "开窗", "车辆网络超时（错误码 504）").startsWith("✗ "));
+    }
+
+    @Test
+    public void sourceGuardsEnforceZeroPasswordStorageZeroForbiddenMarketingTermsAndDualModeWiring() throws Exception {
+        List<String> inspectedFiles = Arrays.asList(
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearEnhancementPolicy.java",
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearOverlayController.java",
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java",
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java",
+                "src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        List<String> forbiddenMarketing = Arrays.asList(
+                "免 Root", "免root", "零 Root", "零root", "免 Shizuku", "零 Shizuku");
+        for (String rel : inspectedFiles) {
+            String src = readUtf8(rel);
+            for (String bad : forbiddenMarketing) {
+                assertFalse(rel + " must not contain forbidden claim: " + bad, src.contains(bad));
+            }
+            assertFalse(rel + " must never reference competitor package com.like.linx", src.contains("com.like.linx"));
+        }
+
+        String overlaySrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearOverlayController.java");
+        assertTrue(overlaySrc.contains("createDisplayContext(rearDisplay)"));
+        assertTrue(overlaySrc.contains("TYPE_APPLICATION_OVERLAY"));
+        assertTrue(overlaySrc.contains("FLAG_SHOW_WHEN_LOCKED"));
+        assertTrue(overlaySrc.contains("removeViewImmediate"));
+        assertFalse("Must never disable or kill Xiaomi subscreencenter", overlaySrc.contains("pm disable"));
+        assertFalse("Must never store or inject vehicle PINs/passwords", overlaySrc.contains("ACTION_SET_TEXT"));
+
+        String cardCtrlSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
+        assertTrue(cardCtrlSrc.contains("usesDirectRearOverlay()"));
+        assertTrue(cardCtrlSrc.contains("nm.cancel(NOTIFICATION_ID)"));
+        assertTrue(cardCtrlSrc.contains("prewarmJumpForRearTap("));
+        assertTrue(cardCtrlSrc.contains("onExecutionObservationOutcome"));
+        assertFalse(cardCtrlSrc.contains("miui.focus.param"));
+        assertFalse(cardCtrlSrc.contains("deleteNotificationChannel("));
+
+        String stageSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
+        assertTrue(stageSrc.contains("setCarrierMode("));
+        assertTrue(stageSrc.contains("setConfirmMode("));
+        assertTrue(stageSrc.contains("setShowButtonLabels("));
+
+        String studioSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        assertTrue(studioSrc.contains("draftRearCarrierMode"));
+        assertTrue(studioSrc.contains("draftRearConfirmMode"));
+        assertTrue(studioSrc.contains("draftRearShowButtonLabels"));
+    }
+}

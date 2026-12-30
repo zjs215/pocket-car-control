@@ -146,6 +146,11 @@ final class WearDialStudioDialog {
     private Switch rearDoubleTapSwitch;
     private Switch rearAllowLockedSwitch;
     private Switch rearButtonBgSwitch;
+    private Switch rearButtonLabelSwitch;
+    private Switch rearQuietShadeSwitch;
+    private LinearLayout rearQuietShadeRow;
+    private final List<Button> rearCarrierModeButtons = new ArrayList<>(2);
+    private final List<Button> rearConfirmModeButtons = new ArrayList<>(3);
     private final List<Button> rearBgButtons = new ArrayList<>(3);
     private final List<Button> rearLensModeButtons = new ArrayList<>(3);
     private final List<Button> rearLensScaleButtons = new ArrayList<>(3);
@@ -158,6 +163,12 @@ final class WearDialStudioDialog {
     private boolean draftRearDoubleTap = true;
     private boolean draftRearAllowLocked;
     private boolean draftRearShowButtonBg = true;
+    private boolean draftRearShowButtonLabels = false;
+    private boolean draftRearQuietShade = false;
+    private XiaomiRearEnhancementPolicy.CarrierMode draftRearCarrierMode =
+            XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
+    private XiaomiRearEnhancementPolicy.ConfirmMode draftRearConfirmMode =
+            XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP;
     private XiaomiRearScreenModel.BackgroundStyle draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
     private XiaomiRearScreenModel.LensRingMode draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
     private XiaomiRearScreenModel.LensRingScale draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
@@ -283,9 +294,14 @@ final class WearDialStudioDialog {
             XiaomiRearScreenModel.Config rearCfg = rearCtrl.currentConfig();
             this.draftRearEnabled = rearCfg.enabled();
             this.draftRearPreviewPage = rearCfg.previewPageEnabled();
-            this.draftRearDoubleTap = rearCfg.doubleTapConfirm();
+            XiaomiRearEnhancementPolicy.EnhancementOptions rearEnh = rearCtrl.currentEnhancementOptions();
+            this.draftRearCarrierMode = rearEnh.carrierMode();
+            this.draftRearConfirmMode = rearEnh.confirmMode();
+            this.draftRearDoubleTap = rearEnh.confirmMode() != XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP;
             this.draftRearAllowLocked = rearCfg.allowWhileLocked();
             this.draftRearShowButtonBg = rearCfg.showButtonBackground();
+            this.draftRearShowButtonLabels = rearEnh.showButtonLabels();
+            this.draftRearQuietShade = rearEnh.quietShadeNotice();
             this.draftRearBgStyle = rearCfg.backgroundStyle();
             this.draftRearLensRingMode = rearCfg.lensRingMode();
             this.draftRearLensRingScale = rearCfg.lensRingScale();
@@ -622,6 +638,38 @@ final class WearDialStudioDialog {
         }
         ui.add(rearScreenCard, rearBgRow, 6);
 
+        ui.add(rearScreenCard, ui.text("背屏运行形态（可自由切换）", 12, PhoneUiKit.MUTED, false), 8);
+        LinearLayout rearCarrierRow = ui.row();
+        XiaomiRearEnhancementPolicy.CarrierMode[] carrierModes = XiaomiRearEnhancementPolicy.CarrierMode.values();
+        for (int i = 0; i < carrierModes.length; i++) {
+            XiaomiRearEnhancementPolicy.CarrierMode cm = carrierModes[i];
+            Button pill = compactPillButton(cm.label, () -> {
+                draftRearCarrierMode = cm;
+                if (cm.usesDirectRearOverlay()
+                        && !XiaomiRearOverlayController.canDrawRearOverlay(activity)
+                        && !XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity)) {
+                    toast.accept("无通知直显保存后需开启「悬浮窗」与澎湃「锁屏显示」权限");
+                }
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            rearCarrierRow.addView(pill, lp);
+            rearCarrierModeButtons.add(pill);
+        }
+        ui.add(rearScreenCard, rearCarrierRow, 6);
+
+        rearQuietShadeSwitch = ui.styledSwitch("弱化主屏通知栏存在感");
+        rearQuietShadeRow = buildInlineSwitchRow(
+                "弱化主屏通知栏存在感",
+                "原生卡片模式下折叠精简主屏通知文案（若完全不需要常驻通知栏可切至「无通知直显」）",
+                rearQuietShadeSwitch,
+                checked -> {
+                    draftRearQuietShade = checked;
+                    refreshUiState();
+                });
+        ui.add(rearScreenCard, rearQuietShadeRow, 8);
+
         rearButtonBgSwitch = ui.styledSwitch("显示按钮背景");
         ui.add(rearScreenCard, buildInlineSwitchRow(
                 "显示快捷按钮背景",
@@ -629,6 +677,16 @@ final class WearDialStudioDialog {
                 rearButtonBgSwitch,
                 checked -> {
                     draftRearShowButtonBg = checked;
+                    refreshUiState();
+                }), 8);
+
+        rearButtonLabelSwitch = ui.styledSwitch("显示按钮短标签");
+        ui.add(rearScreenCard, buildInlineSwitchRow(
+                "显示按钮 2 字短标签",
+                "在背屏快捷图标下方叠加「解锁 / 锁车 / 空调 / 寻车」精简文字，关闭则保持纯图标",
+                rearButtonLabelSwitch,
+                checked -> {
+                    draftRearShowButtonLabels = checked;
                     refreshUiState();
                 }), 8);
 
@@ -1117,13 +1175,33 @@ final class WearDialStudioDialog {
             rearSlotButtons.add(slotBtn);
         }
         ui.add(rearQuickSlotsCard, rearSlotsRow, 6);
+        ui.add(rearQuickSlotsCard, ui.text("防误触确认档位", 12, PhoneUiKit.MUTED, false), 8);
+        LinearLayout rearConfirmRow = ui.row();
+        XiaomiRearEnhancementPolicy.ConfirmMode[] confirmModes = XiaomiRearEnhancementPolicy.ConfirmMode.values();
+        for (int i = 0; i < confirmModes.length; i++) {
+            XiaomiRearEnhancementPolicy.ConfirmMode fm = confirmModes[i];
+            Button pill = compactPillButton(fm.label, () -> {
+                draftRearConfirmMode = fm;
+                draftRearDoubleTap = fm != XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP;
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            rearConfirmRow.addView(pill, lp);
+            rearConfirmModeButtons.add(pill);
+        }
+        ui.add(rearQuickSlotsCard, rearConfirmRow, 6);
+
         rearDoubleTapSwitch = ui.styledSwitch("防误触双击确认");
         ui.add(rearQuickSlotsCard, buildInlineSwitchRow(
-                "防误触双击确认（推荐）",
-                "背屏点按控车键后 3.5 秒内再点一次才下发，防止手机反扣桌面误触",
+                "防误触二次确认总开关",
+                "开启支持全部双击或仅高风险双击，关闭后单击立即直发",
                 rearDoubleTapSwitch,
                 checked -> {
                     draftRearDoubleTap = checked;
+                    draftRearConfirmMode = checked
+                            ? XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP
+                            : XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP;
                     refreshUiState();
                 }), 8);
         rearAllowLockedSwitch = ui.styledSwitch("锁屏允许背屏直控");
@@ -1567,9 +1645,13 @@ final class WearDialStudioDialog {
         }
         draftClearCustomImage = false;
         if (rearScreenSupported) {
+            draftRearCarrierMode = XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
+            draftRearConfirmMode = XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP;
             draftRearDoubleTap = true;
             draftRearAllowLocked = false;
             draftRearShowButtonBg = true;
+            draftRearShowButtonLabels = false;
+            draftRearQuietShade = false;
             draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
             draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
             draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
@@ -1628,15 +1710,24 @@ final class WearDialStudioDialog {
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
         if (rearScreenSupported && rearCtrl != null) {
             rearCtrl.setPreviewPageEnabled(draftRearPreviewPage);
-            rearCtrl.setDoubleTapConfirm(draftRearDoubleTap);
+            rearCtrl.setCarrierMode(draftRearCarrierMode);
+            rearCtrl.setConfirmMode(draftRearConfirmMode);
             rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
             rearCtrl.setBackgroundStyle(draftRearBgStyle);
             rearCtrl.setShowButtonBackground(draftRearShowButtonBg);
+            rearCtrl.setShowButtonLabels(draftRearShowButtonLabels);
+            rearCtrl.setQuietShadeNotice(draftRearQuietShade);
             rearCtrl.setLensRingMode(draftRearLensRingMode);
             rearCtrl.setLensRingScale(draftRearLensRingScale);
             rearCtrl.setLensRingOffset(draftRearLensRingOffset);
             rearCtrl.setPreferredSlots(draftRearSlots);
             rearCtrl.setEnabled(draftRearEnabled);
+            if (draftRearEnabled
+                    && draftRearCarrierMode.usesDirectRearOverlay()
+                    && !XiaomiRearOverlayController.canDrawRearOverlay(activity)
+                    && !XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity)) {
+                ForegroundLaunchPolicy.openOverlayPermissionSettings(activity, toast);
+            }
         }
 
         List<String> orderIds = new ArrayList<>(draftOrder.size());
@@ -2066,9 +2157,13 @@ final class WearDialStudioDialog {
     private void updateNeutralResetButtonState() {
         if (neutralResetButton == null) return;
         boolean rearAtDefault = !rearScreenSupported
-                || (draftRearDoubleTap
+                || (draftRearCarrierMode == XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD
+                && draftRearConfirmMode == XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP
+                && draftRearDoubleTap
                 && !draftRearAllowLocked
                 && draftRearShowButtonBg
+                && !draftRearShowButtonLabels
+                && !draftRearQuietShade
                 && draftRearBgStyle == XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW
                 && draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.AUTO
                 && draftRearLensRingScale == XiaomiRearScreenModel.LensRingScale.STANDARD
@@ -2197,9 +2292,26 @@ final class WearDialStudioDialog {
             }
             if (rearEnabledSwitch != null) rearEnabledSwitch.setChecked(draftRearEnabled);
             if (rearPreviewPageSwitch != null) rearPreviewPageSwitch.setChecked(draftRearPreviewPage);
-            if (rearDoubleTapSwitch != null) rearDoubleTapSwitch.setChecked(draftRearDoubleTap);
+            if (rearDoubleTapSwitch != null) {
+                rearDoubleTapSwitch.setChecked(
+                        draftRearConfirmMode != XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP);
+            }
             if (rearAllowLockedSwitch != null) rearAllowLockedSwitch.setChecked(draftRearAllowLocked);
             if (rearButtonBgSwitch != null) rearButtonBgSwitch.setChecked(draftRearShowButtonBg);
+            if (rearButtonLabelSwitch != null) rearButtonLabelSwitch.setChecked(draftRearShowButtonLabels);
+            if (rearQuietShadeSwitch != null) rearQuietShadeSwitch.setChecked(draftRearQuietShade);
+            if (rearQuietShadeRow != null) {
+                rearQuietShadeRow.setVisibility(
+                        draftRearCarrierMode.requiresOngoingNotification() ? View.VISIBLE : View.GONE);
+            }
+            XiaomiRearEnhancementPolicy.CarrierMode[] cModes = XiaomiRearEnhancementPolicy.CarrierMode.values();
+            for (int i = 0; i < rearCarrierModeButtons.size() && i < cModes.length; i++) {
+                rearCarrierModeButtons.get(i).setActivated(cModes[i] == draftRearCarrierMode);
+            }
+            XiaomiRearEnhancementPolicy.ConfirmMode[] fModes = XiaomiRearEnhancementPolicy.ConfirmMode.values();
+            for (int i = 0; i < rearConfirmModeButtons.size() && i < fModes.length; i++) {
+                rearConfirmModeButtons.get(i).setActivated(fModes[i] == draftRearConfirmMode);
+            }
             XiaomiRearScreenModel.BackgroundStyle[] bgStyles = XiaomiRearScreenModel.BackgroundStyle.values();
             for (int i = 0; i < rearBgButtons.size() && i < bgStyles.length; i++) {
                 rearBgButtons.get(i).setActivated(bgStyles[i] == draftRearBgStyle);
@@ -3251,7 +3363,7 @@ final class WearDialStudioDialog {
                     WearDialStudioModel.HotspotTarget.HERO_METRIC);
 
             String motionPart = reading.motion().isEmpty() ? "已驻车" : reading.motion();
-            String tapModePart = draftRearDoubleTap ? "双击防误触" : "单击直发";
+            String tapModePart = draftRearConfirmMode.label;
             String rearSubtitle = draftMinimalMeta ? tapModePart : (motionPart + " · " + tapModePart);
             float refR = 8.0f * d;
             float subMaxW = Math.max(44f * d, fullAvailW - refR * 2f - 7f * d);
@@ -3329,11 +3441,13 @@ final class WearDialStudioDialog {
                 }
 
                 Bitmap slotIcon = (tile != null && rearCtrl != null)
-                        ? rearCtrl.renderSlotIconBitmap(tile, officialIcons, state)
+                        ? rearCtrl.renderSlotIconBitmap(tile, officialIcons, state, draftRearShowButtonLabels, false)
                         : null;
 
                 if (slotIcon != null && !slotIcon.isRecycled()) {
-                    float iconSide = Math.min(18.0f * d, btnH * 0.54f);
+                    float iconSide = draftRearShowButtonLabels
+                            ? Math.min(25.5f * d, btnH * 0.78f)
+                            : Math.min(18.0f * d, btnH * 0.54f);
                     float ix = rect.centerX() - iconSide * 0.5f;
                     float iy = rect.centerY() - iconSide * 0.5f;
                     rearSubRect.set(ix, iy, ix + iconSide, iy + iconSide);
