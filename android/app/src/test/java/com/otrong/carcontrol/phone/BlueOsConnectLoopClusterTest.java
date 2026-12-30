@@ -109,6 +109,9 @@ public final class BlueOsConnectLoopClusterTest {
         registry.recordHello(session, "1.1.0", false);
         assertNotNull("First status reply after compact 20B hello-reply must carry theme",
                 registry.filterUnchangedBlueOsStateTheme(session, new JSONObject(theme.toString())));
+        assertNotNull("A duplicate request before transport completion must still include the theme",
+                registry.filterUnchangedBlueOsStateTheme(session, theme));
+        registry.recordBlueOsTheme(session, theme);
         assertNull("Subsequent routine status replies must deduplicate unchanged theme",
                 registry.filterUnchangedBlueOsStateTheme(session, new JSONObject(theme.toString())));
     }

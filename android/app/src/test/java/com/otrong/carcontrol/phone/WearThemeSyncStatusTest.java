@@ -124,9 +124,10 @@ public class WearThemeSyncStatusTest {
                 .forWearableSync(ThemeConfig.Variant.DAY)
                 .json()
                 .put(ThemeConfig.FOLLOW_TOKEN, SELECTION);
-        String pushed = BandMessage.configPush(
+        String pushed = new WearConfig(
                 BandMessage.TRIGGER_DIALOG, true, new JSONObject().put("rev", 1),
-                "GALAXY", "吉利银河", themeJson);
+                "GALAXY", "吉利银河", themeJson, null, "", "")
+                .encode(WearConfig.Target.WATCH).text();
         JSONObject parsedPush = new JSONObject(pushed);
         assertEquals("config", parsedPush.getString("type"));
         assertEquals("bamboo", parsedPush.getJSONObject("theme").getJSONObject("online").getString("id"));
@@ -161,9 +162,10 @@ public class WearThemeSyncStatusTest {
         assertFalse("BlueOS Lite state reply must strip theme object", stateReply.has("theme"));
         assertTrue(stateReply.getJSONObject("bandDisplay").getBoolean("twoPage"));
 
-        String liteConfig = BandMessage.configPush(
+        String liteConfig = new WearConfig(
                 BandMessage.TRIGGER_LONG_PRESS, true, new JSONObject().put("rev", 2),
-                "BYD", "比亚迪", null, bandDisplay);
+                "BYD", "比亚迪", null, bandDisplay, "", "")
+                .encode(WearConfig.Target.BLUE_OS_LITE).text();
         JSONObject parsedLiteConfig = new JSONObject(liteConfig);
         assertFalse(parsedLiteConfig.has("theme"));
         assertTrue(parsedLiteConfig.getJSONObject("bandDisplay").getBoolean("twoPage"));
