@@ -3313,85 +3313,59 @@ public final class GarageApp extends Application {
                 return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
             }
         }
-        String notice = actions.liveControlNotice(pause, true);
-        JSONObject blocked = new JSONObject();
-        JSONObject directions = new JSONObject();
+        String initialNotice = actions.liveControlNotice(pause, true);
         Map<CarAction, BrandAdapter.Control> controls = widgets.resolve();
-        if (notice.isEmpty() && controls.isEmpty() && widgets.isStrictRefreshStale()) {
-            notice = "请在手机或表端刷新" + brand.name + "车况";
-        }
         Set<CarAction> busy = EnumSet.noneOf(CarAction.class);
-        if (notice.isEmpty()) {
+        if (initialNotice.isEmpty()) {
             for (var entry : controls.entrySet()) {
                 if (actions.wearFunctionPending(entry.getKey(), entry.getValue())) busy.add(entry.getKey());
             }
         }
-        putControlDisplay(response, brand, controls, brand == BrandConfig.LYNKCO, busy, switchStateCheck);
-        JSONArray tapActions = new JSONArray();
-        for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
-            String id = entry.getKey().id;
-            BrandAdapter.Control control = entry.getValue();
-            boolean directionBlocked = !switchStateCheck && isDirectionUnknownBlock(control);
-            if (control.ready() || directionBlocked) {
-                BrandAdapter.Target target = control.target();
-                if (entry.getKey() == CarAction.LOCK) response.put("lockState", target.lockState());
-                if (control.wearDirection() != null) directions.put(id, control.wearDirection().id);
-                if (control.statelessTap() && (entry.getKey().isWindow() || entry.getKey().isSwitch())) {
-                    tapActions.put(id);
-                }
-            }
-            if (!notice.isEmpty()) continue;
-            if (busy.contains(entry.getKey())) blocked.put(id, ActionRouter.ControlPause.FUNCTION.message);
-            else if (control.ready() || directionBlocked) available.put(id);
-            else blocked.put(id, ControlPolicy.decorateWearDirectionBlockReason(
-                    control.blockedReason(), isDirectionUnknownBlock(control), switchStateCheck));
+        boolean dialDisablesCar = dialSnapshot != null && dialSnapshot.brandProfile().carMode().disablesCarImage();
+        Map<String, CarImage.Packaged> icons = includeRasterAssets
+                ? widgets.controlIcons(controls, themeDay)
+                : Map.of();
+        CarImage.Packaged wearCarImage = (includeRasterAssets && !dialDisablesCar
+                && overrideCarImage == null && antiCrossover.allowCacheWrite())
+                ? widgets.carImageForWear(velaLiteSession)
+                : null;
+        boolean hasFullCarImage = includeRasterAssets && velaLiteSession && wearCarImage == null
+                && widgets.carImage() != null;
+        boolean hasUpdatedReading = includeRasterAssets && widgets.read().updatedAt() > 0;
+        boolean hasRetainedDisplay = includeRasterAssets && widgets.retainedDisplayCarImage() != null;
+        boolean primaryRefreshing = includeRasterAssets && widgets.isPrimaryCarImageRefreshing();
+
+        WearWireState.CarImageLogDecision logDecision = WearWireState.populateLiveControlsAndAssets(
+                response,
+                available,
+                new WearWireState.LiveControlsInput(
+                        brand,
+                        controls,
+                        busy,
+                        initialNotice,
+                        widgets.isStrictRefreshStale(),
+                        switchStateCheck,
+                        pause,
+                        widgets.showsLastReading(),
+                        includeRasterAssets,
+                        velaLiteSession,
+                        antiCrossover.allowCacheWrite(),
+                        dialDisablesCar,
+                        cardDisablesCar,
+                        icons,
+                        overrideCarImage,
+                        wearCarImage,
+                        hasFullCarImage,
+                        hasUpdatedReading,
+                        hasRetainedDisplay,
+                        primaryRefreshing,
+                        loggedMissingCarImage));
+        loggedMissingCarImage = logDecision.nextLoggedMissingCarImage();
+        if (logDecision.emitMissingEvent()) {
+            appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
         }
-        if (tapActions.length() > 0) response.put("tapActions", tapActions);
-        if (!notice.isEmpty()) response.put("controlNotice", notice);
-        if (blocked.length() > 0) response.put("blocked", blocked);
-        if (includeRasterAssets) {
-            Map<String, CarImage.Packaged> icons = widgets.controlIcons(controls, themeDay);
-            if (!icons.isEmpty()) {
-                JSONObject actionIcons = new JSONObject();
-                for (Map.Entry<String, CarImage.Packaged> icon : icons.entrySet()) {
-                    CarImage.Packaged packaged = icon.getValue();
-                    actionIcons.put(icon.getKey(), new JSONArray().put(packaged.hash()).put(packaged.chunks().size()));
-                }
-                response.put("actionIcons", actionIcons);
-            }
-            if (dialSnapshot.brandProfile().carMode().disablesCarImage()) {
-                response.put("noCarImage", true);
-            } else if (overrideCarImage != null) {
-                loggedMissingCarImage = false;
-                response.put("carImageHash", overrideCarImage.hash())
-                        .put("carImageChunks", overrideCarImage.chunks().size());
-            } else if (!antiCrossover.allowCacheWrite()) {
-                response.put("noCarImage", true);
-            } else {
-                CarImage.Packaged carImage = widgets.carImageForWear(velaLiteSession);
-                if (carImage != null) {
-                    loggedMissingCarImage = false;
-                    response.put("carImageHash", carImage.hash()).put("carImageChunks", carImage.chunks().size());
-                } else if (velaLiteSession && widgets.carImage() != null) {
-                    response.put("noCarImage", true);
-                } else {
-                    if (cardDisablesCar) {
-                        response.put("noCarImage", true);
-                    }
-                    if (!loggedMissingCarImage && widgets.read().updatedAt() > 0
-                            && widgets.retainedDisplayCarImage() == null
-                            && !widgets.isPrimaryCarImageRefreshing()) {
-                        loggedMissingCarImage = true;
-                        appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
-                    }
-                }
-            }
-        }
-        response.put("controlDirections", directions)
-                .put("vehicleCached", widgets.showsLastReading())
-                .put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
-                .put("controlPending", pause != ActionRouter.ControlPause.NONE);
-        return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+        return WearDialConfig.applyToWireReply(
+                brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
     }
 
     JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {
@@ -3407,7 +3381,7 @@ public final class GarageApp extends Application {
 
     static JSONObject applyBlueOsHelloFields(JSONObject hello, JSONObject sanitizedTheme, JSONObject bandDisplayJson)
             throws JSONException {
-        return applyBlueOsHelloFields(hello, sanitizedTheme, bandDisplayJson, false);
+        return WearWireState.applyBlueOsHelloFields(hello, sanitizedTheme, bandDisplayJson, false);
     }
 
     static JSONObject applyBlueOsHelloFields(
@@ -3415,96 +3389,34 @@ public final class GarageApp extends Application {
             JSONObject sanitizedTheme,
             JSONObject bandDisplayJson,
             boolean liteSession) throws JSONException {
-        hello.remove("autoExitSeconds");
-        JSONArray features = new JSONArray().put("confirm").put("cancel").put("refresh");
-        if (!liteSession) {
-            features.put(ThemeConfig.FEATURE);
-        }
-        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE).put(BandMessage.SWITCH_VEHICLE_FEATURE);
-        hello.put("features", features);
-        if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
-        else hello.remove("theme");
-        if (bandDisplayJson != null) hello.put("bandDisplay", bandDisplayJson);
-        else hello.remove("bandDisplay");
-        return hello;
+        return WearWireState.applyBlueOsHelloFields(hello, sanitizedTheme, bandDisplayJson, liteSession);
     }
 
     static JSONObject compactBlueOsHelloReplyFor20B(JSONObject hello) {
-        if (hello == null) return null;
-        hello.remove("dial");
-        hello.remove("theme");
-        hello.remove("bandDisplay");
-        hello.remove("haptics");
-        hello.remove("trigger");
-        hello.remove("vehicleType");
-        hello.remove("autoExitSeconds");
-        return hello;
+        return WearWireState.compactBlueOsHelloReplyFor20B(hello);
     }
 
     static boolean isBlueOsCompactConfirmReply(JSONObject reply) {
-        return reply != null
-                && "confirm".equals(reply.optString("status"))
-                && !reply.optString("token").isEmpty();
+        return WearWireState.isBlueOsCompactConfirmReply(reply);
     }
 
     static JSONObject applyBlueOsStateFields(JSONObject response, JSONObject sanitizedTheme, JSONObject bandDisplayJson)
             throws JSONException {
-        response.remove("actionIcons");
-        response.remove("carImageHash");
-        response.remove("carImageChunks");
-        response.remove("carCropHash");
-        response.remove("carCropChunks");
-        response.remove("noCarImage");
-        response.remove("autoExitSeconds");
-        response.remove("mode");
-        response.remove("switchStateCheck");
-        response.remove("brandControls");
-        response.remove("refreshBeforePrepare");
-        if ("ready".equals(response.optString("status"))
-                && "已读取手机车况".equals(response.optString("message"))) {
-            response.remove("message");
-        }
-        WearVehicleSwitchProtocol.compactVehiclesForBle(response);
-        if (sanitizedTheme != null) response.put("theme", sanitizedTheme);
-        else response.remove("theme");
-        response.put("bandDisplay", bandDisplayJson);
-        return response;
+        return WearWireState.applyBlueOsStateFields(response, sanitizedTheme, bandDisplayJson);
     }
 
     static boolean isDirectionUnknownBlock(BrandAdapter.Control control) {
-        return control != null && !control.ready() && control.target() != null
-                && ("unknown".equals(control.slotState())
-                || (control.blockedReason() != null && control.blockedReason().contains("方向")));
+        return WearWireState.isDirectionUnknownBlock(control);
     }
 
     private static void putControlDisplay(JSONObject response, Map<CarAction, BrandAdapter.Control> controls,
                                           boolean lynk, Set<CarAction> busy, boolean switchStateCheck) throws JSONException {
-        putControlDisplay(response, null, controls, lynk, busy, switchStateCheck);
+        WearWireState.putControlDisplay(response, null, controls, lynk, busy, switchStateCheck);
     }
 
     static void putControlDisplay(JSONObject response, BrandConfig brand,
-                                          Map<CarAction, BrandAdapter.Control> controls,
-                                          boolean lynk, Set<CarAction> busy, boolean switchStateCheck) throws JSONException {
-        JSONArray mapped = new JSONArray();
-        JSONObject labels = new JSONObject();
-        JSONObject states = new JSONObject();
-        for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
-            CarAction action = entry.getKey();
-            String id = action.id;
-            BrandAdapter.Control control = entry.getValue();
-            mapped.put(id);
-            if (!control.slotLabel().isEmpty()) {
-                labels.put(id, control.slotLabel());
-            } else if (brand != null && brand.canonicalControlAction(action) != action) {
-                String fallbackLabel = brand.defaultActionLabel(action);
-                if (!fallbackLabel.isEmpty()) labels.put(id, fallbackLabel);
-            }
-            boolean directionBlocked = !switchStateCheck && isDirectionUnknownBlock(control);
-            String state = busy.contains(entry.getKey()) ? "loading" : (directionBlocked ? "" : control.slotState());
-            if (!state.isEmpty()) states.put(id, state);
-        }
-        response.put("mapped", mapped);
-        if (lynk || labels.length() > 0) response.put("controlLabels", labels);
-        if (states.length() > 0) response.put("controlStates", states);
+                                  Map<CarAction, BrandAdapter.Control> controls,
+                                  boolean lynk, Set<CarAction> busy, boolean switchStateCheck) throws JSONException {
+        WearWireState.putControlDisplay(response, brand, controls, lynk, busy, switchStateCheck);
     }
 }
