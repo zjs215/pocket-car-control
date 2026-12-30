@@ -92,7 +92,7 @@ test('BlueOS resolveSquareWatchDialSpec isolates round watches and resolves squi
   assert.equal(phevHalo.badgeText, '电58% · 油88%')
 })
 
-test('BlueOS watch-square controller projects squareDial state and Garage/{index,lite}.ux obey 100% opaque Lite rule', () => {
+test('BlueOS watch-square controller projects squareDial state and both Garage pages bind the HUD layout', t => {
   const outbound = []
   const renders = []
   const ctrl = createGarageController({
@@ -111,6 +111,7 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
     onRender(s) { renders.push(s) }
   })
 
+  t.after(() => ctrl.onDestroy())
   ctrl.onShow()
   ctrl.onConnectionChange(true)
   const hello = outbound[0]
@@ -172,7 +173,4 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
   assert.match(indexUx, /isSquareHudLayout/)
   assert.match(liteUx, /squareHaloClass/)
   assert.match(liteUx, /isSquareHudLayout/)
-
-  const liteStyle = liteUx.split('<style>')[1].split('</style>')[0]
-  assert.equal(/rgba\s*\(/i.test(liteStyle), false)
 })

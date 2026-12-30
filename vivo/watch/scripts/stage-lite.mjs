@@ -34,6 +34,9 @@ export function stageVivoLiteBuild({ watchDir = DEFAULT_WATCH_DIR, stageDir } = 
   const stageGarage = path.join(stageSrc, 'Garage')
   fs.mkdirSync(stageGarage, { recursive: true })
   fs.copyFileSync(path.join(srcDir, 'Garage', 'lite.ux'), path.join(stageGarage, 'index.ux'))
+  for (const sheet of ['lite.css', 'round-dial.css', 'square-dial.css']) {
+    fs.copyFileSync(path.join(srcDir, 'Garage', sheet), path.join(stageGarage, sheet))
+  }
 
   const stageLib = path.join(stageSrc, 'lib')
   fs.cpSync(path.join(srcDir, 'lib'), stageLib, { recursive: true })

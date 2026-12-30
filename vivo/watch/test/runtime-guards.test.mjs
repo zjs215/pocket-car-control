@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { garageStyles } from './garage-styles.mjs'
 
 import {
   THEME_SCENES,
@@ -33,7 +34,7 @@ function stripComments(source) {
     .replace(/(^|[^:])\/\/.*$/gm, '$1')
 }
 
-test('BlueOS watch source files avoid forbidden runtime globals and unsupported CSS properties', () => {
+test('BlueOS watch source files avoid forbidden runtime globals', () => {
   const forbidden = [
     /\bglobalThis\b/,
     /\bBigInt\b/,
@@ -56,12 +57,14 @@ test('BlueOS watch source files avoid forbidden runtime globals and unsupported 
       assert.equal(pattern.test(stripped), false, `${rel} contains forbidden BlueOS global matching ${pattern}`)
     }
   }
+})
 
-  const uxText = fs.readFileSync(path.join(srcRoot, 'Garage/index.ux'), 'utf8')
-  const styleBlock = uxText.split('<style>')[1].split('</style>')[0]
-  const unsupportedCss = [/\bflex\s*:/, /\bflex-grow\s*:/, /\bflex-shrink\s*:/, /\bmin-height\s*:/, /\bmax-width\s*:/]
-  for (const rule of unsupportedCss) {
-    assert.equal(rule.test(styleBlock), false, `Garage/index.ux style contains unsupported BlueOS CSS ${rule}`)
+test('BlueOS loads both watch shapes without unsupported layout properties', () => {
+  for (const page of ['index.ux', 'lite.ux']) {
+    const css = garageStyles(srcRoot, page)
+    assert.match(css, /\.bezel-ring-underlay\s*\{/, page)
+    assert.match(css, /\.square-hud-label\s*\{/, page)
+    assert.doesNotMatch(css, /\b(?:flex|flex-grow|flex-shrink|min-height|max-width)\s*:/, page)
   }
 })
 

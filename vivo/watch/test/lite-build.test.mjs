@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { garageStyles } from './garage-styles.mjs'
 
 import { resolveActionIcon, resolveConfirmIcon } from '../src/lib/appearance.mjs'
 import {
@@ -31,12 +32,7 @@ function dirBytes(root) {
 
 test('Garage/lite.ux eliminates gradients, rgba alpha blending, wallpapers, and settings lists', () => {
   const liteUx = fs.readFileSync(path.join(srcRoot, 'Garage/lite.ux'), 'utf8')
-  const styleBlock = liteUx.split('<style>')[1].split('</style>')[0]
-  const unsupportedCss = [/\bflex\s*:/, /\bflex-grow\s*:/, /\bflex-shrink\s*:/, /\bmin-height\s*:/, /\bmax-width\s*:/]
-  for (const rule of unsupportedCss) {
-    assert.equal(rule.test(styleBlock), false, `Garage/lite.ux style contains unsupported BlueOS CSS ${rule}`)
-  }
-
+  const styleBlock = garageStyles(srcRoot, 'lite.ux')
   assert.equal(/linear-gradient\s*\(/i.test(styleBlock), false, 'Lite CSS must not use linear-gradient')
   assert.equal(/rgba\s*\(/i.test(styleBlock), false, 'Lite CSS must use 100% opaque solid colors without rgba()')
   assert.equal(liteUx.includes('<list'), false, 'Lite template must omit settings/theme <list> trees')
@@ -66,6 +62,8 @@ test('stageVivoLiteBuild strips ~450 KB of wallpaper/day assets while preserving
       fs.readFileSync(path.join(stageDir, 'src/Garage/index.ux'), 'utf8'),
       fs.readFileSync(path.join(srcRoot, 'Garage/lite.ux'), 'utf8')
     )
+
+    assert.equal(garageStyles(path.join(stageDir, 'src')), garageStyles(srcRoot, 'lite.ux'))
 
     assert.equal(fs.existsSync(path.join(stageDir, 'src/common/themes')), false)
     assert.equal(fs.existsSync(path.join(stageDir, 'src/common/day-icons')), false)
