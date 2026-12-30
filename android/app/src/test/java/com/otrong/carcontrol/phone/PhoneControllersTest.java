@@ -153,13 +153,6 @@ public final class PhoneControllersTest {
                 WearableSectionController.requiredWearCommunicationPermissions(30, false, false, true, true));
     }
 
-    @Test public void configBroadcastCoversVelaSppBlueOsAndZeppTransports() {
-        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.VELA));
-        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.SPP));
-        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.BLUEOS_BLE));
-        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.ZEPP_LOOPBACK));
-    }
-
     @Test public void sanitizeBlueOsThemeAndWirePayloadsExcludeBandAutoExitSeconds() throws Exception {
         JSONObject raw = new JSONObject()
                 .put("themeId", "ridge")

@@ -88,6 +88,54 @@ public class WearConfigBroadcastTest {
         assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(reconnected, theme));
     }
 
+    @Test public void stateAndHelloThemesAreAcknowledgedOnlyAfterTheCurrentSendSucceeds() throws Exception {
+        WearTransport.Session session = connect(ModuleRegistry.Wear.BLUEOS_BLE, "ble");
+        JSONObject day = new JSONObject().put("themeId", "sky").put("variant", "day");
+        JSONObject night = new JSONObject().put("themeId", "sky").put("variant", "night");
+        BandMessage.EncodedFrame hello = BandMessage.encodeReply("h1",
+                () -> BandMessage.helloReply("h1", "test").put("theme", day), error -> fail(error.toString()));
+        List<String> failures = new ArrayList<>();
+        link.sendFrame(session, hello, () -> delivered.add(session), failures::add);
+        assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(session, day));
+        transport.pending.remove("ble").fail().accept("not_connected");
+        assertEquals(List.of("not_connected"), failures);
+        assertTrue(delivered.isEmpty());
+        assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(session, day));
+
+        link.sendFrame(session, hello, () -> delivered.add(session), failures::add);
+        transport.pending.remove("ble").complete().run();
+        assertEquals(List.of(session), delivered);
+        assertNull(link.sessions().filterUnchangedBlueOsStateTheme(session, day));
+
+        BandMessage.EncodedFrame changed = BandMessage.encodeReply("s1",
+                () -> BandMessage.reply("s1", "ready", "").put("theme", night), error -> fail(error.toString()));
+        link.sendFrame(session, changed, null, failures::add);
+        assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(session, night));
+        transport.pending.remove("ble").complete().run();
+        assertNull(link.sessions().filterUnchangedBlueOsStateTheme(session, night));
+        assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(session, day));
+    }
+
+    @Test public void droppedOrRejectedFramesLeaveTheLastDeliveredThemeIntact() throws Exception {
+        WearTransport.Session session = connect(ModuleRegistry.Wear.BLUEOS_BLE, "ble");
+        JSONObject deliveredTheme = new JSONObject().put("themeId", "sky");
+        link.sessions().recordBlueOsTheme(session, deliveredTheme);
+        JSONObject large = new JSONObject().put("themeId", "ridge").put("extra", "山".repeat(800));
+        for (String message : List.of("ok", "大".repeat(800))) {
+            BandMessage.EncodedFrame frame = BandMessage.encodeReply("s1",
+                    () -> BandMessage.reply("s1", "ready", message).put("theme", large),
+                    error -> fail(error.toString()));
+            link.sendFrame(session, frame, null, reason -> fail(reason));
+            Pending attempt = transport.pending.remove("ble");
+            JSONObject received = new JSONObject(attempt.text());
+            assertFalse(received.has("theme"));
+            assertEquals(message.equals("ok") ? "" : "too_large", received.optString("error"));
+            attempt.complete().run();
+            assertNull(link.sessions().filterUnchangedBlueOsStateTheme(session, deliveredTheme));
+            assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(session, large));
+        }
+    }
+
     @Test public void watchUpdateFramesOnlyReachConfirmedSppSessions() {
         connect(ModuleRegistry.Wear.SPP, "watch");
         connect(ModuleRegistry.Wear.VELA, "vela");

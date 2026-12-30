@@ -633,13 +633,6 @@ final class WearLink {
                 hasBlueOsTarget());
     }
 
-    static boolean supportsConfigBroadcast(ModuleRegistry.Wear transport) {
-        return transport == ModuleRegistry.Wear.VELA
-                || transport == ModuleRegistry.Wear.SPP
-                || transport == ModuleRegistry.Wear.BLUEOS_BLE
-                || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK;
-    }
-
     void broadcastToWatchSpp(String frame) {
         for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
             if (session.transport() == ModuleRegistry.Wear.SPP) send(session, frame, ignored -> {});
@@ -647,27 +640,29 @@ final class WearLink {
     }
 
     void broadcastConfig(WearConfig config, Consumer<WearTransport.Session> onDelivered) throws JSONException {
-        Map<WearConfig.Target, WearConfig.Encoded> frames = new EnumMap<>(WearConfig.Target.class);
+        Map<WearConfig.Target, BandMessage.EncodedFrame> frames = new EnumMap<>(WearConfig.Target.class);
         for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
-            if (!supportsConfigBroadcast(session.transport())) continue;
             WearConfig.Target target = WearConfig.Target.forSession(session, sessionRegistry);
-            WearConfig.Encoded frame = frames.get(target);
+            BandMessage.EncodedFrame frame = frames.get(target);
             if (frame == null) {
                 frame = config.encode(target);
                 frames.put(target, frame);
             }
-            sendConfig(session, frame, onDelivered);
+            sendFrame(session, frame, onDelivered == null ? null : () -> onDelivered.accept(session), ignored -> {});
         }
     }
 
-    private void sendConfig(WearTransport.Session session, WearConfig.Encoded frame,
-                            Consumer<WearTransport.Session> onDelivered) {
+    void sendFrame(WearTransport.Session session, BandMessage.EncodedFrame frame,
+                   Runnable onComplete, Consumer<String> onFailure) {
+        if (session.transport() != ModuleRegistry.Wear.BLUEOS_BLE || frame.includedTheme() == null) {
+            send(session, frame.text(), onComplete, onFailure);
+            return;
+        }
+        // send() suppresses completions from a superseded connection.
         send(session, frame.text(), () -> {
-            if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
-                sessionRegistry.recordBlueOsTheme(session, frame.includedTheme());
-            }
-            if (onDelivered != null) onDelivered.accept(session);
-        }, ignored -> {});
+            sessionRegistry.recordBlueOsTheme(session, frame.includedTheme());
+            if (onComplete != null) onComplete.run();
+        }, onFailure);
     }
 
     void send(WearTransport.Session session, String text, Consumer<String> onFailure) {

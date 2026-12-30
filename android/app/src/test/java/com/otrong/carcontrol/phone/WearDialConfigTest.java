@@ -269,7 +269,7 @@ public final class WearDialConfigTest {
         int room = BandMessage.MAX_BYTES - state.toString().getBytes(StandardCharsets.UTF_8).length;
         state.put("message", "x".repeat(room));
         state.put("dial", snap.toDialJson(null, 4));
-        String encoded = BandMessage.encodeReply("big_001", () -> state, err -> fail(err.toString()));
+        String encoded = BandMessage.encodeReply("big_001", () -> state, err -> fail(err.toString())).text();
         assertTrue(encoded.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
         assertNull(new JSONObject(encoded).optJSONObject("dial"));
     }

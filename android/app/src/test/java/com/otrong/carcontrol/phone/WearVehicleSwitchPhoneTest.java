@@ -161,7 +161,7 @@ public final class WearVehicleSwitchPhoneTest {
         reply.put("message", "x".repeat(Math.max(1, overPad)));
         assertTrue(reply.toString().getBytes(StandardCharsets.UTF_8).length > BandMessage.MAX_BYTES);
 
-        String encoded = BandMessage.encodeReply("st_budget_1", () -> reply, err -> fail(err.toString()));
+        String encoded = BandMessage.encodeReply("st_budget_1", () -> reply, err -> fail(err.toString())).text();
         assertTrue(encoded.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
         JSONObject wire = new JSONObject(encoded);
         JSONArray wireVehicles = wire.getJSONArray("vehicles");

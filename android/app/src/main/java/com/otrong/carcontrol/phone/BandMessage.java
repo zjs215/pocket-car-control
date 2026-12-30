@@ -303,13 +303,19 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                         .put(ThemeConfig.FEATURE).put(BandDisplay.FEATURE).put(CONTROL_ICONS_FEATURE).put(THEME_ASSET_FEATURE).put(OPEN_PHONE_FEATURE));
     }
 
-    static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {
+    /** Theme metadata reflects the final wire payload after the size limit was applied. */
+    record EncodedFrame(String text, JSONObject includedTheme) {}
+
+    static EncodedFrame encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {
         try {
-            String text = WearReplyBudget.encode(builder.build());
-            return text != null ? text : errorReply(id, "too_large");
+            JSONObject payload = builder.build();
+            String text = WearReplyBudget.encode(payload);
+            return text == null
+                    ? new EncodedFrame(errorReply(id, "too_large"), null)
+                    : new EncodedFrame(text, payload.optJSONObject("theme"));
         } catch (JSONException | RuntimeException invalid) {
             onError.accept(invalid);
-            return errorReply(id, "internal");
+            return new EncodedFrame(errorReply(id, "internal"), null);
         }
     }
 

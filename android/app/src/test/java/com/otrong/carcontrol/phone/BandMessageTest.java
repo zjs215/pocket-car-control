@@ -66,9 +66,9 @@ public final class BandMessageTest {
         JSONObject state = BandMessage.reply(id, "ready", "车况");
         state.put("theme", ThemeConfig.CLASSIC.json());
         assertEquals(ThemeConfig.CLASSIC, ThemeConfig.fromJson(new JSONObject(BandMessage.encodeReply(id,
-                () -> state, invalid -> fail(invalid.toString()))).getJSONObject("theme")));
+                () -> state, invalid -> fail(invalid.toString())).text()).getJSONObject("theme")));
         state.put("message", "中".repeat(655));
-        JSONObject bounded = new JSONObject(BandMessage.encodeReply(id, () -> state, invalid -> fail(invalid.toString())));
+        JSONObject bounded = new JSONObject(BandMessage.encodeReply(id, () -> state, invalid -> fail(invalid.toString())).text());
         assertEquals(655, bounded.getString("message").length());
         assertNull(bounded.optJSONObject("theme"));
     }
@@ -76,7 +76,7 @@ public final class BandMessageTest {
     @Test public void preservesPhoneHapticsSettingInReplies() throws Exception {
         JSONObject state = BandMessage.reply("hap_001", "ready", "车况").put("haptics", false);
         JSONObject encoded = new JSONObject(BandMessage.encodeReply("hap_001",
-                () -> state, invalid -> fail(invalid.toString())));
+                () -> state, invalid -> fail(invalid.toString())).text());
         assertEquals(false, encoded.getBoolean("haptics"));
     }
 
@@ -85,12 +85,12 @@ public final class BandMessageTest {
         JSONObject state = BandMessage.reply(id, "ready", "").put("autoExitSeconds", 0)
                 .put("bandDisplay", new BandDisplay(true, 3).json());
         assertEquals(0, new JSONObject(BandMessage.encodeReply(id, () -> state,
-                invalid -> fail(invalid.toString()))).getInt("autoExitSeconds"));
+                invalid -> fail(invalid.toString())).text()).getInt("autoExitSeconds"));
         state.remove("autoExitSeconds");
         int room = BandMessage.MAX_BYTES - state.toString().getBytes(StandardCharsets.UTF_8).length;
         state.put("message", "x".repeat(room)).put("autoExitSeconds", 30);
         JSONObject bounded = new JSONObject(BandMessage.encodeReply(id, () -> state,
-                invalid -> fail(invalid.toString())));
+                invalid -> fail(invalid.toString())).text());
         assertFalse(bounded.has("autoExitSeconds"));
         assertEquals(3, bounded.getJSONObject("bandDisplay").getInt("revision"));
     }
@@ -129,7 +129,7 @@ public final class BandMessageTest {
         JSONObject withIcons = BandMessage.reply("sts_003", "ready", "车况");
         withIcons.put("actionIcons", new JSONObject().put("trunk", new org.json.JSONArray().put("abcDEF12_34-").put(1)));
         withIcons.put("message", "中".repeat(655));
-        JSONObject stripped = new JSONObject(BandMessage.encodeReply("sts_003", () -> withIcons, invalid -> fail(invalid.toString())));
+        JSONObject stripped = new JSONObject(BandMessage.encodeReply("sts_003", () -> withIcons, invalid -> fail(invalid.toString())).text());
         assertNull(stripped.optJSONObject("actionIcons"));
     }
 
@@ -243,9 +243,9 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
         String message = "中".repeat(room / 3) + "x".repeat(room % 3);
         reply.put("message", message);
         assertEquals(2048, reply.toString().getBytes(StandardCharsets.UTF_8).length);
-        assertEquals(reply.toString(), BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())));
+        assertEquals(reply.toString(), BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())).text());
         reply.put("message", message + "x");
-        assertError(id, "too_large", BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())));
+        assertError(id, "too_large", BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())).text());
     }
 
     @Test public void trimmingKeepsTheFirstFittingReplyAndDropsQueueFieldsTogether() throws Exception {
@@ -257,7 +257,7 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
             int room = BandMessage.MAX_BYTES - reply.toString().getBytes(StandardCharsets.UTF_8).length;
             reply.put("message", "x".repeat(room + extra)).put("lockedQueueId", 87)
                     .put("lockedQueueRemainingMs", 900).put("departureGuard", "车窗未关");
-            String wire = BandMessage.encodeReply("queue_1", () -> reply, invalid -> fail(invalid.toString()));
+            String wire = BandMessage.encodeReply("queue_1", () -> reply, invalid -> fail(invalid.toString())).text();
             JSONObject sent = new JSONObject(wire);
             assertFalse(sent.has("departureGuard"));
             assertFalse(sent.has("lockedQueueId"));
@@ -281,7 +281,7 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
                 .put("actionIcons", new JSONObject().put("lynk_unlock", "x".repeat(100)))
                 .put("vehicle", new JSONObject().put("totalKm", 447).put("motion", "停".repeat(650)));
         assertTrue(reply.toString().getBytes(StandardCharsets.UTF_8).length > BandMessage.MAX_BYTES);
-        String wire = BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString()));
+        String wire = BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())).text();
         assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
         var compact = new JSONObject(wire);
         assertEquals(mapped.toString(), compact.getJSONArray("mapped").toString());
@@ -301,7 +301,7 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
             String payload = BandMessage.encodeReply("test-123", () -> {
                 if (problem instanceof JSONException invalid) throw invalid;
                 throw (RuntimeException) problem;
-            }, reported::set);
+            }, reported::set).text();
             assertError("test-123", "internal", payload);
             assertSame(problem, reported.get());
         }
@@ -325,7 +325,7 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
 
         JSONObject state = BandMessage.reply("trg_001", "ready", "车况").put("trigger", "long_press");
         JSONObject encoded = new JSONObject(BandMessage.encodeReply("trg_001",
-                () -> state, invalid -> fail(invalid.toString())));
+                () -> state, invalid -> fail(invalid.toString())).text());
         assertEquals("long_press", encoded.getString("trigger"));
     }
 

@@ -24,9 +24,7 @@ record WearConfig(String trigger, boolean haptics, JSONObject dial, String brand
         }
     }
 
-    record Encoded(String text, JSONObject includedTheme) {}
-
-    Encoded encode(Target target) throws JSONException {
+    BandMessage.EncodedFrame encode(Target target) throws JSONException {
         JSONObject wireTheme = switch (target) {
             case WATCH, VELA -> theme;
             case BLUE_OS, ZEPP -> sanitizeBlueOsTheme(theme);
@@ -45,12 +43,12 @@ record WearConfig(String trigger, boolean haptics, JSONObject dial, String brand
         if (vehicleName != null && !vehicleName.trim().isEmpty()) payload.put("vehicleName", vehicleName.trim());
         payload.put("dial", dial).put("bandDisplay", display).put("theme", wireTheme);
         String text = payload.toString();
-        if (BandMessage.excessBytes(text) == 0) return new Encoded(text, wireTheme);
+        if (BandMessage.excessBytes(text) == 0) return new BandMessage.EncodedFrame(text, wireTheme);
 
         // Keep dial ahead of name. A large display must not crowd out a smaller theme.
         if (payload.remove("theme") != null) {
             text = payload.toString();
-            if (BandMessage.excessBytes(text) == 0) return new Encoded(text, null);
+            if (BandMessage.excessBytes(text) == 0) return new BandMessage.EncodedFrame(text, null);
         }
         for (String field : new String[]{"bandDisplay", "vehicleName", "dial"}) {
             if (payload.remove(field) == null) continue;
@@ -58,7 +56,7 @@ record WearConfig(String trigger, boolean haptics, JSONObject dial, String brand
             if (BandMessage.excessBytes(text) != 0) continue;
             if (!"bandDisplay".equals(field)) text = addIfFits(payload, "bandDisplay", display, text);
             text = addIfFits(payload, "theme", wireTheme, text);
-            return new Encoded(text, payload.optJSONObject("theme"));
+            return new BandMessage.EncodedFrame(text, payload.optJSONObject("theme"));
         }
         throw new JSONException("Mandatory config exceeds frame budget");
     }

@@ -155,23 +155,16 @@ final class WearSessionRegistry {
         return session == null ? null : nodeThemeDay.get(session);
     }
 
-    void recordBlueOsTheme(WearTransport.Session session, JSONObject sanitizedTheme) {
-        if (session == null || session.transport() != ModuleRegistry.Wear.BLUEOS_BLE) return;
-        if (sanitizedTheme == null) {
-            blueOsDeliveredThemes.remove(session);
-        } else {
-            blueOsDeliveredThemes.put(session, sanitizedTheme.toString());
+    void recordBlueOsTheme(WearTransport.Session session, JSONObject deliveredTheme) {
+        if (session == null || session.transport() != ModuleRegistry.Wear.BLUEOS_BLE || deliveredTheme == null) {
+            return;
         }
+        blueOsDeliveredThemes.put(session, deliveredTheme.toString());
     }
 
     JSONObject filterUnchangedBlueOsStateTheme(WearTransport.Session session, JSONObject sanitizedTheme) {
         if (session == null || sanitizedTheme == null) return null;
-        String encoded = sanitizedTheme.toString();
-        if (encoded.equals(blueOsDeliveredThemes.get(session))) {
-            return null;
-        }
-        blueOsDeliveredThemes.put(session, encoded);
-        return sanitizedTheme;
+        return sanitizedTheme.toString().equals(blueOsDeliveredThemes.get(session)) ? null : sanitizedTheme;
     }
 
     boolean isLiteSession(WearTransport.Session session) {
