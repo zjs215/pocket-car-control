@@ -73,6 +73,8 @@ test('Zepp action table and session state machine conform to shared 5-end BandMe
 
   ctrl.onShow()
   await new Promise(r => setTimeout(r, 20))
+  assert.equal(wireOutbound[0].type, 'hello')
+  assert.equal(wireOutbound[0].screen, 'round')
 
   const hybridExpected = fixtures.phoneMessages.statusReadyHybrid.expected
   let state = ctrl.getState()

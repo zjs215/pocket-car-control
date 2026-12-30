@@ -58,6 +58,7 @@ test('BlueOS action table and session state machine conform to shared 5-end Band
   assert.equal(outbound[0].type, 'hello')
   assert.equal(outbound[0].bandApp, '0.7.7')
   assert.equal(outbound[0].minPhoneApp, fixtures.meta.minPhoneApp)
+  assert.equal(outbound[0].screen, 'square')
 
   controller.onPhoneMessage({ ...fixtures.phoneMessages.helloReply, id: outbound[0].id })
   assert.equal(rendered.connectionOnline, true)

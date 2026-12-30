@@ -116,6 +116,16 @@ function parkingTime(at) {
     ('0' + date.getHours()).slice(-2) + ':' + ('0' + date.getMinutes()).slice(-2)
 }
 
+export function normalizeScreenFormFactor(raw) {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw.trim().toLowerCase()
+  if (cleaned === 'round' || cleaned === 'circle') return 'round'
+  if (cleaned === 'square') return 'square'
+  if (cleaned === 'rect') return 'rect'
+  if (cleaned === 'capsule' || cleaned === 'pill') return 'capsule'
+  return ''
+}
+
 export function normalizeVehicleType(value) {
   return value === 'two_wheel' ? 'two_wheel' : 'car'
 }
@@ -411,6 +421,9 @@ export function createWearGarageSession(options) {
 
   const appVersion = typeof cfg.appVersion === 'string' ? cfg.appVersion.trim() : ''
   const alwaysSendBandApp = !!cfg.alwaysSendBandApp
+  const resolveScreenFormFactor = typeof cfg.resolveScreenFormFactor === 'function'
+    ? cfg.resolveScreenFormFactor
+    : function () { return cfg.screenFormFactor || '' }
   const helloTimeoutMs = typeof cfg.helloTimeoutMs === 'number' ? cfg.helloTimeoutMs : 5000
   const helloRetryGraceMs = typeof cfg.helloRetryGraceMs === 'number' && cfg.helloRetryGraceMs > 0
     ? Math.floor(cfg.helloRetryGraceMs)
@@ -970,6 +983,8 @@ export function createWearGarageSession(options) {
     }
     if (alwaysSendBandApp || appVersion) req.bandApp = appVersion
     if (isLite) req.lite = true
+    const screen = normalizeScreenFormFactor(resolveScreenFormFactor())
+    if (screen) req.screen = screen
     recentHelloIds.push(req.id)
     if (recentHelloIds.length > 4) recentHelloIds.shift()
     sendRequest(req, helloTimeoutMs)
