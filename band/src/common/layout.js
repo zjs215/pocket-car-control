@@ -209,7 +209,7 @@ export function detectDeviceProfile(onResolved) {
   try {
     const device = require('@system.device')
     if (!device || typeof device.getInfo !== 'function') {
-      onResolved(DEFAULT_LAYOUT, 'standard', false, false)
+      onResolved(DEFAULT_LAYOUT, 'standard', false, false, 0)
       return
     }
     device.getInfo({
@@ -220,11 +220,12 @@ export function detectDeviceProfile(onResolved) {
         const shortRect = profile === 'rect' && width > 0 && height > 0 && (height / width) * 336 < 440
         const hasInfo = Boolean(info && typeof info === 'object'
           && (info.screenShape || width > 0 || height > 0))
-        onResolved(profile, resolveWatchHomeSize(info), shortRect, hasInfo)
+        const screenW = width > 0 && isFinite(width) ? Math.round(width) : 0
+        onResolved(profile, resolveWatchHomeSize(info), shortRect, hasInfo, screenW)
       },
-      fail: () => onResolved(DEFAULT_LAYOUT, 'standard', false, false)
+      fail: () => onResolved(DEFAULT_LAYOUT, 'standard', false, false, 0)
     })
   } catch (_) {
-    onResolved(DEFAULT_LAYOUT, 'standard', false, false)
+    onResolved(DEFAULT_LAYOUT, 'standard', false, false, 0)
   }
 }

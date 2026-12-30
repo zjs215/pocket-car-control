@@ -1954,10 +1954,28 @@
   justify-content: space-between;
 }
 
+.sb-corners-row-84 {
+  height: 84px;
+}
+
+.sb-corners-row-86 {
+  height: 86px;
+}
+
 .sb-parc {
   width: 88px;
   height: 88px;
   stroke-width: 10px;
+}
+
+.sb-parc-84 {
+  width: 84px;
+  height: 84px;
+}
+
+.sb-parc-86 {
+  width: 86px;
+  height: 86px;
 }
 
 .sb-parc-tl {
@@ -1993,10 +2011,20 @@
 .sb-perim-hbars-col {
   width: 100%;
   height: 100%;
-  padding-left: 44px;
-  padding-right: 44px;
+  padding-left: 42px;
+  padding-right: 42px;
   flex-direction: column;
   justify-content: space-between;
+}
+
+.sb-hbars-pad-84 {
+  padding-left: 40px;
+  padding-right: 40px;
+}
+
+.sb-hbars-pad-86 {
+  padding-left: 41px;
+  padding-right: 41px;
 }
 
 .sb-perim-hbar-row {
@@ -2036,10 +2064,20 @@
 .sb-perim-vbars-row {
   width: 100%;
   height: 100%;
-  padding-top: 44px;
-  padding-bottom: 44px;
+  padding-top: 42px;
+  padding-bottom: 42px;
   flex-direction: row;
   justify-content: space-between;
+}
+
+.sb-vbars-pad-84 {
+  padding-top: 40px;
+  padding-bottom: 40px;
+}
+
+.sb-vbars-pad-86 {
+  padding-top: 41px;
+  padding-bottom: 41px;
 }
 
 .sb-perim-vtrack {
@@ -2075,14 +2113,34 @@
 }
 
 .sb-perim-cap-dome {
+  width: 322px;
+  height: 322px;
+}
+
+.sb-cap-dome-324 {
   width: 324px;
   height: 324px;
 }
 
+.sb-cap-dome-320 {
+  width: 320px;
+  height: 320px;
+}
+
 .sb-parc-cap {
+  width: 322px;
+  height: 322px;
+  stroke-width: 10px;
+}
+
+.sb-parc-cap-324 {
   width: 324px;
   height: 324px;
-  stroke-width: 10px;
+}
+
+.sb-parc-cap-320 {
+  width: 320px;
+  height: 320px;
 }
 
 .sb-parc-cap-tl-dual {
@@ -2105,13 +2163,32 @@
   total-angle: 76deg;
 }
 
-.sb-perim-cap-vbars-row {
+.sb-perim-cap-vbars-center {
   width: 100%;
   height: 100%;
-  padding-top: 162px;
-  padding-bottom: 162px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sb-perim-cap-vbars-row {
+  width: 322px;
+  height: 100%;
+  padding-top: 159px;
+  padding-bottom: 159px;
   flex-direction: row;
   justify-content: space-between;
+}
+
+.sb-cap-vbars-324 {
+  width: 324px;
+  padding-top: 160px;
+  padding-bottom: 160px;
+}
+
+.sb-cap-vbars-320 {
+  width: 320px;
+  padding-top: 158px;
+  padding-bottom: 158px;
 }
 
 .sb-cperim-stage {

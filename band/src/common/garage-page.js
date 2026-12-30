@@ -447,6 +447,7 @@ export function createGaragePage(options = {}) {
     ui: layoutClasses(INITIAL_LAYOUT),
     watchHomeSize: 'standard',
     shortRect: false,
+    deviceScreenWidth: 0,
     watchHomeUi: watchHomeClasses('standard', INITIAL_LAYOUT),
     watchControlsUi: watchControlsClasses(INITIAL_LAYOUT),
     watchPage: 0,
@@ -753,6 +754,7 @@ export function createGaragePage(options = {}) {
         profile: this.layoutProfile,
         lite: LITE,
         twoPage: this.useTwoPageShell,
+        screenWidth: this.deviceScreenWidth,
         dial: this.dialRingCfg || this.dial,
         electricPercent: this.electricPercent,
         fuelPercent: this.fuelPercent,
@@ -1170,9 +1172,12 @@ export function createGaragePage(options = {}) {
   detectLayout() {
     if (this.layoutDetected) return
     this.layoutDetected = true
-    detectDeviceProfile((profile, watchHomeSize, shortRect, confirmed) => {
+    detectDeviceProfile((profile, watchHomeSize, shortRect, confirmed, screenWidth) => {
       if (this.destroyed) return
       if (confirmed) this.deviceScreenConfirmed = true
+      if (typeof screenWidth === 'number' && isFinite(screenWidth) && screenWidth > 0) {
+        this.deviceScreenWidth = screenWidth
+      }
       if (REDIRECT_TO_ROUND && profile === 'circle') {
         let redirected = false
         try {

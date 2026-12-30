@@ -12,7 +12,7 @@ function loadSquareBandModule() {
     .replace(/export\s+function\s+/g, 'function ')
   const ctx = {}
   vm.runInNewContext(
-    ringSrc + '\n' + sbSrc + '\nthis.__exports = { computePerimeterRingSegments, createDisabledSquareBandSpec, resolveVelaSquareBandSpec, buildVelaSquareHudSlots };',
+    ringSrc + '\n' + sbSrc + '\nthis.__exports = { resolveCapsuleStadiumSpanPx, resolveRectCornerDiameterPx, computePerimeterRingSegments, createDisabledSquareBandSpec, resolveVelaSquareBandSpec, buildVelaSquareHudSlots };',
     ctx
   )
   return ctx.__exports
@@ -853,4 +853,130 @@ test('Outer perimeter progress ring supports Square (squircle_halo), Narrow-Rect
   assert.equal(liteCap.page.useTwoPageShell, false)
   assert.equal(liteCap.page.squareBandDial.perimeterEnabled, false)
   assert.equal(liteCap.renderVisible().filter(n => n.tag === 'progress').length, 0)
+})
+
+test('Capsule and Narrow-Rect perimeter rings eliminate right-side 2px arc-to-rail step and 1px tangent seam gap across 192/212/336/390/432 displays', () => {
+  const {
+    resolveCapsuleStadiumSpanPx,
+    resolveRectCornerDiameterPx,
+    resolveVelaSquareBandSpec
+  } = loadSquareBandModule()
+
+  // 1. Even physical pixel diameter parity across all real Xiaomi Vela capsule screens (Mi Band 9 192x490, Band 10/11 212x520, 336 baseline)
+  const capsuleScreens = [
+    { sw: 192, expectedSpan: 322 },
+    { sw: 212, expectedSpan: 324 },
+    { sw: 336, expectedSpan: 322 }
+  ]
+  for (const { sw, expectedSpan } of capsuleScreens) {
+    const span = resolveCapsuleStadiumSpanPx(sw)
+    assert.equal(span, expectedSpan)
+    const vbarPad = (span * 0.5) - 2
+    for (const scaleFn of [x => Math.round((x * sw) / 336), x => Math.floor((x * sw) / 336)]) {
+      const boxPhys = scaleFn(span)
+      const lvArcDiamPhys = 2 * Math.floor(boxPhys / 2)
+      assert.equal(boxPhys, lvArcDiamPhys, `sw=${sw} must keep 0px right-edge delta between vbars box (${boxPhys}) and lv_arc diameter (${lvArcDiamPhys})`)
+      const cyPhys = Math.floor(boxPhys / 2)
+      const vbarStartPhys = scaleFn(vbarPad)
+      assert.ok(cyPhys - vbarStartPhys >= 1 && cyPhys - vbarStartPhys <= 3,
+        `sw=${sw} must keep 1..3px tangent overlap at dome-to-rail junction (cy=${cyPhys}, vbarStart=${vbarStartPhys})`)
+    }
+  }
+
+  // 2. Even physical corner arc diameter & positive tangent overlap across Narrow-Rect / Square screens (336, 390, 432)
+  const rectScreens = [
+    { sw: 336, expectedD: 88 },
+    { sw: 390, expectedD: 88 },
+    { sw: 432, expectedD: 84 }
+  ]
+  for (const { sw, expectedD } of rectScreens) {
+    const d = resolveRectCornerDiameterPx(sw)
+    assert.equal(d, expectedD)
+    const barPad = (d * 0.5) - 2
+    for (const scaleFn of [x => Math.round((x * sw) / 336), x => Math.floor((x * sw) / 336)]) {
+      const dPhys = scaleFn(d)
+      const lvArcD = 2 * Math.floor(dPhys / 2)
+      assert.equal(dPhys, lvArcD, `sw=${sw} corner arc box (${dPhys}) must match lv_arc even diameter (${lvArcD})`)
+      const rPhys = Math.floor(dPhys / 2)
+      const barStartPhys = scaleFn(barPad)
+      assert.ok(rPhys - barStartPhys >= 1 && rPhys - barStartPhys <= 3,
+        `sw=${sw} corner junction must keep 1..3px tangent overlap (r=${rPhys}, barStart=${barStartPhys})`)
+    }
+  }
+
+  // 3. Verify compiled bytecode rule ordering & z-order (arcs above straight rails) on both Standard and Lite bundles
+  for (const rel of ['../build/pages/garage/index.js', '../build-lite/pages/garage/index.js']) {
+    const src = readFileSync(path.join(__dirname, rel), 'utf8').trim().replace(/^export default /, '')
+    const rt = { $translateStyle$: v => v, $app_require$: () => ({}) }
+    const exp = {}
+    vm.runInNewContext('(' + src + ')', rt)(rt, rt, rt, exp, null)
+    const comp = {}
+    exp.entry(comp)
+    const idxOf = name => comp.default.style.findIndex(entry => entry[0] && entry[0][0] && entry[0][0][1] === name)
+    assert.ok(idxOf('sb-cap-dome-324') > idxOf('sb-perim-cap-dome'), rel + ' must keep sb-cap-dome-324 after sb-perim-cap-dome')
+    assert.ok(idxOf('sb-parc-cap-324') > idxOf('sb-parc-cap'), rel + ' must keep sb-parc-cap-324 after sb-parc-cap')
+    assert.ok(idxOf('sb-cap-vbars-324') > idxOf('sb-perim-cap-vbars-row'), rel + ' must keep sb-cap-vbars-324 after sb-perim-cap-vbars-row')
+    assert.ok(idxOf('sb-parc-84') > idxOf('sb-parc'), rel + ' must keep sb-parc-84 after sb-parc')
+    if (rel.includes('../build/')) {
+      assert.ok(idxOf('round-ring-underlay-sb') > idxOf('round-ring-underlay'),
+        'Standard bundle must declare round-ring-underlay-sb after round-ring-underlay to strip extra 4px padding on non-round bands')
+    }
+  }
+
+  // 4. Runtime verification on Band 9 (192x490) vs Band 10 (212x520) Lite & Standard bundles
+  const liteBundlePath = path.join(__dirname, '../build-lite/pages/garage/index.js')
+  const fullBundlePath = path.join(__dirname, '../build/pages/garage/index.js')
+
+  const band9Lite = bootCompiledPage(liteBundlePath, { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' })
+  assert.equal(band9Lite.page.deviceScreenWidth, 192)
+  const b9Hello = band9Lite.sent.find(m => m.data && m.data.type === 'hello')
+  band9Lite.connection.onmessage({
+    data: JSON.stringify({
+      v: 1, id: b9Hello.data.id, type: 'hello-reply', protocol: 1,
+      bandDisplay: { twoPage: true, revision: 1 },
+      dial: { rev: 1, capStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 41 }
+    })
+  })
+  band9Lite.advance(200)
+  assert.equal(band9Lite.page.squareBandDial.perim.capSpanPx, 322)
+  const b9Visible = band9Lite.renderVisible()
+  const b9CapWrap = b9Visible.find(n => n.classes.includes('sb-perim-cap-wrap'))
+  assert.ok(b9CapWrap)
+  const b9WrapChildren = b9CapWrap.children.flat(Infinity).filter(Boolean)
+  assert.ok(b9WrapChildren[0].classes.includes('sb-perim-cap-vbars-center'), 'Vertical rails must sit underneath semicircular arcs')
+  assert.ok(b9WrapChildren[1].classes.includes('sb-perim-cap-col'), 'Semicircular arcs must render on top of tangent overlap seam')
+
+  const band10Full = bootCompiledPage(
+    fullBundlePath,
+    { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' },
+    { 'tall-two-page': 'on' }
+  )
+  assert.equal(band10Full.page.deviceScreenWidth, 212)
+  const b10Hello = band10Full.sent.find(m => m.data && m.data.type === 'hello')
+  band10Full.connection.onmessage({
+    data: JSON.stringify({
+      v: 1, id: b10Hello.data.id, type: 'hello-reply', protocol: 1,
+      bandDisplay: { twoPage: true, revision: 2 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display'],
+      dial: { rev: 2, capStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 41 }
+    })
+  })
+  band10Full.advance(200)
+  const b10Status = band10Full.sent.filter(m => m.data && m.data.type === 'status').pop()
+  band10Full.connection.onmessage({
+    data: JSON.stringify({
+      v: 1, id: b10Status.data.id, type: 'reply', mode: 'live', status: 'ready',
+      vehicleName: '我的座驾',
+      vehicle: { totalKm: 171, electricPercent: 41, motion: '在线' },
+      mapped: ['lock', 'climate'], available: ['lock', 'climate'],
+      dial: { rev: 2, capStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 41 }
+    })
+  })
+  band10Full.advance(200)
+  assert.equal(band10Full.page.squareBandDial.perim.capSpanPx, 324)
+  const b10Visible = band10Full.renderVisible()
+  assert.ok(b10Visible.some(n => n.classes.includes('round-ring-underlay-sb')), 'Standard non-circle underlay must zero out extra 4px padding')
+  assert.ok(b10Visible.some(n => n.classes.includes('sb-cap-dome-324')))
+  assert.ok(b10Visible.some(n => n.classes.includes('sb-parc-cap-324')))
+  assert.ok(b10Visible.some(n => n.classes.includes('sb-cap-vbars-324')))
 })
