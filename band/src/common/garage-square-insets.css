@@ -1,0 +1,20 @@
+/* Keep these overrides after the regular and tall rectangular layouts. */
+.watch-mileage-sb-inset {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
+.watch-mileage-sb-crown {
+  padding-top: 22px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.watch-connection-row-sb-center {
+  height: 24px;
+  margin-bottom: 2px;
+  padding-right: 0px;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}

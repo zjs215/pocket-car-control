@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
+const { compiledStyles } = require('./compiled-styles.cjs')
 
 const compiledFull = readFileSync(path.join(__dirname, '../build/pages/garage/index.js'), 'utf8')
   .trim().replace(/^export default /, '')
@@ -331,17 +332,16 @@ test('Vela Lite Round degrades ticks_360 to a single smooth 360-deg arc while pr
 test('Vela circular outer-ring stays permanently at index 0 via show (never dynamic if above swiper/round-dial), restores cached dial on cold boot, and avoids flex:1 car push-down', () => {
   const indexUx = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
   const liteRoundUx = readFileSync(path.join(__dirname, '../src/pages/garage/lite-round.ux'), 'utf8')
-  const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
 
   for (const ux of [indexUx, liteRoundUx]) {
     assert.equal(/class="round-ring-underlay"[^>]*\bif=/.test(ux), false, 'round-ring-underlay must use show= instead of if= to prevent LvGL z-order inversion')
     assert.equal(ux.includes('class="round-ring-underlay" show="{{'), true)
     assert.equal(ux.includes('@click="onBackdropAbsorb"'), true)
   }
-  assert.match(baseCss, /\.watch-hero-header\s*\{[^}]*flex-shrink:\s*0;/s)
-  const noCarMatch = indexUx.match(/\.watch-hero-header-no-car\s*\{([^}]*)\}/)
-  assert.ok(noCarMatch, 'watch-hero-header-no-car rule must exist')
-  assert.equal(/\bflex:\s*1\b/.test(noCarMatch[1]), false, 'watch-hero-header-no-car must not set flex:1 which sticks after car image loads')
+  const styles = compiledStyles('full').bySingleClass
+  assert.equal(String(styles.get('watch-hero-header').flexShrink), '0')
+  assert.notEqual(String(styles.get('watch-hero-header-no-car').flex), '1',
+    'watch-hero-header-no-car must not set flex:1 which sticks after car image loads')
 
   // Cold-boot with cached vehicle-snapshot containing dial ring before Bluetooth hello-reply arrives
   const cachedSnapshot = JSON.stringify({

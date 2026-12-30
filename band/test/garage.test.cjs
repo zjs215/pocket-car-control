@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
+const { compiledStyles } = require('./compiled-styles.cjs')
 
 const manifest = require('../src/manifest.json')
 const compiled = readFileSync(path.join(__dirname, '../build/pages/garage/index.js'), 'utf8')
@@ -2947,8 +2948,7 @@ test('Jiyue five controls fit the short rectangular two-page screen with setting
   assert.ok(nodes.some(n => n.classes.includes('watch-settings-pill-short')))
   const cells = nodes.filter(n => n.classes.includes('watch-cell-five'))
   assert.equal(cells.length, 5)
-  const ux = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
-  const height = Number(ux.match(/[.]watch-cell-five\s*\{\s*height:\s*(\d+)px/)[1])
+  const height = parseInt(compiledStyles('full').bySingleClass.get('watch-cell-five').height, 10)
   assert.ok(28 + 32 + cells.length * (8 + height) + 44 <= 396)
 })
 
@@ -2968,31 +2968,22 @@ test('REDMI Watch 5 / 6 (432x514) four-control shortRect shells avoid CSS cascad
   const cells = nodes.filter(n => n.classes.includes('watch-cell-rect-short'))
   assert.equal(cells.length, 4)
 
-  for (const uxRel of ['../src/pages/garage/index.ux', '../src/pages/garage/lite.ux']) {
-    const ux = readFileSync(path.join(__dirname, uxRel), 'utf8')
-    const rectPos = ux.indexOf('.watch-cell-rect {')
-    const shortPos = ux.indexOf('.watch-cell-rect-short {')
-    const fivePos = ux.indexOf('.watch-cell-five {')
-    assert.ok(rectPos > 0 && shortPos > rectPos && fivePos > shortPos,
-      `${uxRel} must keep .watch-cell-rect < .watch-cell-rect-short < .watch-cell-five cascade order`)
+  for (const variant of ['full', 'rect']) {
+    const { position, bySingleClass } = compiledStyles(variant)
+    const short = position.get('watch-cell-rect-short')
+    assert.ok(position.get('watch-cell-rect') < short && short < position.get('watch-cell-five'),
+      variant + ' must keep regular, short and five-button cells in cascade order')
+    assert.equal(bySingleClass.get('watch-cell-rect-short').height, '56px')
   }
 
-  const indexUx = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
-  const shortCellH = Number(indexUx.match(/[.]watch-cell-rect-short\s*\{\s*height:\s*(\d+)px/)[1])
-  const shortSettingsBlock = indexUx.match(/[.]watch-settings-pill-short\s*\{([^}]+)\}/)[1]
-  const shortSettingsH = Number(shortSettingsBlock.match(/height:\s*(\d+)px/)[1])
-  const shortSettingsMt = Number(shortSettingsBlock.match(/margin-top:\s*(\d+)px/)[1])
+  const styles = compiledStyles('full').bySingleClass
+  const shortCellH = parseInt(styles.get('watch-cell-rect-short').height, 10)
+  const shortSettings = styles.get('watch-settings-pill-short')
+  const shortSettingsH = parseInt(shortSettings.height, 10)
+  const shortSettingsMt = parseInt(shortSettings.marginTop, 10)
   // Must fit REDMI Watch 5 / 6 (399.8 design px) compact shortRect vertical budget
   const controlsTotal = 12 + 32 + 4 * (8 + shortCellH) + shortSettingsMt + shortSettingsH + 16
   assert.ok(controlsTotal <= 387, `shortRect 4-control height ${controlsTotal} exceeds 387px budget`)
-
-  const compiledStyles = new Map(link.page.style.map(e => [e && e[0] && e[0][0] && e[0][0][1], e[1]]))
-  const rectIdx = link.page.style.findIndex(e => e && e[0] && e[0][0] && e[0][0][1] === 'watch-cell-rect')
-  const shortIdx = link.page.style.findIndex(e => e && e[0] && e[0][0] && e[0][0][1] === 'watch-cell-rect-short')
-  const fiveIdx = link.page.style.findIndex(e => e && e[0] && e[0][0] && e[0][0][1] === 'watch-cell-five')
-  assert.ok(rectIdx >= 0 && shortIdx > rectIdx && fiveIdx > shortIdx,
-    'compiled style table must keep watch-cell-rect < watch-cell-rect-short < watch-cell-five')
-  assert.equal(compiledStyles.get('watch-cell-rect-short').height, '56px')
 })
 
 test('Full RPK capsule layout recognizes narrow strip screens and stacks vertical cards and confirmation buttons', () => {
@@ -3015,10 +3006,11 @@ test('Full RPK capsule layout recognizes narrow strip screens and stacks vertica
     const home = shellElements(link, 'homeScroll')
     assert.equal(home.filter(node => node.classes.includes('tile-capsule')).length, 4)
   }
-  const ux = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
-  const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
-  assert.match(baseCss, /\.watch-cell-capsule\s*\{[^}]*height:\s*118px;[^}]*flex-direction:\s*column;/)
-  assert.match(ux, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;/)
+  const styles = compiledStyles('full').bySingleClass
+  assert.equal(styles.get('watch-cell-capsule').height, '118px')
+  assert.equal(styles.get('watch-cell-capsule').flexDirection, 'column')
+  assert.equal(styles.get('confirm-button-capsule').width, '100%')
+  assert.equal(styles.get('cancel-button-capsule').width, '100%')
 })
 
 test('Full RPK long_press charges across round, square, two-page, and capsule shells and never bypasses phoneConfirmation', () => {
@@ -3262,8 +3254,10 @@ test('Redmi Watch 6 single-screen BYD PHEV keeps electric and fuel readings acro
   assert.match(indexUx, /<div class="square-summary" if="\{\{ hasRealCarImage \}\}">/)
   assert.match(indexUx, /<div class="square-summary-no-car" if="\{\{ !hasRealCarImage \}\}">/)
   assert.equal(indexUx.includes("hasRealCarImage ? 'square-summary' : 'square-summary-no-car'"), false)
-  assert.match(indexUx, /\.square-summary\s*\{[^}]*flex-direction:\s*row;/)
-  assert.match(indexUx, /\.square-energy-reading\s*\{[^}]*width:\s*100%;[^}]*flex-direction:\s*row;/)
+  const styles = compiledStyles('full').bySingleClass
+  assert.equal(styles.get('square-summary').flexDirection, 'row')
+  assert.equal(styles.get('square-energy-reading').width, '100%')
+  assert.equal(styles.get('square-energy-reading').flexDirection, 'row')
 
   const files = new Map()
   const storage = new Map()
@@ -3840,15 +3834,6 @@ test('rectangular single-screen car hero centers full-width flow image without 7
     return link
   }
 
-  function styleMap(page) {
-    const map = new Map()
-    for (const entry of page.style) {
-      const selector = entry && entry[0] && entry[0][0] && entry[0][0][1]
-      if (selector) map.set(selector, entry[1])
-    }
-    return map
-  }
-
   // Tall rectangular single-screen (Xiaomi Smart Band 8 Pro / 9 Pro 336x480)
   const tall = openWithCar({ screenWidth: 336, screenHeight: 480, screenShape: 'rect' })
   assert.equal(tall.page.layoutProfile, 'rect')
@@ -3862,7 +3847,7 @@ test('rectangular single-screen car hero centers full-width flow image without 7
   assert.ok(tallCar)
   assert.deepEqual([...tallCar.classes], ['square-car', 'flat-car-rect', 'flat-car-tall'])
 
-  const styles = styleMap(tall.page)
+  const styles = compiledStyles('full').bySingleClass
   assert.equal(styles.get('flat-hero-rect').height, undefined)
   assert.equal(styles.get('flat-hero-rect').flex, 1)
   assert.equal(styles.get('flat-hero-rect').alignItems, 'center')

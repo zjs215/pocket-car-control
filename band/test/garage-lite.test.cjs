@@ -3,6 +3,7 @@ const { existsSync, readFileSync, statSync } = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
+const { compiledStyles } = require('./compiled-styles.cjs')
 
 const compiledGarage = readFileSync(path.join(__dirname, '../build-lite/pages/garage/index.js'), 'utf8')
   .trim().replace(/^export default /, '')
@@ -599,15 +600,17 @@ test('lite disables local settings and syncs preferences from the phone', () => 
 
   const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
   const liteRoundSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite-round.ux'), 'utf8')
-  const sharedBaseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
   for (const source of [liteSource, liteRoundSource]) {
+    for (const [, file] of source.matchAll(/@import\s+['"]([^'"]+\.css)['"]\s*;/g)) {
+      const css = readFileSync(path.resolve(__dirname, '../src/pages/garage', file), 'utf8')
+      assert.doesNotMatch(css, /position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:|background-color:\s*\{\{/, file)
+    }
     assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:|background-color:\s*\{\{/.test(source), false)
     assert.match(source, /show="\{\{ !useTwoPageShell \}\}"/)
     assert.match(source, /show="\{\{ useTwoPageShell \}\}"/)
   }
   assert.equal(/circleSingleShell|round-dial|\.round-|-circle/.test(liteSource), false)
   assert.equal(/scroll-page|tile-capsule|watch-cell-rect/.test(liteRoundSource), false)
-  assert.equal(/position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:/.test(sharedBaseCss), false)
   assert.equal(/flex:\s*1|flexGrow:\s*0/.test(compiledGarage), false)
   assert.equal(/flex:\s*1|flexGrow:\s*0/.test(compiledRound), false)
   const { package: appPackage, features: fullFeatures, router: fullRouter } = require('../src/manifest.json')
@@ -875,12 +878,13 @@ test('disabling switchStateCheck and wearable confirmation dispatches directionl
 })
 
 test('Lite capsule CSS uses vertical full-width cards and stacked 100% confirmation buttons', () => {
-  const sharedBaseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
-  const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
-  assert.match(sharedBaseCss, /\.tile-capsule\s*\{[^}]*height:\s*138px;[^}]*flex-direction:\s*column;/)
-  assert.match(sharedBaseCss, /\.confirm-actions-capsule\s*\{[^}]*flex-direction:\s*column;/)
-  assert.match(sharedBaseCss, /\.cancel-button-capsule\s*\{[^}]*margin-top:\s*14px;/)
-  assert.match(liteSource, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;/)
+  const styles = compiledStyles('rect').bySingleClass
+  assert.equal(styles.get('tile-capsule').height, '138px')
+  assert.equal(styles.get('tile-capsule').flexDirection, 'column')
+  assert.equal(styles.get('confirm-actions-capsule').flexDirection, 'column')
+  assert.equal(styles.get('cancel-button-capsule').marginTop, '14px')
+  assert.equal(styles.get('cancel-button-capsule').width, '100%')
+  assert.equal(styles.get('confirm-button-capsule').width, '100%')
 })
 
 test('Lite syncs long_press trigger mode, charges for 700ms to auto-execute without dialog, cancels on scroll, and hints on short tap', () => {
@@ -1577,36 +1581,7 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
     }
   }
 
-  function loadCompiledStyleMap(bundleSource) {
-    const runtime = { aiot: {}, $translateStyle$: v => v, $app_require$: () => ({}) }
-    const exports = {}
-    vm.runInNewContext('(' + bundleSource + ')', runtime)(runtime, runtime, runtime, exports, null)
-    const component = {}
-    exports.entry(component)
-    const rules = (component.default && component.default.style) || []
-    const bySingleClass = new Map()
-    const allClasses = new Set()
-    for (const rule of rules) {
-      const selectorList = Array.isArray(rule[0]) ? rule[0] : []
-      const props = rule[1] || {}
-      for (const chain of selectorList) {
-        if (!Array.isArray(chain)) continue
-        if (chain.length === 2 && chain[0] === 0 && typeof chain[1] === 'string') {
-          allClasses.add(chain[1])
-          bySingleClass.set(chain[1], { ...(bySingleClass.get(chain[1]) || {}), ...props })
-        } else {
-          for (let i = 0; i < chain.length; i += 2) {
-            if (chain[i] === 0 && typeof chain[i + 1] === 'string') {
-              allClasses.add(chain[i + 1])
-            }
-          }
-        }
-      }
-    }
-    return { ruleCount: rules.length, allClasses, bySingleClass }
-  }
-
-  const rectStyles = loadCompiledStyleMap(compiledGarage)
+  const rectStyles = compiledStyles('rect')
   for (const requiredClass of [
     'page', 'scroll-page', 'home-screen', 'range', 'range-header', 'model',
     'distance', 'total-label', 'unit', 'range-breakdown', 'vehicle-meta',
@@ -1627,7 +1602,15 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
   assert.equal(rectStyles.bySingleClass.get('unit').fontSize, '15px')
   assert.equal(rectStyles.bySingleClass.get('parking-line').color, '#9cdecb')
 
-  const roundStyles = loadCompiledStyleMap(compiledRound)
+  const roundStyles = compiledStyles('round')
+  for (const name of roundStyles.allClasses) {
+    assert.doesNotMatch(name, /(?:^|-)sb-|^(?:vehicle-image|watch-car)-(?:headlight|aero)$/)
+  }
+  assert.equal(rectStyles.allClasses.has('round-orbital-hold'), false)
+  assert.equal(roundStyles.bySingleClass.get('round-orbital-hold').width, '34px')
+  for (const styles of [roundStyles, rectStyles]) {
+    assert.equal(styles.bySingleClass.get('dial-tile-label-l').fontSize, '25px')
+  }
   for (const requiredClass of [
     'page', 'watch-shell', 'watch-swiper', 'watch-mileage-page',
     'watch-controls-page', 'vehicle-picker-overlay', 'toast', 'round-dial'
@@ -1641,10 +1624,16 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
 
   const fullBuildPath = path.join(__dirname, '../build/pages/garage/index.js')
   if (existsSync(fullBuildPath)) {
-    const fullCompiled = readFileSync(fullBuildPath, 'utf8').trim().replace(/^export default /, '')
-    const fullStyles = loadCompiledStyleMap(fullCompiled)
+    const fullStyles = compiledStyles('full')
     assert.equal(fullStyles.allClasses.has('page'), true)
     assert.equal(fullStyles.allClasses.has('home-screen'), true)
     assert.equal(fullStyles.allClasses.has('watch-shell'), true)
+    for (const [name, props] of fullStyles.bySingleClass) {
+      if (!name.startsWith('dial-')) continue
+      const square = name.startsWith('dial-sq-')
+      const round = name.startsWith('dial-round-')
+      assert.deepEqual(roundStyles.bySingleClass.get(name), square ? undefined : props, name)
+      assert.deepEqual(rectStyles.bySingleClass.get(name), square || round ? undefined : props, name)
+    }
   }
 })

@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
+const { compiledStyles } = require('./compiled-styles.cjs')
 
 function loadSquareBandModule() {
   const ringSrc = readFileSync(path.join(__dirname, '../src/common/circular-ring.js'), 'utf8')
@@ -570,7 +571,6 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
 test('Vela Standard and Lite templates mount non-clickable Child 0 square/band perimeter underlays and obey Lite CSS guards', () => {
   const indexUx = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
   const liteUx = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
-  const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
   const garagePage = readFileSync(path.join(__dirname, '../src/common/garage-page.js'), 'utf8')
 
   // Single-page templates (homeScroll & flatSingleShell) never mount outer perimeter underlays
@@ -580,39 +580,37 @@ test('Vela Standard and Lite templates mount non-clickable Child 0 square/band p
   assert.match(indexUx, /isSquareHudLayout/)
   assert.match(indexUx, /isSquareBentoLayout/)
 
-  // CSS cascade guard: .watch-connection-row-sb-center and .watch-mileage-sb-crown/.watch-mileage-sb-inset
-  // must be declared AFTER .watch-connection-row/.watch-connection-row-rect and .watch-mileage-page-tall in both index.ux and lite.ux
-  for (const [label, src] of [['index.ux', indexUx], ['lite.ux', liteUx]]) {
-    const styleSection = src.slice(src.indexOf('<style>'))
-    const baseConnIdx = styleSection.lastIndexOf('.watch-connection-row {')
-    const rectConnIdx = styleSection.lastIndexOf('.watch-connection-row-rect {')
-    const centerConnIdx = styleSection.lastIndexOf('.watch-connection-row-sb-center {')
-    assert.ok(baseConnIdx > 0 && rectConnIdx > baseConnIdx && centerConnIdx > rectConnIdx,
-      label + ' must declare .watch-connection-row-sb-center after .watch-connection-row and .watch-connection-row-rect')
+  for (const variant of ['full', 'rect']) {
+    const { position, bySingleClass } = compiledStyles(variant)
+    const conn = position.get('watch-connection-row')
+    const rectConn = position.get('watch-connection-row-rect')
+    const center = position.get('watch-connection-row-sb-center')
+    assert.ok(conn < rectConn && rectConn < center, variant + ' must apply the centered connection style last')
 
-    const tallPageIdx = styleSection.lastIndexOf('.watch-mileage-page-tall {')
-    const crownPageIdx = styleSection.lastIndexOf('.watch-mileage-sb-crown {')
-    const insetPageIdx = styleSection.lastIndexOf('.watch-mileage-sb-inset {')
-    assert.ok(tallPageIdx > 0 && crownPageIdx > tallPageIdx && insetPageIdx > tallPageIdx,
-      label + ' must declare .watch-mileage-sb-crown and .watch-mileage-sb-inset after .watch-mileage-page-tall')
+    const tall = position.get('watch-mileage-page-tall')
+    for (const name of ['watch-mileage-sb-crown', 'watch-mileage-sb-inset']) {
+      assert.ok(tall < position.get(name), variant + ' must apply ' + name + ' after the tall page')
+    }
+    assert.equal(bySingleClass.get('watch-connection-row-sb-center').justifyContent, 'center')
+    assert.equal(bySingleClass.get('watch-mileage-sb-crown').paddingTop, '22px')
+    assert.equal(bySingleClass.get('watch-mileage-sb-inset').paddingLeft, '24px')
+    assert.equal(bySingleClass.get('sb-watch-rail-track').width, '12px')
+    for (const [side, start, angle] of [['top', '306deg', '108deg'], ['bottom', '234deg', '-108deg']]) {
+      const arc = bySingleClass.get('sb-crown-rect-' + side)
+      assert.equal(arc.startAngle, start)
+      assert.equal(arc.totalAngle, angle)
+    }
   }
 
-  // Verify zero legacy straight horizontal crown bars remain in templates, and twin rails are thickened (>= 12px)
+  // Neither template should render the retired horizontal crown bars.
   assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(indexUx), false)
   assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(liteUx), false)
-  assert.match(baseCss, /\.sb-watch-rail-track\s*\{[^}]*width:\s*12px;/s)
-  assert.match(baseCss, /\.sb-crown-rect-top\s*\{[^}]*start-angle:\s*306deg;[^}]*total-angle:\s*108deg;/s)
-  assert.match(baseCss, /\.sb-crown-rect-bottom\s*\{[^}]*start-angle:\s*234deg;[^}]*total-angle:\s*-108deg;/s)
 
   assert.match(garagePage, /reply\.carCropHash/)
   assert.match(garagePage, /reply\.carCropChunks/)
   assert.match(garagePage, /prefersCropCarImage/)
 
-  const styleBlock = liteUx.slice(liteUx.indexOf('<style>') + '<style>'.length).trimStart()
-  assert.ok(styleBlock.startsWith("@import '../../common/garage-base.css';"))
-  assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:|background-color:\s*\{\{/.test(liteUx), false)
-  assert.equal(/circleSingleShell|round-dial|\.round-|-circle/.test(liteUx), false)
-  assert.equal(/position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:/.test(baseCss), false)
+  assert.equal(compiledStyles('rect').allClasses.has('sb-perim-stage'), true)
 })
 
 test('Outer perimeter progress ring supports Square (squircle_halo), Narrow-Rect (perimeter_ring), and Capsule Stadium (perimeter_ring) in single-360 and PHEV dual C-ring modes', () => {
