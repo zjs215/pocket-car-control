@@ -522,7 +522,7 @@ final class InstallerAutoDetector {
                 TriageKind.ZEPP_USE_ZEPP_APP,
                 deviceName,
                 "检测到华米手表：" + deviceName,
-                "Amazfit / Zepp OS 手表无需通过本助手蓝牙刷包。请在手机「Zepp」App 应用商店安装「腕上车控」，再打开手机端「口袋车控」连接即可。",
+                "Amazfit / Zepp OS 手表无需通过本助手蓝牙刷包。请在手机「Zepp」App 应用商店搜索安装「口袋车控」，再打开手机端「口袋车控」连接即可。",
                 action);
     }
 

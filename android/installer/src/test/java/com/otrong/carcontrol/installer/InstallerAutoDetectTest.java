@@ -217,6 +217,9 @@ public class InstallerAutoDetectTest {
         assertEquals(InstallerAutoDetector.TriageKind.ZEPP_USE_ZEPP_APP,
                 zeppRes.triageNotice().kind());
         assertTrue(zeppRes.triageNotice().body().contains("Zepp"));
+        assertTrue(zeppRes.triageNotice().body().contains("应用商店"));
+        assertTrue(zeppRes.triageNotice().body().contains("口袋车控"));
+        assertFalse(zeppRes.triageNotice().body().contains("腕上车控"));
         assertEquals("前往安装口袋车控", zeppRes.triageNotice().actionLabel());
 
         InstallerAutoDetector.Resolution rw4Res = InstallerAutoDetector.evaluate(
