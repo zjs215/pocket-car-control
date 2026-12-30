@@ -359,7 +359,8 @@ public final class ZeppLoopbackLinkTest {
         int dedicatedPort = reserveEphemeralIpv4Port();
         AtomicLong clock = new AtomicLong(40_000L);
         MemoryTokenStore store = new MemoryTokenStore();
-        List<String> diagLogs = new CopyOnWriteArrayList<String>();
+        CompletableFuture<Void> interrupted = new CompletableFuture<>();
+        CompletableFuture<Void> recovered = new CompletableFuture<>();
 
         link = new ZeppLoopbackLink(
                 null,
@@ -367,7 +368,10 @@ public final class ZeppLoopbackLinkTest {
                 (node, data) -> {},
                 node -> {},
                 () -> {},
-                (title, detail, warning) -> diagLogs.add((warning ? "[!] " : "") + title + ": " + detail),
+                (title, detail, warning) -> {
+                    if ("华米本地回环监听中断".equals(title)) interrupted.complete(null);
+                    if ("华米本地回环已自动恢复".equals(title)) recovered.complete(null);
+                },
                 store,
                 dedicatedPort,
                 clock::get);
@@ -389,21 +393,14 @@ public final class ZeppLoopbackLinkTest {
         // Real socket state check must immediately detect closure (zero fake-running window)
         assertFalse("Closed ServerSocket must immediately clear listening state", link.isListening());
 
-        // Autonomous background watchdog (scheduled by onAcceptLoopExited) automatically rebinds the port
-        long recoverDeadline = System.currentTimeMillis() + 2_500L;
-        while (!link.isListening() && System.currentTimeMillis() < recoverDeadline) {
-            Thread.sleep(25L);
-        }
-        if (!link.isListening()) {
-            assertTrue(link.runSelfCheckNow());
-        }
+        // The socket becomes visible before the watchdog verifies it with a loopback probe.
+        // Wait for both diagnostics without triggering another self-check from the test.
+        CompletableFuture.allOf(interrupted, recovered).get(2_500L, TimeUnit.MILLISECONDS);
         assertTrue(link.isListening());
         assertEquals(dedicatedPort, link.boundPort());
         assertTrue(link.rebindCount() >= 1);
         assertTrue("Armed 90s quick-pair window must survive automatic rebind", link.isQuickPairArmed());
         assertEquals("已开启 90 秒配对窗口，请在手表打开「口袋车控」", link.status());
-        assertTrue(diagLogs.stream().anyMatch(entry -> entry.contains("华米本地回环监听中断")));
-        assertTrue(diagLogs.stream().anyMatch(entry -> entry.contains("华米本地回环已自动恢复")));
 
         HttpReply paired = request(dedicatedPort, "POST", "/v1/pair", "",
                 new JSONObject().put("nonce", "rebind_pair_001").put("deviceName", "Amazfit GTR 4").toString());

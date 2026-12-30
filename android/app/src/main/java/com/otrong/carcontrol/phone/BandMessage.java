@@ -370,6 +370,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     }
 
     static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {
+        return encodeReply(id, builder, onError, () -> {});
+    }
+
+    static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError, Runnable onFallback) {
         try {
             JSONObject reply = builder.build();
             String text = reply.toString();
@@ -455,11 +459,13 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 text = reply.toString();
                 if (fits(text)) return text;
             }
-            return errorReply(id, "too_large");
         } catch (JSONException | RuntimeException invalid) {
+            onFallback.run();
             onError.accept(invalid);
             return errorReply(id, "internal");
         }
+        onFallback.run();
+        return errorReply(id, "too_large");
     }
 
     private static boolean fits(String text) {

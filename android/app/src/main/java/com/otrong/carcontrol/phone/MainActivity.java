@@ -807,6 +807,7 @@ public final class MainActivity extends Activity {
         app.syncNotificationListener();
         if (app.xiaomiRearCard() != null) app.xiaomiRearCard().onHostResumed(this::updateScreen);
         if (app.link != null) app.link.onHostUiForeground();
+        if (wearableSection != null) wearableSection.onHostResumed();
         if (vehicleNameText != null) showBrandIcon(vehicleNameText, app.brand, 20);
         if (homeBrand != null) showBrandIcon(homeBrand, app.brand, 22);
         refreshTopHeaderKeepAliveCapsule();
