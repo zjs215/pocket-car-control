@@ -12,7 +12,7 @@ final class TripPolicy {
     }
     enum NetworkMode {
         OFF("关闭", "沿用系统网络设置。"),
-        SMART("智能模式（推荐）", "弱网时仅为官方应用优先使用移动数据，最长 15 秒，可能产生流量费用。"),
+        SMART("智能模式（推荐）", "弱网时仅为官方应用优先使用移动数据（最长 15 秒），可穿透家庭边缘弱 Wi-Fi 且不影响家庭网络抑制。"),
         STRONG("强力模式", "仅车控时临时关闭指定的弱 Wi-Fi，可能中断其他应用。排除家庭网络保护列表。");
         final String label, detail;
         NetworkMode(String label, String detail) { this.label = label; this.detail = detail; }
@@ -28,6 +28,52 @@ final class TripPolicy {
 
     record Network(boolean defaultWifi, boolean cellReady, boolean vpnOrRestricted,
                    boolean weak, boolean knownWifi, boolean safeToDisconnect) {}
+
+    static boolean hasSystemAcceleration(boolean prefer, boolean disconnect, boolean idle) {
+        return prefer || disconnect || idle;
+    }
+
+    static String shizukuSummary(boolean jumpEnabled, boolean quietEnabled,
+                                 NetworkMode mode, boolean idleEnabled) {
+        List<String> active = new ArrayList<>();
+        if (jumpEnabled) active.add("锁屏接力");
+        if (jumpEnabled && quietEnabled) active.add("亮屏无打扰");
+        if (mode == NetworkMode.SMART) active.add("智能弱网优先");
+        else if (mode == NetworkMode.STRONG) active.add("强力弱网切换");
+        if (idleEnabled) active.add("10 秒省电豁免");
+        if (active.isEmpty()) {
+            return "锁屏/亮屏无打扰接力、弱网移动数据优先与省电豁免 · 未启用";
+        }
+        return "已启用：" + String.join(" · ", active);
+    }
+
+    static String keyPreferencesSummary(boolean lockedApproachPriority,
+                                        boolean networkSuppressionEnabled,
+                                        boolean smartNetworkSuppression,
+                                        boolean prepareActive,
+                                        boolean vibrateEnabled) {
+        List<String> tags = new ArrayList<>();
+        tags.add(lockedApproachPriority ? "锁屏靠近优先" : "均衡测距");
+        if (networkSuppressionEnabled) {
+            tags.add(smartNetworkSuppression ? "Wi-Fi 智能互斥" : "指定 Wi-Fi 抑制");
+        }
+        if (prepareActive) tags.add("靠近网络预热");
+        if (vibrateEnabled) tags.add("解锁轻震");
+        return String.join(" · ", tags);
+    }
+
+    static String formatJourneyAssistHeader(boolean lockedApproachPriority,
+                                            boolean prepareActive,
+                                            boolean vibrateEnabled,
+                                            int prewarmCount,
+                                            int vibrateCount) {
+        String mode = lockedApproachPriority ? "锁屏靠近优先" : "均衡测距";
+        String prep = prepareActive ? "靠近预热已开启" : "靠近预热未开启";
+        String vib = vibrateEnabled ? "解锁轻震已开启" : "解锁轻震未开启";
+        return "测距与反馈 · " + mode + " · " + prep + " · " + vib
+                + "\n本次运行回执 · 靠近网络预热 " + Math.max(0, prewarmCount)
+                + " 次 · 解锁轻震回执 " + Math.max(0, vibrateCount) + " 次";
+    }
 
     static Route route(Network n, boolean prefer, boolean disconnect) {
         if (!n.defaultWifi() || n.vpnOrRestricted() || !n.cellReady()) return Route.KEEP;

@@ -4,16 +4,19 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.function.Consumer;
 
 import static com.otrong.carcontrol.phone.TripPolicy.Feature.*;
 
 /** Main-thread coordinator. Stores only local preferences, labels and timestamps. No command queue. */
 final class TripAssist {
+    private static final int MAX_VEHICLES = 8;
     final GarageApp app;
     final Handler main;
     final SharedPreferences prefs;
@@ -21,6 +24,7 @@ final class TripAssist {
     private final TripNetwork network;
     private final TripPolicy.Approach approach = new TripPolicy.Approach();
     private final EnumSet<TripPolicy.Feature> options = EnumSet.noneOf(TripPolicy.Feature.class);
+    private final LinkedHashMap<String, int[]> vehicleStats = new LinkedHashMap<>();
     private String owner = "";
     private long epoch, lastClick;
     private final Runnable expireClick = this::finish;
@@ -36,6 +40,42 @@ final class TripAssist {
     String text(String setting) { return prefs.getString(key(setting), ""); }
     boolean enabled(TripPolicy.Feature feature) { return options.contains(feature) && current(); }
     boolean current() { return !owner.isEmpty() && owner.equals(app.activeVehicleId()) && !app.needsBrandSelection(); }
+
+    boolean hasSystemAcceleration() {
+        return current() && enabled(SYSTEM)
+                && TripPolicy.hasSystemAcceleration(enabled(PREFER), enabled(DISCONNECT), enabled(IDLE));
+    }
+
+    boolean isPrepareEffective() {
+        return hasSystemAcceleration() && enabled(PREPARE);
+    }
+
+    TripPolicy.NetworkMode networkMode() {
+        if (!current() || !enabled(SYSTEM)) return TripPolicy.NetworkMode.OFF;
+        return TripPolicy.NetworkMode.from(enabled(PREFER), enabled(DISCONNECT));
+    }
+
+    int prewarmCount(String vehicle) {
+        int[] row = vehicle == null ? null : vehicleStats.get(vehicle);
+        return row == null ? 0 : row[0];
+    }
+
+    int unlockVibrateCount(String vehicle) {
+        int[] row = vehicle == null ? null : vehicleStats.get(vehicle);
+        return row == null ? 0 : row[1];
+    }
+
+    private int[] statsFor(String vehicle) {
+        if (vehicle == null || vehicle.isEmpty()) return null;
+        int[] existing = vehicleStats.get(vehicle);
+        if (existing != null) return existing;
+        int[] created = new int[2];
+        vehicleStats.put(vehicle, created);
+        if (vehicleStats.size() > MAX_VEHICLES) {
+            vehicleStats.remove(vehicleStats.keySet().iterator().next());
+        }
+        return created;
+    }
 
     void reload() {
         owner = app.activeVehicleId();
@@ -89,22 +129,34 @@ final class TripAssist {
         }
         if (app.widgets.inspectOfficialPackageState().forceStopped()) log("官方应用已停止，请手动打开核对钥匙");
         // No component click, launch, BLE connection or change of authorization during approach.
-        begin(false, false, true);
+        if (begin(false, false, true)) {
+            recordPrewarm(owner, false);
+        }
     }
 
     void prepareWear() {
-        if (enabled(PREPARE) && app.isArmed() && safeCard()) begin(false, false, true);
+        if (enabled(PREPARE) && app.isArmed() && safeCard() && begin(false, false, true)) {
+            recordPrewarm(owner, true);
+        }
     }
 
-    private void begin(boolean departure, boolean allowForce, boolean prewarm) {
+    private void recordPrewarm(String vehicle, boolean wearTriggered) {
+        int[] stats = statsFor(vehicle);
+        if (stats != null) stats[0]++;
+        KeyRuntimeHistory.INSTANCE.prewarmRequested(SystemClock.elapsedRealtime());
+        app.keyJourneys.prewarmed(vehicle, wearTriggered);
+    }
+
+    private boolean begin(boolean departure, boolean allowForce, boolean prewarm) {
         if (!current() || options.isEmpty() || !enabled(SYSTEM) || app.washMode.blocked()
-                || !TripBridge.available()) return;
-        if (departure) return;
-        if (prewarm && !enabled(PREPARE)) return;
-        if (!prewarm && !options.contains(IDLE) && !options.contains(PREFER)
-                && !options.contains(DISCONNECT)) return;
+                || !TripBridge.available()) return false;
+        if (departure) return false;
+        if (prewarm && !enabled(PREPARE)) return false;
+        if (!options.contains(IDLE) && !options.contains(PREFER)
+                && !options.contains(DISCONNECT)) return false;
         bridge.request(app.brand.packageName, TripPolicy.Route.KEEP, enabled(IDLE) && !prewarm, true);
         network.begin(options, text("wifi"), allowForce);
+        return true;
     }
 
     void beforeClick(long wall, ControlDirection direction, boolean automatic) {
@@ -131,7 +183,11 @@ final class TripAssist {
         if (lastClick != 0 && wall != lastClick) return;
         if (wall == lastClick) finish();
         boolean verified = confirmed && !failed;
-        if (verified && direction == ControlDirection.UNLOCK && enabled(VIBRATE)) vibrate();
+        if (verified && direction == ControlDirection.UNLOCK && enabled(VIBRATE) && vibrate()) {
+            int[] stats = statsFor(vehicle);
+            if (stats != null) stats[1]++;
+            app.keyJourneys.unlockVibrated(vehicle);
+        }
     }
 
     void refresh(GalaxyWidgets.DetailedRefreshResult callback,
@@ -176,16 +232,19 @@ final class TripAssist {
             String now = data + " · 官方应用待机分组 " + (bucket < 0 ? "未知" : bucket);
             report.accept(now + (stage == null || stage.isBlank() ? "" : "\n最近临时屏 · " + stage));
         };
-        if (enabled(SYSTEM) && TripBridge.available()) bridge.inspect(app.brand.packageName, show);
+        if (TripBridge.available()) bridge.inspect(app.brand.packageName, show);
         else show.accept(-1);
     }
 
     @SuppressLint("MissingPermission")
-    private void vibrate() {
+    private boolean vibrate() {
         try {
             Vibrator motor = app.getSystemService(Vibrator.class);
-            if (motor != null && motor.hasVibrator()) motor.vibrate(VibrationEffect.createOneShot(75, -1));
+            if (motor != null && motor.hasVibrator()) {
+                motor.vibrate(VibrationEffect.createOneShot(75, -1));
+                return true;
+            }
         } catch (RuntimeException ignored) {}
+        return false;
     }
-
 }
