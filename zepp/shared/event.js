@@ -31,7 +31,9 @@ export class EventBus {
   }
 
   emit(type, ...args) {
-    for (let cb of this.map.get(type) ? this.map.get(type) : []) {
+    const cbs = this.map.get(type)
+    if (!cbs || cbs.length === 0) return
+    for (const cb of cbs.slice()) {
       cb && cb(...args)
     }
   }
