@@ -184,11 +184,8 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     static JSONObject adaptTwoWheelWireVehicleJson(BrandConfig wireBrand, VehicleStatus reading) throws JSONException {
         if (reading == null) return new JSONObject();
-        JSONObject json = reading.json();
-        if (wireBrand == null || !wireBrand.isPureFuelTwoWheel() || json == null) {
-            return json;
-        }
-        JSONObject adapted = new JSONObject(json.toString());
+        JSONObject adapted = reading.json();
+        if (wireBrand == null || !wireBrand.isPureFuelTwoWheel()) return adapted;
         if (!adapted.has("electricPercent") && reading.fuelPercent() != null) {
             adapted.put("electricPercent", reading.fuelPercent());
         }

@@ -2727,7 +2727,7 @@ final class WearDialStudioDialog {
         JSONObject rawJson;
         try {
             if (hasLive) {
-                rawJson = new JSONObject(live.json().toString());
+                rawJson = live.json();
                 if (twoWheel) {
                     rawJson.remove("fuelKm");
                     rawJson.remove("fuelPercent");

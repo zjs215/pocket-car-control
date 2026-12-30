@@ -22,6 +22,35 @@ import static org.junit.Assert.fail;
 public final class WearDialConfigTest {
 
     @Test
+    public void outgoingEditsAndFrameTrimmingDoNotChangeTheSourceReadingOrLabels() throws Exception {
+        JSONObject parking = new JSONObject().put("spot", "B2").put("note", "🚗".repeat(600));
+        JSONArray history = new JSONArray().put(JSONObject.NULL)
+                .put(new JSONObject().put("at", 9_007_199_254_740_993L));
+        JSONObject vehicle = new JSONObject().put("totalKm", 401).put("parking", parking)
+                .put("history", history);
+        JSONObject labels = new JSONObject().put("lock", "门锁");
+        JSONObject reply = BandMessage.reply("vehicle_copy", "ready", "")
+                .put("vehicle", vehicle).put("controlLabels", labels)
+                .put("mapped", new JSONArray(List.of("lock", "find")))
+                .put("available", new JSONArray(List.of("find", "find", "unmapped", "lock")));
+
+        WearDialConfig.applyToWireReply(BrandConfig.GALAXY, WearDialConfig.Snapshot.DEFAULT, reply, false);
+        JSONArray encodedHistory = reply.getJSONObject("vehicle").getJSONArray("history");
+        assertTrue(encodedHistory.isNull(0));
+        assertEquals(9_007_199_254_740_993L, encodedHistory.getJSONObject(1).getLong("at"));
+        encodedHistory.getJSONObject(1).remove("at");
+        reply.getJSONObject("controlLabels").put("lock", "门");
+        String result = BandMessage.encodeReply("vehicle_copy", () -> reply, error -> fail(error.toString())).text();
+        JSONObject encoded = new JSONObject(result);
+        assertFalse(encoded.getJSONObject("vehicle").getJSONObject("parking").has("note"));
+        assertEquals(encoded.getJSONArray("mapped").toString(), encoded.getJSONArray("available").toString());
+        assertEquals(2, encoded.getJSONArray("available").length());
+        assertEquals("门锁", labels.getString("lock"));
+        assertTrue(parking.has("note"));
+        assertTrue(history.getJSONObject(1).has("at"));
+    }
+
+    @Test
     public void persistsGlobalScaleAndBrandIsolatedProfilesAcrossBrandSwitches() {
         InMemoryPrefs store = new InMemoryPrefs();
         SharedPreferences prefs = store.asSharedPreferences();

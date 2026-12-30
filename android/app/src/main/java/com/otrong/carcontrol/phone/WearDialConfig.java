@@ -1319,8 +1319,8 @@ final class WearDialConfig {
         boolean twoWheel = brand != null && brand.isTwoWheel();
         VehicleType activeVehicleType = twoWheel ? VehicleType.TWO_WHEEL : VehicleType.CAR;
         JSONObject rawVehicle = response.optJSONObject("vehicle");
-        if (twoWheel && rawVehicle != null) {
-            rawVehicle = new JSONObject(rawVehicle.toString());
+        if (twoWheel && rawVehicle != null && (rawVehicle.has("fuelKm") || rawVehicle.has("fuelPercent"))) {
+            rawVehicle = WearJson.copy(rawVehicle);
             rawVehicle.remove("fuelKm");
             rawVehicle.remove("fuelPercent");
         }
@@ -1360,18 +1360,15 @@ final class WearDialConfig {
 
         if (response.has("mapped")) {
             response.put("mapped", new JSONArray(finalMapped));
-            Set<String> allowedSet = new LinkedHashSet<>(finalMapped);
-
             JSONArray rawAvailable = response.optJSONArray("available");
             if (rawAvailable != null) {
-                Map<String, Boolean> availLookup = new LinkedHashMap<>();
+                Set<String> available = new LinkedHashSet<>();
                 for (int i = 0; i < rawAvailable.length(); i++) {
-                    String id = rawAvailable.optString(i, "");
-                    if (allowedSet.contains(id)) availLookup.put(id, Boolean.TRUE);
+                    available.add(rawAvailable.optString(i, ""));
                 }
                 JSONArray nextAvailable = new JSONArray();
                 for (String id : finalMapped) {
-                    if (availLookup.containsKey(id)) nextAvailable.put(id);
+                    if (available.contains(id)) nextAvailable.put(id);
                 }
                 response.put("available", nextAvailable);
             }
@@ -1390,9 +1387,7 @@ final class WearDialConfig {
 
         JSONObject existingLabels = response.optJSONObject("controlLabels");
         JSONObject controlStates = response.optJSONObject("controlStates");
-        JSONObject mergedLabels = existingLabels != null
-                ? new JSONObject(existingLabels.toString())
-                : new JSONObject();
+        JSONObject mergedLabels = existingLabels != null ? WearJson.copy(existingLabels) : new JSONObject();
         for (Map.Entry<String, String> custom : profile.customLabels().entrySet()) {
             String actionId = custom.getKey();
             String label = normalizeCustomLabel(custom.getValue());
@@ -1669,7 +1664,7 @@ final class WearDialConfig {
     static JSONObject compileVehicleJson(JSONObject rawVehicle, BrandProfile profile) throws JSONException {
         if (rawVehicle == null) return null;
         BrandProfile active = profile == null ? BrandProfile.DEFAULT : profile;
-        JSONObject out = new JSONObject(rawVehicle.toString());
+        JSONObject out = WearJson.copy(rawVehicle);
 
         Integer totalKm = readNonNegativeInt(rawVehicle, "totalKm");
         Integer electricKm = readNonNegativeInt(rawVehicle, "electricKm");
