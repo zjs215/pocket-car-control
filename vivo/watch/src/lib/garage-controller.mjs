@@ -243,6 +243,9 @@ export function createGarageController(options) {
     now: clock,
     appVersion: appVersion,
     alwaysSendBandApp: false,
+    resolveScreenFormFactor: function () {
+      return isRound ? 'round' : 'square'
+    },
     helloTimeoutMs: typeof cfg.helloTimeoutMs === 'number' ? cfg.helloTimeoutMs : BLUEOS_HELLO_TIMEOUT_MS,
     helloRetryGraceMs: typeof cfg.helloRetryGraceMs === 'number' ? cfg.helloRetryGraceMs : BLUEOS_HELLO_RETRY_GRACE_MS,
     emitConnectingBeforeHello: false,
