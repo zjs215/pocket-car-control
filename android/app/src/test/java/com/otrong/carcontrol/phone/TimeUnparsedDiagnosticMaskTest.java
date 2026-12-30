@@ -72,7 +72,7 @@ public final class TimeUnparsedDiagnosticMaskTest {
         String enriched = WidgetTree.formatInvalidReadingReason(rawReason, onstar.firstTimeText(textFn));
         assertEquals("time_unparsed:<CN:2>刷新", enriched);
 
-        BrandConfig brandConfig = BrandConfig.external(onstar);
+        BrandConfig brandConfig = new BrandConfig(onstar);
         String diagBlock = WearDiagnostics.formatWidgetSnapshot(
                 brandConfig, true, false, enriched, true, Collections.<CarAction, BrandAdapter.Control>emptyMap());
         assertTrue(diagBlock.contains("有效车况: false (time_unparsed:<CN:2>刷新)"));
