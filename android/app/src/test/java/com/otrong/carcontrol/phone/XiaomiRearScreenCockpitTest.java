@@ -319,16 +319,16 @@ public final class XiaomiRearScreenCockpitTest {
     @Test
     public void calibratesXiaomi17ProMergedCutoutCentersPreventsFitXyEllipseSquishAndFormatsDualEnergyHeroWithoutTruncation() {
         // 1. Real Xiaomi 17 Pro (904x572) merged left-edge DisplayCutout [0, 0, 294, 572]:
-        // Must align to true physical camera centers (topCy ~ 0.2595, botCy ~ 0.7320) and clear physical 0.2148f black hole
+        // Must align symmetrically to true physical camera centers (topCy ~ 0.2576, botCy ~ 0.7466) and clear physical 0.2148f black hole
         XiaomiRearScreenModel.LensGeometry merged17Pro = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
                 904, 572,
                 Collections.singletonList(new int[]{0, 0, 294, 572}),
                 XiaomiRearScreenModel.LensRingScale.STANDARD,
                 XiaomiRearScreenModel.LensRingOffset.CENTER);
         assertEquals(904f / 572f, merged17Pro.displayAspect(), 0.001f);
-        assertEquals(0.1662f, merged17Pro.topCxRatio(), 0.003f);
-        assertEquals(0.2595f, merged17Pro.topCyRatio(), 0.002f);
-        assertEquals(0.7320f, merged17Pro.botCyRatio(), 0.002f);
+        assertEquals(0.1672f, merged17Pro.topCxRatio(), 0.003f);
+        assertEquals(0.2576f, merged17Pro.topCyRatio(), 0.002f);
+        assertEquals(0.7466f, merged17Pro.botCyRatio(), 0.002f);
         assertTrue("Standard ring radius must clear 0.2148f physical camera mask on all 360 degrees",
                 merged17Pro.ringRadiusHeightRatio() >= 0.224f);
         assertTrue("Top and bottom rings must keep clean separation inside inter-camera AMOLED bridge",
@@ -804,5 +804,120 @@ public final class XiaomiRearScreenCockpitTest {
                 helperSrc.contains("XiaomiRearScreenModel.buildStep4VersionGuideBody()"));
         assertTrue("Troubleshooting sheet must wire 1-tap openQuarkRearUpdateShare button",
                 helperSrc.contains("openQuarkRearUpdateShare(context, safeToast)"));
+    }
+
+    @Test
+    public void calibratesBottomCameraLensRingConcentricityAcross17ProAnd17ProMaxWithoutUpwardDriftOrClampShift() {
+        // Real Xiaomi 17 Pro Max / 18 Pro (976x596) subscreencenter 68% dual-ring concentricity calibration:
+        // Previously botCy=0.7320f shifted the bottom ring ~8.7 native px too high so 5-7 o'clock clipped into the bottom lens mask.
+        XiaomiRearScreenModel.LensGeometry merged17ProMax = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                976, 596,
+                Collections.singletonList(new int[]{0, 0, 295, 596}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals(976f / 596f, merged17ProMax.displayAspect(), 0.001f);
+        assertEquals(0.1554f, merged17ProMax.topCxRatio(), 0.002f);
+        assertEquals(0.1554f, merged17ProMax.botCxRatio(), 0.002f);
+        assertEquals(0.2576f, merged17ProMax.topCyRatio(), 0.002f);
+        assertEquals(0.7466f, merged17ProMax.botCyRatio(), 0.002f);
+
+        // Fallback (empty cutout) on 976x596 must match physical horizontal center without drifting right
+        XiaomiRearScreenModel.LensGeometry fallback17ProMax = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                976, 596,
+                Collections.<int[]>emptyList(),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals(0.1556f, fallback17ProMax.topCxRatio(), 0.0025f);
+        assertEquals(0.7466f, fallback17ProMax.botCyRatio(), 0.001f);
+
+        // Vertical symmetry & 6-o'clock bottom lens mask clearance across both 904x572 and 976x596
+        for (int[] dims : Arrays.asList(new int[]{904, 572}, new int[]{976, 596})) {
+            XiaomiRearScreenModel.LensGeometry std = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                    dims[0], dims[1],
+                    Collections.singletonList(new int[]{0, 0, 294, dims[1]}),
+                    XiaomiRearScreenModel.LensRingScale.STANDARD,
+                    XiaomiRearScreenModel.LensRingOffset.CENTER);
+            float topMargin = std.topCyRatio();
+            float botMargin = 1.0f - std.botCyRatio();
+            assertTrue("Top and bottom camera centers must remain vertically symmetric within 0.6% of height",
+                    Math.abs(topMargin - botMargin) <= 0.006f);
+
+            float physicalMaskRadiusH = 0.2137f;
+            float southRingClearance = (std.botCyRatio() + std.ringRadiusHeightRatio())
+                    - (std.botCyRatio() + physicalMaskRadiusH);
+            assertTrue("Bottom ring 6-o'clock arc must stay cleanly outside physical camera mask",
+                    southRingClearance >= 0.012f);
+            assertTrue("Bottom ring 6-o'clock arc must stay inside bottom display border",
+                    std.botCyRatio() + std.ringRadiusHeightRatio() <= 0.992f);
+
+            // EXPANDED scale must NEVER push botCy upward via bottom clamp (which would misalign the ring center)
+            XiaomiRearScreenModel.LensGeometry expanded = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                    dims[0], dims[1],
+                    Collections.singletonList(new int[]{0, 0, 294, dims[1]}),
+                    XiaomiRearScreenModel.LensRingScale.EXPANDED,
+                    XiaomiRearScreenModel.LensRingOffset.CENTER);
+            assertEquals("Expanded scale must keep bottom ring center locked to physical lens center",
+                    std.botCyRatio(), expanded.botCyRatio(), 0.0001f);
+            assertEquals("Expanded scale must keep top ring center locked to physical lens center",
+                    std.topCyRatio(), expanded.topCyRatio(), 0.0001f);
+        }
+
+        // Dual safe-inset cutouts where bottom cutout touches bottom screen edge [0, 322, 273, 596]
+        XiaomiRearScreenModel.LensGeometry bottomEdgeDual = XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                976, 596,
+                Arrays.asList(new int[]{0, 31, 273, 277}, new int[]{0, 322, 273, 596}),
+                XiaomiRearScreenModel.LensRingScale.STANDARD,
+                XiaomiRearScreenModel.LensRingOffset.CENTER);
+        assertEquals(154f / 596f, bottomEdgeDual.topCyRatio(), 0.004f);
+        assertEquals((322f + 246f * 0.5f) / 596f, bottomEdgeDual.botCyRatio(), 0.004f);
+    }
+
+    @Test
+    public void supportsTogglingRearButtonBackgroundVisibilityAcrossModelRemoteViewsStageAndStudio() throws Exception {
+        SharedPreferences prefs = createInMemoryPrefs();
+        XiaomiRearScreenModel.Config defaultCfg = XiaomiRearScreenModel.loadConfig(prefs, "HONGQI#v1", true);
+        assertTrue("Button background should default to visible for existing users",
+                defaultCfg.showButtonBackground());
+
+        XiaomiRearScreenModel.saveShowButtonBackground(prefs, false);
+        XiaomiRearScreenModel.Config hiddenBgCfg = XiaomiRearScreenModel.loadConfig(prefs, "HONGQI#v1", true);
+        assertFalse("Saving false must persist hidden button background preference",
+                hiddenBgCfg.showButtonBackground());
+
+        XiaomiRearScreenModel.saveShowButtonBackground(prefs, true);
+        assertTrue(XiaomiRearScreenModel.loadConfig(prefs, "HONGQI#v1", true).showButtonBackground());
+
+        // Layer visibility gate: when showButtonBackground == false, all 4 pill background layers hide
+        for (XiaomiRearScreenModel.SlotVisualState active : XiaomiRearScreenModel.SlotVisualState.values()) {
+            for (XiaomiRearScreenModel.SlotVisualState layer : XiaomiRearScreenModel.SlotVisualState.values()) {
+                assertFalse("All pill background layers must hide when showButtonBackground is false",
+                        XiaomiRearScreenModel.shouldShowSlotBackgroundLayer(layer, active, false));
+                assertEquals(layer == active,
+                        XiaomiRearScreenModel.shouldShowSlotBackgroundLayer(layer, active, true));
+            }
+        }
+
+        // Static guard on xiaomi_rear_card.xml, XiaomiRearCardController, XiaomiRearStagePageView, and WearDialStudioDialog
+        File xmlFile = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
+        String xml = new String(Files.readAllBytes(xmlFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("xiaomi_rear_card.xml must expose independent xiaomi_rear_refresh_bg for background toggling",
+                xml.contains("@+id/xiaomi_rear_refresh_bg"));
+
+        File ctrlFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
+        String ctrlSrc = new String(Files.readAllBytes(ctrlFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Controller must include btnBg in slot signature so toggling immediately reposts RemoteViews",
+                ctrlSrc.contains("slotSig.append(\"btnBg=\").append(cfg.showButtonBackground())"));
+        assertTrue("Controller must toggle xiaomi_rear_refresh_bg visibility",
+                ctrlSrc.contains("R.id.xiaomi_rear_refresh_bg, showButtonBackground ? View.VISIBLE : View.GONE"));
+
+        File stageFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
+        String stageSrc = new String(Files.readAllBytes(stageFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Stage page 3 must provide inline button background toggle switch",
+                stageSrc.contains("setShowButtonBackground(checked)"));
+
+        File studioFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        String studioSrc = new String(Files.readAllBytes(studioFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Studio rear-screen tab must wire rearButtonBgSwitch and save setShowButtonBackground",
+                studioSrc.contains("rearCtrl.setShowButtonBackground(draftRearShowButtonBg)"));
     }
 }

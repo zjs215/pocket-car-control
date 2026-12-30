@@ -352,6 +352,11 @@ final class XiaomiRearCardController {
         syncNow(true);
     }
 
+    void setShowButtonBackground(boolean showButtonBackground) {
+        XiaomiRearScreenModel.saveShowButtonBackground(rearPrefs, showButtonBackground);
+        syncNow(true);
+    }
+
     void setLensRingMode(XiaomiRearScreenModel.LensRingMode mode) {
         XiaomiRearScreenModel.saveLensRingMode(rearPrefs, mode);
         syncNow(true);
@@ -640,6 +645,7 @@ final class XiaomiRearCardController {
         boolean modelArmed = model.armed() && !model.readOnly();
 
         StringBuilder slotSig = new StringBuilder();
+        slotSig.append("btnBg=").append(cfg.showButtonBackground()).append('|');
         for (PhoneCockpitCard.TileModel s : slots) {
             boolean waitTap = pendingConfirm != null && s.slotAction() == pendingConfirm;
             XiaomiRearScreenModel.SlotVisualState vState =
@@ -730,7 +736,7 @@ final class XiaomiRearCardController {
 
             RemoteViews rv = buildScreenOnRemoteViews(
                     title, heroLine, subtitleLine, carThumb, bgBitmap, lensRingsScreenOn,
-                    slots, renderedSlotIcons, modelArmed, pendingConfirm,
+                    slots, renderedSlotIcons, modelArmed, cfg.showButtonBackground(), pendingConfirm,
                     openApp, piSlot0, piSlot1, piSlot2, piSlot3, piRefresh);
             RemoteViews rvAod = buildAodRemoteViews(title, heroLine, subtitleLine, carThumb, lensRingsAod);
 
@@ -798,6 +804,7 @@ final class XiaomiRearCardController {
             List<PhoneCockpitCard.TileModel> slots,
             List<Bitmap> renderedSlotIcons,
             boolean modelArmed,
+            boolean showButtonBackground,
             CarAction pendingConfirm,
             PendingIntent openApp,
             PendingIntent piSlot0,
@@ -841,9 +848,12 @@ final class XiaomiRearCardController {
         PendingIntent[] slotIntents = {piSlot0, piSlot1, piSlot2, piSlot3};
         for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
             Bitmap iconBmp = i < renderedSlotIcons.size() ? renderedSlotIcons.get(i) : null;
-            bindSlotView(rv, i, slots, iconBmp, modelArmed, pendingConfirm, SLOT_VIEW_IDS[i], slotIntents[i]);
+            bindSlotView(
+                    rv, i, slots, iconBmp, modelArmed, showButtonBackground,
+                    pendingConfirm, SLOT_VIEW_IDS[i], slotIntents[i]);
         }
 
+        rv.setViewVisibility(R.id.xiaomi_rear_refresh_bg, showButtonBackground ? View.VISIBLE : View.GONE);
         rv.setOnClickPendingIntent(R.id.xiaomi_rear_refresh_btn, piRefresh);
         return rv;
     }
@@ -854,6 +864,7 @@ final class XiaomiRearCardController {
             List<PhoneCockpitCard.TileModel> slots,
             Bitmap iconBitmap,
             boolean modelArmed,
+            boolean showButtonBackground,
             CarAction pendingConfirm,
             SlotViewIds ids,
             PendingIntent clickIntent) {
@@ -868,13 +879,21 @@ final class XiaomiRearCardController {
 
         rv.setViewVisibility(ids.wrapId(), View.VISIBLE);
         rv.setViewVisibility(ids.bgIdleId(),
-                state == XiaomiRearScreenModel.SlotVisualState.READY_IDLE ? View.VISIBLE : View.GONE);
+                XiaomiRearScreenModel.shouldShowSlotBackgroundLayer(
+                        XiaomiRearScreenModel.SlotVisualState.READY_IDLE, state, showButtonBackground)
+                        ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(ids.bgActiveId(),
-                state == XiaomiRearScreenModel.SlotVisualState.ACTIVE ? View.VISIBLE : View.GONE);
+                XiaomiRearScreenModel.shouldShowSlotBackgroundLayer(
+                        XiaomiRearScreenModel.SlotVisualState.ACTIVE, state, showButtonBackground)
+                        ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(ids.bgWarnId(),
-                state == XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT ? View.VISIBLE : View.GONE);
+                XiaomiRearScreenModel.shouldShowSlotBackgroundLayer(
+                        XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT, state, showButtonBackground)
+                        ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(ids.bgDimId(),
-                state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? View.VISIBLE : View.GONE);
+                XiaomiRearScreenModel.shouldShowSlotBackgroundLayer(
+                        XiaomiRearScreenModel.SlotVisualState.DISABLED, state, showButtonBackground)
+                        ? View.VISIBLE : View.GONE);
 
         rv.setViewVisibility(ids.dotActiveId(),
                 state == XiaomiRearScreenModel.SlotVisualState.ACTIVE ? View.VISIBLE : View.GONE);
