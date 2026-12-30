@@ -90,6 +90,7 @@ final class BandInstallController {
         int accentColor();
         int secondaryColor();
         default void openBandAdvancedTools() {}
+        default void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide) {}
         default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
@@ -532,8 +533,18 @@ final class BandInstallController {
                             closeSession();
                             showRecoveryActions("准备安装包时设备已断开，请重新连接后继续。", true, false);
                         }
-                    }, ignored -> {}, failure -> host.setStatus(
-                            InstallerOperationRunner.failureMessage(failure, "未能准备穿戴安装包，请重试。")));
+                    }, ignored -> {}, failure -> {
+                        host.setStatus(InstallerOperationRunner.failureMessage(failure, "未能准备穿戴安装包，请重试。"));
+                        QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                                QuarkSoftPrompt.TimeoutScope.WEAR_BAND_RPK, false, "正在下载", failure);
+                        if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
+                    }, lastStage -> {
+                        QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                                QuarkSoftPrompt.TimeoutScope.WEAR_BAND_RPK, true,
+                                lastStage == null || lastStage.isEmpty() ? "正在下载" : lastStage, null);
+                        host.setStatus(guide != null ? guide.statusFallback() : "准备穿戴安装包超时，请重试。");
+                        if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
+                    });
             return;
         }
         closeSession();
@@ -669,7 +680,15 @@ final class BandInstallController {
             } else {
                 showRecoveryActions(InstallerOperationRunner.failureMessage(failure,
                         "认证后安装中断，请重新连接后再试。"), true, false);
+                QuarkSoftPrompt.TimeoutGuide guide = evaluateBandTimeoutGuide(failure, "", true);
+                if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
             }
+        }, lastStage -> {
+            QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                    QuarkSoftPrompt.TimeoutScope.WEAR_BAND_RPK, true, lastStage, null);
+            showRecoveryActions(guide != null ? guide.statusFallback()
+                    : "穿戴安装超时。请先在穿戴设备上查看安装状态。", true, false);
+            if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
         });
     }
 
@@ -786,7 +805,35 @@ final class BandInstallController {
                             ? activity.getString(R.string.band_connect_failed) + "\n" + activity.getString(R.string.band_retry_guide)
                             : InstallerOperationRunner.failureMessage(failure, "设备会话建立失败，请核对蓝牙状态和 AuthKey。");
                     showRecoveryActions(message, installAfter, failure instanceof BondResetFailure);
+                    QuarkSoftPrompt.TimeoutGuide guide = evaluateBandTimeoutGuide(failure, "", installAfter);
+                    if (guide != null && (installAfter || guide.kind() == QuarkSoftPrompt.TimeoutKind.DOWNLOAD_TIMEOUT)) {
+                        host.onOperationTimeoutQuarkGuide(guide);
+                    }
+                }, lastStage -> {
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_BAND_RPK, true, lastStage, null);
+                    showRecoveryActions(guide != null ? guide.statusFallback()
+                            : "连接穿戴设备超时，请重试。", installAfter, false);
+                    if (guide != null && (installAfter || guide.kind() == QuarkSoftPrompt.TimeoutKind.DOWNLOAD_TIMEOUT)) {
+                        host.onOperationTimeoutQuarkGuide(guide);
+                    }
                 });
+    }
+
+    static QuarkSoftPrompt.TimeoutGuide evaluateBandTimeoutGuide(Throwable failure,
+                                                                 String stageHint,
+                                                                 boolean installIntent) {
+        QuarkSoftPrompt.TimeoutGuide direct = QuarkSoftPrompt.evaluateTimeoutGuide(
+                QuarkSoftPrompt.TimeoutScope.WEAR_BAND_RPK, false, stageHint, failure);
+        if (direct != null) return direct;
+        if (!installIntent || failure == null) return null;
+        String msg = failure.getMessage() == null ? "" : failure.getMessage();
+        if (msg.contains("旧蓝牙配对尚未释放") || msg.contains("系统蓝牙配对未完成")) {
+            return QuarkSoftPrompt.buildTimeoutGuide(
+                    QuarkSoftPrompt.TimeoutKind.INSTALL_TIMEOUT,
+                    QuarkSoftPrompt.TimeoutScope.WEAR_BAND_RPK);
+        }
+        return null;
     }
 
     private void showRecoveryActions(String message, boolean installAfter, boolean offerBluetoothSettings) {

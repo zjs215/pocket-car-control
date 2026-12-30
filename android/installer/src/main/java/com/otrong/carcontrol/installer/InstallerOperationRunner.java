@@ -28,6 +28,10 @@ final class InstallerOperationRunner {
         T run(Operation operation) throws Exception;
     }
 
+    interface TimeoutHandler {
+        void onTimeout(String lastStage);
+    }
+
     private final UiHost ui;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService versionWorker = Executors.newFixedThreadPool(2);
@@ -76,21 +80,33 @@ final class InstallerOperationRunner {
     <T> void runOperation(String initial, String fallback, int seconds, boolean readingLog,
                           Work<T> work, Consumer<T> onSuccess, Consumer<T> onDiscard) {
         runOperation(initial, seconds, readingLog, work, onSuccess, onDiscard,
-                failure -> ui.onStatus(failureMessage(failure, fallback)));
+                failure -> ui.onStatus(failureMessage(failure, fallback)), null);
     }
 
     <T> void runOperation(String initial, int seconds, boolean readingLog,
                           Work<T> work, Consumer<T> onSuccess, Consumer<T> onDiscard,
                           Consumer<Exception> onFailure) {
-        runOperationOn(worker, initial, seconds, readingLog, work, onSuccess, onDiscard, onFailure);
+        runOperationOn(worker, initial, seconds, readingLog, work, onSuccess, onDiscard, onFailure, null);
+    }
+
+    <T> void runOperation(String initial, int seconds, boolean readingLog,
+                          Work<T> work, Consumer<T> onSuccess, Consumer<T> onDiscard,
+                          Consumer<Exception> onFailure, TimeoutHandler onTimeout) {
+        runOperationOn(worker, initial, seconds, readingLog, work, onSuccess, onDiscard, onFailure, onTimeout);
     }
 
     <T> void runOperationOn(ExecutorService executor, String initial, int seconds, boolean readingLog,
                             Work<T> work, Consumer<T> onSuccess, Consumer<T> onDiscard,
                             Consumer<Exception> onFailure) {
+        runOperationOn(executor, initial, seconds, readingLog, work, onSuccess, onDiscard, onFailure, null);
+    }
+
+    <T> void runOperationOn(ExecutorService executor, String initial, int seconds, boolean readingLog,
+                            Work<T> work, Consumer<T> onSuccess, Consumer<T> onDiscard,
+                            Consumer<Exception> onFailure, TimeoutHandler onTimeout) {
         if (current != null) return;
         ui.hideSoftKeyboard();
-        Operation operation = new Operation(readingLog);
+        Operation operation = new Operation(readingLog, initial);
         current = operation;
         ui.onBusyChanged(true);
         ui.onStatus(initial);
@@ -119,9 +135,17 @@ final class InstallerOperationRunner {
                 ui.onBusyChanged(false);
                 if (operation.stopped) {
                     if (result != null) onDiscard.accept(result);
-                    if (readingLog) ui.onStatus(operation.timedOut ? "读取日志超时，请重新选择 ZIP。" : "已停止读取日志。");
-                    else if (operation.timedOut) ui.onStatus("操作超时。请先在穿戴设备上查看安装状态。");
-                    else ui.onStatus("已停止等待。若安装包已发送，请在穿戴设备上查看安装状态。");
+                    if (readingLog) {
+                        ui.onStatus(operation.timedOut ? "读取日志超时，请重新选择 ZIP。" : "已停止读取日志。");
+                    } else if (operation.timedOut) {
+                        if (onTimeout != null) {
+                            onTimeout.onTimeout(operation.lastStage());
+                        } else {
+                            ui.onStatus("操作超时。请先在穿戴设备上查看安装状态。");
+                        }
+                    } else {
+                        ui.onStatus("已停止等待。若安装包已发送，请在穿戴设备上查看安装状态。");
+                    }
                 } else if (failure != null) {
                     onFailure.accept(failure);
                 } else {
@@ -133,6 +157,7 @@ final class InstallerOperationRunner {
 
     final class Operation {
         private final boolean readingLog;
+        private volatile String lastStage;
         private volatile Thread thread;
         private volatile Closeable connection;
         private volatile boolean stopped;
@@ -140,8 +165,13 @@ final class InstallerOperationRunner {
         private volatile BandDiagnostics.Trace bandTrace = BandDiagnostics.Trace.OFF;
         private ScheduledFuture<?> timer;
 
-        Operation(boolean readingLog) {
+        Operation(boolean readingLog, String initialStage) {
             this.readingLog = readingLog;
+            this.lastStage = initialStage == null ? "" : initialStage;
+        }
+
+        String lastStage() {
+            return lastStage;
         }
 
         void setBandTrace(BandDiagnostics.Trace trace) {
@@ -154,6 +184,9 @@ final class InstallerOperationRunner {
         }
 
         void report(String stage, int percent) {
+            if (stage != null && !stage.isEmpty()) {
+                lastStage = stage;
+            }
             ui.runOnUi(() -> {
                 if (current != this || stopped) return;
                 ui.onProgress(stage, percent);
@@ -168,7 +201,7 @@ final class InstallerOperationRunner {
             ui.runOnUi(() -> {
                 if (current == this && !ui.isActivityDestroyed()) {
                     ui.onStopping(readingLog ? "正在停止读取日志。"
-                            : timeout ? "连接超时，正在结束操作。" : "正在断开连接。");
+                            : timeout ? "操作超时，正在结束任务…" : "正在断开连接。");
                 }
             });
             Thread running = thread;

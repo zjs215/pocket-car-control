@@ -54,6 +54,7 @@ final class WatchInstallController {
         default void onWatchVersionProbed(String installedVersion) {}
         int accentColor();
         int secondaryColor();
+        default void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide) {}
         default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
@@ -794,6 +795,20 @@ final class WatchInstallController {
                             InstallerOperationRunner.failureMessage(failure,
                                     "配对失败：请确认 1. 配对前已临时关闭手表蓝牙保持 WLAN 在线；2. 手表配对码弹窗仍保持亮屏；3. 若遇公共 Wi-Fi AP 隔离请切换手机个人热点。"));
                     host.setStatus(safeFailure);
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK, false, "", failure);
+                    if (guide != null && autoInstallAfterPair) {
+                        host.onOperationTimeoutQuarkGuide(guide);
+                    }
+                },
+                lastStage -> {
+                    WatchTransportCompliance.wipeSecret(pinChars);
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK, true, lastStage, null);
+                    host.setStatus(guide != null ? guide.statusFallback() : "手表配对等待超时，请确认手表亮屏后重试。");
+                    if (guide != null && autoInstallAfterPair) {
+                        host.onOperationTimeoutQuarkGuide(guide);
+                    }
                 });
     }
 
@@ -882,6 +897,15 @@ final class WatchInstallController {
                     host.setStatus(WatchTransportCompliance.scrubSensitiveText(
                             InstallerOperationRunner.failureMessage(failure,
                                     "USB 底座安装未完成：请确认手表处于全智能模式、已开启「开发者选项 → USB 调试」、手表 USB 用途选为「传输文件」，并在手表弹窗中勾选「始终允许」。")));
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK, false, "", failure);
+                    if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
+                },
+                lastStage -> {
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK, true, lastStage, null);
+                    host.setStatus(guide != null ? guide.statusFallback() : "USB 底座安装手表 APK 超时。");
+                    if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
                 });
     }
 
@@ -963,6 +987,16 @@ final class WatchInstallController {
                                     activity.getString(legacyPrompt
                                             ? R.string.watch_huawei_connect_failed_guide
                                             : R.string.watch_connect_failed_guide))));
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK, false, "", failure);
+                    if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
+                },
+                lastStage -> {
+                    revealManualInputs(Stage.CONNECT);
+                    QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(
+                            QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK, true, lastStage, null);
+                    host.setStatus(guide != null ? guide.statusFallback() : "无线安装手表 APK 超时。");
+                    if (guide != null) host.onOperationTimeoutQuarkGuide(guide);
                 });
     }
 

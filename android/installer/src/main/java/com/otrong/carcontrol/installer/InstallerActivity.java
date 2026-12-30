@@ -3,6 +3,8 @@ package com.otrong.carcontrol.installer;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -144,6 +146,8 @@ public final class InstallerActivity extends Activity {
     private InstallerUiKit.HyperProgressBar progress;
     private Button cancel;
     private Button shareDiagnosticsButton;
+    private Button quarkFallbackButton;
+    private InstallerBottomSheet.Handle timeoutQuarkSheetHandle;
     private Button bandVariantSwitchButton;
     private LinearLayout quarkSoftCard;
     private TextView quarkSoftTitle;
@@ -330,6 +334,9 @@ public final class InstallerActivity extends Activity {
             }
             @Override public int accentColor() { return uiKit.palette().accent(); }
             @Override public int secondaryColor() { return uiKit.palette().muted(); }
+            @Override public void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide) {
+                presentTimeoutQuarkGuide(guide, null);
+            }
             @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
         });
 
@@ -356,6 +363,9 @@ public final class InstallerActivity extends Activity {
             @Override public int secondaryColor() { return uiKit.palette().muted(); }
             @Override public void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {
                 showQuarkSoftPrompt(trigger);
+            }
+            @Override public void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide, String statusMessage) {
+                presentTimeoutQuarkGuide(guide, statusMessage);
             }
             @Override public void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {
                 if (bottomNavBar != null) {
@@ -438,6 +448,9 @@ public final class InstallerActivity extends Activity {
                     @Override public int secondaryColor() { return uiKit.palette().muted(); }
                     @Override public void openBandAdvancedTools() {
                         InstallerActivity.this.openBandAdvancedToolsSheet();
+                    }
+                    @Override public void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide) {
+                        presentTimeoutQuarkGuide(guide, null);
                     }
                     @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
                 });
@@ -788,6 +801,10 @@ public final class InstallerActivity extends Activity {
         shareDiagnosticsButton.setVisibility(View.GONE);
         uiKit.add(feedback, shareDiagnosticsButton, 8);
 
+        quarkFallbackButton = uiKit.primaryButton(R.string.quark_timeout_dock_action, this::openQuarkDirectFallback);
+        quarkFallbackButton.setVisibility(View.GONE);
+        uiKit.add(feedback, quarkFallbackButton, 8);
+
         bandRecovery = uiKit.column();
         LinearLayout recoveryActions = uiKit.row();
         Button retryBand = uiKit.tonalButton(R.string.band_retry, true, () -> {});
@@ -1011,7 +1028,8 @@ public final class InstallerActivity extends Activity {
         if (runner != null && runner.isBusy()) return;
         boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
         boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
-        if (!hasRecovery && !hasShare && status != null && !TextUtils.isEmpty(status.getText())) {
+        boolean hasQuarkFallback = quarkFallbackButton != null && quarkFallbackButton.getVisibility() == View.VISIBLE;
+        if (!hasRecovery && !hasShare && !hasQuarkFallback && status != null && !TextUtils.isEmpty(status.getText())) {
             setStatus("");
         }
     }
@@ -1090,7 +1108,8 @@ public final class InstallerActivity extends Activity {
                 && status != null && !TextUtils.isEmpty(status.getText());
         boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
         boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
-        int nextVis = (busy || hasStatus || hasRecovery || hasShare) ? View.VISIBLE : View.GONE;
+        boolean hasQuarkFallback = quarkFallbackButton != null && quarkFallbackButton.getVisibility() == View.VISIBLE;
+        int nextVis = (busy || hasStatus || hasRecovery || hasShare || hasQuarkFallback) ? View.VISIBLE : View.GONE;
         if (bottomDockHost.getVisibility() != nextVis) {
             bottomDockHost.setVisibility(nextVis);
             updateScrollViewportPadding();
@@ -2386,6 +2405,51 @@ public final class InstallerActivity extends Activity {
         }
     }
 
+    private void openQuarkDirectFallback() {
+        String url = QuarkSoftPrompt.directRescueUrl();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (RuntimeException unavailable) {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", url));
+            }
+            setStatus("未找到可用浏览器，已复制夸克网盘链接：" + url);
+        }
+    }
+
+    private void dismissTimeoutQuarkSheet() {
+        if (timeoutQuarkSheetHandle != null) {
+            timeoutQuarkSheetHandle.dismiss();
+            timeoutQuarkSheetHandle = null;
+        }
+    }
+
+    private void presentTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide, String optionalStatusMessage) {
+        if (guide == null) return;
+        if (optionalStatusMessage != null) {
+            setStatus(optionalStatusMessage);
+        }
+        if (quarkFallbackButton != null) {
+            quarkFallbackButton.setVisibility(View.VISIBLE);
+            syncBottomDockVisibility();
+        }
+        if (!visible || isFinishing() || isDestroyed()) return;
+        dismissTimeoutQuarkSheet();
+        InstallerBottomSheet sheet = InstallerBottomSheet.create(this, uiKit.palette())
+                .title(guide.sheetTitle())
+                .message(guide.sheetMessage())
+                .primaryAction(R.string.quark_timeout_sheet_primary, this::openQuarkDirectFallback);
+        if (guide.offerChooseLocalPackage()) {
+            boolean watchApk = guide.scope() == QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK;
+            int localRes = watchApk ? R.string.choose_local_watch_apk : R.string.choose_local_rpk;
+            sheet.tonalAction(localRes, () -> chooseLocalPackage(
+                    watchApk ? InstallTarget.WATCH : effectiveTarget(selectedWearable)));
+        }
+        sheet.secondaryAction(R.string.quark_timeout_sheet_later, null);
+        timeoutQuarkSheetHandle = sheet.show();
+    }
+
     private void shareQuarkToFriends() {
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
@@ -2412,6 +2476,7 @@ public final class InstallerActivity extends Activity {
     protected void onStart() {
         super.onStart();
         visible = true;
+        releaseController.reconcilePendingPhoneSessionOnResume();
         releaseController.refreshPhoneVersion();
         releaseController.checkForUpdates();
         refreshAutoDetectionCatalogAndMaybePreselect(
@@ -2431,6 +2496,7 @@ public final class InstallerActivity extends Activity {
     @Override
     protected void onStop() {
         visible = false;
+        dismissTimeoutQuarkSheet();
         dismissBandAdvancedToolsSheet();
         watchController.stopDiscovery();
         bandController.onActivityStopped();
@@ -2486,6 +2552,7 @@ public final class InstallerActivity extends Activity {
         }
         bandRecovery.setVisibility(View.GONE);
         shareDiagnosticsButton.setVisibility(View.GONE);
+        if (quarkFallbackButton != null) quarkFallbackButton.setVisibility(View.GONE);
         if (bandActions != null) bandActions.setVisibility(View.VISIBLE);
         syncBottomDockVisibility();
     }
