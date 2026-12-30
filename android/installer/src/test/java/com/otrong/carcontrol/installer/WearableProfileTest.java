@@ -368,6 +368,9 @@ public class WearableProfileTest {
         assertNotNull(zepp);
         assertTrue(zepp.options().isEmpty());
         assertTrue(zepp.message().contains("Zepp"));
+        assertTrue(zepp.message().contains("应用商店"));
+        assertTrue(zepp.message().contains("口袋车控"));
+        assertFalse(zepp.message().contains("腕上车控"));
 
         WearableProfile.DisambiguationHint oppoWatch5 = WearableProfile.disambiguateModelQuery("OPPO Watch 5");
         assertNotNull(oppoWatch5);
