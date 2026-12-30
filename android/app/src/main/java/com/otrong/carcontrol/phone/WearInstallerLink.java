@@ -21,6 +21,9 @@ final class WearInstallerLink {
     static final String EXTRA_TARGET_TAB = "com.otrong.carcontrol.installer.EXTRA_TARGET_TAB";
     static final String TAB_WEARABLE = "wearable";
     static final String EXTRA_WEAR_MODE_HINT = "com.otrong.carcontrol.installer.EXTRA_WEAR_MODE_HINT";
+    static final String EXTRA_DETECTED_PROFILE_KEY = "com.otrong.carcontrol.installer.EXTRA_DETECTED_PROFILE_KEY";
+    static final String EXTRA_DETECTED_BT_ADDRESS = "com.otrong.carcontrol.installer.EXTRA_DETECTED_BT_ADDRESS";
+    static final String EXTRA_DETECTED_BT_NAME = "com.otrong.carcontrol.installer.EXTRA_DETECTED_BT_NAME";
     static final String HINT_VELA = "vela";
     static final String HINT_ANDROID_WATCH = "android_watch";
     static final String HINT_AUTO = "auto";
@@ -221,7 +224,6 @@ final class WearInstallerLink {
                     reply.getString(KEY_STATUS_DEVICE_LABEL, ""),
                     reply.getLong(KEY_STATUS_INSTALLED_AT_MS, 0L));
         } catch (RuntimeException unavailable) {
-            // Older installer without WearInstallStatusProvider or installer not installed.
             return null;
         }
     }
@@ -308,15 +310,44 @@ final class WearInstallerLink {
                                              WearDeviceMode mode,
                                              boolean companionReady,
                                              String brandName) {
+        return buildInstallerLaunchIntent(pm, mode, companionReady, brandName, null);
+    }
+
+    static Intent buildInstallerLaunchIntent(PackageManager pm,
+                                             WearDeviceMode mode,
+                                             boolean companionReady,
+                                             String brandName,
+                                             WearAutoModeResolver.Peer detectedPeer) {
         if (pm == null) return null;
         Intent launch = pm.getLaunchIntentForPackage(AppUpdater.INSTALLER_PACKAGE);
         if (launch == null) return null;
+        populateInstallerLaunchExtras(launch, mode, companionReady, brandName, detectedPeer);
+        return launch;
+    }
+
+    static void populateInstallerLaunchExtras(Intent launch,
+                                              WearDeviceMode mode,
+                                              boolean companionReady,
+                                              String brandName,
+                                              WearAutoModeResolver.Peer detectedPeer) {
+        if (launch == null) return;
         launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         launch.putExtra(EXTRA_TARGET_TAB, TAB_WEARABLE);
         launch.putExtra(EXTRA_WEAR_MODE_HINT, wearModeHint(mode));
         launch.putExtra(EXTRA_FROM_COMPANION, true);
         launch.putExtra(EXTRA_COMPANION_READY, companionReady);
         launch.putExtra(EXTRA_COMPANION_BRAND, brandName == null ? "" : brandName.trim());
-        return launch;
+        if (detectedPeer != null && detectedPeer.classification().ecosystem().isInstallerSupported()) {
+            String profileKey = detectedPeer.classification().installerProfileKey();
+            if (!profileKey.isEmpty()) {
+                launch.putExtra(EXTRA_DETECTED_PROFILE_KEY, profileKey);
+            }
+            if (!detectedPeer.address().isEmpty()) {
+                launch.putExtra(EXTRA_DETECTED_BT_ADDRESS, detectedPeer.address());
+            }
+            if (!detectedPeer.displayName().isEmpty()) {
+                launch.putExtra(EXTRA_DETECTED_BT_NAME, detectedPeer.displayName());
+            }
+        }
     }
 }

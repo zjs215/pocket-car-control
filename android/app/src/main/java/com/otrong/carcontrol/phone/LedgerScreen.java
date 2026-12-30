@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -47,9 +48,8 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 final class LedgerScreen {
@@ -63,7 +63,6 @@ final class LedgerScreen {
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("M月d日", Locale.ROOT);
     private static final DateTimeFormatter TIME_ONLY = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
     private static final DateTimeFormatter EXPORT_STAMP = DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss", Locale.ROOT);
-    private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
 
     static String resolveSettingsVehicleScope(String selectedVehicle, String activeVehicleId, String brandId) {
         if (selectedVehicle != null && !selectedVehicle.isEmpty()) {
@@ -78,7 +77,7 @@ final class LedgerScreen {
     private final LedgerUi ui;
     private final LedgerStore store;
     private final SharedPreferences homeDisplayPrefs;
-    private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
+    private final LinearLayout homePanel, scrollContent, filterChips, timelineContainer, telemetryContainer;
     private final LinearLayout homeChargeInline, emptyAddWrap;
     private final FrameLayout page, sceneLayer;
     private final AnchoredGlassBarHost headerGlassHost;
@@ -92,12 +91,21 @@ final class LedgerScreen {
     private final LedgerCharts.EnergyBarView homeEnergyBar;
 
     private final TextView monthTotal, monthCount, momBadge, allTotal, monthStatus, distributionLabel;
+    private final LinearLayout filterBar;
+    private final HorizontalScrollView chipScroll;
+    private final TextView filterCaption, filterSubtotal, filterComparison;
+    private final EnumMap<LedgerEntry.Category, LedgerAnalytics.CategoryShare> monthShares =
+            new EnumMap<>(LedgerEntry.Category.class);
+    private Map<LedgerEntry.Category, LedgerStore.Totals> previousCategories = Map.of();
     private final LedgerCharts.EnergyBarView monthEnergyBar;
     private final LedgerCharts.SixMonthTrendView trendView;
     private final Button monthSelector;
     private final Button vehicleScope, assignMonth;
     private String selectedVehicle;
     private final View floatingButton;
+    private final Button quickChargeBtn;
+    private final Rect visibleBounds = new Rect();
+    private final int[] fabPosition = new int[2];
     private final View pageFloatingButton;
 
     private ThemeStyles.Palette activeHeaderPalette;
@@ -137,7 +145,7 @@ final class LedgerScreen {
         LinearLayout header = ui.row();
         header.addView(ui.walletIcon(), new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
         ui.weight(header, ui.heading("用车账本", 17.5f), 7);
-        Button quickChargeBtn = ui.glowPillButton(
+        quickChargeBtn = ui.glowPillButton(
                 "快记充电", R.drawable.ic_ledger_charge, false,
                 () -> openEditor(null, LedgerEntry.Category.CHARGE));
         header.addView(quickChargeBtn);
@@ -193,8 +201,6 @@ final class LedgerScreen {
         ui.clickable(summaryTile, 18, open);
         ui.add(homePanel, summaryTile, 10);
 
-        homeEntries = ui.column();
-        homeEntries.setVisibility(View.GONE);
         homeEmpty = ui.text("", 12.2f, LedgerUi.Tone.MUTED, false);
         homeEmpty.setVisibility(View.GONE);
         ui.add(homePanel, homeEmpty, 4);
@@ -349,8 +355,9 @@ final class LedgerScreen {
 
         // 6-Month Interactive Trend Chart
         LinearLayout trendHeader = ui.row();
-        ui.weight(trendHeader, ui.text("近 6 个月消费趋势", 11.5f, LedgerUi.Tone.MUTED, true), 0);
+        ui.weight(trendHeader, ui.text("近 6 个月趋势", 11.5f, LedgerUi.Tone.MUTED, true), 0);
         allTotal = ui.text("—", 12f, LedgerUi.Tone.INK, true);
+        allTotal.setPaddingRelative(ui.dp(6), 0, 0, 0);
         trendHeader.addView(allTotal);
         ui.add(heroCard, trendHeader, 12);
 
@@ -371,11 +378,43 @@ final class LedgerScreen {
         ui.weight(sectionTitleRow, ui.heading("账目时间轴", 16.5f), 0);
         ui.add(scrollContent, sectionTitleRow, 12);
 
-        HorizontalScrollView chipScroll = new HorizontalScrollView(activity);
+        chipScroll = new HorizontalScrollView(activity);
         chipScroll.setHorizontalScrollBarEnabled(false);
         filterChips = ui.row();
         chipScroll.addView(filterChips, new HorizontalScrollView.LayoutParams(-2, -2));
         ui.add(scrollContent, chipScroll, 7);
+        filterComparison = ui.text("", 12.5f, LedgerUi.Tone.INK, true);
+        filterComparison.setVisibility(View.GONE);
+        filterComparison.setPaddingRelative(ui.dp(4), 0, ui.dp(4), 0);
+        ui.add(scrollContent, filterComparison, 9);
+
+        // Keep the subtotal and reset action in reach even after scrolling past all category chips.
+        filterBar = ui.row();
+        filterBar.setVisibility(View.GONE);
+        filterBar.setElevation(ui.dp(3));
+        filterBar.setClickable(true);
+        filterBar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        styles.bind(filterBar, (view, palette) ->
+                view.setBackgroundColor(LedgerUi.colors(palette).surface() | 0xFF000000));
+        LinearLayout amounts = ui.column();
+        amounts.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        filterCaption = ui.text("", 12f, LedgerUi.Tone.MUTED, true);
+        filterSubtotal = ui.text("", 21f, LedgerUi.Tone.INK, true);
+        ui.add(amounts, filterCaption, 0);
+        ui.add(amounts, filterSubtotal, 2);
+        ui.weight(filterBar, amounts, 0);
+        filterBar.addView(ui.button("看全部", LedgerUi.Action.NORMAL, () -> toggleFilter(null)));
+        page.addView(filterBar, page.indexOfChild(pageFloatingButton),
+                new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        sizeFilterBar(0, 0, 0);
+        filterBar.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (v.getHeight() > 0) {
+                int bottom = Math.max(v.getHeight() + ui.dp(6), ui.dp(PAGE_SCROLL_BOTTOM_PADDING_DP)
+                        + pageFabBounds.bottomMargin - ui.dp(18));
+                scrollContent.setPadding(scrollContent.getPaddingLeft(), scrollContent.getPaddingTop(),
+                        scrollContent.getPaddingRight(), bottom);
+            }
+        });
 
         monthStatus = ui.text("正在加载账目…", 13.5f, LedgerUi.Tone.MUTED, false);
         monthStatus.setGravity(Gravity.CENTER);
@@ -407,11 +446,17 @@ final class LedgerScreen {
                 pageFabBounds.setMarginEnd(ui.dp(16) + bounds.right);
                 pageFabBounds.bottomMargin = ui.dp(18) + bounds.bottom;
                 pageFloatingButton.setLayoutParams(pageFabBounds);
+                sizeFilterBar(bounds.left, bounds.right, bounds.bottom);
                 return insets;
             });
         }
         updateMonthSelector();
         renderFilterChips();
+    }
+
+    private void sizeFilterBar(int left, int right, int bottom) {
+        filterBar.setMinimumHeight(ui.dp(86) + bottom);
+        filterBar.setPadding(ui.dp(18) + left, ui.dp(10), ui.dp(86) + right, ui.dp(12) + bottom);
     }
 
     private void syncHeaderScroll() {
@@ -485,6 +530,21 @@ final class LedgerScreen {
 
     View homePanel() { return homePanel; }
     View floatingButton() { return floatingButton; }
+
+    // Both home actions open the same editor. Keep the inline one while the FAB would cover the ledger.
+    void showHomeFabIfClear() {
+        if (!enabled) return;
+        boolean hasShortcut = quickChargeBtn.getGlobalVisibleRect(visibleBounds)
+                && visibleBounds.height() == quickChargeBtn.getHeight();
+        boolean overlaps = false;
+        if (hasShortcut && homePanel.getGlobalVisibleRect(visibleBounds)) {
+            floatingButton.getLocationInWindow(fabPosition);
+            overlaps = visibleBounds.intersects(fabPosition[0], fabPosition[1],
+                    fabPosition[0] + floatingButton.getWidth(), fabPosition[1] + floatingButton.getHeight());
+        }
+        floatingButton.setVisibility(overlaps ? View.INVISIBLE : View.VISIBLE);
+    }
+
     View page() { return page; }
     boolean pageOpen() { return pageOpen; }
 
@@ -543,7 +603,7 @@ final class LedgerScreen {
         if (editor != null) editor.dismiss();
         if (settingsSheet != null) settingsSheet.dismiss();
         if (receiptDialog != null && receiptDialog.isShowing()) receiptDialog.dismiss();
-        WORK.execute(store::close);
+        LedgerStore.execute(store::close);
     }
 
     private void refreshHome() {
@@ -562,7 +622,6 @@ final class LedgerScreen {
             homeEnergyBar.setData(summary.monthShares(), null, false);
             homeAllTotal.setText(money(summary.allCents()) + " · "
                     + ui.activity.getString(R.string.ledger_display_count, summary.allCount()));
-            homeEntries.removeAllViews();
             homeEmpty.setVisibility(View.GONE);
         }, message -> {
             if (request == homeRequest) {
@@ -574,7 +633,6 @@ final class LedgerScreen {
 
     private void selectVehicle(String vehicle) {
         selectedVehicle = vehicle;
-        filter = null;
         readyMonth = null;
         showAllTimelineItems = false;
         refreshMonth();
@@ -614,8 +672,18 @@ final class LedgerScreen {
         assignMonth.setVisibility(View.GONE);
         int request = ++monthRequest;
         if (!target.equals(readyMonth)) {
+            readyMonth = null;
             monthlyEntries = new ArrayList<>();
+            monthShares.clear();
+            previousCategories = Map.of();
+            filterComparison.setVisibility(View.GONE);
+            filterBar.setVisibility(View.GONE);
             timelineContainer.removeAllViews();
+            if (totalAnimator != null) totalAnimator.cancel();
+            displayedMonthCents = -1L;
+            monthTotal.setText("—");
+            allTotal.setText("—");
+            trendView.setTrend(List.of(), target, false);
             monthCount.setText("");
             momBadge.setVisibility(View.GONE);
             telemetryContainer.setVisibility(View.GONE);
@@ -630,6 +698,7 @@ final class LedgerScreen {
             if (request != monthRequest) return;
             List<LedgerEntry> entries = summary.entries();
             monthlyEntries = entries;
+            previousCategories = summary.previousCategories();
             assignMonth.setVisibility("".equals(scope) && !entries.isEmpty() ? View.VISIBLE : View.GONE);
             readyMonth = target;
 
@@ -642,7 +711,7 @@ final class LedgerScreen {
 
             renderMomBadge(telemetry.momDeltaPercent());
             renderTelemetryPills(telemetry);
-            renderDistribution(telemetry.shares());
+            renderDistribution(telemetry);
             trendView.setTrend(summary.trend(), target, true);
             renderFilterChips();
             showFiltered();
@@ -672,7 +741,7 @@ final class LedgerScreen {
         totalAnimator.setInterpolator(new DecelerateInterpolator(1.5f));
         totalAnimator.addUpdateListener(anim -> {
             float fraction = (float) anim.getAnimatedValue();
-            long current = Math.round(startCents + (targetCents - startCents) * fraction);
+            long current = startCents + Math.round((targetCents - startCents) * (double) fraction);
             monthTotal.setText(money(current));
         });
         totalAnimator.start();
@@ -754,12 +823,14 @@ final class LedgerScreen {
         }
     }
 
-    private void renderDistribution(List<LedgerAnalytics.CategoryShare> shares) {
-        monthEnergyBar.setData(shares, filter, true);
+    private void renderDistribution(LedgerAnalytics.MonthlyTelemetry telemetry) {
+        monthShares.clear();
+        monthEnergyBar.setData(telemetry.shares(), filter, true);
         List<String> labels = new ArrayList<>();
-        for (LedgerAnalytics.CategoryShare share : shares) {
+        for (LedgerAnalytics.CategoryShare share : telemetry.shares()) {
+            monthShares.put(share.category(), share);
             if (share.cents() > 0L) {
-                labels.add(share.category().shortLabel() + " " + share.percent() + "%");
+                labels.add(share.category().shortLabel() + " " + share.percentLabel(telemetry.totalCents()));
             }
         }
         distributionLabel.setVisibility(labels.isEmpty() ? View.GONE : View.VISIBLE);
@@ -768,6 +839,23 @@ final class LedgerScreen {
 
     private void showFiltered() {
         if (!selectedMonth.equals(readyMonth)) return;
+        filterBar.setVisibility(filter == null ? View.GONE : View.VISIBLE);
+        filterComparison.setVisibility(View.GONE);
+        if (filter != null) {
+            LedgerAnalytics.CategoryShare subtotal = monthShares.get(filter);
+            long cents = subtotal == null ? 0 : subtotal.cents();
+            int count = subtotal == null ? 0 : subtotal.count();
+            filterCaption.setText(ui.activity.getString(R.string.ledger_category_subtotal,
+                    selectedMonth.getMonthValue(), filter.shortLabel(), count));
+            filterSubtotal.setText(money(cents));
+            LedgerStore.Totals previous = previousCategories.get(filter);
+            String comparison = LedgerAnalytics.categoryComparison(cents, count,
+                    previous == null ? 0 : previous.cents(), previous == null ? 0 : previous.count());
+            if (!comparison.isEmpty()) {
+                filterComparison.setText(comparison);
+                filterComparison.setVisibility(View.VISIBLE);
+            }
+        }
         List<LedgerEntry> visible = new ArrayList<>();
         for (LedgerEntry entry : monthlyEntries) {
             if (filter == null || entry.category() == filter) {
@@ -789,8 +877,7 @@ final class LedgerScreen {
         emptyAddWrap.setVisibility(View.GONE);
 
         int limit = showAllTimelineItems ? visible.size() : Math.min(visible.size(), MAX_INITIAL_TIMELINE_ITEMS);
-        List<LedgerEntry> slice = visible.subList(0, limit);
-        List<LedgerAnalytics.DayGroup> dayGroups = LedgerAnalytics.groupByDay(slice, LocalDate.now());
+        List<LedgerAnalytics.DayGroup> dayGroups = LedgerAnalytics.timelineDays(visible, LocalDate.now(), limit);
 
         for (int g = 0; g < dayGroups.size(); g++) {
             LedgerAnalytics.DayGroup group = dayGroups.get(g);
@@ -871,20 +958,12 @@ final class LedgerScreen {
 
     private void renderFilterChips() {
         filterChips.removeAllViews();
-        EnumMap<LedgerEntry.Category, Integer> counts = new EnumMap<>(LedgerEntry.Category.class);
-        for (LedgerEntry entry : monthlyEntries) {
-            counts.merge(entry.category(), 1, Integer::sum);
-        }
         addFilterChip("全部", null, filter == null, () -> {
-            if (filter != null) {
-                filter = null;
-                showAllTimelineItems = false;
-                renderFilterChips();
-                showFiltered();
-            }
+            if (filter != null) toggleFilter(null);
         });
         for (LedgerEntry.Category category : LedgerEntry.Category.values()) {
-            int count = counts.getOrDefault(category, 0);
+            var share = monthShares.get(category);
+            int count = share == null ? 0 : share.count();
             if (count == 0 && filter != category) continue;
             String label = count > 0 ? category.shortLabel() + " " + count : category.shortLabel();
             addFilterChip(label, category, filter == category, () -> toggleFilter(category));
@@ -898,6 +977,14 @@ final class LedgerScreen {
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-2, -2);
         if (filterChips.getChildCount() > 0) bounds.setMarginStart(ui.dp(6));
         filterChips.addView(chip, bounds);
+        if (active) {
+            chip.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                int x = chipScroll.getScrollX();
+                int width = chipScroll.getWidth();
+                if (left < x) chipScroll.scrollTo(left, 0);
+                else if (right > x + width) chipScroll.scrollTo(right - width, 0);
+            });
+        }
     }
 
     private GarageApp garageApp() {
@@ -1242,7 +1329,7 @@ final class LedgerScreen {
 
     private <T> void run(Callable<T> work, Consumer<T> success, Consumer<String> failure, String errorText) {
         if (destroyed) return;
-        WORK.execute(() -> {
+        LedgerStore.execute(() -> {
             try {
                 T result = work.call();
                 ui.activity.runOnUiThread(() -> { if (!destroyed) success.accept(result); });

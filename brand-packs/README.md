@@ -30,7 +30,7 @@
 - [广汽传祺 v2](trumpchi-v2.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
 - [极越汽车 v4](jiyue-v4.brandpack)
-- [五菱汽车 v2](wuling-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [五菱汽车 v3](wuling-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [捷途汽车 v2](jetour-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [梅赛德斯-奔驰 v2](mercedes-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [别克 v2](buick-v2.brandpack)
@@ -265,7 +265,7 @@
 
 支持五类动力车况子面板回读（新版 F 系/Pro `layout_mos_f` 总续航与油电分项续航及「充电中」提示、MOS 纯电 `layout_mos_ev` 续航与电量、MOS 燃油 `layout_mos_fv` 续航与油量进度条、MOS 插混 `layout_phev_mos` 油电双续航与进度条、早期非 MOS `layout_non_mos` 剩余电量百分比）、实车图片（`img_widget_f_car_img` / `img_widget_car_img` / `img_non_mos`）及分钟精度斜杠更新时间（`tv_widget_time`，如 `更新于10/16 14:00`）兼左上角徽标刷新触发区（`widget_refresh`），并在未登录/未实名/未绑车提示（`tv_widget_not_login`）或加载校验态（`tv_widget_data_loading_progress` / `tv_widget_information_verification_in`）及 `- -/- - - -:- -` 占位时自动拦截。车控区同时兼容三套互斥面板共 10 个槽位（银基四槽 `fl_lock`/`fl_air`/`fl_star`/`fl_horn`、F 系右侧卡片按钮 `img_widget_f_car_lock`/`img_widget_f_car_air`/`img_widget_f_car_flash`、双胶囊栏 `layout_widget_bottom_Left`/`layout_widget_bottom_right`/`layout_widget_bottom_right_close_air`），支持日间与深色模式图标及胶囊方向文案识别四项后台车控：车锁（`mos_widget_car_lock_close` / `img_widget_f_lock` 闭锁态点击解锁，`mos_widget_car_lock_open` / `img_widget_f_unlock` 开锁态点击上锁）、空调（开启/关闭）、发动机（`mos_widget_car_star_close` 启动 / `mos_widget_car_star` 熄火）与寻车（闪灯鸣笛），自动排除遥控泊车（`img_widget_f_car_rpa`）及充电地图、智慧加油、车辆位置、社区等前台跳页入口；接入米家语音（`SVW_EXTERNAL` 共 11 条指令）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `21dcf0c4c803242c512d8dea201c96a1d74e46751fbc888efa651838cb8825c0`。
 
-## 五菱汽车 v2（需跳转官方 App 执行）
+## 五菱汽车 v3（需跳转官方 App 执行）
 
 > **使用条件标记（`foregroundLaunch: true`）**：五菱官方车控小组件点击车控槽位需拉起五菱汽车 App 执行。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅控车。
 

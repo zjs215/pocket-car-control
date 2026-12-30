@@ -854,6 +854,62 @@ final class ShizukuJump {
         if (!started) result.accept("当前无法检查，请稍后重试");
     }
 
+    private enum SessionMode {
+        LOCKED_CONTROL,
+        ENV_CHECK,
+        OFFSCREEN_WAKE
+    }
+
+    boolean canWakeOffscreen() {
+        return enabled() && current == null && readiness() == null;
+    }
+
+    boolean wakeOffscreen(String packageName, Runnable onLaunched, Consumer<String> onUnavailable) {
+        if (!canWakeOffscreen() || packageName == null || packageName.trim().isEmpty()) {
+            return false;
+        }
+        String pkg = packageName.trim();
+        Intent launch;
+        try {
+            PackageManager pm = app.getPackageManager();
+            launch = pm == null ? null : pm.getLaunchIntentForPackage(pkg);
+        } catch (RuntimeException pmFailed) {
+            launch = null;
+        }
+        if (launch == null || launch.getComponent() == null
+                || !pkg.equals(launch.getComponent().getPackageName())) {
+            return false;
+        }
+        final Intent verifiedLaunch = launch;
+        generation++;
+        WarmLease adopted = warmLease;
+        warmLease = null;
+        current = new Session(SessionMode.OFFSCREEN_WAKE, new Listener() {
+            @Override public void visible(JumpRelayActivity relay) {
+                Session active = current;
+                if (active == null || !relay.canLaunch()) {
+                    if (active != null) active.finish("临时屏幕未就绪");
+                    if (onUnavailable != null) onUnavailable.accept("临时屏幕未就绪");
+                    return;
+                }
+                try {
+                    relay.startActivity(verifiedLaunch, android.app.ActivityOptions.makeBasic()
+                            .setLaunchDisplayId(relay.displayId()).toBundle());
+                    if (onLaunched != null) onLaunched.run();
+                } catch (RuntimeException launchFailed) {
+                    active.finish("临时屏幕唤醒官方应用失败");
+                    if (onUnavailable != null) onUnavailable.accept("临时屏幕唤醒官方应用失败");
+                }
+            }
+
+            @Override public void unavailable(String reason) {
+                if (onUnavailable != null) onUnavailable.accept(reason);
+            }
+        }, adopted);
+        main.post(current::bind);
+        return true;
+    }
+
     boolean start(boolean check, Listener listener) {
         if (!enabled() || current != null || (!check && !lockedOff()) || readiness() != null) return false;
         generation++;
@@ -861,13 +917,15 @@ final class ShizukuJump {
         lastWearFallbackReceipt = "";
         WarmLease adopted = warmLease;
         warmLease = null;
-        current = new Session(check, listener, adopted);
+        current = new Session(check ? SessionMode.ENV_CHECK : SessionMode.LOCKED_CONTROL, listener, adopted);
         main.post(current::bind);
         return true;
     }
 
     void cancelPreparation() {
-        if (current != null && !current.accepted && !current.check) current.finish("本次准备已取消");
+        if (current != null && !current.accepted && current.mode == SessionMode.LOCKED_CONTROL) {
+            current.finish("本次准备已取消");
+        }
     }
 
     long generation() { return generation; }
@@ -895,7 +953,7 @@ final class ShizukuJump {
         Session owner = current;
         if (owner == null || owner.accepted || owner.relay != activity) return;
         if (!owner.valid(nonce, id) || readiness() != null || !enabled()
-                || (!owner.check && !lockedOff())) {
+                || (owner.mode == SessionMode.LOCKED_CONTROL && !lockedOff())) {
             owner.finish("临时屏幕或锁屏状态已变化");
             return;
         }
@@ -904,7 +962,10 @@ final class ShizukuJump {
         lastStageSummary = owner.timeline.formatStageBreakdown(now);
         owner.accepted = true;
         main.removeCallbacks(owner.timeout);
-        main.postDelayed(owner.release, RELEASE_AFTER_VISIBLE_MS);
+        long holdMs = owner.mode == SessionMode.OFFSCREEN_WAKE
+                ? OfficialWidgetWakePolicy.OFFSCREEN_WAKE_DISPLAY_HOLD_MS
+                : RELEASE_AFTER_VISIBLE_MS;
+        main.postDelayed(owner.release, holdMs);
         owner.listener.visible(activity);
     }
 
@@ -913,7 +974,8 @@ final class ShizukuJump {
     }
 
     boolean owns(JumpRelayActivity activity) {
-        return current != null && current.relay == activity && current.accepted && !current.check;
+        return current != null && current.relay == activity && current.accepted
+                && current.mode == SessionMode.LOCKED_CONTROL;
     }
 
     void close(JumpRelayActivity activity) {
@@ -999,7 +1061,7 @@ final class ShizukuJump {
     }
 
     private final class Session implements ServiceConnection {
-        final boolean check;
+        final SessionMode mode;
         final Listener listener;
         final String nonce = UUID.randomUUID().toString();
         final long started = SystemClock.elapsedRealtime();
@@ -1019,8 +1081,8 @@ final class ShizukuJump {
         PendingIntent intent;
         PowerManager.WakeLock wake;
 
-        Session(boolean check, Listener listener, WarmLease adoptedWarm) {
-            this.check = check;
+        Session(SessionMode mode, Listener listener, WarmLease adoptedWarm) {
+            this.mode = mode;
             this.listener = listener;
             this.adoptedWarm = adoptedWarm;
         }
@@ -1035,7 +1097,7 @@ final class ShizukuJump {
             if (closed) return;
             main.postDelayed(timeout, PREPARE_MS);
             try {
-                if (!check) {
+                if (mode != SessionMode.ENV_CHECK) {
                     wake = app.getSystemService(PowerManager.class).newWakeLock(
                             PowerManager.PARTIAL_WAKE_LOCK, "PocketCar:Jump");
                     wake.acquire(WAKE_LOCK_MS);
@@ -1150,10 +1212,19 @@ final class ShizukuJump {
             String stageBreakdown = timeline.formatStageBreakdown(finishedAt);
             lastStageSummary = reason + " · " + stageBreakdown;
 
+            String eventTitle = mode == SessionMode.ENV_CHECK
+                    ? "Shizuku 环境检查"
+                    : (mode == SessionMode.OFFSCREEN_WAKE ? "Shizuku 后台唤醒" : "Shizuku 临时屏幕");
             if (accepted) {
-                if (check) last = reason + "（" + stageBreakdown + "）";
-                app.appendEvent(check ? "Shizuku 环境检查" : "Shizuku 临时屏幕",
+                if (mode == SessionMode.ENV_CHECK) last = reason + "（" + stageBreakdown + "）";
+                app.appendEvent(eventTitle,
                         reason + " · " + (finishedAt - started) + " 毫秒（" + stageBreakdown + "）", false);
+                return;
+            }
+
+            if (mode == SessionMode.OFFSCREEN_WAKE) {
+                app.appendEvent(eventTitle, reason + "（" + stageBreakdown + "）", false);
+                listener.unavailable(reason);
                 return;
             }
 
@@ -1176,7 +1247,7 @@ final class ShizukuJump {
             last = detailedFailure;
             lastFailure = detailedFailure;
             lastWearFallbackReceipt = wearCompactNote;
-            app.appendEvent(check ? "Shizuku 环境检查" : "Shizuku 临时屏幕", detailedFailure, true);
+            app.appendEvent(eventTitle, detailedFailure, true);
             listener.unavailable(detailedFailure);
         }
     }

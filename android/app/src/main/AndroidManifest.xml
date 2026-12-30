@@ -20,6 +20,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:ignore="BatteryLife" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.NFC" />
@@ -48,6 +49,9 @@
         <package android:name="com.geely.consumer" />
         <package android:name="com.zeekrlife.mobile" />
         <package android:name="com.lynkco.customer" />
+        <!-- A disabled companion may have no visible launcher entry. Xiaomi packages come from XMS. -->
+        <package android:name="com.vivo.health" />
+        <package android:name="com.huami.watch.hmwatchmanager" />
         <package android:name="com.xiaomi.smarthome" />
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.xiaomi.subscreencenter" />
@@ -80,6 +84,12 @@
         <activity android:name=".ParkingActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <receiver android:name=".ParkingReminder" android:exported="false" />
+        <receiver android:name=".ParkingAlarmRecovery" android:exported="false" android:enabled="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.parking" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/parking_camera_paths" />

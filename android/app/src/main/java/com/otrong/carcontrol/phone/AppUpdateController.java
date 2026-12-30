@@ -127,11 +127,15 @@ final class AppUpdateController {
             Toast.makeText(activity, "正在下载安装包，请稍候", Toast.LENGTH_SHORT).show();
             return;
         }
+        WearAutoModeResolver.Peer detectedPeer = activity.getApplication() instanceof GarageApp gApp
+                ? gApp.detectedInstallerPeer()
+                : null;
         Intent launch = WearInstallerLink.buildInstallerLaunchIntent(
                 activity.getPackageManager(),
                 host.wearDeviceMode(),
                 host.isCompanionVehicleReady(),
-                host.companionBrandName());
+                host.companionBrandName(),
+                detectedPeer);
         if (launch != null) {
             try {
                 activity.startActivity(launch);

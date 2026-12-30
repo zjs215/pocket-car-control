@@ -61,6 +61,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final RearDecoMockupView mockupView;
     private final Switch masterSwitch;
     private final Switch doubleTapSwitch;
+    private final Switch buttonBgSwitch;
     private final Button bgStyleButton;
     private final Button lensRingButton;
     private final List<Button> slotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
@@ -188,6 +189,26 @@ final class XiaomiRearStagePageView extends LinearLayout {
         LayoutParams safetyLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         safetyLp.topMargin = ui.dp(7);
         addView(safetyRow, safetyLp);
+
+        // 4B. Button Background Visibility Switch Row
+        LinearLayout buttonBgRow = ui.row();
+        buttonBgRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView btnBgLabel = ui.text("显示按钮背景（关闭后仅保留纯图标）", 12, PhoneUiKit.INK, false);
+        btnBgLabel.setTextSize(12.5f);
+        btnBgLabel.setSingleLine(true);
+        btnBgLabel.setEllipsize(TextUtils.TruncateAt.END);
+        buttonBgRow.addView(btnBgLabel, new LayoutParams(0, -2, 1f));
+
+        buttonBgSwitch = ui.styledSwitch("显示按钮背景");
+        buttonBgSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncingUi || lastApp == null || lastApp.xiaomiRearCard() == null) return;
+            lastApp.xiaomiRearCard().setShowButtonBackground(checked);
+            this.onConfigMutated.run();
+        });
+        buttonBgRow.addView(buttonBgSwitch, new LayoutParams(-2, -2));
+        LayoutParams btnBgLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        btnBgLp.topMargin = ui.dp(5);
+        addView(buttonBgRow, btnBgLp);
 
         // 5. Symmetrical 2-Column Visual Capsules (Background Style | Dual-Camera EV/Fuel Ring Mode)
         LinearLayout visualPillsRow = ui.row();
@@ -395,6 +416,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         try {
             masterSwitch.setChecked(cfg.enabled());
             doubleTapSwitch.setChecked(cfg.doubleTapConfirm());
+            buttonBgSwitch.setChecked(cfg.showButtonBackground());
         } finally {
             syncingUi = false;
         }
@@ -475,6 +497,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 resolvedSlots,
                 slotIconBitmaps,
                 modelArmed,
+                cfg.showButtonBackground(),
                 lensGeo,
                 ringsSpec);
     }
@@ -558,6 +581,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private List<PhoneCockpitCard.TileModel> slots = List.of();
         private List<Bitmap> slotIcons = List.of();
         private boolean modelArmed = true;
+        private boolean showButtonBackground = true;
         private XiaomiRearScreenModel.LensGeometry lensGeo =
                 XiaomiRearScreenModel.LensGeometry.baseline(
                         XiaomiRearScreenModel.LensRingScale.STANDARD,
@@ -597,6 +621,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 List<PhoneCockpitCard.TileModel> slots,
                 List<Bitmap> slotIcons,
                 boolean modelArmed,
+                boolean showButtonBackground,
                 XiaomiRearScreenModel.LensGeometry lensGeo,
                 XiaomiRearScreenModel.LensRingsSpec ringsSpec) {
             this.title = title == null ? "" : title;
@@ -608,6 +633,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             this.slots = slots == null ? List.of() : slots;
             this.slotIcons = slotIcons == null ? List.of() : slotIcons;
             this.modelArmed = modelArmed;
+            this.showButtonBackground = showButtonBackground;
             this.lensGeo = lensGeo == null
                     ? XiaomiRearScreenModel.LensGeometry.baseline(
                             XiaomiRearScreenModel.LensRingScale.STANDARD,
@@ -818,10 +844,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
             float refCy = subBaselineY - 3.4f * d;
             refreshHitRect.set(refCx - refreshR - 4f * d, refCy - refreshR - 4f * d,
                     refCx + refreshR + 4f * d, refCy + refreshR + 4f * d);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x24FFFFFF);
-            canvas.drawCircle(refCx, refCy, refreshR, paint);
+            if (showButtonBackground) {
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x24FFFFFF);
+                canvas.drawCircle(refCx, refCy, refreshR, paint);
+            }
 
             if (refreshIcon != null) {
                 int half = Math.round(5.6f * d);
@@ -845,18 +873,20 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 XiaomiRearScreenModel.SlotVisualState state =
                         XiaomiRearScreenModel.resolveSlotVisualState(tile, modelArmed, false);
 
-                paint.setShader(null);
-                paint.setStyle(Paint.Style.FILL);
-                if (state == XiaomiRearScreenModel.SlotVisualState.DISABLED) {
-                    paint.setColor(0x12FFFFFF);
-                } else {
-                    paint.setColor(Color.WHITE);
-                    paint.setShader(state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
-                            ? activeSlotGradient.forSpan(btnTop, safeBottom, 0xEC2B86FF, 0xD9105BE0)
-                            : idleSlotGradient.forSpan(btnTop, safeBottom, 0x29FFFFFF, 0x1BFFFFFF));
+                if (showButtonBackground) {
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.FILL);
+                    if (state == XiaomiRearScreenModel.SlotVisualState.DISABLED) {
+                        paint.setColor(0x12FFFFFF);
+                    } else {
+                        paint.setColor(Color.WHITE);
+                        paint.setShader(state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
+                                ? activeSlotGradient.forSpan(btnTop, safeBottom, 0xEC2B86FF, 0xD9105BE0)
+                                : idleSlotGradient.forSpan(btnTop, safeBottom, 0x29FFFFFF, 0x1BFFFFFF));
+                    }
+                    canvas.drawRoundRect(slotHitRects[i], btnRadius, btnRadius, paint);
+                    paint.setShader(null);
                 }
-                canvas.drawRoundRect(slotHitRects[i], btnRadius, btnRadius, paint);
-                paint.setShader(null);
 
                 if (state == XiaomiRearScreenModel.SlotVisualState.ACTIVE) {
                     paint.setStyle(Paint.Style.FILL);

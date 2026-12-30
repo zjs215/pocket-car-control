@@ -97,7 +97,7 @@ final class WatchIconContrast {
         }
         if (visible == 0 || alphaSum == 0) return Profile.PASSTHROUGH;
         int avgLum = (int) (lumSum / alphaSum);
-        if (darkAlphaSum * 8 >= alphaSum && lightAlphaSum * 8 >= alphaSum) {
+        if (isSelfContainedTwoToneBadge(visible, pixels.length, alphaSum, darkAlphaSum, lightAlphaSum)) {
             return new Profile(false, avgLum);
         }
         int avgChroma = (int) (chromaSum / alphaSum);
@@ -105,5 +105,20 @@ final class WatchIconContrast {
             return new Profile(false, avgLum);
         }
         return new Profile(true, avgLum);
+    }
+
+    static boolean isSelfContainedTwoToneBadge(
+            int visiblePixels,
+            int totalPixels,
+            long alphaSum,
+            long darkAlphaSum,
+            long lightAlphaSum) {
+        if (alphaSum <= 0 || totalPixels <= 0) return false;
+        if (darkAlphaSum * 8 >= alphaSum && lightAlphaSum * 8 >= alphaSum) {
+            return true;
+        }
+        return visiblePixels * 2 >= totalPixels
+                && ((lightAlphaSum * 2 >= alphaSum && darkAlphaSum * 25 >= alphaSum)
+                || (darkAlphaSum * 2 >= alphaSum && lightAlphaSum * 25 >= alphaSum));
     }
 }

@@ -7,7 +7,7 @@ import { clearCachedCarImage, createCarImageCacheState, persistCarImageCache, re
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
-import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
+import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses, wireScreenFormFactor } from './layout.js'
 import manifest from '../manifest.json'
 import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
@@ -935,6 +935,7 @@ export function createGaragePage(options = {}) {
     this.controlIconsLoading = false
     this.layoutDetected = false
     this.layoutResolved = false
+    this.deviceScreenConfirmed = LITE_ROUND_PAGE
     this.shortRect = false
     this.layoutAssetsExpired = false
     this.layoutReadyTimer = setTimeout(() => {
@@ -1169,8 +1170,9 @@ export function createGaragePage(options = {}) {
   detectLayout() {
     if (this.layoutDetected) return
     this.layoutDetected = true
-    detectDeviceProfile((profile, watchHomeSize, shortRect) => {
+    detectDeviceProfile((profile, watchHomeSize, shortRect, confirmed) => {
       if (this.destroyed) return
+      if (confirmed) this.deviceScreenConfirmed = true
       if (REDIRECT_TO_ROUND && profile === 'circle') {
         let redirected = false
         try {
@@ -3275,6 +3277,10 @@ export function createGaragePage(options = {}) {
       request.bandApp = manifest.versionName
       request.minPhoneApp = MIN_PHONE_APP
       if (LITE) request.lite = true
+      if (this.deviceScreenConfirmed) {
+        const screen = wireScreenFormFactor(this.layoutProfile)
+        if (screen) request.screen = screen
+      }
     }
     if (type === 'status' && !LITE && this.canSyncBandDisplay() && this.displayPending
         && this.features && this.features.includes(BAND_DISPLAY_FEATURE)) {

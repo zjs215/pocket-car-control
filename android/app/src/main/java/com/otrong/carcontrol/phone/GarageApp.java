@@ -98,6 +98,9 @@ public final class GarageApp extends Application {
     GalaxyWashMode washMode;
     private ModuleSettings modules;
     private Runnable observer;
+    private final Runnable wearReplyUiUpdate = () -> {
+        if (observer != null) observer.run();
+    };
     private boolean screenVisible;
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
@@ -1565,7 +1568,8 @@ public final class GarageApp extends Application {
                 link.hasZeppTarget(),
                 link.zeppStatus(),
                 link.zeppListenerDiagnostic(),
-                WearConnectionDiagnostics.formatDiagnosticSection(wearRuntimeSnap, wearConnDiag));
+                WearConnectionDiagnostics.formatDiagnosticSection(
+                        wearRuntimeSnap, wearConnDiag, link.autoResolution()));
         if (watchSelfUpdate != null) {
             wearPeerSection += watchSelfUpdate.diagnosticLine() + "\n";
         }
@@ -2248,6 +2252,7 @@ public final class GarageApp extends Application {
         screenVisible = visible;
         this.observer = observer;
         if (opening) {
+            link.onHostUiForeground();
             link.discoverVela();
             link.recheckZeppLoopback();
         }
@@ -2280,6 +2285,18 @@ public final class GarageApp extends Application {
     }
 
     WearDeviceMode wearDeviceMode() { return link.deviceMode(); }
+
+    WearAutoModeResolver.SelectionPolicy wearSelectionPolicy() { return link.selectionPolicy(); }
+
+    WearAutoModeResolver.Resolution wearAutoResolution() { return link.autoResolution(); }
+
+    void refreshWearAutoDetection() { link.refreshAutoResolution(true); }
+
+    String wearRememberedOrLiveScreenForm() { return link.rememberedOrLiveScreenForm(); }
+
+    String wearFallbackDeviceModelHint() { return link.fallbackDeviceModelHint(); }
+
+    WearAutoModeResolver.Peer detectedInstallerPeer() { return link.detectedInstallerPeer(); }
 
     WearVersionTracker.Snapshot wearVersionSnapshot() { return link.wearVersionSnapshot(); }
 
@@ -2322,10 +2339,40 @@ public final class GarageApp extends Application {
                 status.installedAtMs());
     }
 
+    void setWearAutoDetectPolicy() {
+        if (link.selectionPolicy() == WearAutoModeResolver.SelectionPolicy.AUTO_DETECT) {
+            link.refreshAutoResolution(true);
+            changed();
+            return;
+        }
+        appendEvent("穿戴设备类型已切换", "自动识别（推荐）", false);
+        link.setAutoDetectPolicy(screenVisible);
+        changed();
+    }
+
+    void claimWearAutoAmbiguousMode(WearDeviceMode preferredMode) {
+        if (preferredMode == null) return;
+        appendEvent("穿戴自动识别已选定", preferredMode.shortLabel, false);
+        link.claimAutoAmbiguousMode(preferredMode, screenVisible);
+        changed();
+    }
+
+    void dismissWearSwitchSuggestion(String dismissKey) {
+        link.dismissManualSwitchSuggestion(dismissKey);
+        changed();
+    }
+
     void setWearDeviceMode(WearDeviceMode mode) {
         WearDeviceMode target = mode == null ? WearDeviceMode.AUTO : mode;
-        if (target == link.deviceMode()) return;
-        appendEvent("穿戴设备类型已切换", target.shortLabel, false);
+        if (target == WearDeviceMode.AUTO) {
+            setWearAutoDetectPolicy();
+            return;
+        }
+        if (link.selectionPolicy() == WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED
+                && target == link.deviceMode()) {
+            return;
+        }
+        appendEvent("穿戴设备类型已锁定", target.shortLabel, false);
         link.setDeviceMode(target, screenVisible);
         changed();
     }
@@ -2345,6 +2392,7 @@ public final class GarageApp extends Application {
         if (watchSelfUpdate != null) watchSelfUpdate.onWatchSppDisconnected(session);
         actions.disconnect(session);
         link.sessions().onDisconnected(session);
+        link.refreshAutoResolution(false);
         if (themeSync.disconnected(session)) {
             scheduleThemeSyncExpiry();
             if (!wearableTheme.isClassic()) changed();
@@ -2617,6 +2665,13 @@ public final class GarageApp extends Application {
         actions.refresh((state, note) -> setResult(note));
     }
 
+    private void scheduleWearReplyUiUpdate() {
+        if (observer == null) return;
+        // Coalesce synchronous request/submission updates and keep UI code out of reply encoding.
+        main.removeCallbacks(wearReplyUiUpdate);
+        main.post(wearReplyUiUpdate);
+    }
+
     void changed() {
         if (link != null && !observedLink.equals(link.status())) {
             observedLink = link.status();
@@ -2817,12 +2872,17 @@ public final class GarageApp extends Application {
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
                 case "hello" -> {
+                    long helloNowMs = System.currentTimeMillis();
                     boolean versionChanged = WearVersionTracker.recordHello(
                             WearVersionTracker.prefsStore(prefs),
                             session.transport(),
                             request.bandApp(),
-                            request.lite());
-                    link.sessions().recordHello(session, request.bandApp(), request.lite());
+                            request.lite(),
+                            request.screenForm(),
+                            helloNowMs);
+                    link.sessions().recordHello(session, request.bandApp(), request.lite(), helloNowMs);
+                    link.sessions().recordScreenForm(session, request.screenForm());
+                    link.refreshAutoResolution(false);
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
                         updateThemeSyncLite(session, versionChanged);
                     } else if (versionChanged || session.transport() == ModuleRegistry.Wear.VELA
@@ -2970,7 +3030,8 @@ public final class GarageApp extends Application {
     }
 
     void reply(WearTransport.Session session, BandMessage request, String state, String note) {
-        Runnable recordDelivered = (!"status".equals(request.type()) || !"ready".equals(state))
+        boolean statusReply = "status".equals(request.type()) && "ready".equals(state);
+        Runnable recordDelivered = !statusReply
                 ? () -> {
                     if (diagnosticProbes != null) {
                         String outDetail = "req=" + request.type()
@@ -2996,14 +3057,16 @@ public final class GarageApp extends Application {
             sendReply(session, request.id(), recordDelivered,
                     () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
         } else {
-            send(session, request.id(), recordDelivered, () -> {
+            var attempt = statusReply
+                    ? link.sessions().statusReplies.begin(session, this::scheduleWearReplyUiUpdate) : null;
+            sendReply(session, request.id(), recordDelivered, attempt, withState(session, () -> {
                 JSONObject r = BandMessage.reply(request.id(), state, note);
                 if (remMs > 0L) {
                     r.put("remainingMs", remMs);
                     if (qId > 0L) r.put("queueId", qId);
                 }
                 return r;
-            });
+            }));
         }
     }
 
@@ -3103,14 +3166,14 @@ public final class GarageApp extends Application {
     }
 
     void send(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
-        send(session, id, null, builder);
+        sendReply(session, id, withState(session, builder));
     }
 
-    void send(WearTransport.Session session, String id, Runnable onDelivered, BandMessage.ReplyBuilder builder) {
+    private BandMessage.ReplyBuilder withState(WearTransport.Session session, BandMessage.ReplyBuilder builder) {
         ModuleRegistry.Wear transport = session.transport();
         boolean blueOs = transport == ModuleRegistry.Wear.BLUEOS_BLE;
         Boolean themeDay = link.sessions().themeDayFor(session);
-        sendReply(session, id, onDelivered, () -> {
+        return () -> {
             JSONObject base = builder.build();
             if (blueOs && isBlueOsCompactConfirmReply(base)) return base;
             boolean lite = (blueOs || transport == ModuleRegistry.Wear.VELA) && link.sessions().isLiteSession(session);
@@ -3123,7 +3186,7 @@ public final class GarageApp extends Application {
                 applyBlueOsStateFields(response, stateTheme, bandDisplay.json());
             }
             return response;
-        });
+        };
     }
 
     private void sendReply(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
@@ -3132,11 +3195,18 @@ public final class GarageApp extends Application {
 
     private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
                            BandMessage.ReplyBuilder builder) {
+        sendReply(session, id, onDelivered, null, builder);
+    }
+
+    private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
+                           WearStatusReplies.Attempt attempt, BandMessage.ReplyBuilder builder) {
         BandMessage.EncodedFrame frame = BandMessage.encodeReply(id, builder,
-                error -> Log.e(TAG, "event=reply_state_failed id=" + id, error));
+                error -> Log.e(TAG, "event=reply_state_failed id=" + id, error),
+                attempt == null ? () -> {} : attempt::failed);
         link.sendFrame(session, frame,
-                onDelivered,
+                attempt == null ? onDelivered : attempt::submitted,
                 reason -> {
+                    if (attempt != null) attempt.failed();
                     Log.i(TAG, "event=reply_send_failed id=" + id + " reason=" + reason);
                     diagnosticProbes.wearWireRing().recordOutbound(
                             System.currentTimeMillis(), session, "send_failed", "id=" + id + " · " + reason);

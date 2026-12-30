@@ -76,7 +76,7 @@ final class PhoneCockpitCard extends LinearLayout {
     static final long REFRESH_UNCHANGED_HOLD_MS = 2_400L;
     static final String AUTO_PUSH_NO_REFRESH_HINT = "该品牌官方卡片自动推送更新（可左滑查看官方原卡）";
     static final String SAME_TIME_HINT = "官方卡片已回传，车况时间未变，状态待确认";
-    static final String NO_REPLY_HINT = "暂未收到官方卡片回传";
+    static final String NO_REPLY_HINT = "暂未收到官方卡片回传（官方App后台可能已休眠）";
     static final String REFRESH_PENDING_CONFIRM_HINT = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
     static final String REFRESH_UNCHANGED_TIMEOUT_HINT = "官方卡片暂未返回新数据（可左滑查看官方卡片状态）";
     private static final Pattern LYNK_PLACEHOLDER_PATTERN = Pattern.compile("^功能[1-4]$");

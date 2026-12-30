@@ -32,7 +32,13 @@ final class LedgerAnalytics {
 
     record MonthPoint(YearMonth month, long cents, int count) {}
 
-    record CategoryShare(LedgerEntry.Category category, long cents, int count, int percent) {}
+    record CategoryShare(LedgerEntry.Category category, long cents, int count, int percent) {
+        String percentLabel(long monthCents) {
+            if (cents > 0 && percent == 0) return "<1%";
+            if (percent == 100 && cents < monthCents) return ">99%";
+            return percent + "%";
+        }
+    }
 
     record MonthlyTelemetry(
             long totalCents,
@@ -198,7 +204,7 @@ final class LedgerAnalytics {
         return computeCategoryShares(catCents, catCounts);
     }
 
-    private static List<CategoryShare> computeCategoryShares(
+    static List<CategoryShare> computeCategoryShares(
             EnumMap<LedgerEntry.Category, Long> catCents,
             EnumMap<LedgerEntry.Category, Integer> catCounts) {
         long positiveTotal = 0L;
@@ -219,14 +225,59 @@ final class LedgerAnalytics {
             return cmp != 0 ? cmp : Integer.compare(a.ordinal(), b.ordinal());
         });
 
+        // Allocate the rounding remainder to the largest fractions. Stable ties follow the display order.
+        EnumMap<LedgerEntry.Category, Integer> percents = new EnumMap<>(LedgerEntry.Category.class);
+        if (grandTotal > 0) {
+            int remaining = 100;
+            for (LedgerEntry.Category cat : present) {
+                int whole = (int) (catCents.get(cat) * 100L / grandTotal);
+                percents.put(cat, whole);
+                remaining -= whole;
+            }
+            var byRemainder = new ArrayList<>(present);
+            byRemainder.sort((a, b) -> Long.compare(
+                    catCents.get(b) * 100L % grandTotal, catCents.get(a) * 100L % grandTotal));
+            for (int i = 0; i < remaining; i++) percents.merge(byRemainder.get(i), 1, Integer::sum);
+        }
+
         List<CategoryShare> shares = new ArrayList<>(present.size());
         for (LedgerEntry.Category cat : present) {
             long c = catCents.getOrDefault(cat, 0L);
             int cnt = catCounts.getOrDefault(cat, 0);
-            int pct = (grandTotal > 0L && c > 0L) ? Math.max(1, Math.round(c * 100f / grandTotal)) : 0;
-            shares.add(new CategoryShare(cat, c, cnt, pct));
+            shares.add(new CategoryShare(cat, c, cnt, percents.getOrDefault(cat, 0)));
         }
         return shares;
+    }
+
+    static String categoryComparison(long cents, int count, long previousCents, int previousCount) {
+        if (previousCount == 0) return count == 0 ? "" : "上月无记录";
+        if (count == 0) return "上月 " + previousCount + " 笔 · ¥ " + LedgerEntry.amount(previousCents);
+        long change = cents - previousCents;
+        int visits = count - previousCount;
+        if (change == 0 && visits == 0) return "实付和笔数都与上月持平";
+        String spent = change == 0 ? "实付与上月持平"
+                : (change > 0 ? "比上月多花 ¥ " : "比上月少花 ¥ ") + LedgerEntry.amount(Math.abs(change));
+        String frequency = visits == 0 ? "笔数相同" : (visits > 0 ? "多 " : "少 ") + Math.abs(visits) + " 笔";
+        return spent + " · " + frequency;
+    }
+
+    /** LedgerStore returns newest first. Limit rendered rows without cutting the last day's totals. */
+    static List<DayGroup> timelineDays(List<LedgerEntry> entries, LocalDate today, int limit) {
+        if (limit <= 0 || entries.isEmpty()) return List.of();
+        if (entries.size() <= limit) return groupByDay(entries, today);
+        List<DayGroup> groups = groupByDay(entries.subList(0, limit), today);
+        int last = groups.size() - 1;
+        DayGroup day = groups.get(last);
+        long cents = day.dayCents();
+        int count = day.count();
+        for (int i = limit; i < entries.size(); i++) {
+            LedgerEntry entry = entries.get(i);
+            if (!day.date().equals(entry.when().toLocalDate())) break;
+            cents += entry.cents();
+            count++;
+        }
+        groups.set(last, new DayGroup(day.date(), day.headerLabel(), cents, count, day.entries()));
+        return groups;
     }
 
     static List<DayGroup> groupByDay(List<LedgerEntry> entries, LocalDate today) {

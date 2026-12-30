@@ -146,6 +146,10 @@ final class SettingsPageController {
     }
 
     boolean showsHomeLedger() {
+        return showsHomeLedger(homeDisplay);
+    }
+
+    static boolean showsHomeLedger(SharedPreferences homeDisplay) {
         return homeDisplay.getBoolean(HOME_LEDGER_VISIBLE, false);
     }
 

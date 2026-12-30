@@ -205,7 +205,7 @@
     <string name="watch_samsung_tip">三星 Galaxy Watch（Wear OS）三步准备：\n1. 开开发者选项：手表「设置 → 关于手表 → 软件信息」连点「软件版本」7 次，返回进入「开发者选项」开启「ADB 调试」；\n2. 连接后 / 配对前临时关闭手表蓝牙保 WLAN 在线（关键）：下拉手表快捷面板关闭「蓝牙」图标并连接 WLAN（三星手表连着蓝牙会自动休眠断开 WLAN，装完后再重开蓝牙）；\n3. 开启「开发者选项 → 无线调试 → 使用配对码配对设备」，助手会通过 mDNS 自动捕获配对端口与连接端口；若遇到公共 Wi-Fi 或路由器 AP 隔离扫不到，请直接开启本手机「个人热点」让手表连接。</string>
     <string name="watch_ticwatch_tip">出门问问 TicWatch（Wear OS）准备指南：\n1. 连接后 / 配对前临时关闭手表蓝牙保 WLAN 在线：先在手表下拉快捷栏临时关闭「蓝牙」并连上 WLAN；若遇到公共 Wi-Fi 或路由器 AP 隔离，请改开本手机「个人热点」让手表连接；\n2. Wear OS 3 / 4（如 TicWatch Pro 5 / Atlas / 已升级 Pro 3）：进入手表「设置 → 系统 → 关于 → 连点版本号 7 次」，返回「开发者选项 → 无线调试 → 使用配对码配对设备」，mDNS 将自动识别配对与连接双端口；\n3. Wear OS 2（如早期 Pro 3 / Pro X / C2+）：开启「开发者选项 → ADB 调试 → 通过 WLAN 调试」，助手会自动发现 5555 端口免配对码直连（亦支持 4 触点 USB 数据线 OTG 直装）。</string>
     <string name="watch_oppo_tip">OPPO / 一加四步避坑指南（必看）：\n1. 切全智能模式：若手表显示 10–16 天长续航或找不到「其他设置」，先长按侧键切回「全智能模式」；\n2. 开开发者调试：手表「设置 → 其他设置 → 关于手表」连点「版本号」7 次，返回进「开发者选项」开启「ADB / USB 调试」；\n3. 国行无「无线调试」菜单？直接把手表放上原装 4 触点充电底座插到本手机 Type-C 口，手表上滑通知栏选「传输文件」，点下方「通过 USB 底座一键直装」即可 3 秒装完（免第三方工具）；\n4. 若走无线调试：连接 Wi-Fi 后 / 配对前请先下拉手表控制中心临时关闭「蓝牙」图标以保持 WLAN 在线；遇到公共 Wi-Fi AP 隔离时请切换连接本手机「个人热点」并保持亮屏。</string>
-    <string name="watch_huawei_tip">华为 WATCH 3 / 4 准备（5555 免守护直连 · 免 6 位配对码）：\n1. 连接后临时关闭手表蓝牙保 WLAN 在线：先在手表下拉菜单临时关闭「蓝牙」，让手表连本手机「个人热点」或同一 Wi-Fi（遇到公共 Wi-Fi 或路由器 AP 隔离时请直接切换手机热点）；\n2. 在手表「设置 → 关于」连点版本号开启开发人员选项，进入「设置 → 系统和更新 → 开发人员选项」开启「HDC 调试」与「通过 WLAN 调试」，助手会自动发现 5555 端口（也可手填 IP）；\n3. 手机需为安卓或未升纯血鸿蒙 NEXT 的鸿蒙 2–4 系统（GT / FIT 系列与鸿蒙 NEXT 不适用）。</string>
+    <string name="watch_huawei_tip">华为 WATCH 3 / 4 准备（5555 免守护直连 · 自动兼容未知应用限制）：\n1. 连接后临时关闭手表蓝牙保 WLAN 在线：先在手表下拉菜单临时关闭「蓝牙」，让手表连本手机「个人热点」或同一 Wi-Fi，安装全程保持手表亮屏（华为手表息屏会自动断开 WLAN）；\n2. 在手表「设置 → 关于」连点版本号开启开发人员选项，进入「设置 → 系统和更新 → 开发人员选项」开启「HDC 调试」与「通过 WLAN 调试」（若有「监控 ADB 安装应用」请关闭），助手会自动发现 5555 端口并在安装时自动绕过未知应用拦截、装完即时恢复；\n3. 手机需为安卓或未升纯血鸿蒙 NEXT 的鸿蒙 2–4 系统（GT / FIT 系列与鸿蒙 NEXT 不适用）。</string>
     <string name="watch_usb_card_title">原装充电底座连手机 OTG 直装（国行免配对码 · 免第三方工具）</string>
     <string name="watch_usb_status_non_adb">已检测到 USB 接入但未暴露调试口：请在手表开启「开发者选项 → USB / ADB 调试」，并在手表上滑通知栏将 USB 用途切为「传输文件」</string>
     <string name="watch_usb_status_ready">已识别到 USB 调试手表（%1$s）· 可直接一键有线直装并自动激活无线更新</string>
@@ -217,7 +217,7 @@
     <string name="watch_pair_action">完成配对并立即安装</string>
     <string name="watch_skip_to_connect">已与本手机配对过（或已开启 5555 端口）？直接去无线安装 ›</string>
     <string name="watch_connect_stage_guide">保持手表蓝牙临时关闭（防 WLAN 掉线）并停留在「无线调试」首页亮屏（勿点进配对码弹窗），mDNS 自动识别连接端口后点「安装或更新」即可一键直连推送。</string>
-    <string name="watch_huawei_connect_guide">保持手表蓝牙临时关闭以维持 WLAN 在线，开启「通过 WLAN 调试」并亮屏：助手会自动扫描局域网/手机热点 5555 端口免守护直连，首次请在手表屏幕勾选「始终允许」。</string>
+    <string name="watch_huawei_connect_guide">保持手表蓝牙临时关闭并全程亮屏（防息屏断 WLAN），开启「通过 WLAN 调试」：助手会自动扫描 5555 端口直连并自动绕过「未知应用无法安装」限制，首次请在手表屏幕勾选「始终允许」。</string>
     <string name="watch_huawei_direct_status">正在自动扫描网络内的手表 5555 端口（免守护直连 · 无需 6 位配对码）…</string>
     <string name="watch_endpoint_ready">已通过 mDNS 自动就绪 · 手表连接地址 %1$s:%2$s</string>
     <string name="watch_endpoint_saved">当前连接地址 %1$s:%2$s（若手表重开过无线调试，等待 mDNS 自动刷新端口或手动修改）</string>

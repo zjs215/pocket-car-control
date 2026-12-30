@@ -280,9 +280,14 @@ test('Lite syncs and persists screen-off exit duration and switch', () => {
   assert.equal(exits, 1)
 })
 
-test('Lite reports lite=true in hello, ignores phone themes, and never requests theme assets', () => {
+test('Lite reports lite=true and resolved screen form-factor in hello, ignores phone themes, and never requests theme assets', () => {
   const link = startLite()
   assert.equal(link.sent[0].data.type, 'hello')
+  assert.equal(link.sent[0].data.screen, 'rect')
+  const roundLite = startLiteRound()
+  assert.equal(roundLite.sent[0].data.screen, 'round')
+  const capLite = startLite({ deviceInfo: { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' } })
+  assert.equal(capLite.sent[0].data.screen, 'capsule')
   assert.equal(link.sent[0].data.lite, true)
   const token = '00000000-0000-0000-0000-000000000001'
   const theme = { themeId: 'classic', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080,

@@ -138,6 +138,107 @@ public class LedgerAnalyticsTest {
     }
 
     @Test
+    public void categorySharesAccountForTheWholeMonthWithoutInflatingSmallExpenses() {
+        var equal = LedgerAnalytics.computeCategoryShares(List.of(
+                expense(LedgerEntry.Category.PARKING, 1000),
+                expense(LedgerEntry.Category.FUEL, 1000),
+                expense(LedgerEntry.Category.CHARGE, 1000)));
+        assertEquals(100, equal.stream().mapToInt(LedgerAnalytics.CategoryShare::percent).sum());
+        assertEquals(LedgerEntry.Category.CHARGE, equal.get(0).category());
+        assertEquals(34, equal.get(0).percent());
+        assertEquals(33, equal.get(1).percent());
+        assertEquals(33, equal.get(2).percent());
+
+        var skewed = LedgerAnalytics.analyzeMonth(List.of(
+                expense(LedgerEntry.Category.PARKING, 1),
+                expense(LedgerEntry.Category.INSURANCE, 99999),
+                expense(LedgerEntry.Category.WASH, 0)), 0).shares();
+        assertEquals(100, skewed.stream().mapToInt(LedgerAnalytics.CategoryShare::percent).sum());
+        assertEquals(1L, skewed.get(1).cents());
+        assertEquals(0, skewed.get(1).percent());
+        assertEquals(0, skewed.get(2).percent());
+        assertEquals(">99%", skewed.get(0).percentLabel(100000));
+        assertEquals("<1%", skewed.get(1).percentLabel(100000));
+        assertEquals("0%", skewed.get(2).percentLabel(100000));
+        assertTrue(LedgerAnalytics.computeCategoryShares(List.of()).isEmpty());
+        var zero = LedgerAnalytics.computeCategoryShares(List.of(expense(LedgerEntry.Category.WASH, 0)));
+        assertEquals("0%", zero.get(0).percentLabel(0));
+        var one = LedgerAnalytics.computeCategoryShares(List.of(expense(LedgerEntry.Category.TOLL, 5)));
+        assertEquals("100%", one.get(0).percentLabel(5));
+    }
+
+    @Test
+    public void categorySubtotalIncludesRowsBeyondTheFirstTimelinePageAndKeepsZeroCostEntries() {
+        List<LedgerEntry> entries = new java.util.ArrayList<>();
+        for (int i = 0; i < 125; i++) entries.add(expense(LedgerEntry.Category.PARKING, 123));
+        entries.add(expense(LedgerEntry.Category.PARKING, 0));
+        entries.add(expense(LedgerEntry.Category.CHARGE, 15375));
+        var month = LedgerAnalytics.analyzeMonth(entries, 0);
+        assertEquals(30750L, month.totalCents());
+        assertEquals(new LedgerAnalytics.CategoryShare(LedgerEntry.Category.PARKING, 15375L, 126, 50),
+                month.shares().get(1));
+    }
+
+    @Test
+    public void categoryComparisonDistinguishesNoHistoryFromFreeParking() {
+        assertEquals("上月无记录", LedgerAnalytics.categoryComparison(1230, 1, 0, 0));
+        assertEquals("比上月多花 ¥ 12.30 · 笔数相同", LedgerAnalytics.categoryComparison(1230, 1, 0, 1));
+        assertEquals("实付与上月持平 · 多 1 笔", LedgerAnalytics.categoryComparison(0, 2, 0, 1));
+        assertEquals("上月 2 笔 · ¥ 50.00", LedgerAnalytics.categoryComparison(0, 0, 5000, 2));
+        assertEquals("", LedgerAnalytics.categoryComparison(0, 0, 0, 0));
+    }
+
+    @Test
+    public void categoryComparisonUsesCentsAndCountsIndependently() {
+        assertEquals("比上月多花 ¥ 16.80 · 多 2 笔", LedgerAnalytics.categoryComparison(6680, 4, 5000, 2));
+        assertEquals("比上月少花 ¥ 0.01 · 多 1 笔", LedgerAnalytics.categoryComparison(1999, 3, 2000, 2));
+        assertEquals("比上月少花 ¥ 0.01 · 少 2 笔",
+                LedgerAnalytics.categoryComparison(4_000_000_000L, 50, 4_000_000_001L, 52));
+        assertEquals("实付和笔数都与上月持平", LedgerAnalytics.categoryComparison(1800, 1, 1800, 1));
+    }
+
+    @Test
+    public void expandingTheTimelineDoesNotChangeTheLastVisibleDaysTotal() {
+        var newest = new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 12, 2, 9, 0),
+                LedgerEntry.Category.PARKING, 100L, null, null, null, "", false, false);
+        var older = new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 11, 30, 9, 0),
+                LedgerEntry.Category.PARKING, 2500L, null, null, null, "", false, false);
+        var entries = new java.util.ArrayList<LedgerEntry>();
+        entries.add(newest);
+        for (int i = 0; i < 125; i++) entries.add(expense(LedgerEntry.Category.PARKING, 123));
+        entries.add(older);
+        LocalDate today = newest.when().toLocalDate();
+        var preview = LedgerAnalytics.timelineDays(entries, today, 120);
+        assertEquals(2, preview.size());
+        assertEquals(125, preview.get(1).count());
+        assertEquals(119, preview.get(1).entries().size());
+        assertEquals(15375L, preview.get(1).dayCents());
+        var full = LedgerAnalytics.timelineDays(entries, today, entries.size());
+        assertEquals(3, full.size());
+        assertEquals(125, full.get(1).entries().size());
+        assertEquals(full.get(1).dayCents(), preview.get(1).dayCents());
+        assertEquals(List.of(preview.get(0)), LedgerAnalytics.timelineDays(entries, today, 1));
+        assertTrue(LedgerAnalytics.timelineDays(List.of(), today, 120).isEmpty());
+    }
+
+    @Test
+    public void percentageRemainderGoesToTheLargestFractionRegardlessOfInputOrder() {
+        var a = expense(LedgerEntry.Category.PARKING, 1);
+        var b = expense(LedgerEntry.Category.FUEL, 2);
+        var c = expense(LedgerEntry.Category.CHARGE, 3);
+        var shares = LedgerAnalytics.computeCategoryShares(List.of(a, b, c));
+        assertEquals(50, shares.get(0).percent());
+        assertEquals(33, shares.get(1).percent());
+        assertEquals(17, shares.get(2).percent());
+        assertEquals(shares, LedgerAnalytics.computeCategoryShares(List.of(c, a, b)));
+    }
+
+    private static LedgerEntry expense(LedgerEntry.Category category, long cents) {
+        return new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 12, 1, 9, 0),
+                category, cents, null, null, null, "", false, false);
+    }
+
+    @Test
     public void chargeSceneTagsRoundTripLosslesslyThroughNoteAndCsv() throws Exception {
         String composed = LedgerAnalytics.composeChargeNote(true, false, true, "星充 4 号桩");
         assertEquals("[超充][充满] 星充 4 号桩", composed);

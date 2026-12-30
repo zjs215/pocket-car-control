@@ -154,6 +154,8 @@ public final class MainActivity extends Activity {
     private LinearLayout parkingCardCopyBox;
     private TextView parkingCard;
     private TextView parkingCardSubtitle;
+    private final Runnable parkingTick = this::updateParkingCard;
+    private Boolean parkingNotificationsBlocked;
     private LinearLayout recentControlsHost;
     private View authStateDot;
     private TextView authStateTitle;
@@ -269,6 +271,7 @@ public final class MainActivity extends Activity {
                     wearableSection.renderThemes(now, homeRoot, homeBackdrop, homeFade, navigationShade,
                             settingsController.phoneThemeSettingView(),
                             isSolidSubpageOpen());
+                    if (resumed) updateParkingCard();
                     syncMiuixHeaderScroll();
                     invalidateGlassChrome();
                 });
@@ -800,11 +803,14 @@ public final class MainActivity extends Activity {
         if (probeSandbox != null) probeSandbox.onHostResumed();
         runtimeLogs.startWifiMonitoring();
         ledger.refresh();
+        parkingNotificationsBlocked = ParkingAlarmRecovery.blockedOnResume(app,
+                parkingNotificationsBlocked == null || parkingNotificationsBlocked);
         updateParkingCard();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
         if (app.xiaomiRearCard() != null) app.xiaomiRearCard().onHostResumed(this::updateScreen);
         if (app.link != null) app.link.onHostUiForeground();
+        if (wearableSection != null) wearableSection.onHostResumed();
         if (vehicleNameText != null) showBrandIcon(vehicleNameText, app.brand, 20);
         if (homeBrand != null) showBrandIcon(homeBrand, app.brand, 22);
         refreshTopHeaderKeepAliveCapsule();
@@ -902,6 +908,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (parkingCard != null) parkingCard.removeCallbacks(parkingTick);
         bluetoothKeySection.stopRehearsal();
         if (app.widgets != null) app.widgets.onHostPaused();
         if (probeSandbox != null) probeSandbox.onHostPaused();
@@ -991,6 +998,7 @@ public final class MainActivity extends Activity {
                 getResources().getDisplayMetrics().density);
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
             onHomeTabVerticalScroll(HomeLayoutMode.Tab.COCKPIT, scroll, sy);
+            if (ledger.floatingButton().getVisibility() != View.GONE) ledger.showHomeFabIfClear();
             syncMiuixHeaderScroll();
             invalidateGlassChrome();
         });
@@ -1185,6 +1193,10 @@ public final class MainActivity extends Activity {
         ledgerButtonBounds.setMarginEnd(horizontal);
         ledgerButtonBounds.bottomMargin = dp(14);
         homeRoot.addView(ledgerButton, ledgerButtonBounds);
+        View.OnLayoutChangeListener syncLedgerPosition = (v, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                syncLedgerFabForDeckPosition();
+        ledger.homePanel().addOnLayoutChangeListener(syncLedgerPosition);
+        ledgerButton.addOnLayoutChangeListener(syncLedgerPosition);
 
         Runnable updateLedgerSpacing = () -> {
             int sideL = horizontal + barInsets[0];
@@ -1684,7 +1696,7 @@ public final class MainActivity extends Activity {
             ledgerButton.setScaleX(1f);
             ledgerButton.setScaleY(1f);
             ledgerButton.setTranslationY(0f);
-            ledgerButton.setVisibility(View.VISIBLE);
+            ledger.showHomeFabIfClear();
             return;
         }
         float hideFraction = miuixNavBar != null ? miuixNavBar.hideFraction() : 0f;
@@ -1695,7 +1707,7 @@ public final class MainActivity extends Activity {
         if (weight <= 0.01f) {
             ledgerButton.setVisibility(View.GONE);
         } else {
-            ledgerButton.setVisibility(View.VISIBLE);
+            ledger.showHomeFabIfClear();
             ledgerButton.setAlpha(weight);
             float scale = 0.82f + 0.18f * weight;
             ledgerButton.setScaleX(scale);
@@ -4419,7 +4431,15 @@ public final class MainActivity extends Activity {
             }
         }
         String primaryTitle = CockpitControlBarPolicy.formatParkingPrimaryTitle(saved, sideBySide);
-        String secondaryHint = CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide);
+        long now = System.currentTimeMillis();
+        String secondaryHint = Boolean.TRUE.equals(parkingNotificationsBlocked)
+                && saved != null && saved.hasReminder() && saved.remindAt() > now
+                ? "停车通知已关闭" : CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide, now);
+        parkingCard.removeCallbacks(parkingTick);
+        if (resumed && visible && saved != null && saved.hasReminder()) {
+            long delay = ParkingTimer.nextChange(saved.remindAt(), now);
+            if (delay > 0) parkingCard.postDelayed(parkingTick, delay);
+        }
         if (!primaryTitle.contentEquals(parkingCard.getText())) {
             parkingCard.setText(primaryTitle);
         }

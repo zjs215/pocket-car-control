@@ -9,7 +9,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-
+import android.provider.Settings;
 
 public final class ParkingReminder extends BroadcastReceiver {
     private static final String CHANNEL = "parking";
@@ -20,22 +20,57 @@ public final class ParkingReminder extends BroadcastReceiver {
                 .appendPath(owner).build()).putExtra("owner", owner);
     }
 
-    static boolean schedule(Context context, String owner, long at) {
-        PendingIntent alarm = PendingIntent.getBroadcast(context, ID,
-                identified(context, ParkingReminder.class, owner).putExtra("at", at),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        AlarmManager manager = context.getSystemService(AlarmManager.class);
-        context.getSystemService(NotificationManager.class).cancel(owner, ID);
-        context.getSystemService(NotificationManager.class).cancel(owner, ID + 1);
+    static boolean notificationsEnabled(Context context) {
+        return notificationsEnabled(context.getSystemService(NotificationManager.class));
+    }
+
+    private static boolean notificationsEnabled(NotificationManager manager) {
+        if (manager == null || !manager.areNotificationsEnabled()) return false;
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    private static boolean prepareChannel(NotificationManager manager) {
         if (manager == null) return false;
-        manager.cancel(alarm);
-        if (at > 0) {
-            if (!context.getSystemService(NotificationManager.class).areNotificationsEnabled()) return false;
-            try {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm);
-            } catch (RuntimeException unavailable) {
-                return false;
+        manager.createNotificationChannel(new NotificationChannel(
+                CHANNEL, "停车记忆卡", NotificationManager.IMPORTANCE_DEFAULT));
+        return notificationsEnabled(manager);
+    }
+
+    static Intent notificationSettings(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        boolean channelOnly = manager != null && manager.areNotificationsEnabled()
+                && manager.getNotificationChannel(CHANNEL) != null;
+        Intent settings = new Intent(channelOnly
+                ? Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS : Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        if (channelOnly) settings.putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL);
+        return settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+    }
+
+    static boolean schedule(Context context, String owner, long at) {
+        NotificationManager notices = context.getSystemService(NotificationManager.class);
+        if (notices != null) {
+            notices.cancel(owner, ID);
+            notices.cancel(owner, ID + 1);
+        }
+        return setAlarm(context, owner, at);
+    }
+
+    /** Reusing the per-vehicle PendingIntent replaces the previous alarm without clearing notifications. */
+    static boolean setAlarm(Context context, String owner, long at) {
+        try {
+            AlarmManager manager = context.getSystemService(AlarmManager.class);
+            if (manager == null) return at <= 0;
+            PendingIntent alarm = PendingIntent.getBroadcast(context, ID,
+                    identified(context, ParkingReminder.class, owner).putExtra("at", at),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            if (at <= 0 || !prepareChannel(context.getSystemService(NotificationManager.class))) {
+                manager.cancel(alarm);
+                return at <= 0;
             }
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm);
+        } catch (RuntimeException unavailable) {
+            return false;
         }
         return true;
     }
@@ -50,15 +85,19 @@ public final class ParkingReminder extends BroadcastReceiver {
         String owner = intent.getStringExtra("owner");
         ParkingCard card = ParkingCard.read(context, owner);
         long now = System.currentTimeMillis();
-        if (card == null || card.remindAt() <= 0 || card.remindAt() != intent.getLongExtra("at", 0)
-                || now < card.remindAt() || now - card.remindAt() > 3600000L) return;
+        ParkingAlarmRecovery.syncEnabled(context);
+        if (!isDue(card, intent.getLongExtra("at", 0), now)) return;
         notifyUser(context, owner, "停车计时提醒", "已停车 " + card.elapsed(now) + "，请留意停车时间。", false);
+    }
+
+    static boolean isDue(ParkingCard card, long scheduledAt, long now) {
+        return card != null && card.hasReminder() && card.remindAt() == scheduledAt
+                && now >= scheduledAt && now - scheduledAt <= 3_600_000L;
     }
 
     private static void notifyUser(Context context, String owner, String title, String message, boolean offer) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm == null || !nm.areNotificationsEnabled()) return;
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "停车记忆卡", NotificationManager.IMPORTANCE_DEFAULT));
+        if (!prepareChannel(nm)) return;
         PendingIntent open = PendingIntent.getActivity(context, ID, identified(context, ParkingActivity.class, owner),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notice = new Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_garage)

@@ -121,16 +121,20 @@ public class WearConfigBroadcastTest {
         JSONObject deliveredTheme = new JSONObject().put("themeId", "sky");
         link.sessions().recordBlueOsTheme(session, deliveredTheme);
         JSONObject large = new JSONObject().put("themeId", "ridge").put("extra", "山".repeat(800));
+        WearStatusReplies replies = new WearStatusReplies();
         for (String message : List.of("ok", "大".repeat(800))) {
+            WearStatusReplies.Attempt status = replies.begin(session, () -> {});
             BandMessage.EncodedFrame frame = BandMessage.encodeReply("s1",
                     () -> BandMessage.reply("s1", "ready", message).put("theme", large),
-                    error -> fail(error.toString()));
-            link.sendFrame(session, frame, null, reason -> fail(reason));
+                    error -> fail(error.toString()), status::failed);
+            link.sendFrame(session, frame, status::submitted, reason -> fail(reason));
             Pending attempt = transport.pending.remove("ble");
             JSONObject received = new JSONObject(attempt.text());
             assertFalse(received.has("theme"));
             assertEquals(message.equals("ok") ? "" : "too_large", received.optString("error"));
             attempt.complete().run();
+            assertEquals(message.equals("ok") ? WearStatusReplies.Phase.SUBMITTED : WearStatusReplies.Phase.FAILED,
+                    replies.phase(session));
             assertNull(link.sessions().filterUnchangedBlueOsStateTheme(session, deliveredTheme));
             assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(session, large));
         }

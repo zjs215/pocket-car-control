@@ -408,19 +408,19 @@
                     android:paddingBottom="1dp">
 
                     <FrameLayout
+                        android:id="@+id/xiaomi_rear_refresh_bg"
                         android:layout_width="20dp"
                         android:layout_height="20dp"
                         android:layout_gravity="center"
-                        android:background="@drawable/bg_xiaomi_rear_refresh_chip">
+                        android:background="@drawable/bg_xiaomi_rear_refresh_chip" />
 
-                        <android.widget.ImageView
-                            android:id="@+id/xiaomi_rear_refresh_icon"
-                            android:layout_width="12dp"
-                            android:layout_height="12dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="刷新车况"
-                            android:src="@drawable/ic_rear_refresh" />
-                    </FrameLayout>
+                    <android.widget.ImageView
+                        android:id="@+id/xiaomi_rear_refresh_icon"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="刷新车况"
+                        android:src="@drawable/ic_rear_refresh" />
                 </FrameLayout>
             </LinearLayout>
         </LinearLayout>

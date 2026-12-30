@@ -234,6 +234,9 @@ export function createZeppGarageController(options) {
     now: clock,
     appVersion: appVersion,
     alwaysSendBandApp: true,
+    resolveScreenFormFactor: function () {
+      return isRound ? 'round' : 'square'
+    },
     helloTimeoutMs: 6500,
     emitConnectingBeforeHello: true,
     statusPollMs: STATUS_POLL_MS,

@@ -57,18 +57,28 @@ public final class CockpitAuthAndParkingCardUiTest {
     public void parkingQuickCardSeparatesPrimaryTitleAndSecondaryHintCleanly() {
         assertEquals("停车记忆卡", CockpitControlBarPolicy.formatParkingPrimaryTitle(null, false));
         assertEquals("停车记忆", CockpitControlBarPolicy.formatParkingPrimaryTitle(null, true));
-        assertEquals("拍照或手填车位", CockpitControlBarPolicy.formatParkingSecondaryHint(null, false));
-        assertEquals("拍照或手填车位", CockpitControlBarPolicy.formatParkingSecondaryHint(null, true));
+        assertEquals("拍照或手填车位", CockpitControlBarPolicy.formatParkingSecondaryHint(null, false, 0));
+        assertEquals("拍照或手填车位", CockpitControlBarPolicy.formatParkingSecondaryHint(null, true, 0));
 
         ParkingCard saved = new ParkingCard("B2", "C", "058", "", 1700000000000L, 0L);
         assertTrue(CockpitControlBarPolicy.formatParkingPrimaryTitle(saved, false).startsWith("停车 "));
-        assertEquals(saved.time() + " 记录", CockpitControlBarPolicy.formatParkingSecondaryHint(saved, false));
-        assertEquals(saved.time(), CockpitControlBarPolicy.formatParkingSecondaryHint(saved, true));
+        assertEquals(saved.time() + " 记录", CockpitControlBarPolicy.formatParkingSecondaryHint(saved, false, saved.parkedAt()));
+        assertEquals(saved.time(), CockpitControlBarPolicy.formatParkingSecondaryHint(saved, true, saved.parkedAt()));
 
         // Menu button label never uses ellipsis character that looks truncated
         assertEquals("组件与记录", CockpitControlBarPolicy.MORE_MENU_BUTTON_LABEL);
         assertFalse(CockpitControlBarPolicy.MORE_MENU_BUTTON_LABEL.contains("⋯"));
         assertFalse(CockpitControlBarPolicy.MORE_MENU_BUTTON_LABEL.contains("..."));
+    }
+
+    @Test
+    public void parkingQuickCardShowsAnActiveReminderEvenInTheLastMinute() {
+        long now = 1_700_000_000_000L;
+        ParkingCard saved = new ParkingCard("B2", "C", "058", "", now - 3_600_000L, now + 55_000L);
+        assertEquals("距提醒 1 分钟", CockpitControlBarPolicy.formatParkingSecondaryHint(saved, true, now));
+        assertEquals("距提醒 1 分钟", CockpitControlBarPolicy.formatParkingSecondaryHint(saved, false, now));
+        assertEquals("已到提醒时间",
+                CockpitControlBarPolicy.formatParkingSecondaryHint(saved, true, saved.remindAt()));
     }
 
     @Test

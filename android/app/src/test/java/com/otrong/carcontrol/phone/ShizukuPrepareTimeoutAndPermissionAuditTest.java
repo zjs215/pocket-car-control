@@ -125,8 +125,8 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(detailed.contains("bindUserService connected=880ms"));
         assertTrue(detailed.contains("display created=1490ms[+610ms]"));
         assertTrue(detailed.contains("检测到待修复项：长城汽车[电池未设为无限制/系统后台运行权限受限"));
-        assertTrue(detailed.contains("请分别检查「口袋车控」与「长城汽车」的「锁屏显示」和「后台弹出界面」权限"));
-        assertTrue(detailed.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 锁屏显示 / 后台弹出界面"));
+        assertTrue(detailed.contains("请检查「口袋车控」的「锁屏显示」「后台弹出界面」与悬浮窗，以及「长城汽车」的「后台弹出界面」权限"));
+        assertTrue(detailed.contains("车企 App 无「锁屏显示」开关属正常现象"));
 
         String wearCompact = relayStall.formatCompactWearFallbackReceipt(
                 "临时屏幕准备超时", t0 + 6415L, "长城汽车", JumpPermissionInspector.RomProfile.COLOROS);
@@ -318,7 +318,26 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(settingsCopy.contains("③ 授权口袋车控：[已授权]"));
         assertTrue(settingsCopy.contains("④ 开启双开关并保存：[已勾选]"));
         assertTrue(settingsCopy.contains("· 口袋车控：[待修复] 锁屏显示=已拒绝"));
+        assertEquals(Arrays.asList("后台弹出界面=已拒绝", "电池未设为无限制"),
+                target.listIssues(JumpPermissionInspector.RomProfile.COLOROS));
         assertTrue(settingsCopy.contains("· 长城汽车：[待修复] 后台弹出界面=已拒绝、电池未设为无限制"));
+        assertTrue(settingsCopy.contains("无「锁屏显示」开关属正常现象"));
+
+        JumpPermissionInspector.SubjectPermAudit colorOsTargetOk = new JumpPermissionInspector.SubjectPermAudit(
+                "长城汽车", "com.gwm.fusion", false, true, true, false,
+                JumpPermissionInspector.PermStatus.UNREADABLE, "coloros_private",
+                JumpPermissionInspector.PermStatus.UNREADABLE, "coloros_private",
+                JumpPermissionInspector.PermStatus.NOT_DECLARED, false,
+                JumpPermissionInspector.PermStatus.NOT_APPLICABLE,
+                true,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                false, -1, true,
+                Collections.<String>emptyList());
+        assertEquals(Collections.singletonList("后台弹出界面待手动确认开启"),
+                colorOsTargetOk.listIssues(JumpPermissionInspector.RomProfile.COLOROS));
+        assertTrue(colorOsTargetOk.settingsStatusLine(JumpPermissionInspector.RomProfile.COLOROS)
+                .contains("无「锁屏显示」开关属正常现象"));
         assertTrue(settingsCopy.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理"));
         assertTrue(settingsCopy.contains("⑥ 息屏实测："));
 
@@ -326,6 +345,75 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         String mainSrc = readPhoneSource("MainActivity.java");
         assertTrue(mainSrc.contains("JumpPermissionInspector.openHostJumpPermissionSettings("));
         assertTrue(mainSrc.contains("JumpPermissionInspector.openTargetJumpPermissionSettings("));
+    }
+
+    @Test
+    public void manifestDeclaresDisableKeyguardAndUndeclaredFsiNeverCausesFalseDenied() throws Exception {
+        String manifestXml = readPhoneManifest();
+        assertTrue(manifestXml.contains("android.permission.DISABLE_KEYGUARD"));
+
+        // Undeclared USE_FULL_SCREEN_INTENT on Android 14+ must resolve to NOT_DECLARED, never false DENIED
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_APPLICABLE,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(33, false, false));
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(34, false, false));
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(36, false, true));
+        assertEquals(JumpPermissionInspector.PermStatus.DENIED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(35, true, false));
+        assertEquals(JumpPermissionInspector.PermStatus.ALLOWED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(35, true, true));
+
+        // On Stock Android / Samsung One UI, NOT_DECLARED FSI must degrade to NOT_APPLICABLE instead of false DENIED
+        JumpPermissionInspector.OpProbeResultView stockNoFsi =
+                JumpPermissionInspector.probeNonDedicatedRomLockscreenFallback(
+                        JumpPermissionInspector.RomProfile.STOCK_ANDROID,
+                        JumpPermissionInspector.PermStatus.NOT_DECLARED);
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_APPLICABLE, stockNoFsi.status);
+        assertEquals("aosp_no_separate_op", stockNoFsi.source);
+
+        JumpPermissionInspector.OpProbeResultView oneUiDeniedFsi =
+                JumpPermissionInspector.probeNonDedicatedRomLockscreenFallback(
+                        JumpPermissionInspector.RomProfile.SAMSUNG_ONEUI,
+                        JumpPermissionInspector.PermStatus.DENIED);
+        assertEquals(JumpPermissionInspector.PermStatus.DENIED, oneUiDeniedFsi.status);
+        assertEquals("android14_fsi", oneUiDeniedFsi.source);
+
+        // Diagnostic output formats NOT_DECLARED cleanly rather than false DENIED
+        JumpPermissionInspector.SystemValidation stockSys = new JumpPermissionInspector.SystemValidation(
+                35, "15", JumpPermissionInspector.RomProfile.STOCK_ANDROID,
+                false, false, true, "local_appops");
+        JumpPermissionInspector.SubjectPermAudit hostNoFsi = new JumpPermissionInspector.SubjectPermAudit(
+                "口袋车控", "com.otrong.carcontrol.phone", true, true, true, false,
+                stockNoFsi.status, stockNoFsi.source,
+                JumpPermissionInspector.PermStatus.ALLOWED, "android_saw_bal",
+                JumpPermissionInspector.PermStatus.ALLOWED, true,
+                JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                true,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                false, 10, true,
+                Collections.<String>emptyList());
+        assertFalse(hostNoFsi.hasConfirmedBlocker());
+        String diag = JumpPermissionInspector.formatDiagnosticLines(
+                new JumpPermissionInspector.AuditReport(stockSys, hostNoFsi, null));
+        assertTrue(diag.contains("全屏锁屏通知(FSI)=NOT_DECLARED"));
+        assertFalse(diag.contains("全屏锁屏通知(FSI)=DENIED"));
+    }
+
+    private static String readPhoneManifest() throws Exception {
+        String[] candidates = new String[]{
+                "src/main/AndroidManifest.xml",
+                "app/src/main/AndroidManifest.xml",
+                "android/app/src/main/AndroidManifest.xml"
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            File f = new File(candidates[i]);
+            if (f.isFile()) {
+                return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).replace("\r\n", "\n");
+            }
+        }
+        throw new IllegalStateException("AndroidManifest.xml not found");
     }
 
     private static String readPhoneSource(String fileName) throws Exception {
