@@ -273,7 +273,10 @@ final class WearDialStudioDialog {
         this.rearScreenSupported = rearCtrl != null && rearCtrl.shouldShowStudioRearScope();
         this.activeScope = WearDialStudioModel.StudioScope.defaultFor(entrySource, this.rearScreenSupported);
         this.wearableBezel = WearDialStudioModel.PreviewFrame.resolveWearableBezel(
-                app.wearDeviceMode(), app.connectedWearDevices());
+                app.wearDeviceMode(),
+                app.connectedWearDevices(),
+                app.wearRememberedOrLiveScreenForm(),
+                app.wearFallbackDeviceModelHint());
         if (this.rearScreenSupported && rearCtrl != null) {
             XiaomiRearScreenModel.Config rearCfg = rearCtrl.currentConfig();
             this.draftRearEnabled = rearCfg.enabled();

@@ -16,6 +16,8 @@ import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.PowerManager;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,86 +28,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Correlates XMS query results with local Bluetooth and companion-app observations.
- * A Bluetooth peer or an installed tool alone cannot establish the state of an XMS node.
+ * Peer hardware classification is unified onto {@link WearDeviceClassifier}.
  */
 final class WearConnectionDiagnostics {
     static final String MI_HEALTH_PACKAGE = "com.mi.health";
     static final String LEGACY_MI_WEAR_PACKAGE = "com.xiaomi.wearable";
     static final String VIVO_HEALTH_PACKAGE = "com.vivo.health";
     static final String ZEPP_PACKAGE = "com.huami.watch.hmwatchmanager";
-
-    private static final String BAND_PREFIX = "(?:小米手环|xiaomi(?:smart)?band|mismartband|miband)";
-    private static final Pattern TRAILING_BT_HEX_SUFFIX =
-            Pattern.compile("(?:[\\s_-]*\\([0-9a-fA-F]{3,8}\\)|[\\s_-]+(?!2019(?![0-9a-fA-F]))[0-9a-fA-F]{4,12})+$");
-    private static final Pattern INTERNAL_MODEL_CODE = Pattern.compile(
-            "(?:lchz|miwear|mijia|hqbd3|hmpace)\\.watch\\.[a-z0-9]+");
-    private static final Pattern ANDROID_WATCH_HW_CODE = Pattern.compile(
-            "(?:^|[^a-z0-9])(?:sm-r(?:8[6-9][0-9]|9[0-6][0-9])[0-9a-z]*|sm-l(?:3[0-9]{2}|5[0-9]{2}|70[05])[0-9a-z]*"
-                    + "|(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+|mds-al(?:00|10)|wds-al00"
-                    + "|wh1[12]0[0-9]{2}|ow(?:19|20)w[1-9]|oww(?:e)?2[0-9][0-9a-z]*|opww(?:e)?2[3-9][0-9a-z]*)(?![a-z0-9])");
-    private static final Pattern TIZEN_RTOS_HW_CODE = Pattern.compile(
-            "(?:^|[^a-z0-9])sm-r(?:3[0-9]{2}|500|8[0-5][0-9])[0-9a-z]*(?![a-z0-9])");
-    private static final Pattern REDMI_WATCH_4_HW_CODE = Pattern.compile(
-            "(?:^|[^a-z0-9])m231[45]w1(?![0-9a-z])");
-
-    private static final Pattern VELA_SPP_V1_PATTERN = Pattern.compile(
-            ".*(?:" + BAND_PREFIX + "8pro(?![0-9])"
-                    + "|(?:xiaomi|小米)(?:watch|手表)h1e?(?![0-9])"
-                    + "|小米腕部心电血压记录仪).*");
-    private static final Pattern REDMI_WATCH_4_UNSUPPORTED_PATTERN = Pattern.compile(
-            ".*(?:(?:redmi|红米)(?:watch|手表)4(?!active|lite|活力|青春|[0-9])"
-                    + "|m231[45]w1(?![0-9a-z])).*");
-    private static final Pattern VELA_V2_PATTERN = Pattern.compile(
-            ".*(?:" + BAND_PREFIX + "(?:9pro|10pro|(?:9|10|11)(?!pro|active|lite|活力|青春))(?![0-9])"
-                    + "|(?:redmi|红米)(?:watch|手表)[5-9](?!active|lite|move|活力|青春|[0-9])"
-                    + "|(?:xiaomi|小米)(?:watch|手表)s[3-9](?![0-9])).*");
-    private static final Pattern XIAOMI_ANDROID_WATCH_PATTERN = Pattern.compile(
-            ".*(?:(?:xiaomi|小米)(?:watch|手表)(?:[56](?!active|lite|[0-9])|2(?:pro)?(?![0-9]))|m2501w1(?![0-9])).*");
-    private static final Pattern UNSUPPORTED_XIAOMI_RTOS_PATTERN = Pattern.compile(
-            ".*(?:" + BAND_PREFIX + "(?:[1-7](?:pro)?(?![0-9])|8(?!pro|active|lite|活力|青春|[0-9]))"
-                    + "|" + BAND_PREFIX + "(?:8|9|10|11)(?:active|lite|活力版?|青春版?)"
-                    + "|(?:redmi|红米)(?:smart)?(?:band|手环)"
-                    + "|(?:redmi|红米)(?:watch|手表)(?:[1-3](?!active|lite|活力|青春|[0-9])|[2-9](?:active|lite|活力版?|青春版?)|move(?![a-z0-9]))"
-                    + "|(?:xiaomi|小米)?(?:watch|手表)(?:color(?:2|sport|sports|运动版)?|s1(?:pro|active)?(?![0-9])|s2(?![0-9]))"
-                    + "|(?:xiaomi|小米)(?:watch|手表)(?:2019|初代|老款|第一代)).*");
-
-    private static final Pattern BLUEOS_WATCH_PATTERN = Pattern.compile(
-            ".*(?:vivo|iqoo)(?:watch|手表).*");
-    private static final Pattern ZEPP_WATCH_PATTERN = Pattern.compile(
-            ".*(?:amazfit|zepp|华米).*");
-
-    private static final Pattern OTHER_ANDROID_WATCH_PATTERN = Pattern.compile(
-            ".*(?:oppo(?:watch|手表)(?:[123](?:pro)?|4pro|se|x(?:[23](?:mini)?)?)(?![0-9])"
-                    + "|(?:oneplus|一加)(?:watch|手表)[23]r?(?![0-9])"
-                    + "|(?:samsung|三星)?galaxywatch(?:[4-9](?:classic|pro)?|ultra|fe)(?![0-9])"
-                    + "|(?:出门问问)?ticwatch(?:pro(?:3(?:ultra|gps|lte)?|5(?:enduro)?|x|2020|4g)?|atlas|e3|c2\\+?)(?![0-9])"
-                    + "|(?:google)?pixelwatch[1-4]?(?![0-9])"
-                    + "|fossil(?:gen[56]|sport)(?![0-9])"
-                    + "|montblancsummit[23]?\\+?(?![0-9])"
-                    + "|suunto7(?![0-9])"
-                    + "|(?:huawei|华为)(?:watch|手表)[34](?:pro(?:new)?)?(?![0-9])).*");
-
-    private static final Pattern UNSUPPORTED_OTHER_RTOS_PATTERN = Pattern.compile(
-            ".*(?:(?:huawei|华为)(?:watch|手表)?(?:gt[0-9]*|fit[0-9]*|ultimate|d[12]?(?![0-9a-z]))"
-                    + "|(?:huawei|华为)(?:watch|手表)(?:[5-9]|1[0-9])(?![0-9])"
-                    + "|(?:huawei|华为)(?:smart)?(?:band|手环)"
-                    + "|(?:^|[^a-z0-9])watchgt[0-9]*(?:pro|runner|cyber)?(?![0-9])"
-                    + "|(?:honor|荣耀)(?:watch|手表|band|手环)"
-                    + "|oppo(?:watch|手表)?(?:free|s(?![e0-9a-z]))|oppo手环|oppoband"
-                    + "|(?:oneplus|一加)(?:watch|手表)(?:1(?:代)?|初代)(?![0-9])|(?:oneplus|一加)(?:band|手环)"
-                    + "|(?:samsung|三星)?galaxy(?:watch(?:[13](?:classic)?(?![0-9])|active[12]?(?![0-9]))|fit)"
-                    + "|(?:samsung|三星)?gear(?:s[23](?![0-9])|sport|fit)"
-                    + "|(?:出门问问)?ticwatchgt[a-z0-9]*).*");
-
-    private static final Pattern NON_WEARABLE_AUDIO_OR_VEHICLE_PATTERN = Pattern.compile(
-            ".*(?:buds|airpods|freebuds|earbuds|earphone|headphone|headset|tws|speaker|soundbar"
-                    + "|耳机|音箱|音响|车载蓝牙|车机|caraudio|carmultimedia|androidauto|lynkcovehicle"
-                    + "|mouse|keyboard|gamepad|controller|pencil|stylus|键盘|鼠标|手柄).*");
 
     enum PeerFamily {
         VELA_SPP_V1("小米 Vela SPP V1"),
@@ -237,7 +169,7 @@ final class WearConnectionDiagnostics {
                     hasPendingVelaInstall,
                     pendingVelaVersion,
                     pendingVelaDeviceLabel,
-                    VendorKeepAlive.RomFamily.GENERIC);
+                    VendorKeepAlive.currentRomFamily());
         }
     }
 
@@ -276,121 +208,28 @@ final class WearConnectionDiagnostics {
     }
 
     static PeerFamily classifyPeerFamily(String rawName, int majorDeviceClass, int fullDeviceClass) {
-        if (fullDeviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO) {
-            return null;
-        }
-        String trimmed = rawName == null ? "" : rawName.trim();
-        if (trimmed.isEmpty()) {
-            return majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
-                    ? PeerFamily.UNKNOWN_WEARABLE : null;
-        }
-        String lowerRaw = normalizeRaw(trimmed);
-        if (NON_WEARABLE_AUDIO_OR_VEHICLE_PATTERN.matcher(lowerRaw).matches()) {
-            return null;
-        }
-
-        PeerFamily byInternalCode = classifyByInternalModelCode(trimmed);
-        if (byInternalCode != null) {
-            return byInternalCode;
-        }
-
-        if (lowerRaw.contains("2019") && (lowerRaw.contains("xiaomiwatch") || lowerRaw.contains("小米手表"))) {
-            return PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
-        }
-
-        String normalized = normalizeWithoutHexSuffix(trimmed);
-        if (normalized.isEmpty()) {
-            return majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
-                    ? PeerFamily.UNKNOWN_WEARABLE : null;
-        }
-        if (normalized.equals("小米手表") || normalized.equals("miwatch")) {
-            return PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
-        }
-        if (normalized.equals("onepluswatch") || normalized.equals("一加手表") || normalized.equals("一加watch")
-                || normalized.equals("galaxywatch") || normalized.equals("samsunggalaxywatch")) {
-            return PeerFamily.UNSUPPORTED_OTHER_RTOS;
-        }
-
-        if (VELA_SPP_V1_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.VELA_SPP_V1;
-        }
-        if (REDMI_WATCH_4_UNSUPPORTED_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
-        }
-        if (UNSUPPORTED_XIAOMI_RTOS_PATTERN.matcher(normalized).matches()
-                && !normalized.contains("galaxy") && !normalized.contains("samsung") && !normalized.contains("三星")
-                && !normalized.contains("huawei") && !normalized.contains("华为")
-                && !normalized.contains("oppo") && !normalized.contains("oneplus") && !normalized.contains("一加")) {
-            return PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
-        }
-        if (VELA_V2_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.VELA_V2;
-        }
-        if (XIAOMI_ANDROID_WATCH_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.XIAOMI_ANDROID_WATCH;
-        }
-        if (BLUEOS_WATCH_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.BLUEOS_WATCH;
-        }
-        if (ZEPP_WATCH_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.ZEPP_WATCH;
-        }
-        if (UNSUPPORTED_OTHER_RTOS_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.UNSUPPORTED_OTHER_RTOS;
-        }
-        if (OTHER_ANDROID_WATCH_PATTERN.matcher(normalized).matches()) {
-            return PeerFamily.OTHER_ANDROID_WATCH;
-        }
-        if (majorDeviceClass == BluetoothClass.Device.Major.WEARABLE) {
-            return PeerFamily.UNKNOWN_WEARABLE;
-        }
-        return null;
+        WearDeviceClassifier.Classification c =
+                WearDeviceClassifier.classify(rawName, majorDeviceClass, fullDeviceClass);
+        return toPeerFamily(c);
     }
 
-    private static PeerFamily classifyByInternalModelCode(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (TIZEN_RTOS_HW_CODE.matcher(lower).find()) {
-            return PeerFamily.UNSUPPORTED_OTHER_RTOS;
-        }
-        if (REDMI_WATCH_4_HW_CODE.matcher(lower).find()) {
-            return PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
-        }
-        if (ANDROID_WATCH_HW_CODE.matcher(lower).find()) {
-            return PeerFamily.OTHER_ANDROID_WATCH;
-        }
-        Matcher matcher = INTERNAL_MODEL_CODE.matcher(lower);
-        while (matcher.find()) {
-            String code = matcher.group();
-            if (code.startsWith("lchz.watch.n65")) {
-                return PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
-            }
-            if (code.startsWith("lchz.watch.m67")
-                    || code.startsWith("mijia.watch.n60")) {
-                return PeerFamily.VELA_SPP_V1;
-            }
-            if (code.startsWith("miwear.watch.p67")
-                    || code.startsWith("miwear.watch.n67")
-                    || code.startsWith("miwear.watch.n66")
-                    || code.startsWith("miwear.watch.o66")
-                    || code.startsWith("miwear.watch.q66")
-                    || code.startsWith("mijia.watch.n62")
-                    || code.startsWith("mijia.watch.o62")
-                    || code.startsWith("miwear.watch.o63")
-                    || code.startsWith("miwear.watch.p62")
-                    || code.startsWith("miwear.watch.q63")
-                    || code.startsWith("miwear.watch.o65")
-                    || code.startsWith("miwear.watch.p65")) {
-                return PeerFamily.VELA_V2;
-            }
-            if (code.startsWith("miwear.watch.m66")
-                    || code.startsWith("hqbd3.watch.l67")
-                    || code.startsWith("hmpace.watch.l66")
-                    || code.startsWith("mijia.watch.l61")
-                    || code.startsWith("miwear.watch.q65a")) {
-                return PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
-            }
-        }
-        return null;
+    private static PeerFamily toPeerFamily(WearDeviceClassifier.Classification c) {
+        if (c == null) return null;
+        return switch (c.ecosystem()) {
+            case NON_WEARABLE -> null;
+            case UNKNOWN_WEARABLE -> PeerFamily.UNKNOWN_WEARABLE;
+            case XIAOMI_VELA -> c.velaGeneration() == WearDeviceClassifier.VelaGeneration.SPP_V1
+                    ? PeerFamily.VELA_SPP_V1
+                    : PeerFamily.VELA_V2;
+            case ANDROID_WATCH_APK -> c.xiaomiAndroidWatch()
+                    ? PeerFamily.XIAOMI_ANDROID_WATCH
+                    : PeerFamily.OTHER_ANDROID_WATCH;
+            case VIVO_BLUEOS -> PeerFamily.BLUEOS_WATCH;
+            case HUAMI_ZEPP -> PeerFamily.ZEPP_WATCH;
+            case UNSUPPORTED_REDMI_WATCH_4 -> PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
+            case UNSUPPORTED_XIAOMI_RTOS -> PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
+            case UNSUPPORTED_OTHER_RTOS -> PeerFamily.UNSUPPORTED_OTHER_RTOS;
+        };
     }
 
     static Diagnosis evaluate(WearDeviceMode mode,
@@ -634,8 +473,6 @@ final class WearConnectionDiagnostics {
         ObservedWearablePeer connectedVelaV2 = findFirstPeer(snap.peers(), PeerFamily.VELA_V2, true);
         ObservedWearablePeer disconnectedVelaV2 = findFirstPeer(snap.peers(), PeerFamily.VELA_V2, false);
 
-        // 1. SPP V1 identifies the installer family. Neither the install receipt nor
-        // Android's Bluetooth state proves a particular app currently owns the channel.
         boolean pendingSppV1 = snap.hasPendingVelaInstall()
                 && classifyPeerFamily(snap.pendingVelaDeviceLabel(), 0, 0) == PeerFamily.VELA_SPP_V1;
         if (connectedSppV1 != null || (connectedVelaV2 == null && (disconnectedSppV1 != null || pendingSppV1))) {
@@ -664,7 +501,6 @@ final class WearConnectionDiagnostics {
                     "检查「" + miLabel + "」应用设置");
         }
 
-        // 2. Vela V2 devices (Band 9-11 / REDMI Watch 5-6 / Watch S3-S5) connected at OS Bluetooth layer while XMS returns []
         if (connectedVelaV2 != null) {
             String peerName = connectedVelaV2.displayName();
             String toolsNote = formatCompetingToolsClause(snap.competingVelaTools(), snap.hasPendingVelaInstall());
@@ -717,7 +553,6 @@ final class WearConnectionDiagnostics {
                     "打开「" + miLabel + "」应用设置（强行停止重连）");
         }
 
-        // 3. Supported Vela wearable is paired in OS Bluetooth, but neither ACL nor GATT is connected
         ObservedWearablePeer disconnectedVela = disconnectedVelaV2;
         if (disconnectedVela != null) {
             String peerName = disconnectedVela.displayName();
@@ -740,7 +575,6 @@ final class WearConnectionDiagnostics {
                     (miRestricted || miStopped) ? "设置「" + miLabel + "」省电无限制" : "");
         }
 
-        // 4. Platform / ecosystem mismatch & official XMS node exclusion checks
         ObservedWearablePeer unsupportedRw4 = findFirstPeerAnyState(snap.peers(), PeerFamily.UNSUPPORTED_REDMI_WATCH_4);
         boolean pendingUnsupportedRw4 = isUnsupportedRedmiWatch4(snap.pendingVelaDeviceLabel());
         if (unsupportedRw4 != null || pendingUnsupportedRw4) {
@@ -842,7 +676,6 @@ final class WearConnectionDiagnostics {
                     "");
         }
 
-        // 5. No paired wearable visible in OS Bluetooth (e.g., pure BLE band inside Mi Fitness, or BLUETOOTH_CONNECT denied)
         String toolsNote = formatCompetingToolsClause(snap.competingVelaTools(), snap.hasPendingVelaInstall());
         if (snap.hasPendingVelaInstall()) {
             String dev = (snap.pendingVelaDeviceLabel() == null || snap.pendingVelaDeviceLabel().trim().isEmpty())
@@ -978,6 +811,12 @@ final class WearConnectionDiagnostics {
     }
 
     static String formatDiagnosticSection(RuntimeSnapshot snap, Diagnosis diagnosis) {
+        return formatDiagnosticSection(snap, diagnosis, null);
+    }
+
+    static String formatDiagnosticSection(RuntimeSnapshot snap,
+                                          Diagnosis diagnosis,
+                                          WearAutoModeResolver.Resolution autoResolution) {
         if (snap == null) return "";
         StringBuilder out = new StringBuilder();
         out.append("系统蓝牙穿戴雷达: 蓝牙开启=").append(snap.bluetoothEnabled())
@@ -1023,6 +862,10 @@ final class WearConnectionDiagnostics {
         }
         out.append('\n');
 
+        if (autoResolution != null) {
+            out.append(autoResolution.formatDiagnosticLine()).append('\n');
+        }
+
         if (diagnosis != null && diagnosis.verdict() != null) {
             out.append("穿戴连接自检结论: [").append(diagnosis.verdict().name()).append(']');
             if (diagnosis.headline() != null && !diagnosis.headline().trim().isEmpty()) {
@@ -1049,6 +892,128 @@ final class WearConnectionDiagnostics {
     }
 
     // ---- Android Runtime Collectors (defensive against OEM SecurityException / binder errors) ----
+
+    record AutoEnvironmentProbe(
+            List<WearAutoModeResolver.Peer> peers,
+            boolean miHealthInstalled,
+            boolean vivoHealthInstalled,
+            boolean hostIsVivoOriginOs,
+            boolean zeppAppInstalled
+    ) {}
+
+    static AutoEnvironmentProbe collectAutoEnvironment(Context context) {
+        if (context == null) {
+            return new AutoEnvironmentProbe(
+                    Collections.<WearAutoModeResolver.Peer>emptyList(), false, false, false, false);
+        }
+        boolean btConnect = Build.VERSION.SDK_INT < 31 || hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT);
+        List<WearAutoModeResolver.Peer> peers = Collections.emptyList();
+        try {
+            BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+            if (adapter != null && adapter.isEnabled() && btConnect) {
+                peers = collectAutoResolverPeers(manager, adapter);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        PackageManager pm = context.getPackageManager();
+        boolean miInstalled = !XiaomiLink.resolveWearableServicePackage(pm).isEmpty()
+                || isPackageInstalled(pm, MI_HEALTH_PACKAGE)
+                || isPackageInstalled(pm, LEGACY_MI_WEAR_PACKAGE);
+        boolean vivoInstalled = isPackageInstalled(pm, VIVO_HEALTH_PACKAGE);
+        boolean zeppInstalled = isPackageInstalled(pm, ZEPP_PACKAGE);
+        boolean vivoRom = VendorKeepAlive.currentRomFamily() == VendorKeepAlive.RomFamily.VIVO_ORIGINOS;
+        return new AutoEnvironmentProbe(peers, miInstalled, vivoInstalled, vivoRom, zeppInstalled);
+    }
+
+    private static boolean isPackageInstalled(PackageManager pm, String pkg) {
+        if (pm == null || pkg == null || pkg.isEmpty()) return false;
+        try {
+            return pm.getPackageInfo(pkg, 0) != null;
+        } catch (PackageManager.NameNotFoundException | RuntimeException missing) {
+            return false;
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private static List<WearAutoModeResolver.Peer> collectAutoResolverPeers(
+            BluetoothManager manager,
+            BluetoothAdapter adapter) {
+        Map<String, BluetoothDevice> gattConnectedByAddr = new LinkedHashMap<>();
+        if (manager != null) {
+            collectProfileConnected(manager, BluetoothProfile.GATT, gattConnectedByAddr);
+            collectProfileConnected(manager, BluetoothProfile.GATT_SERVER, gattConnectedByAddr);
+        }
+        Map<String, WearAutoModeResolver.Peer> byAddr = new LinkedHashMap<>();
+        Set<BluetoothDevice> bonded = null;
+        try {
+            bonded = adapter.getBondedDevices();
+        } catch (RuntimeException ignored) {
+        }
+        if (bonded != null) {
+            for (BluetoothDevice device : bonded) {
+                if (device == null) continue;
+                String addr = safeUpperAddress(device);
+                if (addr.isEmpty()) continue;
+                boolean gattConn = gattConnectedByAddr.containsKey(addr) || isGattConnected(manager, device);
+                WearAutoModeResolver.Peer peer = toAutoResolverPeer(device, addr, true, gattConn);
+                if (peer != null) byAddr.put(addr, peer);
+            }
+        }
+        for (Map.Entry<String, BluetoothDevice> entry : gattConnectedByAddr.entrySet()) {
+            if (byAddr.containsKey(entry.getKey())) continue;
+            WearAutoModeResolver.Peer peer = toAutoResolverPeer(entry.getValue(), entry.getKey(), false, true);
+            if (peer != null) byAddr.put(entry.getKey(), peer);
+        }
+        if (byAddr.isEmpty()) return Collections.emptyList();
+        List<WearAutoModeResolver.Peer> sorted = new ArrayList<>(byAddr.values());
+        Collections.sort(sorted, new Comparator<WearAutoModeResolver.Peer>() {
+            @Override
+            public int compare(WearAutoModeResolver.Peer a, WearAutoModeResolver.Peer b) {
+                if (a.connected() != b.connected()) {
+                    return a.connected() ? -1 : 1;
+                }
+                return a.displayName().compareToIgnoreCase(b.displayName());
+            }
+        });
+        return Collections.unmodifiableList(sorted);
+    }
+
+    @SuppressLint("MissingPermission")
+    private static WearAutoModeResolver.Peer toAutoResolverPeer(
+            BluetoothDevice device,
+            String upperAddress,
+            boolean bonded,
+            boolean gattConnected) {
+        if (device == null) return null;
+        String rawName = "";
+        int majorClass = 0;
+        int fullClass = 0;
+        try {
+            if (device.getName() != null) rawName = device.getName().trim();
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            BluetoothClass btClass = device.getBluetoothClass();
+            if (btClass != null) {
+                majorClass = btClass.getMajorDeviceClass();
+                fullClass = btClass.getDeviceClass();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        WearDeviceClassifier.Classification c = WearDeviceClassifier.classify(rawName, majorClass, fullClass);
+        if (c.ecosystem() == WearDeviceClassifier.Ecosystem.NON_WEARABLE) {
+            return null;
+        }
+        boolean aclConnected = isReflectiveAclConnected(device);
+        String display = rawName.isEmpty() ? c.ecosystem().label : rawName;
+        return new WearAutoModeResolver.Peer(
+                upperAddress,
+                display,
+                bonded,
+                aclConnected || gattConnected,
+                c);
+    }
 
     static RuntimeSnapshot collectRuntimeSnapshot(Context context, WearVersionTracker.Snapshot wearSnap) {
         boolean btEnabled = false;
@@ -1359,18 +1324,5 @@ final class WearConnectionDiagnostics {
         } catch (RuntimeException ignored) {
             return false;
         }
-    }
-
-    private static String normalizeWithoutHexSuffix(String text) {
-        String stripped = TRAILING_BT_HEX_SUFFIX.matcher(text.trim()).replaceFirst("");
-        return normalizeRaw(stripped);
-    }
-
-    private static String normalizeRaw(String text) {
-        String lower = text.toLowerCase(Locale.ROOT).trim();
-        // Preserve a boundary space between two distinct numbers (e.g. "S4 41mm" -> "s4 41mm")
-        // so model generation digits never fuse with case-size digits ("s441mm").
-        String separatedDigits = lower.replaceAll("(?<=\\d)[\\s\\p{Zs}_-]+(?=\\d)", "\u001f");
-        return separatedDigits.replaceAll("[\\s\\p{Zs}_-]+", "").replace('\u001f', ' ');
     }
 }

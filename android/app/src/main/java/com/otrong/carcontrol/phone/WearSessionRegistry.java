@@ -212,6 +212,33 @@ final class WearSessionRegistry {
         lastInboundElapsedMs.clear();
     }
 
+    private final Map<WearTransport.Session, String> sessionScreenForm = new LinkedHashMap<>();
+
+    void recordScreenForm(WearTransport.Session session, String rawScreenForm) {
+        if (session == null) return;
+        String valid = com.otrong.carcontrol.wear.WearDeviceClassifier.ScreenFormFactor
+                .fromWireToken(rawScreenForm).wireToken;
+        if (!valid.isEmpty()) {
+            sessionScreenForm.put(session, valid);
+        }
+    }
+
+    String latestLiveScreenForm() {
+        String latest = "";
+        var it = sessionScreenForm.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            if (!lastInboundElapsedMs.containsKey(entry.getKey())) {
+                it.remove();
+                continue;
+            }
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                latest = entry.getValue();
+            }
+        }
+        return latest;
+    }
+
     int trackedSessionCount() {
         Set<WearTransport.Session> all = new HashSet<>(nodeThemeDay.keySet());
         all.addAll(hellos.keySet());

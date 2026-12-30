@@ -2,6 +2,8 @@ package com.otrong.carcontrol.phone;
 
 import android.content.SharedPreferences;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -9,23 +11,29 @@ import java.util.Set;
 
 /**
  * Persists and resolves the last handshake-reported wearable app version ({@code hello.bandApp})
- * across Vela, Android Watch SPP, vivo BlueOS BLE, and Huami Zepp OS channels, alongside
- * pending installer-flashed versions awaiting their first wrist open so update prompts never
- * false-alarm right after installation.
+ * and physical screen form factor ({@code hello.screen}) across Vela, Android Watch SPP, vivo
+ * BlueOS BLE, and Huami Zepp OS channels, alongside pending installer-flashed versions awaiting
+ * their first wrist open so update prompts never false-alarm right after installation.
  */
 final class WearVersionTracker {
     static final String KEY_VERSION_VELA = "wearHelloVersion_VELA";
     static final String KEY_VELA_LITE = "wearHelloLite_VELA";
     static final String VELA_EXPLICIT_LITE_MIN_VERSION = "0.8.0";
     static final String KEY_HELLO_AT_VELA = "wearHelloAt_VELA";
+    static final String KEY_SCREEN_VELA = "wearHelloScreen_VELA";
     static final String KEY_VERSION_SPP = "wearHelloVersion_SPP";
     static final String KEY_HELLO_AT_SPP = "wearHelloAt_SPP";
+    static final String KEY_SCREEN_SPP = "wearHelloScreen_SPP";
     static final String KEY_CODE_SPP = "wearHelloCode_SPP";
     static final String KEY_SELF_UPDATE_V1_SPP = "wearHelloSelfUpdateV1_SPP";
     static final String KEY_CAN_INSTALL_SPP = "wearHelloCanInstall_SPP";
     static final String KEY_VERSION_BLUEOS = "wearHelloVersion_BLUEOS_BLE";
     static final String KEY_BLUEOS_LITE = "wearHelloLite_BLUEOS_BLE";
+    static final String KEY_HELLO_AT_BLUEOS = "wearHelloAt_BLUEOS_BLE";
+    static final String KEY_SCREEN_BLUEOS = "wearHelloScreen_BLUEOS_BLE";
     static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
+    static final String KEY_HELLO_AT_ZEPP = "wearHelloAt_ZEPP_LOOPBACK";
+    static final String KEY_SCREEN_ZEPP = "wearHelloScreen_ZEPP_LOOPBACK";
     static final String KEY_LAST_TRANSPORT = "wearHelloLastTransport";
     static final String KEY_BLUEOS_LEGACY_SEEN = "wearBlueOsLegacyHelloSeen";
 
@@ -168,6 +176,15 @@ final class WearVersionTracker {
                                String rawBandApp,
                                boolean lite,
                                long nowMs) {
+        return recordHello(store, transport, rawBandApp, lite, "", nowMs);
+    }
+
+    static boolean recordHello(Store store,
+                               ModuleRegistry.Wear transport,
+                               String rawBandApp,
+                               boolean lite,
+                               String rawScreenForm,
+                               long nowMs) {
         if (store == null || transport == null) return false;
         String key = versionKey(transport);
         if (key.isEmpty()) return false;
@@ -176,6 +193,13 @@ final class WearVersionTracker {
         String transportName = transport.name();
         if (!transportName.equals(store.get(KEY_LAST_TRANSPORT))) {
             store.put(KEY_LAST_TRANSPORT, transportName);
+            changed = true;
+        }
+
+        String validScreen = WearDeviceClassifier.ScreenFormFactor.fromWireToken(rawScreenForm).wireToken;
+        String screenKey = screenFormKey(transport);
+        if (!validScreen.isEmpty() && !screenKey.isEmpty() && !validScreen.equals(store.get(screenKey))) {
+            store.put(screenKey, validScreen);
             changed = true;
         }
 
@@ -217,6 +241,9 @@ final class WearVersionTracker {
                 changed = true;
             }
         } else if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
+            if (nowMs > 0) {
+                store.put(KEY_HELLO_AT_BLUEOS, Long.toString(nowMs));
+            }
             if (!store.get(KEY_VERSION_BLUEOS).isEmpty()) {
                 store.put(KEY_VERSION_BLUEOS, "");
                 changed = true;
@@ -227,6 +254,86 @@ final class WearVersionTracker {
             }
         }
         return changed;
+    }
+
+    static String resolveRememberedScreenForm(Store store,
+                                              WearDeviceMode mode,
+                                              Set<ModuleRegistry.Wear> liveTransports,
+                                              boolean hasBlueOsTarget,
+                                              boolean hasZeppTarget) {
+        if (store == null) return "";
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.BLUEOS) {
+            return hasBlueOsTarget ? store.get(KEY_SCREEN_BLUEOS) : "";
+        }
+        if (effective == WearDeviceMode.ZEPP_OS) {
+            return hasZeppTarget ? store.get(KEY_SCREEN_ZEPP) : "";
+        }
+        if (effective == WearDeviceMode.XIAOMI_VELA) {
+            return store.get(KEY_SCREEN_VELA);
+        }
+        if (effective == WearDeviceMode.ANDROID_WATCH) {
+            return store.get(KEY_SCREEN_SPP);
+        }
+        if (liveTransports != null) {
+            if (liveTransports.contains(ModuleRegistry.Wear.SPP) && !store.get(KEY_SCREEN_SPP).isEmpty()) {
+                return store.get(KEY_SCREEN_SPP);
+            }
+            if (liveTransports.contains(ModuleRegistry.Wear.VELA) && !store.get(KEY_SCREEN_VELA).isEmpty()) {
+                return store.get(KEY_SCREEN_VELA);
+            }
+            if (liveTransports.contains(ModuleRegistry.Wear.BLUEOS_BLE) && !store.get(KEY_SCREEN_BLUEOS).isEmpty()) {
+                return store.get(KEY_SCREEN_BLUEOS);
+            }
+            if (liveTransports.contains(ModuleRegistry.Wear.ZEPP_LOOPBACK) && !store.get(KEY_SCREEN_ZEPP).isEmpty()) {
+                return store.get(KEY_SCREEN_ZEPP);
+            }
+        }
+        ModuleRegistry.Wear last = parseTransport(store.get(KEY_LAST_TRANSPORT));
+        if (last != null) {
+            String key = screenFormKey(last);
+            if (!key.isEmpty()) return store.get(key);
+        }
+        return "";
+    }
+
+    static ModuleRegistry.Wear lastHelloTransport(Store store) {
+        if (store == null) return null;
+        return parseTransport(store.get(KEY_LAST_TRANSPORT));
+    }
+
+    static long lastHelloTimestampMs(Store store, ModuleRegistry.Wear transport) {
+        if (store == null || transport == null) return 0L;
+        String key = helloAtKey(transport);
+        return key.isEmpty() ? 0L : parsePositiveLong(store.get(key));
+    }
+
+    static ModuleRegistry.Wear freshPendingInstallTransport(Store store) {
+        if (store == null) return null;
+        String velaPending = validOrEmpty(store.get(KEY_PENDING_VERSION_VELA));
+        String velaDev = store.get(KEY_PENDING_DEVICE_VELA);
+        if (WearConnectionDiagnostics.isUnsupportedRedmiWatch4(velaDev)) {
+            velaPending = "";
+        }
+        String sppPending = validOrEmpty(store.get(KEY_PENDING_VERSION_SPP));
+        long velaAt = velaPending.isEmpty() ? 0L : parsePositiveLong(store.get(KEY_PENDING_AT_VELA));
+        long sppAt = sppPending.isEmpty() ? 0L : parsePositiveLong(store.get(KEY_PENDING_AT_SPP));
+        long velaHelloAt = parsePositiveLong(store.get(KEY_HELLO_AT_VELA));
+        long sppHelloAt = parsePositiveLong(store.get(KEY_HELLO_AT_SPP));
+        boolean freshVela = !velaPending.isEmpty() && velaAt > Math.max(velaHelloAt, sppHelloAt);
+        boolean freshSpp = !sppPending.isEmpty() && sppAt > Math.max(velaHelloAt, sppHelloAt);
+        if (freshVela && freshSpp) {
+            return sppAt >= velaAt ? ModuleRegistry.Wear.SPP : ModuleRegistry.Wear.VELA;
+        }
+        if (freshSpp) return ModuleRegistry.Wear.SPP;
+        if (freshVela) return ModuleRegistry.Wear.VELA;
+        return null;
+    }
+
+    static String pendingInstallDeviceFor(Store store, ModuleRegistry.Wear transport) {
+        if (store == null || transport == null) return "";
+        String key = pendingDeviceKey(transport);
+        return key.isEmpty() ? "" : store.get(key);
     }
 
     static boolean recordPendingInstall(Store store,
@@ -378,6 +485,13 @@ final class WearVersionTracker {
             store.put(KEY_BLUEOS_LEGACY_SEEN, "");
             changed = true;
         }
+        if (!store.get(KEY_SCREEN_BLUEOS).isEmpty()) {
+            store.put(KEY_SCREEN_BLUEOS, "");
+            changed = true;
+        }
+        if (!store.get(KEY_HELLO_AT_BLUEOS).isEmpty()) {
+            store.put(KEY_HELLO_AT_BLUEOS, "");
+        }
         if (ModuleRegistry.Wear.BLUEOS_BLE.name().equals(store.get(KEY_LAST_TRANSPORT))) {
             store.put(KEY_LAST_TRANSPORT, "");
             changed = true;
@@ -391,6 +505,13 @@ final class WearVersionTracker {
         if (!store.get(KEY_VERSION_ZEPP).isEmpty()) {
             store.put(KEY_VERSION_ZEPP, "");
             changed = true;
+        }
+        if (!store.get(KEY_SCREEN_ZEPP).isEmpty()) {
+            store.put(KEY_SCREEN_ZEPP, "");
+            changed = true;
+        }
+        if (!store.get(KEY_HELLO_AT_ZEPP).isEmpty()) {
+            store.put(KEY_HELLO_AT_ZEPP, "");
         }
         if (ModuleRegistry.Wear.ZEPP_LOOPBACK.name().equals(store.get(KEY_LAST_TRANSPORT))) {
             store.put(KEY_LAST_TRANSPORT, "");
@@ -501,6 +622,14 @@ final class WearVersionTracker {
         return new Snapshot("", watchOnlyDetected ? LABEL_ANDROID_WATCH : LABEL_GENERIC, false, "", "", false);
     }
 
+    private static ModuleRegistry.Wear parseTransport(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        for (ModuleRegistry.Wear candidate : ModuleRegistry.Wear.values()) {
+            if (candidate.name().equals(raw)) return candidate;
+        }
+        return null;
+    }
+
     private static String versionKey(ModuleRegistry.Wear transport) {
         return switch (transport) {
             case VELA -> KEY_VERSION_VELA;
@@ -514,7 +643,17 @@ final class WearVersionTracker {
         return switch (transport) {
             case VELA -> KEY_HELLO_AT_VELA;
             case SPP -> KEY_HELLO_AT_SPP;
-            default -> "";
+            case BLUEOS_BLE -> KEY_HELLO_AT_BLUEOS;
+            case ZEPP_LOOPBACK -> KEY_HELLO_AT_ZEPP;
+        };
+    }
+
+    private static String screenFormKey(ModuleRegistry.Wear transport) {
+        return switch (transport) {
+            case VELA -> KEY_SCREEN_VELA;
+            case SPP -> KEY_SCREEN_SPP;
+            case BLUEOS_BLE -> KEY_SCREEN_BLUEOS;
+            case ZEPP_LOOPBACK -> KEY_SCREEN_ZEPP;
         };
     }
 
