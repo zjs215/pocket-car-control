@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -154,7 +155,7 @@ final class LedgerCharts {
 
                 int baseColor = share.category().colorForDay(dayPalette);
                 int alpha = focused ? 255 : (dayPalette ? 76 : 68);
-                int startColor = applyAlpha(MiuixUiPrimitives.blendArgb(baseColor, Color.WHITE, dayPalette ? 0.08f : 0.14f), alpha);
+                int startColor = applyAlpha(HandheldMotion.blendArgb(baseColor, Color.WHITE, dayPalette ? 0.08f : 0.14f), alpha);
                 int endColor = applyAlpha(baseColor, alpha);
 
                 barPaint.setShader(new LinearGradient(left, top, right, bottom, startColor, endColor, Shader.TileMode.CLAMP));
@@ -297,7 +298,7 @@ final class LedgerCharts {
             valuePaint.setTextSize(sp(10f));
 
             int hyperAccent = resolvedPalette.accent();
-            int activeTopAccent = MiuixUiPrimitives.blendArgb(hyperAccent, Color.WHITE, dayPalette ? 0.18f : 0.14f);
+            int activeTopAccent = HandheldMotion.blendArgb(hyperAccent, Color.WHITE, dayPalette ? 0.18f : 0.14f);
 
             for (int i = 0; i < n; i++) {
                 LedgerAnalytics.MonthPoint pt = points.get(i);

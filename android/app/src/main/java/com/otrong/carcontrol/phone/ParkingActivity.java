@@ -45,6 +45,9 @@ import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.io.File;
 import java.io.IOException;
@@ -86,8 +89,8 @@ public final class ParkingActivity extends Activity {
     private FrameLayout sceneLayer;
     private ScrollView scrollView;
     private LinearLayout content;
-    private MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
-    private MiuixUiPrimitives.BackdropBlurView topBlurView;
+    private AnchoredGlassBarHost headerGlassHost;
+    private BackdropBlurView topBlurView;
     private View topChromeOverlay;
     private LinearLayout headerColumn;
     private View headerDivider;
@@ -221,8 +224,8 @@ public final class ParkingActivity extends Activity {
     }
 
     private void buildPinnedFrostedHeader() {
-        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(this);
-        topBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(22), 0f);
+        headerGlassHost = new AnchoredGlassBarHost(this);
+        topBlurView = new BackdropBlurView(this, dp(22), 0f);
         topBlurView.setSourceView(sceneLayer);
         topBlurView.setAlpha(0f);
         topBlurView.setVisibility(View.INVISIBLE);
@@ -307,7 +310,7 @@ public final class ParkingActivity extends Activity {
             view.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(PhoneUiKit.rippleColor(palette)), circle, mask));
         });
-        MiuixUiPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         btn.setOnClickListener(v -> finish());
         return btn;
     }
@@ -623,7 +626,7 @@ public final class ParkingActivity extends Activity {
                 ocrPrimaryAction.setOnClickListener(v -> onCameraClicked());
                 ocrPrimaryAction.setClickable(true);
                 ocrPrimaryAction.setFocusable(true);
-                MiuixUiPrimitives.attachSpringPress(ocrPrimaryAction);
+                HandheldMotion.attachSpringPress(ocrPrimaryAction);
             } else {
                 clearClickAndSpring(ocrPrimaryAction);
             }
@@ -651,7 +654,7 @@ public final class ParkingActivity extends Activity {
             ocrStatusBadge.setOnClickListener(v -> showInstalledEngineMenu());
             ocrStatusBadge.setClickable(true);
             ocrStatusBadge.setFocusable(true);
-            MiuixUiPrimitives.attachSpringPress(ocrStatusBadge);
+            HandheldMotion.attachSpringPress(ocrStatusBadge);
         } else {
             clearClickAndSpring(ocrStatusBadge);
         }
@@ -730,7 +733,7 @@ public final class ParkingActivity extends Activity {
         row.setClickable(true);
         row.setFocusable(true);
         themeStyles.bind(row, (view, palette) -> ui.applyButtonBackground(view, palette, false));
-        MiuixUiPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
         row.setOnClickListener(v -> clicked.run());
         return row;
     }
@@ -752,7 +755,7 @@ public final class ParkingActivity extends Activity {
             Drawable mask = ui.squircle(Color.WHITE, 0, 16);
             view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x38FFFFFF), surface, mask));
         });
-        MiuixUiPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         btn.setOnClickListener(v -> clicked.run());
         return btn;
     }

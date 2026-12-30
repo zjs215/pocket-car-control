@@ -4,6 +4,8 @@ import android.content.res.Configuration;
 
 import com.otrong.carcontrol.handheld.BottomNavMotion;
 import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import org.junit.Test;
 
@@ -76,23 +78,23 @@ public final class InstallerMiuixPrimitivesTest {
 
     @Test
     public void superellipseGeometryHeaderCollapseAndScrollInterpolationClampCleanly() {
-        assertEquals(0f, InstallerMiuixPrimitives.clampedCornerRadius(0f, 100f, 23f), 0.001f);
-        assertEquals(20f, InstallerMiuixPrimitives.clampedCornerRadius(40f, 120f, 28f), 0.001f);
-        assertEquals(23f, InstallerMiuixPrimitives.clampedCornerRadius(300f, 200f, 23f), 0.001f);
-        assertEquals(23f * 0.62f, InstallerMiuixPrimitives.controlArmOffset(23f), 0.001f);
+        assertEquals(0f, SquircleDrawable.clampedCornerRadius(0f, 100f, 23f), 0.001f);
+        assertEquals(20f, SquircleDrawable.clampedCornerRadius(40f, 120f, 28f), 0.001f);
+        assertEquals(23f, SquircleDrawable.clampedCornerRadius(300f, 200f, 23f), 0.001f);
+        assertEquals(23f * 0.62f, SquircleDrawable.controlArmOffset(23f), 0.001f);
 
-        assertEquals(0f, InstallerMiuixPrimitives.headerCollapseFraction(-10, 64), 0.001f);
-        assertEquals(0.5f, InstallerMiuixPrimitives.headerCollapseFraction(32, 64), 0.001f);
-        assertEquals(1.0f, InstallerMiuixPrimitives.headerCollapseFraction(180, 64), 0.001f);
-        assertEquals(1.0f, InstallerMiuixPrimitives.headerTitleScale(0f), 0.001f);
-        assertEquals(0.95f, InstallerMiuixPrimitives.headerTitleScale(0.5f), 0.001f);
-        assertEquals(0.90f, InstallerMiuixPrimitives.headerTitleScale(1.0f), 0.001f);
+        assertEquals(0f, HandheldMotion.headerCollapseFraction(-10, 64), 0.001f);
+        assertEquals(0.5f, HandheldMotion.headerCollapseFraction(32, 64), 0.001f);
+        assertEquals(1.0f, HandheldMotion.headerCollapseFraction(180, 64), 0.001f);
+        assertEquals(1.0f, HandheldMotion.headerTitleScale(0f), 0.001f);
+        assertEquals(0.95f, HandheldMotion.headerTitleScale(0.5f), 0.001f);
+        assertEquals(0.90f, HandheldMotion.headerTitleScale(1.0f), 0.001f);
 
         assertEquals(20, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 0f));
         assertEquals(70, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 0.5f));
         assertEquals(120, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 1f));
-        assertEquals(0xFF000000, InstallerMiuixPrimitives.blendArgb(0xFF000000, 0xFFFFFFFF, 0f));
-        assertEquals(0xFFFFFFFF, InstallerMiuixPrimitives.blendArgb(0xFF000000, 0xFFFFFFFF, 1f));
+        assertEquals(0xFF000000, HandheldMotion.blendArgb(0xFF000000, 0xFFFFFFFF, 0f));
+        assertEquals(0xFFFFFFFF, HandheldMotion.blendArgb(0xFF000000, 0xFFFFFFFF, 1f));
     }
 
     @Test

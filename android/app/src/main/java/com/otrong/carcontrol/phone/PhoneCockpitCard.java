@@ -38,6 +38,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -2018,8 +2019,12 @@ final class PhoneCockpitCard extends LinearLayout {
      * Supports live pill-width interpolation during swipes and direct tap-to-switch.
      */
     private static final class PagerDotsView extends View {
+        private static final int MAX_PAGES = 3;
+
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF dotRect = new RectF();
+        private final float[] widths = new float[MAX_PAGES];
+        private final float[] weights = new float[MAX_PAGES];
         private final Consumer<Integer> onPageIndexTapped;
         private ThemeStyles.Palette palette;
         private int pageCount = 2;
@@ -2040,7 +2045,7 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         void setPageCount(int count) {
-            int safe = Math.max(2, Math.min(3, count));
+            int safe = Math.max(2, Math.min(MAX_PAGES, count));
             if (this.pageCount != safe) {
                 this.pageCount = safe;
                 this.pageOffset = Math.min(this.pageOffset, safe - 1f);
@@ -2110,8 +2115,6 @@ final class PhoneCockpitCard extends LinearLayout {
             float inactiveW = 5.5f * d;
             float gap = 7f * d;
 
-            float[] widths = new float[pageCount];
-            float[] weights = new float[pageCount];
             float totalW = gap * (pageCount - 1);
             for (int i = 0; i < pageCount; i++) {
                 float activeFrac = Math.max(0f, 1f - Math.abs(t - i));
@@ -2125,20 +2128,11 @@ final class PhoneCockpitCard extends LinearLayout {
             float radius = dotH / 2f;
 
             for (int i = 0; i < pageCount; i++) {
-                paint.setColor(blendArgb(inactiveColor, activeColor, weights[i]));
+                paint.setColor(HandheldMotion.blendArgb(inactiveColor, activeColor, weights[i]));
                 dotRect.set(curX, topY, curX + widths[i], topY + dotH);
                 canvas.drawRoundRect(dotRect, radius, radius, paint);
                 curX += widths[i] + gap;
             }
-        }
-
-        private static int blendArgb(int from, int to, float fraction) {
-            float t = Math.max(0f, Math.min(1f, fraction));
-            int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
-            int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-            int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-            int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-            return Color.argb(a, r, g, b);
         }
     }
 
@@ -2255,7 +2249,7 @@ final class PhoneCockpitCard extends LinearLayout {
 
         fleetManageButtonView = new TextView(context);
         fleetManageButtonView.setText("车库");
-        MiuixUiPrimitives.attachSpringPress(fleetManageButtonView);
+        HandheldMotion.attachSpringPress(fleetManageButtonView);
         fleetManageButtonView.setTextSize(11.5f);
         fleetManageButtonView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         fleetManageButtonView.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
@@ -2326,7 +2320,7 @@ final class PhoneCockpitCard extends LinearLayout {
         refreshCapsuleView.setPadding(ui.dp(9), ui.dp(4), ui.dp(10), ui.dp(4));
         refreshCapsuleView.setFocusable(true);
         refreshCapsuleView.setClickable(true);
-        MiuixUiPrimitives.attachSpringPress(refreshCapsuleView);
+        HandheldMotion.attachSpringPress(refreshCapsuleView);
         refreshCapsuleView.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             this.onRefreshClicked.run();
@@ -2352,7 +2346,7 @@ final class PhoneCockpitCard extends LinearLayout {
             studioButtonView.setContentDescription("自定义座舱与穿戴表盘");
             studioButtonView.setFocusable(true);
             studioButtonView.setClickable(true);
-            MiuixUiPrimitives.attachSpringPress(studioButtonView);
+            HandheldMotion.attachSpringPress(studioButtonView);
             studioButtonView.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 this.onOpenStudioClicked.run();
@@ -3059,7 +3053,7 @@ final class PhoneCockpitCard extends LinearLayout {
         int rippleColor = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00ffffff) | 0x2c000000;
         cell.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), bg, mask));
         if (tile.ready() && interactionEnabled) {
-            MiuixUiPrimitives.attachSpringPress(cell);
+            HandheldMotion.attachSpringPress(cell);
         }
         cell.setAlpha(tile.ready() && interactionEnabled ? 1f : 0.62f);
 

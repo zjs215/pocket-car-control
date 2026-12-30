@@ -26,6 +26,8 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -442,7 +444,7 @@ final class MiuixDateTimeSheet {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vLp.topMargin = dp(density, 2);
         card.addView(value, vLp);
-        MiuixUiPrimitives.attachSpringPress(card);
+        HandheldMotion.attachSpringPress(card);
         return card;
     }
 
@@ -457,10 +459,10 @@ final class MiuixDateTimeSheet {
         int fill = resolveDrawerInnerTileFill(dialogs);
         int stroke = resolveDrawerInnerTileStroke(dialogs, selected);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * (selected ? 1.15f : 0.65f));
-        MiuixUiPrimitives.SquircleDrawable base =
-                new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(density, 14), strokePx);
-        MiuixUiPrimitives.SquircleDrawable mask =
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(density, 14), 0f);
+        SquircleDrawable base =
+                new SquircleDrawable(fill, stroke, dp(density, 14), strokePx);
+        SquircleDrawable mask =
+                new SquircleDrawable(Color.WHITE, 0, dp(density, 14), 0f);
         card.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(MiuixUiPrimitives.rippleFor(palette)), base, mask));
         label.setTextColor(selected ? palette.accent() : palette.muted());
@@ -636,7 +638,7 @@ final class MiuixDateTimeSheet {
         int fill = resolveDrawerInnerTileFill(dialogs);
         int stroke = resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        stage.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        stage.setBackground(new SquircleDrawable(
                 fill, stroke, dp(density, 18), strokePx));
         stage.setPadding(dp(density, 6), dp(density, 6), dp(density, 6), dp(density, 6));
 
@@ -645,7 +647,7 @@ final class MiuixDateTimeSheet {
         boolean day = MiuixUiPrimitives.isDayPalette(palette);
         int lensFill = day ? 0x1F256FF0 : 0x2E599CFF;
         int lensStroke = (palette.accent() & 0x00FFFFFF) | (day ? 0x52000000 : 0x66000000);
-        lens.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        lens.setBackground(new SquircleDrawable(
                 lensFill, lensStroke, dp(density, 13), Math.max(1f, density * 0.8f)));
         FrameLayout.LayoutParams lensLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(density, 40), Gravity.CENTER_VERTICAL);
@@ -673,13 +675,13 @@ final class MiuixDateTimeSheet {
         int fill = resolveDrawerInnerTileFill(dialogs);
         int stroke = resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        MiuixUiPrimitives.SquircleDrawable base =
-                new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(density, 11), strokePx);
-        MiuixUiPrimitives.SquircleDrawable mask =
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(density, 11), 0f);
+        SquircleDrawable base =
+                new SquircleDrawable(fill, stroke, dp(density, 11), strokePx);
+        SquircleDrawable mask =
+                new SquircleDrawable(Color.WHITE, 0, dp(density, 11), 0f);
         chip.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(MiuixUiPrimitives.rippleFor(palette)), base, mask));
-        MiuixUiPrimitives.attachSpringPress(chip);
+        HandheldMotion.attachSpringPress(chip);
         chip.setClickable(true);
         chip.setFocusable(true);
         chip.setOnClickListener(v -> {

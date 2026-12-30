@@ -3,12 +3,10 @@ package com.otrong.carcontrol.handheld;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
 public final class StadiumChromeDrawable extends Drawable {
@@ -38,20 +36,7 @@ public final class StadiumChromeDrawable extends Drawable {
         fillRect.set(bounds);
         float half = strokeWidthPx * 0.5f;
         strokeRect.set(bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom - half);
-        if (strokeWidthPx > 0f && Color.alpha(strokeColor) > 0 && bounds.height() > 2) {
-            int sAlpha = Color.alpha(strokeColor);
-            int topAlpha = Math.min(255, Math.round(sAlpha * 1.48f));
-            int bottomAlpha = Math.max(0, Math.round(sAlpha * 0.52f));
-            int rgb = strokeColor & 0x00FFFFFF;
-            strokePaint.setColor(Color.WHITE);
-            strokePaint.setShader(new LinearGradient(
-                    0f, bounds.top, 0f, bounds.bottom,
-                    rgb | (topAlpha << 24), rgb | (bottomAlpha << 24),
-                    Shader.TileMode.CLAMP));
-        } else {
-            strokePaint.setShader(null);
-            strokePaint.setColor(strokeColor);
-        }
+        GlassStroke.configure(strokePaint, bounds, strokeColor, strokeWidthPx > 0f);
     }
 
     @Override

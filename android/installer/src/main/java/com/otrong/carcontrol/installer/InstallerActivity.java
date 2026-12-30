@@ -8,7 +8,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
-import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -18,7 +17,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.Editable;
-import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -38,7 +36,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
 import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -81,16 +83,16 @@ public final class InstallerActivity extends Activity {
     private ScrollView wearScroll;
     private LinearLayout phonePageContent;
     private LinearLayout wearPageContent;
-    private InstallerMiuixPrimitives.AnchoredGlassBarHost topGlassHost;
-    private InstallerMiuixPrimitives.BackdropBlurView topBlurView;
+    private AnchoredGlassBarHost topGlassHost;
+    private BackdropBlurView topBlurView;
     private LinearLayout topHeaderContent;
     private TextView headerTitleView;
     private TextView headerReadinessPill;
     private TextView headerThemeButton;
     private InstallerBottomNavBar bottomNavBar;
     private BottomNavScrollHideTracker navScrollHideTracker;
-    private InstallerMiuixPrimitives.AnchoredGlassBarHost bottomDockHost;
-    private InstallerMiuixPrimitives.BackdropBlurView bottomBlurView;
+    private AnchoredGlassBarHost bottomDockHost;
+    private BackdropBlurView bottomBlurView;
 
     private WorkspaceTab activeTab = WorkspaceTab.PHONE;
     private boolean userManuallySwitchedTab;
@@ -457,7 +459,7 @@ public final class InstallerActivity extends Activity {
         sceneLayer = new FrameLayout(this);
         uiKit.bind(sceneLayer, (v, p) -> {
             if (p.glassEnabled()) {
-                v.setBackground(new InstallerMiuixPrimitives.AuroraGlassBackdropDrawable(p.day()));
+                v.setBackground(InstallerMiuixPrimitives.auroraBackdrop(p.day()));
             } else {
                 v.setBackgroundColor(p.bg());
             }
@@ -514,7 +516,7 @@ public final class InstallerActivity extends Activity {
         uiKit.add(releaseNotesPanel, releaseNotesMore, 6);
         releaseNotesPanel.setClickable(true);
         releaseNotesPanel.setFocusable(true);
-        InstallerMiuixPrimitives.attachSpringPress(releaseNotesPanel);
+        HandheldMotion.attachSpringPress(releaseNotesPanel);
         releaseNotesPanel.setOnClickListener(view -> releaseController.showReleaseNotesDialog());
         releaseNotesPanel.setVisibility(View.GONE);
         uiKit.add(phonePageContent, releaseNotesPanel, 6);
@@ -607,8 +609,8 @@ public final class InstallerActivity extends Activity {
     }
 
     private TextView createPinnedTopGlassBar(LinearLayout selfUpdatePanel) {
-        topGlassHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
-        topBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(20), 0f);
+        topGlassHost = new AnchoredGlassBarHost(this);
+        topBlurView = new BackdropBlurView(this, dp(20), 0f);
         topBlurView.setSourceView(sceneLayer);
         topGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -647,7 +649,7 @@ public final class InstallerActivity extends Activity {
                     outline.setRect(0, 0, 0, 0);
                     return;
                 }
-                float cr = InstallerMiuixPrimitives.clampedCornerRadius(w, h, dp(10));
+                float cr = SquircleDrawable.clampedCornerRadius(w, h, dp(10));
                 outline.setRoundRect(0, 0, w, h, cr);
             }
         });
@@ -676,7 +678,7 @@ public final class InstallerActivity extends Activity {
         headerReadinessPill = uiKit.pillBadge(getString(R.string.header_readiness_missing), InstallerUiKit.PillTone.WARNING);
         headerReadinessPill.setClickable(true);
         headerReadinessPill.setFocusable(true);
-        InstallerMiuixPrimitives.attachSpringPress(headerReadinessPill);
+        HandheldMotion.attachSpringPress(headerReadinessPill);
         headerReadinessPill.setOnClickListener(v -> switchWorkspaceTab(WorkspaceTab.PHONE, true));
         titleRow.addView(headerReadinessPill, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -725,8 +727,8 @@ public final class InstallerActivity extends Activity {
                                 Button rescanBand, Button bandBluetoothSettings) {}
 
     private BandDockRefs createFixedBottomStatusDock() {
-        bottomDockHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
-        bottomBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(20), dp(22));
+        bottomDockHost = new AnchoredGlassBarHost(this);
+        bottomBlurView = new BackdropBlurView(this, dp(20), dp(22));
         bottomBlurView.setSourceView(sceneLayer);
         bottomDockHost.addView(bottomBlurView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -743,7 +745,7 @@ public final class InstallerActivity extends Activity {
                     : (bottomBlurView.isLiveBlurActive() ? 0xBF152036 : 0xF2161E31);
             int stroke = InstallerMiuixPrimitives.glassChromeStroke(p.day(), p.glassEnabled());
             float strokePx = stroke == 0 ? 0f : Math.max(1f, uiKit.dpF(0.7f));
-            v.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(fill, stroke, dp(22), strokePx));
+            v.setBackground(new SquircleDrawable(fill, stroke, dp(22), strokePx));
         });
 
         feedback = uiKit.column();
@@ -771,7 +773,7 @@ public final class InstallerActivity extends Activity {
         dismissStatusButton.setContentDescription(getString(android.R.string.cancel));
         dismissStatusButton.setClickable(true);
         dismissStatusButton.setFocusable(true);
-        InstallerMiuixPrimitives.attachSpringPress(dismissStatusButton);
+        HandheldMotion.attachSpringPress(dismissStatusButton);
         dismissStatusButton.setOnClickListener(v -> {
             if (runner != null && !runner.isBusy()) {
                 setStatus("");
@@ -803,7 +805,7 @@ public final class InstallerActivity extends Activity {
         TextView astroGuide = uiKit.mutedText(getString(R.string.reject_astrobox_guide), 12.5f);
         astroGuide.setPadding(dp(11), dp(9), dp(11), dp(9));
         uiKit.bind(astroGuide, (v, p) -> v.setBackground(
-                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(13), 0f)));
+                new SquircleDrawable(p.tile(), 0, dp(13), 0f)));
         uiKit.add(astroBoxPanel, astroGuide, 8);
         Button copyTroubleshooting = uiKit.tonalButton(R.string.reject_copy_summary, true, () -> {});
         uiKit.add(astroBoxPanel, copyTroubleshooting, 6);
@@ -954,8 +956,8 @@ public final class InstallerActivity extends Activity {
         int wY = wearScroll != null ? wearScroll.getScrollY() : 0;
         float pos = tabDeck != null ? tabDeck.currentPosition() : InstallerTwoTabDeck.tabIndex(activeTab);
         int effectiveScrollY = InstallerMiuixPrimitives.interpolateScrollY(pY, wY, pos);
-        float fraction = InstallerMiuixPrimitives.headerCollapseFraction(effectiveScrollY, dp(56));
-        float scale = InstallerMiuixPrimitives.headerTitleScale(fraction);
+        float fraction = HandheldMotion.headerCollapseFraction(effectiveScrollY, dp(56));
+        float scale = HandheldMotion.headerTitleScale(fraction);
         if (headerTitleView != null) {
             headerTitleView.setScaleX(scale);
             headerTitleView.setScaleY(scale);
@@ -1287,7 +1289,7 @@ public final class InstallerActivity extends Activity {
         TextView bandOnboarding = uiKit.mutedText(getString(R.string.band_pair_onboarding), 13f);
         bandOnboarding.setPadding(dp(13), dp(11), dp(13), dp(11));
         uiKit.bind(bandOnboarding, (v, p) -> v.setBackground(
-                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f)));
+                new SquircleDrawable(p.tile(), 0, dp(15), 0f)));
         uiKit.add(bandPanel, bandOnboarding, 8);
 
         Button openAdvancedButton = uiKit.secondaryButton(

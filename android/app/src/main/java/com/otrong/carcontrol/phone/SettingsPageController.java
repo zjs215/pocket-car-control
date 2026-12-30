@@ -26,6 +26,9 @@ import android.widget.Toast;
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.util.List;
 import java.util.Map;
@@ -177,10 +180,10 @@ final class SettingsPageController {
         sceneLayer.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         page.addView(sceneLayer, new FrameLayout.LayoutParams(-1, -1));
 
-        MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost =
-                new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
-        MiuixUiPrimitives.BackdropBlurView topBlurView =
-                new MiuixUiPrimitives.BackdropBlurView(activity, ui.dp(22), 0f);
+        AnchoredGlassBarHost headerGlassHost =
+                new AnchoredGlassBarHost(activity);
+        BackdropBlurView topBlurView =
+                new BackdropBlurView(activity, ui.dp(22), 0f);
         topBlurView.setSourceView(sceneLayer);
         topBlurView.setAlpha(0f);
         topBlurView.setVisibility(View.INVISIBLE);
@@ -214,7 +217,7 @@ final class SettingsPageController {
         final ThemeStyles.Palette[] activeHeaderPalette = new ThemeStyles.Palette[1];
         final int[] insetsBounds = new int[4];
         Runnable syncHeader = () -> {
-            float fraction = MiuixUiPrimitives.headerCollapseFraction(
+            float fraction = HandheldMotion.headerCollapseFraction(
                     scroll.getScrollY(), Math.max(1, ui.dp(48)));
             boolean showChrome = fraction > 0.005f;
             boolean glass = ui.isGlassEffectEnabled();

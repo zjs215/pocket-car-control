@@ -37,7 +37,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.handheld.Api33LiquidGlassShaderBridge;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
 import com.otrong.carcontrol.handheld.BottomNavMotion;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.handheld.StadiumChromeDrawable;
 
 import java.util.EnumMap;
@@ -50,7 +53,7 @@ import java.util.function.Consumer;
  * ({@code 手机 · 穿戴}) for {@code 车控安装助手}, aligned 1-to-1 with {@code MiuixNavigationBar}
  * (PR #422 + PR #438) in {@code 口袋车控}:
  * <ul>
- *   <li><b>Live frosted-glass outer bar</b>: {@link InstallerMiuixPrimitives.BackdropBlurView}
+ *   <li><b>Live frosted-glass outer bar</b>: {@link BackdropBlurView}
  *       sampling {@code sceneLayer} with concentric {@code 29dp} full-stadium capsule corners and
  *       top-lit specular glass rim.</li>
  *   <li><b>Decoupled tap &amp; page-swipe translucent-blue capsule ({@code lift == 0})</b>: tapping
@@ -96,7 +99,7 @@ final class InstallerBottomNavBar extends FrameLayout {
     private final String phoneAccessibilityBase;
     private final String wearAccessibilityBase;
 
-    private final InstallerMiuixPrimitives.BackdropBlurView backdropBlurView;
+    private final BackdropBlurView backdropBlurView;
     private final View chromeOverlayView;
     private final BarTabsAndRestingPillView barContentView;
     private final LiquidGlassLensView liquidGlassLensView;
@@ -233,7 +236,7 @@ final class InstallerBottomNavBar extends FrameLayout {
                     outline.setRect(0, 0, 0, 0);
                     return;
                 }
-                float cr = InstallerMiuixPrimitives.clampedCornerRadius(w, h, outerCapsuleRadiusPx);
+                float cr = SquircleDrawable.clampedCornerRadius(w, h, outerCapsuleRadiusPx);
                 outline.setRoundRect(0, 0, w, h, cr);
             }
         });
@@ -241,7 +244,7 @@ final class InstallerBottomNavBar extends FrameLayout {
         setClipChildren(false);
         setClipToPadding(false);
 
-        backdropBlurView = new InstallerMiuixPrimitives.BackdropBlurView(
+        backdropBlurView = new BackdropBlurView(
                 context, uiKit.dp(14), outerCapsuleRadiusPx);
         addView(backdropBlurView, new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -1082,7 +1085,7 @@ final class InstallerBottomNavBar extends FrameLayout {
             float liftProgress) {
         int resting = resolveRestingPillFill(day);
         int lifted = resolveDropletClarityVeilColor(day, liveBackdropSampled);
-        return InstallerMiuixPrimitives.blendArgb(
+        return HandheldMotion.blendArgb(
                 resting, lifted, Math.max(0f, Math.min(1f, liftProgress)));
     }
 
@@ -1371,7 +1374,7 @@ final class InstallerBottomNavBar extends FrameLayout {
             int myW = getWidth();
             int myH = getHeight();
             if (barW <= 0 || barH <= 0 || myW <= 0 || myH <= 0) return;
-            if (capturing || InstallerMiuixPrimitives.BackdropBlurView.isCapturingBackdrop()) return;
+            if (capturing || BackdropBlurView.isCapturingBackdrop()) return;
 
             float lift = effectiveLiftProgress();
             if (lift <= 0.004f) return;

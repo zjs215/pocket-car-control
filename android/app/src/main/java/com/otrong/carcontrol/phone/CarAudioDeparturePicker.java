@@ -8,6 +8,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.phone.GenericKeyCarAudioMonitor.DepartureMode;
 
 /** A dialog-local draft. Going back in the wizard keeps it, cancelling never persists it. */
@@ -80,7 +82,7 @@ final class CarAudioDeparturePicker {
         LinearLayout row = new LinearLayout(dialogs.context());
         row.setBaselineAligned(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        row.setBackground(new SquircleDrawable(
                 dialogs.palette().control(), 0, dp(22), 0f));
         row.setPadding(dp(3), dp(3), dp(3), dp(3));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -101,7 +103,7 @@ final class CarAudioDeparturePicker {
         button.setPadding(dp(2), dp(6), dp(2), dp(6));
         button.setStateListAnimator(null);
         button.setOnClickListener(v -> onClick.run());
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         row.addView(button, new LinearLayout.LayoutParams(0, -1, weight));
     }
 
@@ -112,7 +114,7 @@ final class CarAudioDeparturePicker {
             button.setSelected(chosen);
             button.setTypeface(Typeface.DEFAULT, chosen ? Typeface.BOLD : Typeface.NORMAL);
             button.setTextColor(chosen ? dialogs.palette().accent() : dialogs.palette().ink());
-            button.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            button.setBackground(new SquircleDrawable(
                     chosen ? dialogs.palette().surface() : 0, 0, dp(20), 0f));
         }
     }

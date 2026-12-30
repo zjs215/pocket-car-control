@@ -18,6 +18,8 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.HashSet;
 import java.util.List;
@@ -69,7 +71,7 @@ final class MyFeedbackDialog {
         actionLabel.setPadding(dp(activity, 8), dp(activity, 4), 0, dp(activity, 4));
         bar.addView(actionLabel);
 
-        MiuixUiPrimitives.attachSpringPress(bar);
+        HandheldMotion.attachSpringPress(bar);
         bar.setOnClickListener(v -> {
             AlertDialog current = parentDialogRef == null ? null : parentDialogRef.get();
             if (current != null && current.isShowing()) {
@@ -445,7 +447,7 @@ final class MyFeedbackDialog {
         float density = activity.getResources().getDisplayMetrics().density;
         float strokePx = stroke == 0 ? 0f
                 : (accentBorder ? Math.max(1.2f, density) : Math.max(1f, density * 0.65f));
-        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
+        box.setBackground(new SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
         return box;
     }
 
@@ -458,7 +460,7 @@ final class MyFeedbackDialog {
         int tintFill = day ? 0x14059669 : 0x2410B981;
         int stroke = (palette.accent() & 0x00FFFFFF) | (day ? 0x45000000 : 0x55000000);
         float density = activity.getResources().getDisplayMetrics().density;
-        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        box.setBackground(new SquircleDrawable(
                 tintFill, stroke, dp(activity, 11), Math.max(1f, density * 0.85f)));
         return box;
     }
@@ -471,7 +473,7 @@ final class MyFeedbackDialog {
         badge.setTextColor(Color.WHITE);
         badge.setGravity(Gravity.CENTER);
         badge.setPadding(dp(activity, 8), dp(activity, 3), dp(activity, 8), dp(activity, 3));
-        badge.setBackground(new MiuixUiPrimitives.SquircleDrawable(bgColor, 0, dp(activity, 9), 0f));
+        badge.setBackground(new SquircleDrawable(bgColor, 0, dp(activity, 9), 0f));
         return badge;
     }
 
@@ -488,8 +490,8 @@ final class MyFeedbackDialog {
         btn.setMinimumHeight(dp(activity, 38));
         btn.setStateListAnimator(null);
         btn.setPadding(dp(activity, 14), dp(activity, 6), dp(activity, 14), dp(activity, 6));
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
-        MiuixUiPrimitives.attachSpringPress(btn);
+        btn.setBackground(new SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
+        HandheldMotion.attachSpringPress(btn);
         return btn;
     }
 

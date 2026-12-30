@@ -33,6 +33,7 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -317,7 +318,7 @@ final class SnapshotPreviewView extends View {
         int fill = day ? 0xFFF4F7FD : 0xFF131B2D;
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.7f);
-        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        box.setBackground(new SquircleDrawable(
                 fill, stroke, dp(ctx, 16), strokePx));
         box.setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10));
         box.setLayoutParams(new LinearLayout.LayoutParams(
@@ -391,7 +392,7 @@ final class SnapshotPreviewView extends View {
             rowView.setOrientation(LinearLayout.HORIZONTAL);
             for (int c = 0; c < cols; c++) {
                 View cell = new View(ctx);
-                cell.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                cell.setBackground(new SquircleDrawable(
                         cellColor, cellStroke, dp(ctx, 4), Math.max(1f, density * 0.7f)));
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 14));
                 if (c > 0) clp.setMarginStart(dp(ctx, 3));
@@ -429,7 +430,7 @@ final class SnapshotPreviewView extends View {
         tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         tag.setTextColor(day ? 0xFF334155 : 0xFFE2E8F0);
         tag.setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2));
-        tag.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        tag.setBackground(new SquircleDrawable(
                 day ? 0xD8E2E8F0 : 0xCC1E293B, 0, dp(ctx, 8), 0f));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -506,7 +507,7 @@ final class SnapshotPreviewView extends View {
                 ? MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false)
                 : ((statusColor & 0x00FFFFFF) | (day ? 0x7A000000 : 0x90000000));
         float strokePx = stroke == 0 ? 0f : Math.max(1.1f, density * 0.85f);
-        card.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(ctx, 14), strokePx));
+        card.setBackground(new SquircleDrawable(fill, stroke, dp(ctx, 14), strokePx));
 
         String prefix = switch (audit.level()) {
             case READY -> "✓ ";
@@ -686,7 +687,7 @@ final class SnapshotPreviewView extends View {
         int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        jsonView.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        jsonView.setBackground(new SquircleDrawable(
                 fill, stroke, dp(ctx, 14), strokePx));
         jsonView.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
         jsonView.setVisibility(View.GONE);
@@ -732,7 +733,7 @@ final class SnapshotPreviewView extends View {
         if (selected) {
             tab.setTextColor(Color.WHITE);
             tab.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            tab.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            tab.setBackground(new SquircleDrawable(
                     palette.accent(), 0, dp(ctx, 12), 0f));
         } else {
             int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
@@ -741,7 +742,7 @@ final class SnapshotPreviewView extends View {
                     : Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.65f);
             tab.setTextColor(palette.ink());
             tab.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-            tab.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            tab.setBackground(new SquircleDrawable(
                     fill, stroke, dp(ctx, 12), strokePx));
         }
     }

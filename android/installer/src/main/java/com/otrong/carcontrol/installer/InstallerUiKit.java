@@ -28,6 +28,10 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -170,7 +174,7 @@ final class InstallerUiKit {
         card.setPadding(dp(17), dp(16), dp(17), dp(16));
         bind(card, (v, p) -> {
             float strokePx = p.outerCardStroke() == 0 ? 0f : Math.max(1f, dpF(0.65f));
-            v.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+            v.setBackground(new SquircleDrawable(
                     p.card(), p.outerCardStroke(), dp(23), strokePx));
         });
         return card;
@@ -180,7 +184,7 @@ final class InstallerUiKit {
     LinearLayout insetTile() {
         LinearLayout tile = column();
         tile.setPadding(dp(13), dp(11), dp(13), dp(11));
-        bind(tile, (v, p) -> v.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+        bind(tile, (v, p) -> v.setBackground(new SquircleDrawable(
                 p.tile(), p.innerTileStroke(), dp(15), 0f)));
         return tile;
     }
@@ -196,9 +200,9 @@ final class InstallerUiKit {
                 case WARNING -> p.warningTile();
                 default -> p.tile();
             };
-            Drawable surface = new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(15), 0f);
+            Drawable surface = new SquircleDrawable(fill, 0, dp(15), 0f);
             if (clickable) {
-                Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+                Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
                 v.setBackground(new RippleDrawable(
                         ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(p)), surface, mask));
             } else {
@@ -208,7 +212,7 @@ final class InstallerUiKit {
         if (clickable) {
             box.setClickable(true);
             box.setFocusable(true);
-            InstallerMiuixPrimitives.attachSpringPress(box);
+            HandheldMotion.attachSpringPress(box);
         }
         return box;
     }
@@ -294,7 +298,7 @@ final class InstallerUiKit {
                 }
             }
             tv.setTextColor(fg);
-            tv.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(99), 0f));
+            tv.setBackground(new SquircleDrawable(fill, 0, dp(99), 0f));
         });
     }
 
@@ -316,12 +320,12 @@ final class InstallerUiKit {
         bind(btn, (v, p) -> {
             int[][] states = {{-android.R.attr.state_enabled}, {}};
             ColorStateList fills = new ColorStateList(states, new int[]{p.disabledButtonFill(), p.accent()});
-            Drawable bg = new InstallerMiuixPrimitives.SquircleDrawable(fills, 0, dp(15), 0f);
-            Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+            Drawable bg = new SquircleDrawable(fills, 0, dp(15), 0f);
+            Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
             v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, mask));
             ((Button) v).setTextColor(new ColorStateList(states, new int[]{p.muted(), Color.WHITE}));
         });
-        InstallerMiuixPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         if (onClick != null) {
             btn.setOnClickListener(v -> onClick.run());
         }
@@ -359,14 +363,14 @@ final class InstallerUiKit {
             int[][] states = {{-android.R.attr.state_enabled}, {}};
             int enabledFill = accentTonal ? p.primaryTile() : p.tile();
             ColorStateList fills = new ColorStateList(states, new int[]{p.disabledButtonFill(), enabledFill});
-            Drawable bg = new InstallerMiuixPrimitives.SquircleDrawable(fills, 0, dp(15), 0f);
-            Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+            Drawable bg = new SquircleDrawable(fills, 0, dp(15), 0f);
+            Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
             v.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(p)), bg, mask));
             int enabledFg = accentTonal ? p.accent() : p.ink();
             ((Button) v).setTextColor(new ColorStateList(states, new int[]{p.muted(), enabledFg}));
         });
-        InstallerMiuixPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         if (onClick != null) {
             btn.setOnClickListener(v -> onClick.run());
         }
@@ -388,13 +392,13 @@ final class InstallerUiKit {
         btn.setStateListAnimator(null);
         bind(btn, (v, p) -> {
             int fill = accentTonal ? p.primaryTile() : p.tile();
-            Drawable bg = new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(99), 0f);
-            Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(99), 0f);
+            Drawable bg = new SquircleDrawable(fill, 0, dp(99), 0f);
+            Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(99), 0f);
             v.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(p)), bg, mask));
             ((Button) v).setTextColor(accentTonal ? p.accent() : p.ink());
         });
-        InstallerMiuixPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         if (onClick != null) {
             btn.setOnClickListener(v -> onClick.run());
         }
@@ -423,7 +427,7 @@ final class InstallerUiKit {
             v.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(p)), circle, mask));
         });
-        InstallerMiuixPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         if (onClick != null) {
             btn.setOnClickListener(v -> onClick.run());
         }
@@ -446,14 +450,14 @@ final class InstallerUiKit {
         cell.setMinimumHeight(dp(54));
         cell.setPadding(dp(14), dp(11), dp(13), dp(11));
         bind(cell, (v, p) -> {
-            Drawable surface = new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f);
-            Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+            Drawable surface = new SquircleDrawable(p.tile(), 0, dp(15), 0f);
+            Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
             v.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(p)), surface, mask));
         });
         cell.setClickable(true);
         cell.setFocusable(true);
-        InstallerMiuixPrimitives.attachSpringPress(cell);
+        HandheldMotion.attachSpringPress(cell);
         if (onClick != null) {
             cell.setOnClickListener(v -> onClick.run());
         }
@@ -499,7 +503,7 @@ final class InstallerUiKit {
             et.setHintTextColor(p.muted());
             int[][] states = {{android.R.attr.state_focused}, {}};
             ColorStateList fills = new ColorStateList(states, new int[]{p.primaryTile(), p.tile()});
-            et.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(fills, 0, dp(15), 0f));
+            et.setBackground(new SquircleDrawable(fills, 0, dp(15), 0f));
         });
         return input;
     }
@@ -512,11 +516,11 @@ final class InstallerUiKit {
         float density = activity.getResources().getDisplayMetrics().density;
         toggle.setSwitchMinWidth(dp(46));
         toggle.setThumbTextPadding(0);
-        toggle.setThumbDrawable(InstallerMiuixPrimitives.createSuperSwitchThumb(density));
+        toggle.setThumbDrawable(SuperSwitchDrawables.thumb(density));
         toggle.setThumbTintList(null);
         bind(toggle, (v, p) -> {
             Switch sw = (Switch) v;
-            sw.setTrackDrawable(InstallerMiuixPrimitives.createSuperSwitchTrack(p.accent(), p.switchOff(), density));
+            sw.setTrackDrawable(SuperSwitchDrawables.track(p.accent(), p.switchOff(), density));
             sw.setTrackTintList(null);
         });
         return toggle;
@@ -557,7 +561,7 @@ final class InstallerUiKit {
                 tab.setPadding(dp(scrollable ? 12 : 10), dp(6), dp(scrollable ? 12 : 10), dp(6));
                 tab.setClickable(true);
                 tab.setFocusable(true);
-                InstallerMiuixPrimitives.attachSpringPress(tab);
+                HandheldMotion.attachSpringPress(tab);
                 tab.setOnClickListener(v -> select(idx, true));
                 tabs.add(tab);
                 if (scrollable) {
@@ -621,7 +625,7 @@ final class InstallerUiKit {
 
         private void syncAppearance(InstallerMiuixPrimitives.Palette p) {
             if (!scrollable) {
-                track.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(16), 0f));
+                track.setBackground(new SquircleDrawable(p.tile(), 0, dp(16), 0f));
             } else {
                 track.setBackground(null);
                 track.setPadding(0, 0, 0, 0);
@@ -637,16 +641,16 @@ final class InstallerUiKit {
                     int fg = scrollable ? p.accent() : (p.day() ? p.accent() : Color.WHITE);
                     tab.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                     tab.setTextColor(fg);
-                    tab.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+                    tab.setBackground(new SquircleDrawable(
                             fill, 0, dp(scrollable ? 99 : 13), 0f));
                 } else {
                     int fill = scrollable ? p.tile() : Color.TRANSPARENT;
                     tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                     tab.setTextColor(badgeFlags[i] ? p.accent() : p.muted());
-                    Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(
+                    Drawable mask = new SquircleDrawable(
                             Color.WHITE, 0, dp(scrollable ? 99 : 13), 0f);
                     Drawable surface = scrollable
-                            ? new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(99), 0f)
+                            ? new SquircleDrawable(fill, 0, dp(99), 0f)
                             : null;
                     tab.setBackground(new RippleDrawable(
                             ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(p)), surface, mask));
@@ -728,7 +732,7 @@ final class InstallerUiKit {
         }
 
         private void syncAppearance(InstallerMiuixPrimitives.Palette p) {
-            setBackground(new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f));
+            setBackground(new SquircleDrawable(p.tile(), 0, dp(15), 0f));
             int activeIdx = currentStep.ordinal();
             for (int i = 0; i < 4; i++) {
                 GradientDrawable circleBg = new GradientDrawable();
@@ -862,7 +866,7 @@ final class InstallerUiKit {
                 int fill = (filled || cursor) ? p.primaryTile() : p.tile();
                 int stroke = cursor ? p.accent() : 0;
                 float strokePx = cursor ? Math.max(1f, dpF(1.2f)) : 0f;
-                cells[i].setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+                cells[i].setBackground(new SquircleDrawable(
                         fill, stroke, dp(14), strokePx));
             }
         }

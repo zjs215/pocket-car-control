@@ -32,6 +32,9 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -78,10 +81,10 @@ final class LedgerScreen {
     private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
     private final LinearLayout homeChargeInline, emptyAddWrap;
     private final FrameLayout page, sceneLayer;
-    private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
+    private final AnchoredGlassBarHost headerGlassHost;
     private final LinearLayout headerColumn;
     private final ScrollView scrollView;
-    private final MiuixUiPrimitives.BackdropBlurView topBlurView;
+    private final BackdropBlurView topBlurView;
     private final View topChromeOverlay, headerDivider;
     private final TextView pageTitleView;
 
@@ -218,8 +221,8 @@ final class LedgerScreen {
         page.addView(sceneLayer, new FrameLayout.LayoutParams(-1, -1));
 
         // Seamless Edge-to-Edge HyperOS Pinned Header (symmetrical: [Back 40dp] --- Title --- [Settings 40dp])
-        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
-        topBlurView = new MiuixUiPrimitives.BackdropBlurView(activity, ui.dp(22), 0f);
+        headerGlassHost = new AnchoredGlassBarHost(activity);
+        topBlurView = new BackdropBlurView(activity, ui.dp(22), 0f);
         topBlurView.setSourceView(sceneLayer);
         topBlurView.setAlpha(0f);
         topBlurView.setVisibility(View.INVISIBLE);
@@ -413,7 +416,7 @@ final class LedgerScreen {
 
     private void syncHeaderScroll() {
         int scrollY = scrollView != null ? scrollView.getScrollY() : 0;
-        float fraction = MiuixUiPrimitives.headerCollapseFraction(scrollY, Math.max(1, ui.dp(48)));
+        float fraction = HandheldMotion.headerCollapseFraction(scrollY, Math.max(1, ui.dp(48)));
         boolean showChrome = fraction > 0.005f;
         boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
 

@@ -37,6 +37,8 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 final class LedgerUi {
     static final int DRAWER_FROSTED_FILL_DAY = MiuixUiPrimitives.LIGHT_TILE;
@@ -129,7 +131,7 @@ final class LedgerUi {
     }
 
     static int resolveUnselectedCategoryIconTint(int mutedColor, int categoryColor, boolean day) {
-        return MiuixUiPrimitives.blendArgb(mutedColor, categoryColor, day ? 0.34f : 0.38f);
+        return HandheldMotion.blendArgb(mutedColor, categoryColor, day ? 0.34f : 0.38f);
     }
 
     static int resolveCrystalKeyFill(boolean day, boolean glassEnabled, int solidControlColor) {
@@ -154,9 +156,9 @@ final class LedgerUi {
         if (category == null) {
             return resolveAccentJewelGradient(day);
         }
-        int jewelCore = MiuixUiPrimitives.blendArgb(category.dayColor, category.barColor, day ? 0.16f : 0.32f);
-        int start = MiuixUiPrimitives.blendArgb(jewelCore, Color.WHITE, day ? 0.12f : 0.08f);
-        int end = MiuixUiPrimitives.blendArgb(category.dayColor, 0xFF081120, day ? 0.06f : 0.14f);
+        int jewelCore = HandheldMotion.blendArgb(category.dayColor, category.barColor, day ? 0.16f : 0.32f);
+        int start = HandheldMotion.blendArgb(jewelCore, Color.WHITE, day ? 0.12f : 0.08f);
+        int end = HandheldMotion.blendArgb(category.dayColor, 0xFF081120, day ? 0.06f : 0.14f);
         return new int[]{start, end};
     }
 
@@ -257,7 +259,7 @@ final class LedgerUi {
             target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), backgrounds,
                     type == Action.QUIET ? squircle(Color.WHITE, radius, 0) : null));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(view -> click.run());
         return button;
     }
@@ -291,7 +293,7 @@ final class LedgerUi {
                     null,
                     squircle(Color.WHITE, 14, 0)));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(v -> click.run());
         return button;
     }
@@ -355,7 +357,7 @@ final class LedgerUi {
             target.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(withAlpha(accent, 0x24)), bg, pillDrawable(Color.WHITE, 0)));
         });
-        MiuixUiPrimitives.attachSpringPress(chip);
+        HandheldMotion.attachSpringPress(chip);
         chip.setOnClickListener(view -> click.run());
         return chip;
     }
@@ -381,7 +383,7 @@ final class LedgerUi {
         chip.setStateListAnimator(null);
         chip.setCompoundDrawablePadding(dp(3.5f));
         theme.bind(chip, (target, palette) -> styleSceneCapsule((Button) target, microIconRes, category, palette));
-        MiuixUiPrimitives.attachSpringPress(chip);
+        HandheldMotion.attachSpringPress(chip);
         chip.setOnClickListener(v -> click.run());
         return chip;
     }
@@ -573,7 +575,7 @@ final class LedgerUi {
                     keycap,
                     squircle(Color.WHITE, 15, 0)));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(v -> click.run());
         return button;
     }
@@ -601,7 +603,7 @@ final class LedgerUi {
                     keycap,
                     squircle(Color.WHITE, 15, 0)));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(v -> click.run());
         if (longClick != null) {
             button.setOnLongClickListener(v -> {
@@ -657,7 +659,7 @@ final class LedgerUi {
                     background,
                     pillDrawable(Color.WHITE, 0)));
         });
-        MiuixUiPrimitives.attachSpringPress(pill);
+        HandheldMotion.attachSpringPress(pill);
         pill.setOnClickListener(v -> click.run());
         return pill;
     }
@@ -687,7 +689,7 @@ final class LedgerUi {
                     circle,
                     mask));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(v -> click.run());
         return button;
     }
@@ -700,7 +702,7 @@ final class LedgerUi {
                 ColorStateList.valueOf(MiuixUiPrimitives.rippleFor(palette)),
                 null,
                 squircle(Color.WHITE, upgraded, 0))));
-        MiuixUiPrimitives.attachSpringPress(view);
+        HandheldMotion.attachSpringPress(view);
         view.setOnClickListener(target -> click.run());
     }
 
@@ -726,7 +728,7 @@ final class LedgerUi {
             mask.setColor(Color.WHITE);
             view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), orb, mask));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(view -> click.run());
         return button;
     }
@@ -827,7 +829,7 @@ final class LedgerUi {
             addView(labelView, labelLp);
 
             theme.bind(this, (target, newPalette) -> ((CategoryTileView) target).applyPalette(newPalette));
-            MiuixUiPrimitives.attachSpringPress(this);
+            HandheldMotion.attachSpringPress(this);
             setOnClickListener(v -> click.run());
         }
 
@@ -876,7 +878,7 @@ final class LedgerUi {
                         resolveUnselectedCategoryIconTint(colors.muted(), tint, day)));
 
                 labelView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-                labelView.setTextColor(MiuixUiPrimitives.blendArgb(colors.ink(), colors.muted(), 0.14f));
+                labelView.setTextColor(HandheldMotion.blendArgb(colors.ink(), colors.muted(), 0.14f));
             }
         }
     }
@@ -1013,10 +1015,10 @@ final class LedgerUi {
         protected void onBoundsChange(Rect bounds) {
             super.onBoundsChange(bounds);
             RectF r = new RectF(bounds);
-            MiuixUiPrimitives.buildSquirclePath(fillPath, r.left, r.top, r.right, r.bottom, radiusPx);
+            SquircleDrawable.buildSquirclePath(fillPath, r.left, r.top, r.right, r.bottom, radiusPx);
             if (strokeWidthPx > 0f && r.width() > strokeWidthPx && r.height() > strokeWidthPx) {
                 float half = strokeWidthPx / 2f;
-                MiuixUiPrimitives.buildSquirclePath(
+                SquircleDrawable.buildSquirclePath(
                         strokePath,
                         r.left + half,
                         r.top + half,
@@ -1056,7 +1058,7 @@ final class LedgerUi {
             // Mode.AURORA
             if (!glassEnabled) {
                 int solidBase = day ? MiuixUiPrimitives.LIGHT_TILE_SOLID : MiuixUiPrimitives.DARK_TILE;
-                int solidTint = MiuixUiPrimitives.blendArgb(
+                int solidTint = HandheldMotion.blendArgb(
                         solidBase, primaryColor | 0xFF000000, emphasized ? (day ? 0.14f : 0.22f) : (day ? 0.10f : 0.16f));
                 basePaint.setShader(null);
                 basePaint.setColor(solidTint);
@@ -1102,7 +1104,7 @@ final class LedgerUi {
             if (Build.VERSION.SDK_INT >= 30 && !fillPath.isEmpty()) {
                 outline.setPath(fillPath);
             } else {
-                float cr = MiuixUiPrimitives.clampedCornerRadius(b.width(), b.height(), radiusPx);
+                float cr = SquircleDrawable.clampedCornerRadius(b.width(), b.height(), radiusPx);
                 outline.setRoundRect(b, cr);
             }
             outline.setAlpha(0.9f);
@@ -1290,7 +1292,7 @@ final class LedgerUi {
             int bg = colors(palette).background();
             if (radius <= 0) {
                 if (PhoneUiKit.isGlobalGlassEffectEnabled() && palette != null) {
-                    target.setBackground(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(
+                    target.setBackground(MiuixUiPrimitives.auroraBackdrop(
                             MiuixUiPrimitives.isDayPalette(palette)));
                 } else {
                     target.setBackgroundColor(bg);
@@ -1329,7 +1331,7 @@ final class LedgerUi {
 
     Drawable squircle(int fill, int radiusDp, int stroke) {
         float strokePx = ((stroke >>> 24) & 0xFF) == 0 ? 0f : Math.max(1f, density() * 0.65f);
-        return new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(radiusDp), strokePx);
+        return new SquircleDrawable(fill, stroke, dp(radiusDp), strokePx);
     }
 
     static int withAlpha(int rgb, int alpha) {

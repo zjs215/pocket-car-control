@@ -47,6 +47,10 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.io.Closeable;
 import java.io.File;
@@ -157,8 +161,8 @@ final class BrandCenterUi {
 
     private final FrameLayout page;
     private final FrameLayout sceneLayer;
-    private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
-    private final MiuixUiPrimitives.BackdropBlurView topBlurView;
+    private final AnchoredGlassBarHost headerGlassHost;
+    private final BackdropBlurView topBlurView;
     private final View topChromeOverlay;
     private final LinearLayout headerColumn;
     private final View headerDivider;
@@ -225,8 +229,8 @@ final class BrandCenterUi {
         page.addView(sceneLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
-        topBlurView = new MiuixUiPrimitives.BackdropBlurView(activity, dp(22), 0f);
+        headerGlassHost = new AnchoredGlassBarHost(activity);
+        topBlurView = new BackdropBlurView(activity, dp(22), 0f);
         topBlurView.setSourceView(sceneLayer);
         topBlurView.setAlpha(0f);
         topBlurView.setVisibility(View.INVISIBLE);
@@ -271,7 +275,7 @@ final class BrandCenterUi {
             float strokePx = stroke == 0
                     ? 0f
                     : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-            target.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(16), strokePx));
+            target.setBackground(new SquircleDrawable(fill, stroke, dp(16), strokePx));
         });
 
         SearchLensView searchLens = new SearchLensView(activity);
@@ -2390,7 +2394,7 @@ final class BrandCenterUi {
         Paint background = new Paint(Paint.ANTI_ALIAS_FLAG);
         background.setColor(day ? MiuixUiPrimitives.LIGHT_PRIMARY_TILE : MiuixUiPrimitives.DARK_PRIMARY_TILE);
         Path squircle = new Path();
-        MiuixUiPrimitives.buildSquirclePath(squircle, 0f, 0f, size, size, size * 0.25f);
+        SquircleDrawable.buildSquirclePath(squircle, 0f, 0f, size, size, size * 0.25f);
         canvas.drawPath(squircle, background);
         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         text.setColor(day ? MiuixUiPrimitives.HYPER_BLUE_DAY : MiuixUiPrimitives.HYPER_BLUE_DARK);
@@ -2513,7 +2517,7 @@ final class BrandCenterUi {
 
     private void syncHeaderScroll() {
         int scrollY = pageScroll != null ? pageScroll.getScrollY() : 0;
-        float fraction = MiuixUiPrimitives.headerCollapseFraction(scrollY, Math.max(1, dp(48)));
+        float fraction = HandheldMotion.headerCollapseFraction(scrollY, Math.max(1, dp(48)));
         boolean showChrome = fraction > 0.005f;
         boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
 
@@ -2572,7 +2576,7 @@ final class BrandCenterUi {
                     : (highlight
                             ? Math.max(1.5f, dp(1.5f))
                             : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f));
-            view.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(upgraded), strokePx));
+            view.setBackground(new SquircleDrawable(fill, stroke, dp(upgraded), strokePx));
         });
         return panel;
     }
@@ -2585,7 +2589,7 @@ final class BrandCenterUi {
                 ColorStateList.valueOf(MiuixUiPrimitives.rippleFor(palette)),
                 null,
                 squircle(Color.WHITE, upgraded, 0))));
-        MiuixUiPrimitives.attachSpringPress(card);
+        HandheldMotion.attachSpringPress(card);
         card.setOnClickListener(v -> click.run());
     }
 
@@ -2594,7 +2598,7 @@ final class BrandCenterUi {
             int bg = colors(palette).background();
             if (radiusDp <= 0) {
                 if (PhoneUiKit.isGlobalGlassEffectEnabled()) {
-                    target.setBackground(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(
+                    target.setBackground(MiuixUiPrimitives.auroraBackdrop(
                             MiuixUiPrimitives.isDayPalette(palette)));
                 } else {
                     target.setBackgroundColor(bg);
@@ -2728,7 +2732,7 @@ final class BrandCenterUi {
             target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), states,
                     kind == ButtonKind.QUIET ? squircle(Color.WHITE, radius, 0) : null));
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(v -> {
             if (button.isEnabled() && action != null) action.run();
         });
@@ -2744,7 +2748,7 @@ final class BrandCenterUi {
 
     private Drawable squircle(int fill, int radiusDp, int stroke) {
         float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density);
-        return new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(radiusDp), strokePx);
+        return new SquircleDrawable(fill, stroke, dp(radiusDp), strokePx);
     }
 
     private GradientDrawable shape(int fill, int radiusDp, int stroke) {

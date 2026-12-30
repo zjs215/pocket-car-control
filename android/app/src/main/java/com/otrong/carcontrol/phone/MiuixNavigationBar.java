@@ -35,10 +35,13 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.otrong.carcontrol.handheld.Api33LiquidGlassShaderBridge;
-import com.otrong.carcontrol.handheld.BottomNavMotion;
-import com.otrong.carcontrol.handheld.StadiumChromeDrawable;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.Api33LiquidGlassShaderBridge;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.BottomNavMotion;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+import com.otrong.carcontrol.handheld.StadiumChromeDrawable;
 
 import java.util.EnumMap;
 import java.util.Map;
@@ -91,7 +94,7 @@ final class MiuixNavigationBar extends FrameLayout {
     private final Consumer<HomeLayoutMode.Tab> onTabTapped;
     private final ScrubPositionListener onBarScrubPositionChanged;
     private final Consumer<HomeLayoutMode.Tab> onTabScrubSettled;
-    private final MiuixUiPrimitives.BackdropBlurView backdropBlurView;
+    private final BackdropBlurView backdropBlurView;
     private final View chromeOverlayView;
     private final BarTabsAndRestingPillView barContentView;
     private final LiquidGlassLensView liquidGlassLensView;
@@ -222,7 +225,7 @@ final class MiuixNavigationBar extends FrameLayout {
                     outline.setRect(0, 0, 0, 0);
                     return;
                 }
-                float cr = MiuixUiPrimitives.clampedCornerRadius(w, h, outerCapsuleRadiusPx);
+                float cr = SquircleDrawable.clampedCornerRadius(w, h, outerCapsuleRadiusPx);
                 outline.setRoundRect(0, 0, w, h, cr);
             }
         });
@@ -230,7 +233,7 @@ final class MiuixNavigationBar extends FrameLayout {
         setClipChildren(false);
         setClipToPadding(false);
 
-        backdropBlurView = new MiuixUiPrimitives.BackdropBlurView(
+        backdropBlurView = new BackdropBlurView(
                 context, ui.dp(14), outerCapsuleRadiusPx);
         addView(backdropBlurView, new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -1058,7 +1061,7 @@ final class MiuixNavigationBar extends FrameLayout {
             float liftProgress) {
         int resting = resolveRestingPillFill(palette);
         int lifted = resolveDropletClarityVeilColor(palette, liveBackdropSampled);
-        return MiuixUiPrimitives.blendArgb(resting, lifted, Math.max(0f, Math.min(1f, liftProgress)));
+        return HandheldMotion.blendArgb(resting, lifted, Math.max(0f, Math.min(1f, liftProgress)));
     }
 
     static int resolveActiveIconCutoutColor(ThemeStyles.Palette palette) {
@@ -1376,7 +1379,7 @@ final class MiuixNavigationBar extends FrameLayout {
             int myW = getWidth();
             int myH = getHeight();
             if (barW <= 0 || barH <= 0 || myW <= 0 || myH <= 0) return;
-            if (capturing || MiuixUiPrimitives.BackdropBlurView.isCapturingBackdrop()) return;
+            if (capturing || BackdropBlurView.isCapturingBackdrop()) return;
 
             float lift = effectiveLiftProgress();
             if (lift <= 0.004f) return;

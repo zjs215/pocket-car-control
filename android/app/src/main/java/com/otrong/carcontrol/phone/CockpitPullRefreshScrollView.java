@@ -21,6 +21,7 @@ import android.view.animation.LinearInterpolator;
 import android.widget.ScrollView;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
 
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -229,7 +230,7 @@ final class CockpitPullRefreshScrollView extends ScrollView {
 
     @Override
     public void draw(Canvas canvas) {
-        if (ghostKeepAlive && MiuixUiPrimitives.BackdropBlurView.isCapturingBackdrop()) {
+        if (ghostKeepAlive && BackdropBlurView.isCapturingBackdrop()) {
             return;
         }
         super.draw(canvas);

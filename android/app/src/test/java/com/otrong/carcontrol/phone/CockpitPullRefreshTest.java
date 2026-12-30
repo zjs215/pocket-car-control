@@ -340,7 +340,7 @@ public final class CockpitPullRefreshTest {
         String scrollSrc = readMainJavaSource("CockpitPullRefreshScrollView.java");
         // Redline 1: Cockpit scroll view must never transition to GONE or INVISIBLE in ghost keep-alive
         assertTrue(scrollSrc.contains("void setGhostKeepAlive(boolean ghost)"));
-        assertTrue(scrollSrc.contains("MiuixUiPrimitives.BackdropBlurView.isCapturingBackdrop()"));
+        assertTrue(scrollSrc.contains("BackdropBlurView.isCapturingBackdrop()"));
         assertFalse(scrollSrc.contains("setVisibility(View.GONE)"));
         assertFalse(scrollSrc.contains("setVisibility(View.INVISIBLE)"));
         assertTrue(scrollSrc.contains("MiuixThreeTabDeck.callWithVerticalAncestorGuard"));
