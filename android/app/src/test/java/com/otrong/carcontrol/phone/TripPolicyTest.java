@@ -7,6 +7,13 @@ import static com.otrong.carcontrol.phone.TripPolicy.Charge.*;
 import static org.junit.Assert.*;
 
 public class TripPolicyTest {
+    @Test public void networkModesKeepLegacyPreferencesAndNeverEscalateConflicts() {
+        assertEquals(TripPolicy.NetworkMode.OFF, TripPolicy.NetworkMode.from(false, false));
+        assertEquals(TripPolicy.NetworkMode.SMART, TripPolicy.NetworkMode.from(true, false));
+        assertEquals(TripPolicy.NetworkMode.STRONG, TripPolicy.NetworkMode.from(false, true));
+        assertEquals(TripPolicy.NetworkMode.SMART, TripPolicy.NetworkMode.from(true, true));
+    }
+
     @Test public void weakWifiWithNoConfirmedBackupDoesNothing() {
         for (int m = 0; m < 128; m++) {
             TripPolicy.Network n = new TripPolicy.Network((m & 1) != 0, (m & 2) != 0, (m & 4) != 0,

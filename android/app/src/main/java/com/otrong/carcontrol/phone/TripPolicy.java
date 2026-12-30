@@ -11,6 +11,17 @@ final class TripPolicy {
         SYSTEM, PREFER, DISCONNECT, RECORDER, DEPARTURE, IDLE, PREPARE, QUIET, HEALTH, REPORT,
         APPROACH_NOTIFICATION, CHARGE, VIBRATE, VOLUME, DRIVE, MAPS, HOTSPOT, PARKING
     }
+    enum NetworkMode {
+        OFF("关闭", "普通 Wi-Fi 沿用系统网络，记录仪共存可单独设置。"),
+        SMART("智能模式（推荐）", "弱网时仅为官方应用优先使用移动数据，最长 15 秒，可能产生流量费用。"),
+        STRONG("强力模式", "仅车控时临时关闭指定的弱 Wi-Fi，可能中断其他应用。排除家庭网络保护列表。");
+        final String label, detail;
+        NetworkMode(String label, String detail) { this.label = label; this.detail = detail; }
+        static NetworkMode from(boolean prefer, boolean disconnect) {
+            return prefer ? SMART : disconnect ? STRONG : OFF;
+        }
+    }
+
     enum Route { KEEP, CELL, WIFI_OFF }
     enum Charge { ACTIVE, PLUG_ONLY, UNPLUGGED, UNKNOWN }
     static final long LEASE_MS = 15_000L;

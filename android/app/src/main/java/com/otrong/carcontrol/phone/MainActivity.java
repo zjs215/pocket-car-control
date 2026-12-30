@@ -1553,7 +1553,7 @@ public final class MainActivity extends Activity {
         controlActionsRow.addView(confirmationSettings, confirmActionLp);
         controlActionsRow.addView(widgetMoreBtn, moreActionLp);
         add(controlPanel, controlActionsRow, 8);
-        add(controlPanel, button("出行增强 · Shizuku", () -> new TripSettings(this, app, dialogs, ui).show()), 8);
+        add(controlPanel, button("Shizuku 增强", () -> new TripSettings(this, app, dialogs, ui).show(TripSettings.Page.SYSTEM_TOOLS)), 8);
 
         lynkManualMark = button("手动标记待验证按钮", this::showLynkManualMarkDialog);
         lynkManualMark.setVisibility(View.GONE);

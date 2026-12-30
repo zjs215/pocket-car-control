@@ -61,9 +61,17 @@ final class TripAssist {
     boolean listening() { return listening; }
     boolean usesAudio() { return journey.usesAudio(); }
 
-    void reload() {
+    void reload() { reload(true); }
+
+    void reloadOptions() {
+        reload(false);
+        if (!enabled(APPROACH_NOTIFICATION)) cancelNotice(NEAR);
+        if (!journey.usesAudio()) journey.cancel();
+    }
+
+    private void reload(boolean resumeJourney) {
         if (!recoveryChecked && bridge.pending()) {
-            notify(HEALTH_NOTICE, "上次出行网络设置待核对", "请在车控授权的出行增强中确认是否需要恢复", null, 600_000);
+            notify(HEALTH_NOTICE, "上次出行网络设置待核对", "请在车控授权的 Shizuku 增强中确认是否需要恢复", null, 600_000);
         }
         recoveryChecked = true;
         owner = app.activeVehicleId();
@@ -73,7 +81,7 @@ final class TripAssist {
         }
         app.smartAlerts().syncManifestReceiver();
         if (current()) {
-            journey.resume();
+            if (resumeJourney) journey.resume();
             packageCheck();
         }
     }

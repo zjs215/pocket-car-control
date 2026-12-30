@@ -154,11 +154,17 @@ final class BluetoothKeyPanelController {
                 backend = Backend.GENERIC;
             } else {
                 keyPanel = buildUnavailableKeyPanelViews();
-                return keyPanel;
+                return withTripOptions();
             }
         }
         GalaxyProximity selectedProximity = proximity;
         keyPanel = buildKeyPanelViews(backend, selectedProximity, () -> keyCardContent(backend, selectedProximity));
+        return withTripOptions();
+    }
+
+    private LinearLayout withTripOptions() {
+        ui.add(keyPanel, ui.button("靠近与解锁提醒", () ->
+                new TripSettings(activity, app, dialogs, ui).show(TripSettings.Page.KEY)), 8);
         return keyPanel;
     }
 

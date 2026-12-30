@@ -177,7 +177,7 @@ final class TripBridge {
             }
         } catch (Exception ignored) {}
         owns = false;
-        note("网络恢复未核实，请在出行增强中检查");
+        note("网络恢复未核实，请在「Shizuku 增强」中检查");
     }
 
     void release() {
@@ -229,7 +229,7 @@ final class TripBridge {
             if (android.os.Build.VERSION.SDK_INT < 34) return;
             if (on == hotspotOwned()) return;
             if (!on && !ownsAp && !userConfirmed) {
-                note("上次热点状态未核实，请在出行增强中手动检查");
+                note("上次热点状态未核实，请在「Shizuku 增强」中手动检查");
                 return;
             }
             try {
