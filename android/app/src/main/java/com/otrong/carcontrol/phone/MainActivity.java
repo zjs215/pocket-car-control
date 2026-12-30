@@ -45,6 +45,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
 import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;

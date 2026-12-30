@@ -2,6 +2,9 @@ package com.otrong.carcontrol.installer;
 
 import android.content.res.Configuration;
 
+import com.otrong.carcontrol.handheld.BottomNavMotion;
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+
 import org.junit.Test;
 
 import java.io.IOException;
@@ -165,7 +168,7 @@ public final class InstallerMiuixPrimitivesTest {
         assertEquals(0, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.20f, 0f, 300f));
 
         // 2. Bottom frosted-glass navigation bar geometry & PR #438 decoupled resting pill physics
-        float cellW = InstallerBottomNavBar.computeCellWidthPx(320, 10, 8);
+        float cellW = InstallerBottomNavBar.MOTION.computeCellWidthPx(320, 10, 8);
         assertEquals(146f, cellW, 0.001f);
         assertEquals(InstallerActivity.WorkspaceTab.PHONE,
                 InstallerBottomNavBar.resolveTappedTab(60f, 320, 10, 8, false));
@@ -173,42 +176,44 @@ public final class InstallerMiuixPrimitivesTest {
                 InstallerBottomNavBar.resolveTappedTab(260f, 320, 10, 8, false));
 
         assertTrue(InstallerBottomNavBar.PRESS_HOLD_SCRUB_DELAY_MS >= 180L);
-        assertFalse(InstallerBottomNavBar.shouldEnterBarScrub(16f, 6f, 24));
-        assertTrue(InstallerBottomNavBar.shouldEnterBarScrub(26f, 6f, 24));
-        assertEquals(1, InstallerBottomNavBar.resolveReleaseSettleTabIndex(
+        assertFalse(BottomNavMotion.shouldEnterBarScrub(16f, 6f, 24));
+        assertTrue(BottomNavMotion.shouldEnterBarScrub(26f, 6f, 24));
+        assertEquals(1, InstallerBottomNavBar.MOTION.resolveReleaseSettleTabIndex(
                 0, 1, 1, 0.22f, false, true, 2f, 146f, 0f));
-        assertEquals(1, InstallerBottomNavBar.resolveReleaseSettleTabIndex(
+        assertEquals(1, InstallerBottomNavBar.MOTION.resolveReleaseSettleTabIndex(
                 0, 1, 1, 0.66f, true, false, 28f, 146f, -3.0f));
-        assertEquals(1, InstallerBottomNavBar.resolveReleaseSettleTabIndex(
+        assertEquals(1, InstallerBottomNavBar.MOTION.resolveReleaseSettleTabIndex(
                 0, 0, 0, 0.30f, true, false, 48f, 146f, 3.2f));
 
-        // PR #438 rule: direct taps & upper page swipes keep lift == 0f (no transparent flash)
-        assertEquals(0f, InstallerBottomNavBar.computeDeckMotionLift(0.5f), 0.0001f);
-        assertTrue(InstallerBottomNavBar.computeDeckMotionStretch(0.5f) > 0.05f);
-        assertEquals(0f, InstallerBottomNavBar.computeDeckMotionStretch(0f), 0.0001f);
-        assertTrue(InstallerBottomNavBar.computeTapGlideStretch(0.5f, 1f) > 0.05f);
+        float[] swipe = new float[5];
+        InstallerBottomNavBar.MOTION.computeLensBounds(swipe, 320, 116, 10, 8, 96, 0.5f, 0f,
+                BottomNavMotion.computeDeckMotionStretch(0.5f), false);
+        assertTrue(swipe[1] >= 10f && swipe[3] <= 106f);
+        assertTrue(BottomNavMotion.computeDeckMotionStretch(0.5f) > 0.05f);
+        assertEquals(0f, BottomNavMotion.computeDeckMotionStretch(0f), 0.0001f);
+        assertTrue(BottomNavMotion.computeTapGlideStretch(0.5f, 1f) > 0.05f);
 
         // Hermite smoothstep cross-fade on press-hold/scrub droplet lens
-        assertEquals(0f, InstallerBottomNavBar.computeLensOverlayAlpha(0f), 0.0001f);
-        assertEquals(0.5f, InstallerBottomNavBar.computeLensOverlayAlpha(0.15f), 0.01f);
-        assertEquals(1f, InstallerBottomNavBar.computeLensOverlayAlpha(0.35f), 0.0001f);
-        assertTrue(InstallerBottomNavBar.shouldDrawRestingUnderlay(0.15f));
-        assertFalse(InstallerBottomNavBar.shouldDrawRestingUnderlay(0.5f));
+        assertEquals(0f, BottomNavMotion.computeLensOverlayAlpha(0f), 0.0001f);
+        assertEquals(0.5f, BottomNavMotion.computeLensOverlayAlpha(0.15f), 0.01f);
+        assertEquals(1f, BottomNavMotion.computeLensOverlayAlpha(0.35f), 0.0001f);
+        assertTrue(BottomNavMotion.shouldDrawRestingUnderlay(0.15f));
+        assertFalse(BottomNavMotion.shouldDrawRestingUnderlay(0.5f));
 
         // Concentric full-stadium corner radius (radius == min(w, h) * 0.5f)
         float[] bounds = new float[5];
-        InstallerBottomNavBar.computeLensBounds(bounds, 320, 116, 10, 8, 96, 0f, 0f, 0f, false);
+        InstallerBottomNavBar.MOTION.computeLensBounds(bounds, 320, 116, 10, 8, 96, 0f, 0f, 0f, false);
         assertEquals(48f, bounds[4], 0.01f);
 
         // 3-tier render fallback
-        assertEquals(InstallerBottomNavBar.TIER_AGSL_REFRACTION,
-                InstallerBottomNavBar.resolveLensRenderTier(34, true, true, true));
-        assertEquals(InstallerBottomNavBar.TIER_CLEAR_MAGNIFIED_DROPLET,
-                InstallerBottomNavBar.resolveLensRenderTier(31, true, true, false));
-        assertEquals(InstallerBottomNavBar.TIER_DUAL_CLIP_CAPSULE,
-                InstallerBottomNavBar.resolveLensRenderTier(29, true, true, false));
-        assertEquals(InstallerBottomNavBar.TIER_DUAL_CLIP_CAPSULE,
-                InstallerBottomNavBar.resolveLensRenderTier(34, false, true, true));
+        assertEquals(BottomNavMotion.TIER_AGSL_REFRACTION,
+                BottomNavMotion.resolveLensRenderTier(34, true, true, true));
+        assertEquals(BottomNavMotion.TIER_CLEAR_MAGNIFIED_DROPLET,
+                BottomNavMotion.resolveLensRenderTier(31, true, true, false));
+        assertEquals(BottomNavMotion.TIER_DUAL_CLIP_CAPSULE,
+                BottomNavMotion.resolveLensRenderTier(29, true, true, false));
+        assertEquals(BottomNavMotion.TIER_DUAL_CLIP_CAPSULE,
+                BottomNavMotion.resolveLensRenderTier(34, false, true, true));
     }
 
     @Test
@@ -343,7 +348,7 @@ public final class InstallerMiuixPrimitivesTest {
 
     @Test
     public void bottomNavScrollHideTrackerAndDockCoordinatedDropFollowHyperOsRules() throws IOException {
-        InstallerBottomNavScrollHideTracker tracker = InstallerBottomNavScrollHideTracker.forDensity(3.0f);
+        BottomNavScrollHideTracker tracker = BottomNavScrollHideTracker.forDensity(3.0f);
         int maxRange = 1100;
 
         // Top 24dp pin zone keeps bar visible; downward browse >= 28dp hides; upward scroll >= 16dp restores
@@ -369,7 +374,7 @@ public final class InstallerMiuixPrimitivesTest {
         assertFalse(tracker.onScroll(600, maxRange, true));
 
         assertEquals(174 + 72 + 48,
-                InstallerBottomNavScrollHideTracker.computeFullHideTranslationPx(174, 174, 72, 48));
+                BottomNavScrollHideTracker.computeFullHideTranslationPx(174, 174, 72, 48));
 
         String activitySrc = readUtf8(resolveInstallerFile(
                 "src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java"));

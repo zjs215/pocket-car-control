@@ -4,23 +4,17 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
-import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -41,6 +35,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.handheld.Api33LiquidGlassShaderBridge;
+import com.otrong.carcontrol.handheld.BottomNavMotion;
+import com.otrong.carcontrol.handheld.StadiumChromeDrawable;
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.util.EnumMap;
@@ -77,16 +74,10 @@ final class MiuixNavigationBar extends FrameLayout {
         void onHideFractionChanged(float hideFraction);
     }
 
-    static final int TIER_DUAL_CLIP_CAPSULE = 0;
-    static final int TIER_CLEAR_MAGNIFIED_DROPLET = 1;
-    static final int TIER_AGSL_REFRACTION = 2;
+    private static final HomeLayoutMode.Tab[] TABS = HomeLayoutMode.Tab.values();
+    static final BottomNavMotion MOTION = new BottomNavMotion(HomeLayoutMode.TAB_COUNT, 0.10f, 0.08f);
+    private final Paint.FontMetrics labelMetrics = new Paint.FontMetrics();
 
-    static final float MAX_SCRUB_OVERSCROLL = 0.14f;
-    static final float SCRUB_OVERSCROLL_DAMPING = 0.22f;
-    static final float MAX_VELOCITY_STRETCH = 0.22f;
-    static final float TAP_GLIDE_BASE_STRETCH = 0.085f;
-    static final float DECK_SWIPE_MAX_STRETCH = 0.085f;
-    static final float LENS_CROSSFADE_LIFT_SPAN = 0.30f;
     static final long TAP_GLIDE_DURATION_MS = 235L;
     static final long PRESS_HOLD_SCRUB_DELAY_MS = 185L;
     static final long SCROLL_HIDE_DURATION_MS = 235L;
@@ -95,96 +86,6 @@ final class MiuixNavigationBar extends FrameLayout {
             new PathInterpolator(0.32f, 0f, 0.20f, 1f);
     private static final TimeInterpolator SCROLL_SHOW_INTERPOLATOR =
             new PathInterpolator(0.18f, 0.90f, 0.24f, 1f);
-
-    /**
-     * Android 13+ (API 33+) AGSL convex water-droplet refraction & prism dispersion shader.
-     * Uses NaN-proof polynomial/sqrt bevel curves and premultiplied Porter-Duff src-over output.
-     */
-    static final String LIQUID_GLASS_AGSL_SHADER =
-            "uniform shader content;\n"
-            + "uniform float2 uResolution;\n"
-            + "uniform float2 uLensCenter;\n"
-            + "uniform float2 uLensHalfSize;\n"
-            + "uniform float uCornerRadius;\n"
-            + "uniform float uLift;\n"
-            + "uniform float uDayMode;\n"
-            + "\n"
-            + "float sdRoundRect(float2 p, float2 b, float r) {\n"
-            + "    float2 q = abs(p) - b + float2(r);\n"
-            + "    return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - r;\n"
-            + "}\n"
-            + "\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float r = min(uCornerRadius, min(uLensHalfSize.x, uLensHalfSize.y));\n"
-            + "    float2 p = fragCoord - uLensCenter;\n"
-            + "    float d = sdRoundRect(p, uLensHalfSize, r);\n"
-            + "    float shadowSpan = max(2.0, r * 0.26) * uLift;\n"
-            + "    if (d > shadowSpan + 2.0) {\n"
-            + "        return half4(0.0);\n"
-            + "    }\n"
-            + "    float shadowA = 0.0;\n"
-            + "    float3 shadowPremul = float3(0.0);\n"
-            + "    if (uLift > 0.01) {\n"
-            + "        float2 sp = fragCoord - float2(uLensCenter.x, uLensCenter.y + r * 0.09 * uLift);\n"
-            + "        float sd = sdRoundRect(sp, uLensHalfSize, r);\n"
-            + "        float sFalloff = 1.0 - smoothstep(0.0, max(1.0, shadowSpan), max(0.0, sd));\n"
-            + "        shadowA = sFalloff * sFalloff * mix(0.32, 0.14, uDayMode) * uLift;\n"
-            + "        float3 sColor = mix(float3(0.0, 0.02, 0.06), float3(0.06, 0.09, 0.16), uDayMode);\n"
-            + "        shadowPremul = sColor * shadowA;\n"
-            + "    }\n"
-            + "    if (d >= 0.75) {\n"
-            + "        return half4(half3(shadowPremul), half(shadowA));\n"
-            + "    }\n"
-            + "\n"
-            + "    float edgeCoverage = 1.0 - smoothstep(-0.85, 0.75, d);\n"
-            + "    float eps = 1.25;\n"
-            + "    float dx = sdRoundRect(p + float2(eps, 0.0), uLensHalfSize, r)\n"
-            + "             - sdRoundRect(p - float2(eps, 0.0), uLensHalfSize, r);\n"
-            + "    float dy = sdRoundRect(p + float2(0.0, eps), uLensHalfSize, r)\n"
-            + "             - sdRoundRect(p - float2(0.0, eps), uLensHalfSize, r);\n"
-            + "    float2 grad = float2(dx, dy);\n"
-            + "    float gradLen = length(grad);\n"
-            + "    float2 normal = (gradLen > 0.0001) ? (grad / gradLen) : float2(0.0, -1.0);\n"
-            + "\n"
-            + "    float bevelWidth = max(4.0, r * 0.60);\n"
-            + "    float bevelT = clamp(1.0 + d / bevelWidth, 0.0, 1.0);\n"
-            + "    float bevelCurve = bevelT * bevelT * sqrt(max(bevelT, 0.0));\n"
-            + "    float maxShift = r * 0.48 * uLift;\n"
-            + "    float2 domeOffset = p * (0.042 * uLift);\n"
-            + "    float2 refractVec = domeOffset + normal * (bevelCurve * maxShift);\n"
-            + "\n"
-            + "    float2 minBound = float2(1.0, 1.0);\n"
-            + "    float2 maxBound = max(minBound, uResolution - float2(1.0, 1.0));\n"
-            + "    float disp = 0.16 * bevelCurve * uLift;\n"
-            + "    float2 uvR = clamp(fragCoord - refractVec * (1.0 - disp), minBound, maxBound);\n"
-            + "    float2 uvG = clamp(fragCoord - refractVec, minBound, maxBound);\n"
-            + "    float2 uvB = clamp(fragCoord - refractVec * (1.0 + disp), minBound, maxBound);\n"
-            + "\n"
-            + "    half4 cR = content.eval(uvR);\n"
-            + "    half4 cG = content.eval(uvG);\n"
-            + "    half4 cB = content.eval(uvB);\n"
-            + "    float baseA = max(0.0001, float(cG.a));\n"
-            + "    float3 rgb = float3(\n"
-            + "            float(cR.r) / max(0.0001, float(cR.a)),\n"
-            + "            float(cG.g) / baseA,\n"
-            + "            float(cB.b) / max(0.0001, float(cB.a)));\n"
-            + "\n"
-            + "    float fresnel = bevelCurve * bevelCurve * uLift;\n"
-            + "    float dirTL = max(0.0, dot(normal, float2(-0.5547, -0.8320)));\n"
-            + "    float dirBR = max(0.0, dot(normal, float2(0.6000, 0.8000)));\n"
-            + "    float rimBand = smoothstep(-3.4, -0.9, d) * (1.0 - smoothstep(-0.7, 0.70, d));\n"
-            + "    float spec = (fresnel * (0.13 + 0.24 * dirTL + 0.12 * dirBR)\n"
-            + "               + rimBand * (0.20 + 0.44 * dirTL + 0.24 * dirBR)) * uLift;\n"
-            + "    rgb = rgb + float3(spec * mix(0.68, 0.94, uDayMode));\n"
-            + "\n"
-            + "    float meniscusContour = rimBand * mix(0.26, 0.15, uDayMode) * uLift;\n"
-            + "    float3 contourColor = mix(float3(0.76, 0.88, 1.0), float3(0.16, 0.42, 0.90), uDayMode);\n"
-            + "    rgb = clamp(mix(rgb, contourColor, meniscusContour), float3(0.0), float3(1.0));\n"
-            + "\n"
-            + "    float3 outPremul = rgb * edgeCoverage + shadowPremul * (1.0 - edgeCoverage);\n"
-            + "    float outA = edgeCoverage + shadowA * (1.0 - edgeCoverage);\n"
-            + "    return half4(half3(outPremul), half(outA));\n"
-            + "}\n";
 
     private final PhoneUiKit ui;
     private final Consumer<HomeLayoutMode.Tab> onTabTapped;
@@ -357,7 +258,7 @@ final class MiuixNavigationBar extends FrameLayout {
         tabsRow.setClipToPadding(false);
         tabsRow.setClipChildren(false);
 
-        for (HomeLayoutMode.Tab tab : HomeLayoutMode.Tab.values()) {
+        for (HomeLayoutMode.Tab tab : TABS) {
             LinearLayout cell = buildAccessibleTabCell(context, tab);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellHeightPx, 1f);
             if (tab != HomeLayoutMode.Tab.COCKPIT) {
@@ -599,7 +500,7 @@ final class MiuixNavigationBar extends FrameLayout {
         this.selectedTab = nearest;
         refreshAccessibilitySelection();
 
-        if (shouldIgnoreDeckPositionEcho(
+        if (BottomNavMotion.shouldIgnoreDeckPositionEcho(
                 isScrubbing,
                 forwardingBarScrub,
                 scrubSettleAnimator != null && scrubSettleAnimator.isRunning(),
@@ -714,7 +615,7 @@ final class MiuixNavigationBar extends FrameLayout {
                 float dx = x - downX;
                 float dy = y - downY;
                 maxHorizontalDisplacementPx = Math.max(maxHorizontalDisplacementPx, Math.abs(dx));
-                boolean crossedScrubSlop = shouldEnterBarScrub(dx, dy, touchSlopPx);
+                boolean crossedScrubSlop = BottomNavMotion.shouldEnterBarScrub(dx, dy, touchSlopPx);
                 if (!isScrubbing && crossedScrubSlop) {
                     removeCallbacks(pressHoldScrubRunnable);
                     draggedHorizontally = true;
@@ -731,7 +632,7 @@ final class MiuixNavigationBar extends FrameLayout {
                         holdGlideAnimator.cancel();
                     }
                     lastMoveUptimeMs = event.getEventTime();
-                    float targetPos = mapTouchXToLensPosition(
+                    float targetPos = MOTION.mapTouchXToLensPosition(
                             x, getWidth(), innerPadPx, cellGapPx, isRtl());
                     lensPosition = lensPosition + (targetPos - lensPosition) * 0.80f;
                     if (Math.abs(targetPos - lensPosition) < 0.003f) {
@@ -741,14 +642,14 @@ final class MiuixNavigationBar extends FrameLayout {
                     if (velocityTracker != null) {
                         velocityTracker.computeCurrentVelocity(1000);
                         float vx = velocityTracker.getXVelocity();
-                        float cellW = computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
-                        float targetStretch = computeVelocityStretchFactor(vx, cellW);
+                        float cellW = MOTION.computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
+                        float targetStretch = BottomNavMotion.computeVelocityStretchFactor(vx, cellW);
                         velocityStretchFactor = velocityStretchFactor
                                 + (targetStretch - velocityStretchFactor) * 0.46f;
                         scheduleStretchDecay();
                     }
 
-                    int nextDetent = resolveHapticDetentTab(lensPosition, activeHapticDetentIndex);
+                    int nextDetent = MOTION.resolveHapticDetentTab(lensPosition, activeHapticDetentIndex);
                     if (nextDetent != activeHapticDetentIndex) {
                         activeHapticDetentIndex = nextDetent;
                         fireTickHaptic();
@@ -799,11 +700,11 @@ final class MiuixNavigationBar extends FrameLayout {
                     }
                 } else {
                     isScrubbing = false;
-                    float cellW = computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
+                    float cellW = MOTION.computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
                     float stepPx = Math.max(1f, cellW + cellGapPx);
                     int releaseTabIndex = HomeLayoutMode.tabIndex(
                             resolveTappedTab(event.getX(), getWidth(), innerPadPx, cellGapPx, isRtl()));
-                    int targetIndex = resolveReleaseSettleTabIndex(
+                    int targetIndex = MOTION.resolveReleaseSettleTabIndex(
                             touchStartTabIndex,
                             downTabIndex,
                             releaseTabIndex,
@@ -867,9 +768,9 @@ final class MiuixNavigationBar extends FrameLayout {
             parent.requestDisallowInterceptTouchEvent(true);
         }
         animateTouchLiftTo(1f, 145L);
-        float targetPos = mapTouchXToLensPosition(
+        float targetPos = MOTION.mapTouchXToLensPosition(
                 currentTouchX, getWidth(), innerPadPx, cellGapPx, isRtl());
-        int nextDetent = resolveHapticDetentTab(targetPos, activeHapticDetentIndex);
+        int nextDetent = MOTION.resolveHapticDetentTab(targetPos, activeHapticDetentIndex);
         if (nextDetent != activeHapticDetentIndex) {
             activeHapticDetentIndex = nextDetent;
             fireTickHaptic();
@@ -931,7 +832,7 @@ final class MiuixNavigationBar extends FrameLayout {
         tapGlideAnimator.setDuration(TAP_GLIDE_DURATION_MS);
         tapGlideAnimator.addUpdateListener(anim -> {
             float t = (float) anim.getAnimatedValue();
-            tapGlideStretchFactor = computeTapGlideStretch(t, clampedSpan);
+            tapGlideStretchFactor = BottomNavMotion.computeTapGlideStretch(t, clampedSpan);
             syncLensVisuals();
         });
         tapGlideAnimator.addListener(new AnimatorListenerAdapter() {
@@ -1059,7 +960,7 @@ final class MiuixNavigationBar extends FrameLayout {
         if (tapGlideAnimator != null && tapGlideAnimator.isRunning()) {
             return Math.max(velocityStretchFactor, tapGlideStretchFactor);
         }
-        return Math.max(velocityStretchFactor, computeDeckMotionStretch(scrollPosition));
+        return Math.max(velocityStretchFactor, BottomNavMotion.computeDeckMotionStretch(scrollPosition));
     }
 
     private void applyBarChrome(ThemeStyles.Palette palette) {
@@ -1083,7 +984,7 @@ final class MiuixNavigationBar extends FrameLayout {
     }
 
     private void refreshAccessibilitySelection() {
-        for (HomeLayoutMode.Tab tab : HomeLayoutMode.Tab.values()) {
+        for (HomeLayoutMode.Tab tab : TABS) {
             LinearLayout cell = tabContainers.get(tab);
             TextView label = tabLabels.get(tab);
             if (cell == null || label == null) continue;
@@ -1098,7 +999,7 @@ final class MiuixNavigationBar extends FrameLayout {
         float lift = effectiveLiftProgress();
         float stretch = effectiveStretchFactor();
         if (w > 0 && h > 0) {
-            computeLensBounds(
+            MOTION.computeLensBounds(
                     lensGeometry,
                     w,
                     h,
@@ -1110,7 +1011,7 @@ final class MiuixNavigationBar extends FrameLayout {
                     stretch,
                     isRtl());
         }
-        float overlayAlpha = computeLensOverlayAlpha(lift);
+        float overlayAlpha = BottomNavMotion.computeLensOverlayAlpha(lift);
         boolean lensOverlayActive = overlayAlpha > 0.004f && w > 0 && h > 0;
         if (lensOverlayActive) {
             if (liquidGlassLensView.getVisibility() != View.VISIBLE) {
@@ -1128,221 +1029,15 @@ final class MiuixNavigationBar extends FrameLayout {
         barContentView.invalidate();
     }
 
-    // =========================================================================
-    // Pure JVM-testable geometry, physics, gesture & rendering tier algorithms
-    // =========================================================================
-
-    static float computeCellWidthPx(int barWidthPx, int innerPadPx, int cellGapPx) {
-        float innerW = Math.max(1f, barWidthPx - innerPadPx * 2f);
-        return Math.max(1f, (innerW - cellGapPx * 2f) / 3f);
-    }
-
-    static float mapTouchXToLensPosition(
-            float touchX,
-            int barWidthPx,
-            int innerPadPx,
-            int cellGapPx,
-            boolean rtl) {
-        if (barWidthPx <= 0) return 0f;
-        float cellW = computeCellWidthPx(barWidthPx, innerPadPx, cellGapPx);
-        float step = Math.max(1f, cellW + cellGapPx);
-        float localFromStart = rtl
-                ? (barWidthPx - innerPadPx - touchX)
-                : (touchX - innerPadPx);
-        float raw = (localFromStart - cellW * 0.5f) / step;
-        if (raw < 0f) {
-            return Math.max(-MAX_SCRUB_OVERSCROLL, raw * SCRUB_OVERSCROLL_DAMPING);
-        }
-        float maxIndex = HomeLayoutMode.TAB_COUNT - 1f;
-        if (raw > maxIndex) {
-            return maxIndex + Math.min(MAX_SCRUB_OVERSCROLL, (raw - maxIndex) * SCRUB_OVERSCROLL_DAMPING);
-        }
-        return raw;
-    }
-
     static HomeLayoutMode.Tab resolveTappedTab(
             float touchX,
             int barWidthPx,
             int innerPadPx,
             int cellGapPx,
             boolean rtl) {
-        float pos = mapTouchXToLensPosition(touchX, barWidthPx, innerPadPx, cellGapPx, rtl);
+        float pos = MOTION.mapTouchXToLensPosition(touchX, barWidthPx, innerPadPx, cellGapPx, rtl);
         int idx = Math.max(0, Math.min(HomeLayoutMode.TAB_COUNT - 1, Math.round(pos)));
         return HomeLayoutMode.tabAt(idx);
-    }
-
-    static boolean shouldEnterBarScrub(float dx, float dy, int touchSlopPx) {
-        float minHorizontal = Math.max(8f, (float) touchSlopPx);
-        return Math.abs(dx) >= minHorizontal && Math.abs(dx) >= Math.abs(dy) * 0.85f;
-    }
-
-    static int resolveScrubSettleTabIndex(float lensPosition, float velocityTabsPerSec) {
-        float adjusted = lensPosition;
-        if (Math.abs(velocityTabsPerSec) >= 2.2f) {
-            adjusted += velocityTabsPerSec > 0f ? 0.28f : -0.28f;
-        }
-        return Math.max(0, Math.min(HomeLayoutMode.TAB_COUNT - 1, Math.round(adjusted)));
-    }
-
-    static int resolveReleaseSettleTabIndex(
-            int touchStartTabIndex,
-            int downTabIndex,
-            int releaseTouchTabIndex,
-            float currentLensPosition,
-            boolean draggedHorizontally,
-            boolean holdGlideRunning,
-            float maxHorizontalDisplacementPx,
-            float cellWidthPx,
-            float velocityTabsPerSec) {
-        int maxIdx = HomeLayoutMode.TAB_COUNT - 1;
-        int clampedReleaseTab = Math.max(0, Math.min(maxIdx, releaseTouchTabIndex));
-        if (!draggedHorizontally || holdGlideRunning) {
-            return clampedReleaseTab;
-        }
-        int clampedStart = Math.max(0, Math.min(maxIdx, touchStartTabIndex));
-        int clampedDown = Math.max(0, Math.min(maxIdx, downTabIndex));
-        float sameTabSlopLimitPx = Math.max(1f, cellWidthPx) * 0.42f;
-        if (clampedDown != clampedStart
-                && clampedDown == clampedReleaseTab
-                && maxHorizontalDisplacementPx < sameTabSlopLimitPx) {
-            return clampedReleaseTab;
-        }
-        return resolveScrubSettleTabIndex(currentLensPosition, velocityTabsPerSec);
-    }
-
-    static boolean shouldIgnoreDeckPositionEcho(
-            boolean isScrubbing,
-            boolean forwardingBarScrub,
-            boolean scrubSettleRunning,
-            int settlingTargetIndex,
-            float incomingScrollPosition) {
-        if (isScrubbing || forwardingBarScrub) {
-            return true;
-        }
-        if (scrubSettleRunning && settlingTargetIndex >= 0) {
-            return Math.abs(incomingScrollPosition - settlingTargetIndex) <= 0.03f;
-        }
-        return false;
-    }
-
-    static int resolveHapticDetentTab(float lensPosition, int currentDetentTabIndex) {
-        int clampedCurrent = Math.max(0, Math.min(HomeLayoutMode.TAB_COUNT - 1, currentDetentTabIndex));
-        float diff = lensPosition - clampedCurrent;
-        if (diff > 0.56f) {
-            return Math.min(HomeLayoutMode.TAB_COUNT - 1, Math.round(lensPosition));
-        }
-        if (diff < -0.56f) {
-            return Math.max(0, Math.round(lensPosition));
-        }
-        return clampedCurrent;
-    }
-
-    static float computeVelocityStretchFactor(float velocityPxPerSec, float cellWidthPx) {
-        float refSpeed = Math.max(120f, cellWidthPx * 7.2f);
-        float norm = Math.abs(velocityPxPerSec) / refSpeed;
-        float curved = MAX_VELOCITY_STRETCH * (norm / (1f + norm * 0.85f));
-        return Math.max(0f, Math.min(MAX_VELOCITY_STRETCH, curved));
-    }
-
-    static float computeDeckMotionLift(float scrollPosition) {
-        // Direct tab taps and upper page swipes remain on the frosted translucent-blue resting pill
-        // layer (lift == 0f) so the capsule never flashes transparent before turning back to blue.
-        return 0f;
-    }
-
-    static float computeDeckMotionStretch(float scrollPosition) {
-        float nearest = Math.round(scrollPosition);
-        float dist = Math.abs(scrollPosition - nearest);
-        if (dist <= 0.008f) {
-            return 0f;
-        }
-        float norm = Math.min(1f, dist * 2f);
-        return (float) Math.sin(norm * (Math.PI * 0.5)) * DECK_SWIPE_MAX_STRETCH;
-    }
-
-    static float computeTapGlideStretch(float animProgress, float tabDistance) {
-        float t = Math.max(0f, Math.min(1f, animProgress));
-        if (t <= 0.001f || t >= 0.999f) {
-            return 0f;
-        }
-        float span = Math.max(1f, Math.min(2f, tabDistance));
-        float peak = TAP_GLIDE_BASE_STRETCH + (span - 1f) * 0.03f;
-        return (float) Math.sin(Math.PI * t) * Math.min(MAX_VELOCITY_STRETCH, peak);
-    }
-
-    static float computeLensOverlayAlpha(float liftProgress) {
-        float lift = Math.max(0f, Math.min(1f, liftProgress));
-        if (lift <= 0.004f) {
-            return 0f;
-        }
-        if (lift >= LENS_CROSSFADE_LIFT_SPAN) {
-            return 1f;
-        }
-        float t = lift / LENS_CROSSFADE_LIFT_SPAN;
-        return t * t * (3f - 2f * t);
-    }
-
-    static boolean shouldDrawRestingUnderlay(float liftProgress) {
-        return computeLensOverlayAlpha(liftProgress) < 0.996f;
-    }
-
-    /**
-     * Computes capsule/lens bounds using a unified circular-arc full-stadium corner radius
-     * ({@code radius = min(width, height) * 0.5f}) across both stopped ({@code lift == 0f}) and
-     * dragging ({@code lift == 1f}) states so the corner shape never shifts on stop.
-     */
-    static void computeLensBounds(
-            float[] outBounds5,
-            int barWidthPx,
-            int barHeightPx,
-            int innerPadPx,
-            int cellGapPx,
-            int restingCellHeightPx,
-            float lensPosition,
-            float liftProgress,
-            float velocityStretchFactor,
-            boolean rtl) {
-        if (outBounds5 == null || outBounds5.length < 5) return;
-        float lift = Math.max(0f, Math.min(1f, liftProgress));
-        float stretch = Math.max(0f, Math.min(MAX_VELOCITY_STRETCH, velocityStretchFactor));
-        float cellW = computeCellWidthPx(barWidthPx, innerPadPx, cellGapPx);
-        float step = cellW + cellGapPx;
-
-        float ltrCenterX = innerPadPx + cellW * 0.5f + lensPosition * step;
-        float cx = rtl ? (barWidthPx - ltrCenterX) : ltrCenterX;
-        float cy = barHeightPx * 0.5f;
-
-        float width = cellW * (1f + 0.10f * lift + stretch);
-        float restingHeight = Math.max(1f, restingCellHeightPx - (cellW * stretch * 0.08f));
-        float extraVerticalPop = Math.max(4f, (barHeightPx - restingCellHeightPx) * 0.74f);
-        float liftedHeight = barHeightPx + extraVerticalPop - (cellW * stretch * 0.16f);
-        float height = restingHeight + (liftedHeight - restingHeight) * lift;
-
-        // Identical 100% full semi-circular stadium capsule corner ratio in both stopped & dragged states
-        float radius = Math.min(width, height) * 0.5f;
-
-        outBounds5[0] = cx - width * 0.5f;
-        outBounds5[1] = cy - height * 0.5f;
-        outBounds5[2] = cx + width * 0.5f;
-        outBounds5[3] = cy + height * 0.5f;
-        outBounds5[4] = Math.max(0f, radius);
-    }
-
-    static int resolveLensRenderTier(
-            int sdkInt,
-            boolean glassEnabled,
-            boolean hasBackdropSource,
-            boolean agslShaderAvailable) {
-        if (!glassEnabled || !hasBackdropSource) {
-            return TIER_DUAL_CLIP_CAPSULE;
-        }
-        if (sdkInt >= 33 && agslShaderAvailable) {
-            return TIER_AGSL_REFRACTION;
-        }
-        if (sdkInt >= 31) {
-            return TIER_CLEAR_MAGNIFIED_DROPLET;
-        }
-        return TIER_DUAL_CLIP_CAPSULE;
     }
 
     static int resolveRestingPillFill(ThemeStyles.Palette palette) {
@@ -1370,81 +1065,6 @@ final class MiuixNavigationBar extends FrameLayout {
         return MiuixUiPrimitives.isDayPalette(palette) ? 0xFFFFFFFF : 0xFF0B1324;
     }
 
-    /**
-     * Concentric circular-arc full-stadium frosted chrome drawable with top-lit glass specular rim,
-     * matching the circular-arc stadium capsule corners of the resting and dragged lens indicator.
-     */
-    private static final class StadiumChromeDrawable extends Drawable {
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF fillRect = new RectF();
-        private final RectF strokeRect = new RectF();
-        private final int fillColor;
-        private final int strokeColor;
-        private final float requestedRadiusPx;
-        private final float strokeWidthPx;
-
-        StadiumChromeDrawable(int fillColor, int strokeColor, float requestedRadiusPx, float strokeWidthPx) {
-            this.fillColor = fillColor;
-            this.strokeColor = strokeColor;
-            this.requestedRadiusPx = Math.max(0f, requestedRadiusPx);
-            this.strokeWidthPx = Math.max(0f, strokeWidthPx);
-            fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(fillColor);
-            strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(this.strokeWidthPx);
-        }
-
-        @Override
-        protected void onBoundsChange(Rect bounds) {
-            super.onBoundsChange(bounds);
-            fillRect.set(bounds);
-            float half = strokeWidthPx * 0.5f;
-            strokeRect.set(bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom - half);
-            if (strokeWidthPx > 0f && Color.alpha(strokeColor) > 0 && bounds.height() > 2) {
-                int sAlpha = Color.alpha(strokeColor);
-                int topAlpha = Math.min(255, Math.round(sAlpha * 1.48f));
-                int bottomAlpha = Math.max(0, Math.round(sAlpha * 0.52f));
-                int rgb = strokeColor & 0x00FFFFFF;
-                strokePaint.setColor(Color.WHITE);
-                strokePaint.setShader(new LinearGradient(
-                        0f, bounds.top, 0f, bounds.bottom,
-                        rgb | (topAlpha << 24), rgb | (bottomAlpha << 24),
-                        Shader.TileMode.CLAMP));
-            } else {
-                strokePaint.setShader(null);
-                strokePaint.setColor(strokeColor);
-            }
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            if (fillRect.isEmpty()) return;
-            float cr = MiuixUiPrimitives.clampedCornerRadius(
-                    fillRect.width(), fillRect.height(), requestedRadiusPx);
-            if (Color.alpha(fillColor) > 0) {
-                canvas.drawRoundRect(fillRect, cr, cr, fillPaint);
-            }
-            if (strokeWidthPx > 0f && Color.alpha(strokeColor) > 0 && !strokeRect.isEmpty()) {
-                float sr = Math.max(0f, cr - strokeWidthPx * 0.5f);
-                canvas.drawRoundRect(strokeRect, sr, sr, strokePaint);
-            }
-        }
-
-        @Override public void setAlpha(int alpha) {}
-        @Override public void setColorFilter(ColorFilter colorFilter) {}
-
-        @Override
-        @SuppressWarnings("deprecation")
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
-        }
-    }
-
-    // =========================================================================
-    // Shared Dual-Layer Tab Vector Icon & Typography Renderer
-    // =========================================================================
-
     private void drawTabsContent(
             Canvas canvas,
             int barWidth,
@@ -1466,18 +1086,18 @@ final class MiuixNavigationBar extends FrameLayout {
         textPaint.setTypeface(activeStyle ? boldLabelTypeface : regularLabelTypeface);
         textPaint.setColor(ink);
 
-        Paint.FontMetrics fm = textPaint.getFontMetrics();
-        float textHeight = fm.descent - fm.ascent;
+        textPaint.getFontMetrics(labelMetrics);
+        float textHeight = labelMetrics.descent - labelMetrics.ascent;
         float blockHeight = iconSizePx + labelTopGapPx + textHeight;
         float blockTop = offsetY + (barHeight - blockHeight) * 0.5f;
         float iconTop = blockTop;
-        float textBaseline = blockTop + iconSizePx + labelTopGapPx - fm.ascent;
+        float textBaseline = blockTop + iconSizePx + labelTopGapPx - labelMetrics.ascent;
 
-        float cellW = computeCellWidthPx(barWidth, innerPadPx, cellGapPx);
+        float cellW = MOTION.computeCellWidthPx(barWidth, innerPadPx, cellGapPx);
         float step = cellW + cellGapPx;
         boolean rtl = isRtl();
 
-        for (HomeLayoutMode.Tab tab : HomeLayoutMode.Tab.values()) {
+        for (HomeLayoutMode.Tab tab : TABS) {
             int idx = tab.ordinal();
             float ltrCx = innerPadPx + cellW * 0.5f + idx * step;
             float cx = offsetX + (rtl ? (barWidth - ltrCx) : ltrCx);
@@ -1653,7 +1273,7 @@ final class MiuixNavigationBar extends FrameLayout {
             float radius = lensGeometry[4];
             float lift = effectiveLiftProgress();
             boolean lensFullyOpaque = liquidGlassLensView.getVisibility() == View.VISIBLE
-                    && !shouldDrawRestingUnderlay(lift);
+                    && !BottomNavMotion.shouldDrawRestingUnderlay(lift);
 
             clipCapsulePath.reset();
             clipCapsulePath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW);
@@ -1721,13 +1341,13 @@ final class MiuixNavigationBar extends FrameLayout {
             if (myW <= 0) myW = barW + lensBleedPx * 2;
             if (myH <= 0) myH = barH + lensBleedPx * 2;
 
-            int tier = resolveLensRenderTier(
+            int tier = BottomNavMotion.resolveLensRenderTier(
                     Build.VERSION.SDK_INT,
                     ui.isGlassEffectEnabled(),
                     backdropSourceView != null,
                     agslBridge != null);
 
-            if (tier == TIER_AGSL_REFRACTION && agslBridge != null && myW > 0 && myH > 0) {
+            if (tier == BottomNavMotion.TIER_AGSL_REFRACTION && agslBridge != null && myW > 0 && myH > 0) {
                 float cx = lensBleedPx + (lensGeometry[0] + lensGeometry[2]) * 0.5f;
                 float cy = lensBleedPx + (lensGeometry[1] + lensGeometry[3]) * 0.5f;
                 float hx = Math.max(1f, (lensGeometry[2] - lensGeometry[0]) * 0.5f);
@@ -1867,64 +1487,6 @@ final class MiuixNavigationBar extends FrameLayout {
             } finally {
                 canvas.restoreToCount(save);
                 capturing = false;
-            }
-        }
-    }
-
-    /**
-     * Isolated API 33+ class-verification boundary for {@link RuntimeShader} and
-     * {@link RenderEffect#createRuntimeShaderEffect(RuntimeShader, String)}.
-     */
-    @TargetApi(33)
-    private static final class Api33LiquidGlassShaderBridge {
-        private final RuntimeShader shader;
-
-        private Api33LiquidGlassShaderBridge(RuntimeShader shader) {
-            this.shader = shader;
-        }
-
-        static Api33LiquidGlassShaderBridge tryCreate() {
-            if (Build.VERSION.SDK_INT < 33) return null;
-            try {
-                return new Api33LiquidGlassShaderBridge(new RuntimeShader(LIQUID_GLASS_AGSL_SHADER));
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-
-        boolean applyToView(
-                View target,
-                int width,
-                int height,
-                float cx,
-                float cy,
-                float hx,
-                float hy,
-                float cornerRadius,
-                float lift,
-                boolean dayMode) {
-            if (Build.VERSION.SDK_INT < 33) return false;
-            try {
-                shader.setFloatUniform("uResolution", (float) width, (float) height);
-                shader.setFloatUniform("uLensCenter", cx, cy);
-                shader.setFloatUniform("uLensHalfSize", hx, hy);
-                shader.setFloatUniform("uCornerRadius", Math.max(1f, cornerRadius));
-                shader.setFloatUniform("uLift", Math.max(0f, Math.min(1f, lift)));
-                shader.setFloatUniform("uDayMode", dayMode ? 1f : 0f);
-                target.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"));
-                return true;
-            } catch (Throwable ignored) {
-                return false;
-            }
-        }
-
-        void clearFromView(View target) {
-            if (Build.VERSION.SDK_INT >= 33) {
-                try {
-                    target.setRenderEffect(null);
-                } catch (Throwable ignored) {
-                    // Ignore stub/teardown failures
-                }
             }
         }
     }

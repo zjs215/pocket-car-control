@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+
 import org.junit.Test;
 
 import java.io.IOException;
@@ -53,7 +55,7 @@ public final class BottomNavScrollHideTrackerTest {
     @Test
     public void returningIntoTopPinZoneAlwaysForcesBarVisibleEvenWithSmallStep() {
         int maxRange = 1000;
-        BottomNavScrollHideTracker nearTopTracker = new BottomNavScrollHideTracker(72, 84, 48, 168);
+        BottomNavScrollHideTracker nearTopTracker = BottomNavScrollHideTracker.forDensity(3.0f);
 
         assertFalse(nearTopTracker.onScroll(72, maxRange, false));
         assertTrue(nearTopTracker.onScroll(156, maxRange, false)); // +84px -> hidden

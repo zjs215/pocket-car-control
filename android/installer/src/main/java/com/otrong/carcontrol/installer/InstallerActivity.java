@@ -38,6 +38,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -86,7 +88,7 @@ public final class InstallerActivity extends Activity {
     private TextView headerReadinessPill;
     private TextView headerThemeButton;
     private InstallerBottomNavBar bottomNavBar;
-    private InstallerBottomNavScrollHideTracker navScrollHideTracker;
+    private BottomNavScrollHideTracker navScrollHideTracker;
     private InstallerMiuixPrimitives.AnchoredGlassBarHost bottomDockHost;
     private InstallerMiuixPrimitives.BackdropBlurView bottomBlurView;
 
@@ -850,7 +852,7 @@ public final class InstallerActivity extends Activity {
                 this::onNavBarScrubSettled);
         bottomNavBar.setBackdropBlurSource(sceneLayer);
         bottomNavBar.setOnHideFractionChangedListener(fraction -> syncBottomDockScrollOffset());
-        navScrollHideTracker = InstallerBottomNavScrollHideTracker.forDensity(
+        navScrollHideTracker = BottomNavScrollHideTracker.forDensity(
                 getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(58), Gravity.BOTTOM);
@@ -885,7 +887,7 @@ public final class InstallerActivity extends Activity {
         if (bottomNavBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
             bottomMargin = Math.max(0, mlp.bottomMargin);
         }
-        return InstallerBottomNavScrollHideTracker.computeFullHideTranslationPx(
+        return BottomNavScrollHideTracker.computeFullHideTranslationPx(
                 bottomNavBar.getHeight(), dp(58), bottomMargin, dp(16));
     }
 
@@ -923,7 +925,7 @@ public final class InstallerActivity extends Activity {
                 || deckSwiping
                 || bottomNavBar.isUserInteracting()
                 || isTouchExplorationActive();
-        int maxRange = InstallerBottomNavScrollHideTracker.computeMaxScrollRangePx(scroller);
+        int maxRange = BottomNavScrollHideTracker.computeMaxScrollRangePx(scroller);
         boolean shouldHide = navScrollHideTracker.onScroll(scrollY, maxRange, suppress);
         bottomNavBar.setScrollHidden(shouldHide, true, resolveBottomNavHideTranslationPx());
     }
@@ -935,7 +937,7 @@ public final class InstallerActivity extends Activity {
             if (activeScroller != null) {
                 navScrollHideTracker.reanchor(
                         activeScroller.getScrollY(),
-                        InstallerBottomNavScrollHideTracker.computeMaxScrollRangePx(activeScroller));
+                        BottomNavScrollHideTracker.computeMaxScrollRangePx(activeScroller));
             }
         }
         if (bottomNavBar != null) {
