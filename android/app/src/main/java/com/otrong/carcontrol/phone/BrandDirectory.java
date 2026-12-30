@@ -372,6 +372,8 @@ final class BrandDirectory {
                 "小刀 小刀智行 xiaodao xdaoebike 两轮 电动车 电摩", 9);
         register(map, "benda", GROUP_TWO_WHEEL, "奔达摩托官方车联（浙江拾伍机车）",
                 "奔达 奔达摩托 拾伍机车 benda bendamotor 金吉拉 灰石 拿破仑 黑旗 燎 两轮 摩托 机车", 10);
+        register(map, "sundirohonda", GROUP_TWO_WHEEL, "新大洲本田摩托官方车联（两轮燃油/电动）",
+                "新大洲本田 新大洲 新本 sundiro sundirohonda sdhonda ns125la ns125rx ns150g s07 ugo 两轮 摩托 踏板 电动车 电摩", 11);
 
         return Map.copyOf(map);
     }
@@ -411,7 +413,7 @@ final class BrandDirectory {
     }
 
     private static AutomakerGroup inferGroup(String combined) {
-        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "benda", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀", "奔达")) {
+        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "benda", "sundiro", "sundirohonda", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀", "奔达", "新大洲", "新大洲本田")) {
             return GROUP_TWO_WHEEL;
         }
         if (containsAny(combined, "geely", "lynk", "zeekr", "volvo", "jidu", "jiyue", "polestar", "吉利", "领克", "极氪", "沃尔沃", "极越", "极星")) {
@@ -833,6 +835,7 @@ final class BrandDirectory {
         registerPublished(map, "lincoln", "林肯之道", "com.lincoln.lincolnwaycn");
         registerPublishedTwoWheel(map, "benda", "奔达", "com.benda.motor");
         registerPublished(map, "freelander", "FREELANDER神行者", "com.chery.app.fr");
+        registerPublishedTwoWheel(map, "sundirohonda", "新大洲本田", "com.sundirohonda.app");
         return Map.copyOf(map);
     }
 

@@ -390,7 +390,8 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> false;
         };
         if (BrandConfig.YADEA_NAMESPACE.equals(namespace)
-                || BrandConfig.TAILG_NAMESPACE.equals(namespace)) return switch (command) {
+                || BrandConfig.TAILG_NAMESPACE.equals(namespace)
+                || BrandConfig.SUNDIROHONDA_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
                     ENGINE, ENGINE_OPEN, ENGINE_CLOSE, FIND -> true;
             default -> false;

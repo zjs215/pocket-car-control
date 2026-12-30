@@ -797,7 +797,7 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         VehicleType vType = activeBrand.vehicleType();
-        boolean pureFuelTwoWheel = activeBrand.isPureFuelTwoWheel();
+        boolean pureFuelTwoWheel = activeBrand.usesFuelTwoWheelPresentation(status);
         boolean hasValidMetricsForType = vType.isTwoWheel()
                 ? (pureFuelTwoWheel
                         ? (status.totalKm() != null || status.fuelKm() != null || status.fuelPercent() != null)

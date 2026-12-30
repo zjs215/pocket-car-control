@@ -530,9 +530,10 @@ final class ActionRouter {
     private void scheduleSecondTapPending(AuthorizedTarget authorized, String token, long startedElapsed,
                                           BooleanSupplier entryReady, GalaxyWidgets.RefreshResult result,
                                           JumpRelayActivity relay) {
-        boolean doubleTap = app.brand.requiresDoubleTapConfirm(authorized.action());
-        long timeoutMs = app.brand.secondTapTimeoutMs(authorized.action());
-        long minDelayMs = app.brand.secondTapMinDelayMs(authorized.action());
+        ControlDirection dir = authorized.target() == null ? null : authorized.target().direction();
+        boolean doubleTap = app.brand.requiresDoubleTapConfirm(authorized.action(), dir);
+        long timeoutMs = app.brand.secondTapTimeoutMs(authorized.action(), dir);
+        long minDelayMs = app.brand.secondTapMinDelayMs(authorized.action(), dir);
         String vehicleIdentity = (app.widgets != null && !app.brand.mileageValue.isEmpty())
                 ? app.widgets.liVehicle() : "";
         LiPending pending = new LiPending(
@@ -1508,7 +1509,8 @@ final class ActionRouter {
         DispatchResult sent = executeDispatchControl(authorized);
         recordAuthorizedDispatch(authorized, sent);
         boolean waitPrompt = authorized != null && authorized.action() != null
-                && app.brand.requiresSecondTap(authorized.action());
+                && app.brand.requiresSecondTap(authorized.action(),
+                        authorized.target() == null ? null : authorized.target().direction());
         if (!"dispatched".equals(sent.state()) || !waitPrompt) {
             result.accept(sent.state(), sent.note());
             return;
@@ -2225,7 +2227,8 @@ final class ActionRouter {
         recordAuthorizedDispatch(authorized, sent);
         if ("dispatched".equals(sent.state())
                 && authorized != null && authorized.action() != null
-                && app.brand.requiresSecondTap(authorized.action())) {
+                && app.brand.requiresSecondTap(authorized.action(),
+                        authorized.target() == null ? null : authorized.target().direction())) {
             BooleanSupplier confirmReady = authorized.confirmationSource() != null
                     ? authorized.confirmationSource() : app::isArmed;
             scheduleSecondTapPending(authorized, "", started, confirmReady,
@@ -2815,7 +2818,7 @@ final class ActionRouter {
         ForegroundLaunchPolicy.ClickTargetKind clickKind = app.widgets == null
                 ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
                 : app.widgets.lastClickTargetKind();
-        if (!app.brand.requiresSecondTap(action)) {
+        if (!app.brand.requiresSecondTap(action, target == null ? null : target.direction())) {
             if (ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
                     foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE, clickKind)) {
                 supplement(relay, app.brand.packageName, externalCarApp(), action);
@@ -2996,7 +2999,8 @@ final class ActionRouter {
                 DispatchResult sent = clickAuthorized(authorized, actual, meta.function(), meta.exclusive(),
                         policy.effectiveForegroundLaunch(), policy.officialAppConfirm(),
                         slot.canDisableInAuthSettings(), relay);
-                if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(slot.action())) {
+                if ("dispatched".equals(sent.state())
+                        && app.brand.requiresSecondTap(slot.action(), slot.expectedDirection())) {
                     jump.record("已点按组件，等待官方组件确认");
                     scheduleSecondTapPending(authorized, wearRequest == null ? "" : wearRequest.token(), started,
                             () -> jump.owns(relay) && relay.canLaunch() && jump.controlScreenMatches()
@@ -3492,7 +3496,7 @@ final class ActionRouter {
             }
         }
 
-        if (!app.brand.requiresSecondTap(slot.action())) {
+        if (!app.brand.requiresSecondTap(slot.action(), slot.expectedDirection())) {
             String fn = (meta != null && meta.function() != null && !meta.function().isEmpty())
                     ? meta.function() : slot.action().id;
             boolean excl = meta == null || meta.exclusive();

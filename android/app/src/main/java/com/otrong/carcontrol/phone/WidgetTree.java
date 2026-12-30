@@ -344,7 +344,7 @@ final class WidgetTree {
         String trimmed = raw.trim();
         return !trimmed.isEmpty() && !isTimeLoadingText(trimmed)
                 && trimmed.matches(
-                        ".*(指令执行(完成|失败|超时)|再次点击|再[点按]一次|确认.*安全|不支持远程|(开启|关闭|打开|解锁|上锁|闭锁|寻车|操作)(成功|失败|超时|完成)).*");
+                        ".*(指令执行(完成|失败|超时)|指令已(发送|下发)|再次点击|再[点按]一次|确认.*安全|不支持远程|无法(设防|撤防|解防|寻车|解锁|上锁|操作)|网络异常.*(重试|检查网络)|服务已过期|(开启|关闭|打开|解锁|上锁|闭锁|设防|撤防|解防|寻车|操作)(成功|失败|超时|完成)).*");
     }
 
     static boolean shouldTreatAsExternalTransientTip(boolean ownerContainerActive,
@@ -734,9 +734,9 @@ final class WidgetTree {
                 && isAnimatedLoadingDrawable(iv.getDrawable())) {
             return true;
         }
-        if (config.contentDescriptionFallback) {
-            View labelNode = (model.labelView() == null || model.labelView().isEmpty())
-                    ? slot : named(slot, model.labelView());
+        boolean hasExplicitLabelView = model.labelView() != null && !model.labelView().isEmpty();
+        if (config.contentDescriptionFallback || hasExplicitLabelView) {
+            View labelNode = !hasExplicitLabelView ? slot : named(slot, model.labelView());
             if (isSlotActionLoadingText(text(labelNode))) {
                 return true;
             }
@@ -746,7 +746,7 @@ final class WidgetTree {
 
     static boolean isSlotActionLoadingText(String raw) {
         return raw != null && raw.trim().matches(
-                "(?i)^(处理中|执行中|加载中|请求中|指令发送中|指令下发中|正在刷新|正在刷新车况|refreshing|loading)$");
+                "(?i)^(处理中|执行中|加载中|请求中|指令发送中|指令下发中|正在刷新|正在刷新车况|refreshing|loading)(?:…|\\.{1,3})?$");
     }
 
     private WidgetReadings.Energy energy(View root, String containerName, String barName) {
@@ -1164,6 +1164,7 @@ final class WidgetTree {
                 + "|" + firstVisiblePackIdentityText(root, config.pack.batteries())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.fuels())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.fuelPercentFields())
+                + "|" + packIdentityText(root, config.pack.fuelTotal())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.charges())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.times())
                 + (slotLabelText == null || slotLabelText.isEmpty() ? "" : "|lbl=" + slotLabelText);
@@ -1257,6 +1258,9 @@ final class WidgetTree {
             if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
         }
         for (String field : config.pack.fuels()) {
+            if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
+        }
+        for (String field : config.pack.fuelPercentFields()) {
             if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
         }
         return false;
@@ -1429,6 +1433,7 @@ final class WidgetTree {
                 || entry.equals(config.pack.totalLabel()) || entry.equals(config.pack.motion())
                 || config.pack.electrics().contains(entry) || config.pack.batteries().contains(entry)
                 || config.pack.fuels().contains(entry) || config.pack.fuelPercentFields().contains(entry)
+                || entry.equals(config.pack.fuelTotal())
                 || config.pack.charges().contains(entry) || config.pack.times().contains(entry))) {
             return true;
         }
