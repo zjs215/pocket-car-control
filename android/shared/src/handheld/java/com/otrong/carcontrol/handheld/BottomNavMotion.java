@@ -51,6 +51,11 @@ public final class BottomNavMotion {
         return raw;
     }
 
+    public int resolveTappedIndex(float x, int width, int padding, int gap, boolean rtl) {
+        float position = mapTouchXToLensPosition(x, width, padding, gap, rtl);
+        return Math.max(0, Math.min(tabCount - 1, Math.round(position)));
+    }
+
     public static boolean shouldEnterBarScrub(float dx, float dy, int touchSlopPx) {
         float minHorizontal = Math.max(8f, (float) touchSlopPx);
         return Math.abs(dx) >= minHorizontal && Math.abs(dx) >= Math.abs(dy) * 0.85f;

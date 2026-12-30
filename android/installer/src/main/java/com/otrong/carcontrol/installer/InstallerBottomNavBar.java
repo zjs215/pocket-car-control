@@ -1,9 +1,5 @@
 package com.otrong.carcontrol.installer;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.TimeInterpolator;
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -11,31 +7,20 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.RuntimeShader;
 import android.graphics.Typeface;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
-import android.view.MotionEvent;
-import android.view.VelocityTracker;
 import android.view.View;
-import android.view.ViewConfiguration;
-import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
-import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
-import android.view.animation.PathInterpolator;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.handheld.BackdropBlurView;
 import com.otrong.carcontrol.handheld.BottomNavGlass;
 import com.otrong.carcontrol.handheld.BottomNavMotion;
+import com.otrong.carcontrol.handheld.SlidingTabBar;
 import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.handheld.StadiumChromeDrawable;
 
@@ -44,52 +29,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/**
- * Pure-Java HyperOS / MIUIX floating capsule 2-tab frosted-glass bottom navigation bar
- * ({@code 手机 · 穿戴}) for {@code 车控安装助手}, aligned 1-to-1 with {@code MiuixNavigationBar}
- * (PR #422 + PR #438) in {@code 口袋车控}:
- * <ul>
- *   <li><b>Live frosted-glass outer bar</b>: {@link BackdropBlurView}
- *       sampling {@code sceneLayer} with concentric {@code 29dp} full-stadium capsule corners and
- *       top-lit specular glass rim.</li>
- *   <li><b>Decoupled tap &amp; page-swipe translucent-blue capsule ({@code lift == 0})</b>: tapping
- *       a tab or swiping the upper 2-tab deck stays on the frosted translucent-blue capsule with
- *       elastic horizontal jelly stretch and {@link Canvas#clipOutPath(Path)} real-time dual-tone
- *       vector icon &amp; label clipping (never flashing transparent).</li>
- *   <li><b>1:1 bottom-bar drag &amp; 185ms hold Liquid-Glass droplet lens</b>: scrubbing on the bar
- *       inflates the floating convex water-droplet lens (API 33+ AGSL {@link RuntimeShader}
- *       meniscus refraction &amp; dispersion, API 31–32 live magnified backdrop droplet, API 28–30
- *       tinted droplet fallback), driving {@link InstallerTwoTabDeck} 1:1 in real time and
- *       cross-fading smoothly back on release.</li>
- * </ul>
- */
-final class InstallerBottomNavBar extends FrameLayout {
-    interface ScrubPositionListener {
-        void onBarScrubPositionChanged(float lensPosition);
-    }
-
-    interface HideFractionListener {
-        void onHideFractionChanged(float hideFraction);
-    }
-
+/** Installer-specific appearance, update badges and accessible tabs for the two-page deck. */
+final class InstallerBottomNavBar extends SlidingTabBar<InstallerActivity.WorkspaceTab> {
     static final int TAB_COUNT = InstallerTwoTabDeck.TAB_COUNT;
     private static final InstallerActivity.WorkspaceTab[] TABS = InstallerActivity.WorkspaceTab.values();
-    static final BottomNavMotion MOTION = new BottomNavMotion(TAB_COUNT, 0.08f, 0.06f);
+    static final BottomNavMotion MOTION = new BottomNavMotion(TABS.length, 0.08f, 0.06f);
     private final Paint.FontMetrics labelMetrics = new Paint.FontMetrics();
 
-    static final long TAP_GLIDE_DURATION_MS = 235L;
-    static final long PRESS_HOLD_SCRUB_DELAY_MS = 185L;
-    static final long SCROLL_HIDE_DURATION_MS = 235L;
-    static final long SCROLL_SHOW_DURATION_MS = 215L;
-    private static final TimeInterpolator SCROLL_HIDE_INTERPOLATOR =
-            new PathInterpolator(0.32f, 0f, 0.20f, 1f);
-    private static final TimeInterpolator SCROLL_SHOW_INTERPOLATOR =
-            new PathInterpolator(0.18f, 0.90f, 0.24f, 1f);
-
     private final InstallerUiKit uiKit;
-    private final Consumer<InstallerActivity.WorkspaceTab> onTabTapped;
-    private final ScrubPositionListener onBarScrubPositionChanged;
-    private final Consumer<InstallerActivity.WorkspaceTab> onTabScrubSettled;
     private final String phoneShortLabel;
     private final String wearShortLabel;
     private final String phoneAccessibilityBase;
@@ -105,15 +52,11 @@ final class InstallerBottomNavBar extends FrameLayout {
             new EnumMap<>(InstallerActivity.WorkspaceTab.class);
     private final boolean[] badgeFlags = new boolean[TAB_COUNT];
 
-    private final int innerPadPx;
-    private final int cellGapPx;
-    private final int cellHeightPx;
     private final int outerCapsuleRadiusPx;
     private final int iconSizePx;
     private final int labelTopGapPx;
     private final float labelTextSizePx;
     private final float badgeRadiusPx;
-    private final int touchSlopPx;
 
     private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cutoutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -121,73 +64,10 @@ final class InstallerBottomNavBar extends FrameLayout {
     private final RectF scratchRect = new RectF();
     private final Path scratchPath = new Path();
     private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float[] lensGeometry = new float[5]; // left, top, right, bottom, radius
     private final Typeface regularLabelTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Typeface boldLabelTypeface = Typeface.create("sans-serif-medium", Typeface.BOLD);
 
-    private InstallerActivity.WorkspaceTab selectedTab = InstallerActivity.WorkspaceTab.PHONE;
-    private float scrollPosition = 0f;
-    private float lensPosition = 0f;
-    private float touchLiftProgress = 0f;
-    private float tapGlideStretchFactor = 0f;
-    private float velocityStretchFactor = 0f;
     private InstallerMiuixPrimitives.Palette activePalette;
-
-    // Touch & scrubbing state
-    private float downX;
-    private float downY;
-    private boolean touchDownActive;
-    private boolean isScrubbing;
-    private boolean draggedHorizontally;
-    private float maxHorizontalDisplacementPx;
-    private int touchStartTabIndex = 0;
-    private int downTabIndex = 0;
-    private boolean forwardingBarScrub;
-    private int activeHapticDetentIndex = 0;
-    private int settlingScrubTargetIndex = -1;
-    private long lastMoveUptimeMs;
-    private VelocityTracker velocityTracker;
-    private ValueAnimator liftAnimator;
-    private ValueAnimator holdGlideAnimator;
-    private ValueAnimator scrubSettleAnimator;
-    private ValueAnimator tapGlideAnimator;
-    private ValueAnimator scrollHideAnimator;
-    private HideFractionListener onHideFractionChanged = f -> {};
-    private boolean scrollHidden;
-    private float hideFraction;
-    private int activeHideTranslationPx;
-    private boolean stretchDecayPosted;
-
-    private final Runnable pressHoldScrubRunnable = () -> {
-        if (!touchDownActive || isScrubbing || getWidth() <= 0) return;
-        enterBarScrub(downX, true);
-    };
-
-    private final Runnable stretchDecayRunnable = new Runnable() {
-        @Override
-        public void run() {
-            stretchDecayPosted = false;
-            if (velocityStretchFactor <= 0.002f) {
-                if (velocityStretchFactor != 0f) {
-                    velocityStretchFactor = 0f;
-                    syncLensVisuals();
-                }
-                return;
-            }
-            long now = SystemClock.uptimeMillis();
-            if (!touchDownActive || now - lastMoveUptimeMs > 20L) {
-                velocityStretchFactor *= 0.78f;
-                if (velocityStretchFactor < 0.002f) {
-                    velocityStretchFactor = 0f;
-                }
-                syncLensVisuals();
-            }
-            if (velocityStretchFactor > 0.002f && isAttachedToWindow()) {
-                stretchDecayPosted = true;
-                postOnAnimation(this);
-            }
-        }
-    };
 
     InstallerBottomNavBar(
             Context context,
@@ -199,21 +79,13 @@ final class InstallerBottomNavBar extends FrameLayout {
             Consumer<InstallerActivity.WorkspaceTab> onTabTapped,
             ScrubPositionListener onBarScrubPositionChanged,
             Consumer<InstallerActivity.WorkspaceTab> onTabScrubSettled) {
-        super(context);
+        super(context, TABS, MOTION, onTabTapped, onBarScrubPositionChanged, onTabScrubSettled);
         this.uiKit = Objects.requireNonNull(uiKit, "uiKit");
         this.phoneShortLabel = phoneShortLabel == null ? "手机" : phoneShortLabel;
         this.wearShortLabel = wearShortLabel == null ? "穿戴" : wearShortLabel;
         this.phoneAccessibilityBase = phoneAccessibilityBase == null ? this.phoneShortLabel : phoneAccessibilityBase;
         this.wearAccessibilityBase = wearAccessibilityBase == null ? this.wearShortLabel : wearAccessibilityBase;
-        this.onTabTapped = onTabTapped == null ? tab -> {} : onTabTapped;
-        this.onBarScrubPositionChanged = onBarScrubPositionChanged == null
-                ? pos -> {} : onBarScrubPositionChanged;
-        this.onTabScrubSettled = onTabScrubSettled == null ? this.onTabTapped : onTabScrubSettled;
-
         this.activePalette = uiKit.palette();
-        this.innerPadPx = uiKit.dp(5);
-        this.cellGapPx = uiKit.dp(4);
-        this.cellHeightPx = uiKit.dp(48);
         // Concentric full-stadium outer bar radius: 24dp inner semicircle + 5dp padding = 29dp
         this.outerCapsuleRadiusPx = uiKit.dp(29);
         this.iconSizePx = uiKit.dp(20);
@@ -221,7 +93,6 @@ final class InstallerBottomNavBar extends FrameLayout {
         this.labelTextSizePx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, 11.5f, context.getResources().getDisplayMetrics());
         this.badgeRadiusPx = uiKit.dpF(3.2f);
-        this.touchSlopPx = ViewConfiguration.get(context).getScaledTouchSlop();
 
         setElevation(uiKit.dp(12));
         setOutlineProvider(new ViewOutlineProvider() {
@@ -283,29 +154,6 @@ final class InstallerBottomNavBar extends FrameLayout {
         });
     }
 
-    @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        ViewParent parent = getParent();
-        if (parent instanceof ViewGroup vg) {
-            vg.setClipChildren(false);
-        }
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        removeCallbacks(pressHoldScrubRunnable);
-        removeCallbacks(stretchDecayRunnable);
-        stretchDecayPosted = false;
-        if (scrollHideAnimator != null) {
-            scrollHideAnimator.cancel();
-            scrollHideAnimator = null;
-        }
-        cancelAnimators();
-        recycleVelocityTracker();
-        super.onDetachedFromWindow();
-    }
-
     private InstallerMiuixPrimitives.Palette safePalette() {
         return activePalette != null ? activePalette : uiKit.palette();
     }
@@ -327,109 +175,13 @@ final class InstallerBottomNavBar extends FrameLayout {
         syncLensVisuals();
     }
 
-    void invalidateBackdropBlur() {
+    @Override
+    public void invalidateBackdropBlur() {
         if (getVisibility() != View.VISIBLE || isFullyScrollHidden()) return;
         if (backdropBlurView.isLiveBlurActive()) {
             backdropBlurView.invalidate();
         }
         navGlass.invalidateLens();
-    }
-
-    void setOnHideFractionChangedListener(HideFractionListener listener) {
-        this.onHideFractionChanged = listener == null ? f -> {} : listener;
-    }
-
-    boolean isUserInteracting() {
-        return touchDownActive
-                || isScrubbing
-                || (holdGlideAnimator != null && holdGlideAnimator.isRunning())
-                || (scrubSettleAnimator != null && scrubSettleAnimator.isRunning());
-    }
-
-    boolean isScrollHidden() {
-        return scrollHidden;
-    }
-
-    float hideFraction() {
-        return hideFraction;
-    }
-
-    boolean isFullyScrollHidden() {
-        return scrollHidden && hideFraction >= 0.999f;
-    }
-
-    void refreshHideTranslationPx(int fullHideTranslationPx) {
-        this.activeHideTranslationPx = Math.max(0, fullHideTranslationPx);
-        if (hideFraction > 0f) {
-            setTranslationY(hideFraction * this.activeHideTranslationPx);
-            onHideFractionChanged.onHideFractionChanged(hideFraction);
-        }
-    }
-
-    void setScrollHidden(boolean hidden, boolean animate, int fullHideTranslationPx) {
-        if (hidden && isUserInteracting()) {
-            return;
-        }
-        this.activeHideTranslationPx = Math.max(0, fullHideTranslationPx);
-        float target = hidden ? 1f : 0f;
-        if (this.scrollHidden == hidden) {
-            if ((scrollHideAnimator == null || !scrollHideAnimator.isRunning())
-                    && Math.abs(hideFraction - target) > 0.002f) {
-                applyHideFraction(target);
-            } else if (hidden && (scrollHideAnimator == null || !scrollHideAnimator.isRunning())) {
-                setTranslationY(this.activeHideTranslationPx);
-            }
-            return;
-        }
-        this.scrollHidden = hidden;
-        setImportantForAccessibility(hidden
-                ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        if (scrollHideAnimator != null) {
-            scrollHideAnimator.cancel();
-            scrollHideAnimator = null;
-        }
-        float distance = Math.abs(target - hideFraction);
-        if (!animate || !isAttachedToWindow() || getVisibility() != View.VISIBLE || distance < 0.002f) {
-            applyHideFraction(target);
-            return;
-        }
-        long baseDuration = hidden ? SCROLL_HIDE_DURATION_MS : SCROLL_SHOW_DURATION_MS;
-        long duration = Math.max(90L, Math.round(baseDuration * distance));
-        ValueAnimator animator = ValueAnimator.ofFloat(hideFraction, target);
-        animator.setDuration(duration);
-        animator.setInterpolator(hidden ? SCROLL_HIDE_INTERPOLATOR : SCROLL_SHOW_INTERPOLATOR);
-        animator.addUpdateListener(a -> applyHideFraction((Float) a.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            private boolean cancelled;
-
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                cancelled = true;
-            }
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (scrollHideAnimator == animation) {
-                    scrollHideAnimator = null;
-                }
-                if (!cancelled) {
-                    applyHideFraction(target);
-                }
-            }
-        });
-        scrollHideAnimator = animator;
-        animator.start();
-    }
-
-    private void applyHideFraction(float fraction) {
-        float clamped = Math.max(0f, Math.min(1f, fraction));
-        this.hideFraction = clamped;
-        setTranslationY(clamped * activeHideTranslationPx);
-        onHideFractionChanged.onHideFractionChanged(clamped);
-        if (clamped < 0.999f) {
-            invalidateBackdropBlur();
-        }
     }
 
     void setTabBadge(int index, boolean hasBadge) {
@@ -479,60 +231,13 @@ final class InstallerBottomNavBar extends FrameLayout {
             @Override
             public boolean performAccessibilityAction(View host, int action, Bundle args) {
                 if (action == AccessibilityNodeInfo.ACTION_CLICK && isEnabled()) {
-                    if (selectedTab != tab) {
-                        float span = Math.abs(InstallerTwoTabDeck.tabIndex(tab) - lensPosition);
-                        selectedTab = tab;
-                        refreshAccessibilitySelection();
-                        triggerTapGlideStretch(span);
-                        onTabTapped.accept(tab);
-                    }
+                    selectFromAccessibility(tab);
                     return true;
                 }
                 return super.performAccessibilityAction(host, action, args);
             }
         });
         return cell;
-    }
-
-    void setSelectedTab(InstallerActivity.WorkspaceTab tab) {
-        InstallerActivity.WorkspaceTab next = tab == null ? InstallerActivity.WorkspaceTab.PHONE : tab;
-        this.selectedTab = next;
-        if (getWidth() <= 0 && !isScrubbing) {
-            float idx = InstallerTwoTabDeck.tabIndex(next);
-            this.scrollPosition = idx;
-            this.lensPosition = idx;
-        }
-        refreshAccessibilitySelection();
-        syncLensVisuals();
-    }
-
-    void setScrollPosition(float position) {
-        float clamped = Math.max(0f, Math.min(TAB_COUNT - 1f, position));
-        this.scrollPosition = clamped;
-        InstallerActivity.WorkspaceTab nearest = InstallerTwoTabDeck.tabAt(Math.round(clamped));
-        this.selectedTab = nearest;
-        refreshAccessibilitySelection();
-
-        if (BottomNavMotion.shouldIgnoreDeckPositionEcho(
-                isScrubbing,
-                forwardingBarScrub,
-                scrubSettleAnimator != null && scrubSettleAnimator.isRunning(),
-                settlingScrubTargetIndex,
-                clamped)) {
-            invalidateBackdropBlur();
-            return;
-        }
-        if (scrubSettleAnimator != null && scrubSettleAnimator.isRunning()) {
-            scrubSettleAnimator.cancel();
-            settlingScrubTargetIndex = -1;
-        }
-        this.lensPosition = clamped;
-        syncLensVisuals();
-        invalidateBackdropBlur();
-    }
-
-    InstallerActivity.WorkspaceTab selectedTab() {
-        return selectedTab;
     }
 
     @Override
@@ -545,424 +250,6 @@ final class InstallerBottomNavBar extends FrameLayout {
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
         navGlass.layoutLens(right - left, bottom - top);
-    }
-
-    @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-        syncLensVisuals();
-    }
-
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (scrollHidden && hideFraction > 0.35f) {
-            return false;
-        }
-        return super.dispatchTouchEvent(ev);
-    }
-
-    @Override
-    public boolean onInterceptTouchEvent(MotionEvent ev) {
-        if (!isEnabled() || getVisibility() != View.VISIBLE) {
-            return super.onInterceptTouchEvent(ev);
-        }
-        return true;
-    }
-
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        if (!isEnabled() || getVisibility() != View.VISIBLE || getWidth() <= 0) {
-            return super.onTouchEvent(event);
-        }
-        int action = event.getActionMasked();
-        switch (action) {
-            case MotionEvent.ACTION_DOWN -> {
-                if (scrubSettleAnimator != null && scrubSettleAnimator.isRunning()) {
-                    scrubSettleAnimator.cancel();
-                    settlingScrubTargetIndex = -1;
-                }
-                if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
-                    holdGlideAnimator.cancel();
-                }
-                if (tapGlideAnimator != null && tapGlideAnimator.isRunning()) {
-                    tapGlideAnimator.cancel();
-                    tapGlideStretchFactor = 0f;
-                }
-                removeCallbacks(pressHoldScrubRunnable);
-                recycleVelocityTracker();
-                velocityTracker = VelocityTracker.obtain();
-                velocityTracker.addMovement(event);
-
-                touchDownActive = true;
-                isScrubbing = false;
-                draggedHorizontally = false;
-                maxHorizontalDisplacementPx = 0f;
-                downX = event.getX();
-                downY = event.getY();
-                lastMoveUptimeMs = event.getEventTime();
-
-                touchStartTabIndex = InstallerTwoTabDeck.tabIndex(selectedTab);
-                downTabIndex = InstallerTwoTabDeck.tabIndex(
-                        resolveTappedTab(downX, getWidth(), innerPadPx, cellGapPx, isRtl()));
-                activeHapticDetentIndex = touchStartTabIndex;
-                postDelayed(pressHoldScrubRunnable, PRESS_HOLD_SCRUB_DELAY_MS);
-                return true;
-            }
-            case MotionEvent.ACTION_MOVE -> {
-                if (!touchDownActive) return false;
-                if (velocityTracker != null) {
-                    velocityTracker.addMovement(event);
-                }
-                float x = event.getX();
-                float y = event.getY();
-                float dx = x - downX;
-                float dy = y - downY;
-                maxHorizontalDisplacementPx = Math.max(maxHorizontalDisplacementPx, Math.abs(dx));
-                boolean crossedScrubSlop = BottomNavMotion.shouldEnterBarScrub(dx, dy, touchSlopPx);
-                if (!isScrubbing && crossedScrubSlop) {
-                    removeCallbacks(pressHoldScrubRunnable);
-                    draggedHorizontally = true;
-                    enterBarScrub(x, false);
-                }
-                if (isScrubbing) {
-                    if (!draggedHorizontally && crossedScrubSlop) {
-                        draggedHorizontally = true;
-                    }
-                    if (!draggedHorizontally) {
-                        return true;
-                    }
-                    if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
-                        holdGlideAnimator.cancel();
-                    }
-                    lastMoveUptimeMs = event.getEventTime();
-                    float targetPos = MOTION.mapTouchXToLensPosition(
-                            x, getWidth(), innerPadPx, cellGapPx, isRtl());
-                    lensPosition = lensPosition + (targetPos - lensPosition) * 0.80f;
-                    if (Math.abs(targetPos - lensPosition) < 0.003f) {
-                        lensPosition = targetPos;
-                    }
-
-                    if (velocityTracker != null) {
-                        velocityTracker.computeCurrentVelocity(1000);
-                        float vx = velocityTracker.getXVelocity();
-                        float cellW = MOTION.computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
-                        float targetStretch = BottomNavMotion.computeVelocityStretchFactor(vx, cellW);
-                        velocityStretchFactor = velocityStretchFactor
-                                + (targetStretch - velocityStretchFactor) * 0.46f;
-                        scheduleStretchDecay();
-                    }
-
-                    int nextDetent = MOTION.resolveHapticDetentTab(lensPosition, activeHapticDetentIndex);
-                    if (nextDetent != activeHapticDetentIndex) {
-                        activeHapticDetentIndex = nextDetent;
-                        fireTickHaptic();
-                    }
-                    notifyBarScrubPosition(lensPosition);
-                    syncLensVisuals();
-                }
-                return true;
-            }
-            case MotionEvent.ACTION_UP -> {
-                if (!touchDownActive) return false;
-                touchDownActive = false;
-                removeCallbacks(pressHoldScrubRunnable);
-                maxHorizontalDisplacementPx = Math.max(
-                        maxHorizontalDisplacementPx, Math.abs(event.getX() - downX));
-                boolean holdGlideWasRunning = holdGlideAnimator != null && holdGlideAnimator.isRunning();
-                if (holdGlideWasRunning) {
-                    holdGlideAnimator.cancel();
-                }
-
-                float vx = 0f;
-                if (velocityTracker != null) {
-                    velocityTracker.addMovement(event);
-                    velocityTracker.computeCurrentVelocity(1000);
-                    vx = isRtl() ? -velocityTracker.getXVelocity() : velocityTracker.getXVelocity();
-                }
-                recycleVelocityTracker();
-
-                if (!isScrubbing) {
-                    InstallerActivity.WorkspaceTab tapped = resolveTappedTab(
-                            event.getX(), getWidth(), innerPadPx, cellGapPx, isRtl());
-                    if (touchLiftProgress > 0.004f) {
-                        animateTouchLiftTo(0f, 180L);
-                    }
-                    int tappedIndex = InstallerTwoTabDeck.tabIndex(tapped);
-                    boolean unsettledAtTarget = Math.abs(tappedIndex - lensPosition) > 0.01f
-                            || Math.abs(tappedIndex - scrollPosition) > 0.01f;
-                    if (tapped != selectedTab || unsettledAtTarget) {
-                        boolean tabChanged = tapped != selectedTab;
-                        float span = Math.max(1f, Math.abs(tappedIndex - lensPosition));
-                        selectedTab = tapped;
-                        refreshAccessibilitySelection();
-                        if (tabChanged) {
-                            triggerTapGlideStretch(span);
-                            fireTickHaptic();
-                        }
-                        onTabTapped.accept(tapped);
-                    }
-                } else {
-                    isScrubbing = false;
-                    float cellW = MOTION.computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
-                    float stepPx = Math.max(1f, cellW + cellGapPx);
-                    int releaseTabIndex = InstallerTwoTabDeck.tabIndex(
-                            resolveTappedTab(event.getX(), getWidth(), innerPadPx, cellGapPx, isRtl()));
-                    int targetIndex = MOTION.resolveReleaseSettleTabIndex(
-                            touchStartTabIndex,
-                            downTabIndex,
-                            releaseTabIndex,
-                            lensPosition,
-                            draggedHorizontally,
-                            holdGlideWasRunning,
-                            maxHorizontalDisplacementPx,
-                            cellW,
-                            vx / stepPx);
-                    if (targetIndex != activeHapticDetentIndex) {
-                        activeHapticDetentIndex = targetIndex;
-                        fireTickHaptic();
-                    }
-                    InstallerActivity.WorkspaceTab settledTab = InstallerTwoTabDeck.tabAt(targetIndex);
-                    selectedTab = settledTab;
-                    refreshAccessibilitySelection();
-                    startScrubSettleAnimation(targetIndex, settledTab);
-                }
-                return true;
-            }
-            case MotionEvent.ACTION_CANCEL -> {
-                boolean wasScrubbing = isScrubbing;
-                touchDownActive = false;
-                isScrubbing = false;
-                draggedHorizontally = false;
-                removeCallbacks(pressHoldScrubRunnable);
-                if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
-                    holdGlideAnimator.cancel();
-                }
-                recycleVelocityTracker();
-                if (wasScrubbing
-                        || touchLiftProgress > 0.004f
-                        || Math.abs(lensPosition - Math.round(lensPosition)) > 0.01f) {
-                    int targetIndex = Math.max(0, Math.min(TAB_COUNT - 1, Math.round(lensPosition)));
-                    InstallerActivity.WorkspaceTab settledTab = InstallerTwoTabDeck.tabAt(targetIndex);
-                    selectedTab = settledTab;
-                    refreshAccessibilitySelection();
-                    startScrubSettleAnimation(targetIndex, settledTab);
-                }
-                return true;
-            }
-            default -> {
-                return super.onTouchEvent(event);
-            }
-        }
-    }
-
-    private void notifyBarScrubPosition(float currentLensPos) {
-        forwardingBarScrub = true;
-        try {
-            onBarScrubPositionChanged.onBarScrubPositionChanged(currentLensPos);
-        } finally {
-            forwardingBarScrub = false;
-        }
-    }
-
-    private void enterBarScrub(float currentTouchX, boolean animateGlideToFinger) {
-        isScrubbing = true;
-        ViewParent parent = getParent();
-        if (parent != null) {
-            parent.requestDisallowInterceptTouchEvent(true);
-        }
-        animateTouchLiftTo(1f, 145L);
-        float targetPos = MOTION.mapTouchXToLensPosition(
-                currentTouchX, getWidth(), innerPadPx, cellGapPx, isRtl());
-        int nextDetent = MOTION.resolveHapticDetentTab(targetPos, activeHapticDetentIndex);
-        if (nextDetent != activeHapticDetentIndex) {
-            activeHapticDetentIndex = nextDetent;
-            fireTickHaptic();
-        }
-        if (animateGlideToFinger && Math.abs(targetPos - lensPosition) > 0.08f) {
-            if (holdGlideAnimator != null) {
-                holdGlideAnimator.cancel();
-            }
-            float startPos = lensPosition;
-            holdGlideAnimator = ValueAnimator.ofFloat(0f, 1f);
-            holdGlideAnimator.setDuration(140L);
-            holdGlideAnimator.setInterpolator(new DecelerateInterpolator(1.6f));
-            holdGlideAnimator.addUpdateListener(anim -> {
-                if (!isScrubbing) {
-                    anim.cancel();
-                    return;
-                }
-                float t = (float) anim.getAnimatedValue();
-                lensPosition = startPos + (targetPos - startPos) * t;
-                notifyBarScrubPosition(lensPosition);
-                syncLensVisuals();
-            });
-            holdGlideAnimator.start();
-        } else {
-            lensPosition = targetPos;
-            notifyBarScrubPosition(lensPosition);
-            syncLensVisuals();
-        }
-    }
-
-    private void animateTouchLiftTo(float target, long durationMs) {
-        if (liftAnimator != null) {
-            liftAnimator.cancel();
-        }
-        float start = touchLiftProgress;
-        if (Math.abs(target - start) < 0.004f) {
-            touchLiftProgress = target;
-            syncLensVisuals();
-            return;
-        }
-        liftAnimator = ValueAnimator.ofFloat(start, target);
-        liftAnimator.setDuration(durationMs);
-        liftAnimator.setInterpolator(target > start
-                ? new OvershootInterpolator(1.12f)
-                : new DecelerateInterpolator(1.5f));
-        liftAnimator.addUpdateListener(anim -> {
-            touchLiftProgress = Math.max(0f, Math.min(1.06f, (float) anim.getAnimatedValue()));
-            syncLensVisuals();
-        });
-        liftAnimator.start();
-    }
-
-    private void triggerTapGlideStretch(float tabDistance) {
-        if (tapGlideAnimator != null) {
-            tapGlideAnimator.cancel();
-        }
-        float clampedSpan = Math.max(1f, Math.min(2f, tabDistance));
-        tapGlideAnimator = ValueAnimator.ofFloat(0f, 1f);
-        tapGlideAnimator.setDuration(TAP_GLIDE_DURATION_MS);
-        tapGlideAnimator.addUpdateListener(anim -> {
-            float t = (float) anim.getAnimatedValue();
-            tapGlideStretchFactor = BottomNavMotion.computeTapGlideStretch(t, clampedSpan);
-            syncLensVisuals();
-        });
-        tapGlideAnimator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                tapGlideStretchFactor = 0f;
-            }
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                tapGlideStretchFactor = 0f;
-                syncLensVisuals();
-            }
-        });
-        tapGlideAnimator.start();
-    }
-
-    private void startScrubSettleAnimation(int targetTabIndex, InstallerActivity.WorkspaceTab settledTab) {
-        if (liftAnimator != null) {
-            liftAnimator.cancel();
-        }
-        if (scrubSettleAnimator != null) {
-            scrubSettleAnimator.cancel();
-        }
-        float startPos = lensPosition;
-        float startLift = effectiveLiftProgress();
-        float startStretch = velocityStretchFactor;
-        float endPos = Math.max(0, Math.min(TAB_COUNT - 1, targetTabIndex));
-        settlingScrubTargetIndex = targetTabIndex;
-
-        scrubSettleAnimator = ValueAnimator.ofFloat(0f, 1f);
-        scrubSettleAnimator.setDuration(225L);
-        DecelerateInterpolator posEase = new DecelerateInterpolator(1.85f);
-        DecelerateInterpolator liftEase = new DecelerateInterpolator(1.45f);
-        scrubSettleAnimator.addUpdateListener(anim -> {
-            float raw = (float) anim.getAnimatedValue();
-            float pT = posEase.getInterpolation(raw);
-            float lT = liftEase.getInterpolation(raw);
-            lensPosition = startPos + (endPos - startPos) * pT;
-            touchLiftProgress = startLift * (1f - lT);
-            velocityStretchFactor = startStretch * (1f - pT);
-            notifyBarScrubPosition(lensPosition);
-            syncLensVisuals();
-        });
-        scrubSettleAnimator.addListener(new AnimatorListenerAdapter() {
-            private boolean canceled;
-
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                canceled = true;
-                settlingScrubTargetIndex = -1;
-            }
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                settlingScrubTargetIndex = -1;
-                if (!canceled) {
-                    lensPosition = endPos;
-                    scrollPosition = endPos;
-                    touchLiftProgress = 0f;
-                    velocityStretchFactor = 0f;
-                    notifyBarScrubPosition(endPos);
-                    onTabScrubSettled.accept(settledTab);
-                    syncLensVisuals();
-                }
-            }
-        });
-        scrubSettleAnimator.start();
-    }
-
-    private void scheduleStretchDecay() {
-        if (!stretchDecayPosted && velocityStretchFactor > 0.002f && isAttachedToWindow()) {
-            stretchDecayPosted = true;
-            postOnAnimation(stretchDecayRunnable);
-        }
-    }
-
-    private void cancelAnimators() {
-        if (liftAnimator != null) {
-            liftAnimator.cancel();
-            liftAnimator = null;
-        }
-        if (holdGlideAnimator != null) {
-            holdGlideAnimator.cancel();
-            holdGlideAnimator = null;
-        }
-        if (scrubSettleAnimator != null) {
-            scrubSettleAnimator.cancel();
-            scrubSettleAnimator = null;
-        }
-        if (tapGlideAnimator != null) {
-            tapGlideAnimator.cancel();
-            tapGlideAnimator = null;
-        }
-        tapGlideStretchFactor = 0f;
-    }
-
-    private void recycleVelocityTracker() {
-        if (velocityTracker != null) {
-            velocityTracker.recycle();
-            velocityTracker = null;
-        }
-    }
-
-    private void fireTickHaptic() {
-        try {
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private boolean isRtl() {
-        return getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-    }
-
-    private float effectiveLiftProgress() {
-        return Math.max(0f, Math.min(1f, touchLiftProgress));
-    }
-
-    private float effectiveStretchFactor() {
-        if (isScrubbing || (scrubSettleAnimator != null && scrubSettleAnimator.isRunning())) {
-            return velocityStretchFactor;
-        }
-        if (tapGlideAnimator != null && tapGlideAnimator.isRunning()) {
-            return Math.max(velocityStretchFactor, tapGlideStretchFactor);
-        }
-        return Math.max(velocityStretchFactor, BottomNavMotion.computeDeckMotionStretch(scrollPosition));
     }
 
     private void applyBarChrome(InstallerMiuixPrimitives.Palette palette) {
@@ -984,48 +271,22 @@ final class InstallerBottomNavBar extends FrameLayout {
                 new StadiumChromeDrawable(fill, stroke, outerCapsuleRadiusPx, strokePx));
     }
 
-    private void refreshAccessibilitySelection() {
+    @Override
+    protected void refreshAccessibilitySelection() {
         for (InstallerActivity.WorkspaceTab tab : TABS) {
             LinearLayout cell = tabContainers.get(tab);
             TextView label = tabLabels.get(tab);
             if (cell == null || label == null) continue;
-            cell.setSelected(tab == selectedTab);
+            cell.setSelected(tab == selectedTab());
             cell.setContentDescription(accessibilityDescriptionForTab(tab));
             label.setTextColor(Color.TRANSPARENT);
         }
     }
 
-    private void syncLensVisuals() {
-        int w = getWidth();
-        int h = getHeight();
-        float lift = effectiveLiftProgress();
-        float stretch = effectiveStretchFactor();
-        if (w > 0 && h > 0) {
-            MOTION.computeLensBounds(
-                    lensGeometry,
-                    w,
-                    h,
-                    innerPadPx,
-                    cellGapPx,
-                    cellHeightPx,
-                    lensPosition,
-                    lift,
-                    stretch,
-                    isRtl());
-        }
+    @Override
+    protected void applyLensState(float lift) {
         InstallerMiuixPrimitives.Palette palette = safePalette();
         navGlass.sync(lift, palette.day(), palette.glassEnabled());
-    }
-
-    static InstallerActivity.WorkspaceTab resolveTappedTab(
-            float touchX,
-            int barWidthPx,
-            int innerPadPx,
-            int cellGapPx,
-            boolean rtl) {
-        float pos = MOTION.mapTouchXToLensPosition(touchX, barWidthPx, innerPadPx, cellGapPx, rtl);
-        int idx = Math.max(0, Math.min(TAB_COUNT - 1, Math.round(pos)));
-        return InstallerTwoTabDeck.tabAt(idx);
     }
 
     private void drawTabsContent(

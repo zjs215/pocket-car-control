@@ -172,10 +172,12 @@ public final class InstallerMiuixPrimitivesTest {
         // 2. Bottom frosted-glass navigation bar geometry & PR #438 decoupled resting pill physics
         float cellW = InstallerBottomNavBar.MOTION.computeCellWidthPx(320, 10, 8);
         assertEquals(146f, cellW, 0.001f);
-        assertEquals(InstallerActivity.WorkspaceTab.PHONE,
-                InstallerBottomNavBar.resolveTappedTab(60f, 320, 10, 8, false));
-        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE,
-                InstallerBottomNavBar.resolveTappedTab(260f, 320, 10, 8, false));
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE.ordinal(),
+                InstallerBottomNavBar.MOTION.resolveTappedIndex(60f, 320, 10, 8, false));
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE.ordinal(),
+                InstallerBottomNavBar.MOTION.resolveTappedIndex(260f, 320, 10, 8, false));
+        assertEquals(1, InstallerBottomNavBar.MOTION.resolveTappedIndex(-1f, 320, 10, 8, true));
+        assertEquals(0, InstallerBottomNavBar.MOTION.resolveTappedIndex(321f, 320, 10, 8, true));
 
         assertTrue(InstallerBottomNavBar.PRESS_HOLD_SCRUB_DELAY_MS >= 180L);
         assertFalse(BottomNavMotion.shouldEnterBarScrub(16f, 6f, 24));
@@ -381,7 +383,8 @@ public final class InstallerMiuixPrimitivesTest {
         String activitySrc = readUtf8(resolveInstallerFile(
                 "src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java"));
         String navSrc = readUtf8(resolveInstallerFile(
-                "src/main/java/com/otrong/carcontrol/installer/InstallerBottomNavBar.java"));
+                "src/main/java/com/otrong/carcontrol/installer/InstallerBottomNavBar.java"))
+                + readUtf8(resolveInstallerFile("../shared/src/handheld/java/com/otrong/carcontrol/handheld/SlidingTabBar.java"));
         assertTrue("InstallerActivity must isolate scroll hide tracking to activeTab",
                 activitySrc.contains("if (sourceTab != activeTab) return;"));
         assertTrue("InstallerActivity must coordinate fixed bottom status dock drop with bottomNavBar hideFraction",

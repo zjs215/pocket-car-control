@@ -139,7 +139,7 @@ public final class BottomNavScrollHideTrackerTest {
         Path mainPath = resolvePhoneFile("MainActivity.java");
         Path navPath = resolvePhoneFile("MiuixNavigationBar.java");
         String mainSrc = readUtf8(mainPath);
-        String navSrc = readUtf8(navPath);
+        String navSrc = readUtf8(navPath) + readUtf8(resolveInteractionFile());
 
         assertTrue("MainActivity must isolate scroll hide tracking to activeHomeTab only",
                 mainSrc.contains("if (sourceTab != activeHomeTab)"));
@@ -155,6 +155,14 @@ public final class BottomNavScrollHideTrackerTest {
                 navSrc.contains("if (hidden && isUserInteracting())"));
         assertTrue("MiuixNavigationBar must skip backdrop blur invalidation when fully hidden off-screen",
                 navSrc.contains("if (getVisibility() != View.VISIBLE || isFullyScrollHidden()) return;"));
+    }
+
+    private static Path resolveInteractionFile() {
+        for (String prefix : new String[]{"../", "", "android/"}) {
+            Path file = Paths.get(prefix + "shared/src/handheld/java/com/otrong/carcontrol/handheld/SlidingTabBar.java");
+            if (Files.isRegularFile(file)) return file;
+        }
+        throw new AssertionError("Unable to locate SlidingTabBar.java");
     }
 
     private static Path resolvePhoneFile(String fileName) {

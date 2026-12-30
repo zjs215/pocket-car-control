@@ -44,12 +44,14 @@ public final class MiuixLiquidGlassNavBarTest {
         assertTrue(leftOverscroll < 0f && leftOverscroll >= -BottomNavMotion.MAX_SCRUB_OVERSCROLL - 0.001f);
         assertTrue(rightOverscroll > 2f && rightOverscroll <= 2f + BottomNavMotion.MAX_SCRUB_OVERSCROLL + 0.001f);
 
-        assertEquals(HomeLayoutMode.Tab.COCKPIT,
-                MiuixNavigationBar.resolveTappedTab(ltrCenter0, barW, pad, gap, false));
-        assertEquals(HomeLayoutMode.Tab.SEAMLESS,
-                MiuixNavigationBar.resolveTappedTab(ltrCenter1, barW, pad, gap, false));
-        assertEquals(HomeLayoutMode.Tab.WEARABLE,
-                MiuixNavigationBar.resolveTappedTab(ltrCenter2, barW, pad, gap, false));
+        assertEquals(HomeLayoutMode.Tab.COCKPIT.ordinal(),
+                MiuixNavigationBar.MOTION.resolveTappedIndex(ltrCenter0, barW, pad, gap, false));
+        assertEquals(HomeLayoutMode.Tab.SEAMLESS.ordinal(),
+                MiuixNavigationBar.MOTION.resolveTappedIndex(ltrCenter1, barW, pad, gap, false));
+        assertEquals(HomeLayoutMode.Tab.WEARABLE.ordinal(),
+                MiuixNavigationBar.MOTION.resolveTappedIndex(ltrCenter2, barW, pad, gap, false));
+        assertEquals(2, MiuixNavigationBar.MOTION.resolveTappedIndex(-1f, barW, pad, gap, true));
+        assertEquals(0, MiuixNavigationBar.MOTION.resolveTappedIndex(barW + 1f, barW, pad, gap, true));
     }
 
     @Test
@@ -245,7 +247,11 @@ public final class MiuixLiquidGlassNavBarTest {
                 "android/app/src/main/java/com/otrong/carcontrol/phone/MiuixNavigationBar.java",
                 "src/main/java/com/otrong/carcontrol/phone/MiuixNavigationBar.java");
         String mainSrc = new String(Files.readAllBytes(mainPath), StandardCharsets.UTF_8);
-        String navSrc = new String(Files.readAllBytes(navPath), StandardCharsets.UTF_8);
+        Path interaction = resolveProjectFile(
+                "android/shared/src/handheld/java/com/otrong/carcontrol/handheld/SlidingTabBar.java",
+                "../shared/src/handheld/java/com/otrong/carcontrol/handheld/SlidingTabBar.java");
+        String navSrc = new String(Files.readAllBytes(navPath), StandardCharsets.UTF_8)
+                + new String(Files.readAllBytes(interaction), StandardCharsets.UTF_8);
 
         assertTrue(mainSrc.contains("tabDeck.syncFromNavigationBarScrub(lensPosition)"));
         assertTrue(mainSrc.contains("this::onNavBarScrubPositionChanged"));
