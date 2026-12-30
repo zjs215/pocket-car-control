@@ -115,7 +115,9 @@ public final class LayoutStreamlineBatch2Test {
                 "android/app/src/main/java/com/otrong/carcontrol/phone/LedgerScreen.java",
                 "src/main/java/com/otrong/carcontrol/phone/LedgerScreen.java");
         String ledgerSrc = new String(Files.readAllBytes(ledgerPath), StandardCharsets.UTF_8);
-        assertTrue(ledgerSrc.contains("homeEntries.setVisibility(View.GONE);"));
+        assertTrue(ledgerSrc.contains("ui.add(homePanel, summaryTile,"));
+        assertFalse(ledgerSrc.contains("homeEntries"));
+        assertFalse(ledgerSrc.contains("ui.add(homePanel, timelineContainer,"));
     }
 
     private static Path resolveProjectFile(String fromRepoRoot, String fromModuleDir) {
