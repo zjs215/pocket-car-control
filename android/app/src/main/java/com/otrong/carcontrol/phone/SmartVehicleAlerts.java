@@ -441,7 +441,7 @@ final class SmartVehicleAlerts {
     }
 
     void syncManifestReceiver() {
-        SmartVehicleAlertReceiver.syncEnabled(app, anyBrandEnabled(prefs));
+        SmartVehicleAlertReceiver.syncEnabled(app, anyBrandEnabled(prefs) || app.trip != null && app.trip.usesAudio());
     }
 
     void onBrandChanged() {
@@ -574,7 +574,7 @@ final class SmartVehicleAlerts {
             return;
         }
         beginTempWidgetListen();
-        app.actions.refresh((state, note) -> {
+        app.actions.refreshDeparture((state, note) -> {
             if (!tempWidgetListening || !round.equals(pending())) return;
             finishTempWidgetListen();
             if (due(round, cfg) && cfg.equals(currentConfig())) app.changed();

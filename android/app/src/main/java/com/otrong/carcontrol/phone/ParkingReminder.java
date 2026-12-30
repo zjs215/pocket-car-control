@@ -78,6 +78,12 @@ public final class ParkingReminder extends BroadcastReceiver {
     static void offer(GarageApp app) {
         String owner = app.activeVehicleId();
         if (owner.isEmpty() || !ParkingCard.prefs(app).getBoolean("offer." + owner, false)) return;
+        offerForTrip(app);
+    }
+
+    static void offerForTrip(GarageApp app) {
+        String owner = app.activeVehicleId();
+        if (owner.isEmpty()) return;
         notifyUser(app, owner, "要记下车位吗？", "车载蓝牙已断开，点此拍照或填写。", true);
     }
 

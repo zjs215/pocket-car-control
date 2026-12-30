@@ -406,6 +406,7 @@ final class ActionRouter {
     private LockedActionQueue.CancelOutcome cancelFromWear(
             WearTransport.Session session, String token, boolean forceQueueOutcome) {
         confirmations.cancel(session, token);
+        if (app.trip != null && !hasPendingWidgetObservation()) app.trip.stopResources();
         if (liPending != null && session.equals(liPending.session()) && liPending.token().equals(token)) {
             finishLi(liPending, false);
         }
@@ -660,6 +661,7 @@ final class ActionRouter {
     }
 
     void revoke() {
+        if (app.trip != null) app.trip.stopResources();
         resetLi();
         clearLockedContinuationQueue(false);
         confirmations.clearWearable();
@@ -674,6 +676,7 @@ final class ActionRouter {
     }
 
     void onBrandChanged() {
+        if (app.trip != null) app.trip.reset();
         resetLi();
         for (PendingControl pending : inFlight.snapshot()) {
             main.removeCallbacks(pending.timeout);
@@ -1128,6 +1131,7 @@ final class ActionRouter {
     }
 
     private void maybePrewarmShizukuOnPrepare(CarAction action, ControlDirection direction) {
+        app.trip.prepareWear();
         if (!jump.enabled()) return;
         ForegroundLaunchPolicy.ExecutionDecision decision = ForegroundLaunchPolicy.resolveExecution(
                 app.brand, action, direction, confirmations.foregroundLaunchEnabled());
@@ -2552,7 +2556,12 @@ final class ActionRouter {
                 foregroundLaunch || perActionOfficialConfirm, foregroundWakeAttempt,
                 preReading.motion(), app.activeVehicleId(), preReading.updatedAt());
         boolean deferUntilUnlocked = execDecision.deferUntilUnlocked();
-        if (ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
+        boolean quiet = TripPolicy.quiet(app.trip.enabled(TripPolicy.Feature.QUIET),
+                authorized.entry() == LegacyEntry.WEAR || authorized.entry() == LegacyEntry.MI_HOME,
+                app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked(),
+                deferUntilUnlocked, perActionOfficialConfirm,
+                jump.enabled() && confirmations.foregroundLaunchEnabled());
+        if (quiet || ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
                 deferUntilUnlocked, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
             boolean twoWheel = app.brand.isTwoWheel();
             LockedActionQueue.RiskTier riskTier =
@@ -2577,7 +2586,15 @@ final class ActionRouter {
                     highRiskMode,
                     unnecessaryForegroundLaunch,
                     new QueuedObserveMeta(authorized.entry(), voice, phoneLock, function, exclusive));
-            boolean trying = beginJump(slot, authorized, dispatch, launchIntent);
+            boolean trying = beginJump(slot, authorized, dispatch, launchIntent, quiet);
+            if (quiet && !trying) {
+                if (slot != null) {
+                    lockedQueue.cancelIfMatches(slot.id());
+                    clearQueuedObserveMeta(slot.id());
+                    unregisterLockedQueueReceiverAndDismissNotice();
+                }
+                return new DispatchResult("blocked", "无打扰临时屏不可用或需要本人确认，未点按");
+            }
             if (!trying) showLockedFallback(slot, launchIntent);
             confirmations.clearWearable();
             confirmations.clearMiHome();
@@ -2586,7 +2603,7 @@ final class ActionRouter {
                     && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
                     && LockedActionQueue.jumpEligible(slot);
             String queuedNote = trying
-                    ? "已排队，正在尝试锁屏跳转"
+                    ? (quiet ? "正在准备无打扰临时屏" : "已排队，正在尝试锁屏跳转")
                     : ForegroundLaunchPolicy.lockedFallbackNoteWithShizukuHint(
                             LockedActionQueue.queuedDispatchNoteForLabel(
                                     externalCarApp(), displayActionLabel, riskTier, highRiskMode, unnecessaryForegroundLaunch),
@@ -2647,10 +2664,15 @@ final class ActionRouter {
                 : (backgroundCpuHold ? acquireBackgroundControlCpuWakeLock() : null);
         boolean clicked = false;
         try {
+            app.trip.beforeClick(dispatch.dispatchedWall(), phoneLock == null ? dispatch.targetDirection() : phoneLock,
+                    authorized.entry() == LegacyEntry.PROXIMITY || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
+                            || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY);
             clicked = app.widgets.withJumpCaller(relay, () -> app.widgets.clickAuthorizedControl(
                     action, target, relay == null && authorized.allowStaleLock(),
                     foregroundLaunch || perActionOfficialConfirm));
+            if (clicked) app.trip.clicked();
             if (!clicked) {
+                app.trip.failedClick();
                 boolean forceStopped = app.widgets != null
                         && app.widgets.inspectOfficialPackageState().forceStopped();
                 String blockedReason = forceStopped
@@ -2753,6 +2775,7 @@ final class ActionRouter {
         final QueuedObserveMeta meta;
         final Intent launch;
         BandMessage wearRequest;
+        boolean quiet;
 
         PendingJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget authorized,
                     Dispatch dispatch, Intent launch) {
@@ -2809,6 +2832,10 @@ final class ActionRouter {
 
         void fallback(String reason, boolean unlocking) {
             if (preparingJump != this) return;
+            if (quiet) {
+                discard("无打扰执行已中止，未点按 · " + reason);
+                return;
+            }
             if (lockedQueue.peek(SystemClock.elapsedRealtime()) != slot || !stillAuthorized()) {
                 discard("授权或排队状态已变化，未发送");
                 return;
@@ -2839,7 +2866,7 @@ final class ActionRouter {
 
         @Override public void visible(JumpRelayActivity relay) {
             if (preparingJump != this) { jump.close(relay); return; }
-            if (!jump.lockedOff()) {
+            if (!jump.controlScreenMatches()) {
                 jump.close(relay);
                 fallback("屏幕状态已变化", false);
                 return;
@@ -2872,7 +2899,7 @@ final class ActionRouter {
                 if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(slot.action())) {
                     jump.record("已点按组件，等待官方组件确认");
                     scheduleSecondTapPending(authorized, wearRequest == null ? "" : wearRequest.token(), started,
-                            () -> jump.owns(relay) && relay.canLaunch() && jump.lockedOff()
+                            () -> jump.owns(relay) && relay.canLaunch() && jump.controlScreenMatches()
                                     && jump.readiness() == null && stillAuthorized(),
                             (state, note) -> complete(state), relay);
                     main.postDelayed(() -> {
@@ -2905,16 +2932,17 @@ final class ActionRouter {
     }
 
     private boolean beginJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget target,
-                              Dispatch dispatch, Intent launch) {
+                              Dispatch dispatch, Intent launch, boolean quiet) {
         if (!jump.enabled() || !confirmations.foregroundLaunchEnabled()
-                || !LockedActionQueue.jumpEligible(slot) || !jump.lockedOff()) return false;
+                || !LockedActionQueue.jumpEligible(slot) || !(quiet ? jump.quietReady() : jump.lockedOff())) return false;
         // Automatic proximity policies and their existing timing stay untouched.
         if (target.entry() == LegacyEntry.PROXIMITY || target.entry() == LegacyEntry.LYNK_PROXIMITY
                 || target.entry() == LegacyEntry.GENERIC_PROXIMITY) return false;
         PendingJump attempt = new PendingJump(slot, target, dispatch, launch);
-        if (!jump.start(false, attempt)) {
+        attempt.quiet = quiet;
+        if (!jump.start(false, attempt, quiet)) {
             String error = jump.readiness();
-            if (error != null) jump.record(error + "，已转回解锁续跑");
+            if (error != null) jump.record(error + (quiet ? "，未点按" : "，已转回解锁续跑"));
             return false;
         }
         preparingJump = attempt;
@@ -2947,7 +2975,7 @@ final class ActionRouter {
         }
         ControlAuthorizationPrompt.Target original = app.authorizationTarget();
         main.postDelayed(() -> {
-            if (!jump.owns(relay) || !jump.lockedOff() || !relay.canLaunch()
+            if (!jump.owns(relay) || !jump.controlScreenMatches() || !relay.canLaunch()
                     || !original.equals(app.authorizationTarget()) || !app.isArmed()
                     || original.card() == null || app.widgets == null || !app.widgets.boundForJump(original.card().id)
                     || !app.evaluateActiveAntiCrossover().allowRemoteControl()
@@ -3135,6 +3163,7 @@ final class ActionRouter {
         long nowElapsed = SystemClock.elapsedRealtime();
         if (preparingJump != null && (expectedSlotId <= 0 || preparingJump.slot.id() == expectedSlotId)) {
             if (app.widgets != null && app.widgets.isKeyguardLocked()) return false;
+            if (preparingJump.quiet) return false;
             preparingJump.fallback("手机已解锁", true);
         }
         LockedActionQueue.PollOutcome outcome = lockedQueue.pollOnUnlock(
@@ -4092,6 +4121,12 @@ final class ActionRouter {
                 && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
                 && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED;
         completeControlMicroTrace(pending, confirming, effectiveWidgetUpdated, effectiveTimedOut);
+        if (pending.clicked && !confirming) {
+            app.trip.result(finished.vehicleId(), finished.dispatchedWall(),
+                    !effectiveTimedOut && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE,
+                    !pending.observedOfficialFailure.isEmpty(),
+                    finished.phoneLockDirection() != null ? finished.phoneLockDirection() : finished.targetDirection());
+        }
         if (!confirming || pending.confirmationSubmitted || pending.sharedConfirmation) {
             pending.receipt.finish(ControlReceipts.outcomeForVerdict(
                     confirming,
@@ -5100,11 +5135,18 @@ final class ActionRouter {
                 null);
     }
 
-    void refresh(GalaxyWidgets.RefreshResult result) {
-        boolean proximityActive = (app.loadedCarKey() != null && app.loadedCarKey().running())
+    private boolean proximityActiveForRefresh() {
+        return (app.loadedCarKey() != null && app.loadedCarKey().running())
                 || (app.lynkKey != null && app.lynkKey.run() != null)
                 || (app.genericKey != null && app.genericKey.run() != null);
-        refreshInternal(false, proximityActive, (state, note, evidence) -> result.accept(state, note));
+    }
+
+    void refresh(GalaxyWidgets.RefreshResult result) {
+        refreshInternal(false, proximityActiveForRefresh(), (state, note, evidence) -> result.accept(state, note));
+    }
+
+    void refreshDeparture(GalaxyWidgets.RefreshResult result) {
+        refreshInternal(false, proximityActiveForRefresh(), (state, note, evidence) -> result.accept(state, note), true);
     }
 
     void refreshWithEvidence(GalaxyWidgets.DetailedRefreshResult result) {
@@ -5114,6 +5156,11 @@ final class ActionRouter {
     private void refreshInternal(boolean userInitiatedForeground,
                                  boolean proximityRefresh,
                                  GalaxyWidgets.DetailedRefreshResult result) {
+        refreshInternal(userInitiatedForeground, proximityRefresh, result, false);
+    }
+
+    private void refreshInternal(boolean userInitiatedForeground, boolean proximityRefresh,
+                                 GalaxyWidgets.DetailedRefreshResult result, boolean departure) {
         if (app.widgets == null) {
             result.accept("blocked", "请先选择车辆品牌");
             return;
@@ -5123,6 +5170,12 @@ final class ActionRouter {
             result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
+        app.trip.refresh(departure, result,
+                wrapped -> dispatchTripRefresh(userInitiatedForeground, proximityRefresh, wrapped));
+    }
+
+    private void dispatchTripRefresh(boolean userInitiatedForeground, boolean proximityRefresh,
+                                     GalaxyWidgets.DetailedRefreshResult result) {
         PowerManager.WakeLock refreshWakeLock = acquireScreenOffRefreshWakeLock();
         if (refreshWakeLock == null) {
             app.widgets.refreshWithEvidence(result, userInitiatedForeground, proximityRefresh);

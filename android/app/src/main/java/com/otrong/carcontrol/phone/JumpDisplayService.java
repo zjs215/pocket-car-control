@@ -106,7 +106,7 @@ public final class JumpDisplayService extends IJumpDisplay.Stub {
         return shell(uid);
     }
 
-    private static Context shell(int uid) throws Exception {
+    static Context shell(int uid) throws Exception {
         Class<?> at = Class.forName("android.app.ActivityThread");
         Object thread = at.getMethod("currentActivityThread").invoke(null);
         Context system = (Context) at.getMethod("getSystemContext").invoke(thread);

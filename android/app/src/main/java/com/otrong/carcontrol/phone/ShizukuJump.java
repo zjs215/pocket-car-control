@@ -653,6 +653,11 @@ final class ShizukuJump {
     }
 
     PrereqSnapshot prereqSnapshot() {
+        return prereqSnapshot(true);
+    }
+
+    // The display cleanup guard is scoped to display operations. Other services never create one.
+    PrereqSnapshot prereqSnapshot(boolean displayRequired) {
         boolean installed = false;
         String pkgVersionName = "-";
         long pkgVersionCode = 0L;
@@ -687,7 +692,7 @@ final class ShizukuJump {
         boolean authorized = false;
         int uid = -1;
         try {
-            cleanup = cleanupBlocked();
+            cleanup = displayRequired && cleanupBlocked();
             if (Build.VERSION.SDK_INT >= 34 && !cleanup) {
                 running = Shizuku.pingBinder();
                 if (running) {
@@ -758,8 +763,12 @@ final class ShizukuJump {
     }
 
     void request(Activity activity, Consumer<String> notify) {
+        request(activity, notify, true);
+    }
+
+    void request(Activity activity, Consumer<String> notify, boolean displayRequired) {
         try {
-            PrereqSnapshot snap = prereqSnapshot();
+            PrereqSnapshot snap = prereqSnapshot(displayRequired);
             if (snap.cleanupBlocked()) {
                 notify.accept(snap.readinessError());
                 return;
@@ -781,7 +790,7 @@ final class ShizukuJump {
                     activity.startActivity(manager);
                 }
             } else {
-                notify.accept("Shizuku 已运行并完成授权，可检查临时屏幕");
+                notify.accept(displayRequired ? "Shizuku 已运行并完成授权，可检查临时屏幕" : "Shizuku 出行服务已就绪");
             }
         } catch (RuntimeException ignored) { notify.accept("请打开 Shizuku 检查服务和授权"); }
     }
@@ -856,6 +865,7 @@ final class ShizukuJump {
 
     private enum SessionMode {
         LOCKED_CONTROL,
+        QUIET_CONTROL,
         ENV_CHECK,
         OFFSCREEN_WAKE
     }
@@ -910,20 +920,39 @@ final class ShizukuJump {
         return true;
     }
 
+    boolean quietReady() {
+        KeyguardManager guard = app.getSystemService(KeyguardManager.class);
+        PowerManager power = app.getSystemService(PowerManager.class);
+        return app.trip != null && app.trip.enabled(TripPolicy.Feature.QUIET)
+                && guard != null && !guard.isKeyguardLocked() && !guard.isDeviceLocked()
+                && power != null && power.isInteractive();
+    }
+
+    boolean controlScreenMatches() {
+        return current != null && (current.mode == SessionMode.QUIET_CONTROL ? quietReady()
+                : current.mode == SessionMode.LOCKED_CONTROL && lockedOff());
+    }
+
     boolean start(boolean check, Listener listener) {
-        if (!enabled() || current != null || (!check && !lockedOff()) || readiness() != null) return false;
+        return start(check, listener, false);
+    }
+
+    boolean start(boolean check, Listener listener, boolean quiet) {
+        if (!enabled() || current != null || (!check && !(quiet ? quietReady() : lockedOff()))
+                || readiness() != null) return false;
         generation++;
         lastFailure = "";
         lastWearFallbackReceipt = "";
         WarmLease adopted = warmLease;
         warmLease = null;
-        current = new Session(check ? SessionMode.ENV_CHECK : SessionMode.LOCKED_CONTROL, listener, adopted);
+        current = new Session(check ? SessionMode.ENV_CHECK : quiet ? SessionMode.QUIET_CONTROL : SessionMode.LOCKED_CONTROL, listener, adopted);
         main.post(current::bind);
         return true;
     }
 
     void cancelPreparation() {
-        if (current != null && !current.accepted && current.mode == SessionMode.LOCKED_CONTROL) {
+        if (current != null && !current.accepted && (current.mode == SessionMode.LOCKED_CONTROL
+                || current.mode == SessionMode.QUIET_CONTROL)) {
             current.finish("本次准备已取消");
         }
     }
@@ -953,7 +982,8 @@ final class ShizukuJump {
         Session owner = current;
         if (owner == null || owner.accepted || owner.relay != activity) return;
         if (!owner.valid(nonce, id) || readiness() != null || !enabled()
-                || (owner.mode == SessionMode.LOCKED_CONTROL && !lockedOff())) {
+                || ((owner.mode == SessionMode.LOCKED_CONTROL || owner.mode == SessionMode.QUIET_CONTROL)
+                        && !controlScreenMatches())) {
             owner.finish("临时屏幕或锁屏状态已变化");
             return;
         }
@@ -975,7 +1005,7 @@ final class ShizukuJump {
 
     boolean owns(JumpRelayActivity activity) {
         return current != null && current.relay == activity && current.accepted
-                && current.mode == SessionMode.LOCKED_CONTROL;
+                && (current.mode == SessionMode.LOCKED_CONTROL || current.mode == SessionMode.QUIET_CONTROL);
     }
 
     void close(JumpRelayActivity activity) {

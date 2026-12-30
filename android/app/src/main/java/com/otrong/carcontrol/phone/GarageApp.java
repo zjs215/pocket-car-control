@@ -82,6 +82,7 @@ public final class GarageApp extends Application {
     GalaxyWidgets widgets;
     WearLink link;
     ActionRouter actions;
+    TripAssist trip;
     MiHomeVoiceStatus miHomeVoiceStatus;
     private MiHomeCustomCommands miHomeCustomCommands;
     private GalaxyProximity carKey;
@@ -205,6 +206,7 @@ public final class GarageApp extends Application {
         ProcessExitDiagnostics.inspectOnStartup(this, prefs,
                 (title, detail) -> appendEvent(title, detail, true));
         actions = new ActionRouter(this, prefs, main);
+        trip = new TripAssist(this, main);
         watchSelfUpdate = new PhoneWatchSelfUpdateCoordinator(this, prefs, main,
                 new PhoneWatchSelfUpdateCoordinator.Host() {
                     @Override public WearDeviceMode wearDeviceMode() { return GarageApp.this.wearDeviceMode(); }
@@ -250,6 +252,7 @@ public final class GarageApp extends Application {
             }
         });
         syncRestartReceiver();
+        trip.reload();
     }
 
     private GalaxyWidgets createWidgets() {
@@ -2482,7 +2485,7 @@ public final class GarageApp extends Application {
         if (widgets == null) return;
         // A background cold start can have no other listener. Keep receiving the recovery frame
         // only for the bounded wait, even when voice, watch and key monitoring are all off.
-        if (setupGrace.pending()) {
+        if (setupGrace.pending() || trip != null && trip.listening()) {
             widgets.setListening(true);
             return;
         }
@@ -2793,6 +2796,8 @@ public final class GarageApp extends Application {
         tryDrainPendingCrossVehicleVoice(false);
         boolean nowPlugged = vehiclePluggedIn();
         if (lastObservedVehiclePlugged == null || lastObservedVehiclePlugged != nowPlugged) {
+            if (trip != null && nowPlugged && Boolean.FALSE.equals(lastObservedVehiclePlugged))
+                trip.journey.plugged(id);
             lastObservedVehiclePlugged = nowPlugged;
             if (carKey != null) carKey.recheckMonitoring();
             if (lynkKey.run() != null) lynkKey.recheckMonitoring();
@@ -3296,6 +3301,9 @@ public final class GarageApp extends Application {
         DepartureGuard.Report departure = smartAlerts == null ? null : smartAlerts.currentReport();
         if (departure != null && !departure.wrist().isEmpty() && antiCrossover.allowCacheWrite()) {
             response.put("departureGuard", departure.wrist());
+        } else if (trip != null && antiCrossover.allowRemoteControl()) {
+            String hint = trip.wristHint();
+            if (!hint.isEmpty()) response.put("departureGuard", hint);
         }
         if (!activeVehId.isEmpty()) {
             response.put("vehicleId", activeVehId);

@@ -794,6 +794,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (app.trip != null) app.trip.packageCheck();
         if (app.widgets != null && app.widgets.onHostResumed()) {
             updateScreen();
         }
@@ -1552,6 +1553,7 @@ public final class MainActivity extends Activity {
         controlActionsRow.addView(confirmationSettings, confirmActionLp);
         controlActionsRow.addView(widgetMoreBtn, moreActionLp);
         add(controlPanel, controlActionsRow, 8);
+        add(controlPanel, button("出行增强 · Shizuku", () -> new TripSettings(this, app, dialogs, ui).show()), 8);
 
         lynkManualMark = button("手动标记待验证按钮", this::showLynkManualMarkDialog);
         lynkManualMark.setVisibility(View.GONE);

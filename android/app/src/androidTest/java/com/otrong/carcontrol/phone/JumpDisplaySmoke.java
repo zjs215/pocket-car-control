@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Opt-in instrumentation. Synthetic RemoteViews and a test-APK Activity only. */
 final class JumpDisplaySmoke {
     static String exercise(Instrumentation runner, String mode) throws Exception {
+        if ("trip".equals(mode) || "trip-recover".equals(mode))
+            return TripSupportSmoke.exercise(runner, "trip-recover".equals(mode));
         runner.runOnMainSync(() -> {}); // Android starts instrumentation before Application.onCreate.
         GarageApp app = (GarageApp) runner.getTargetContext().getApplicationContext();
         if (Build.VERSION.SDK_INT < 34 || !Build.FINGERPRINT.contains("generic")
