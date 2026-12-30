@@ -347,6 +347,75 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(mainSrc.contains("JumpPermissionInspector.openTargetJumpPermissionSettings("));
     }
 
+    @Test
+    public void manifestDeclaresDisableKeyguardAndUndeclaredFsiNeverCausesFalseDenied() throws Exception {
+        String manifestXml = readPhoneManifest();
+        assertTrue(manifestXml.contains("android.permission.DISABLE_KEYGUARD"));
+
+        // Undeclared USE_FULL_SCREEN_INTENT on Android 14+ must resolve to NOT_DECLARED, never false DENIED
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_APPLICABLE,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(33, false, false));
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(34, false, false));
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(36, false, true));
+        assertEquals(JumpPermissionInspector.PermStatus.DENIED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(35, true, false));
+        assertEquals(JumpPermissionInspector.PermStatus.ALLOWED,
+                JumpPermissionInspector.resolveHostFullScreenIntentStatus(35, true, true));
+
+        // On Stock Android / Samsung One UI, NOT_DECLARED FSI must degrade to NOT_APPLICABLE instead of false DENIED
+        JumpPermissionInspector.OpProbeResultView stockNoFsi =
+                JumpPermissionInspector.probeNonDedicatedRomLockscreenFallback(
+                        JumpPermissionInspector.RomProfile.STOCK_ANDROID,
+                        JumpPermissionInspector.PermStatus.NOT_DECLARED);
+        assertEquals(JumpPermissionInspector.PermStatus.NOT_APPLICABLE, stockNoFsi.status);
+        assertEquals("aosp_no_separate_op", stockNoFsi.source);
+
+        JumpPermissionInspector.OpProbeResultView oneUiDeniedFsi =
+                JumpPermissionInspector.probeNonDedicatedRomLockscreenFallback(
+                        JumpPermissionInspector.RomProfile.SAMSUNG_ONEUI,
+                        JumpPermissionInspector.PermStatus.DENIED);
+        assertEquals(JumpPermissionInspector.PermStatus.DENIED, oneUiDeniedFsi.status);
+        assertEquals("android14_fsi", oneUiDeniedFsi.source);
+
+        // Diagnostic output formats NOT_DECLARED cleanly rather than false DENIED
+        JumpPermissionInspector.SystemValidation stockSys = new JumpPermissionInspector.SystemValidation(
+                35, "15", JumpPermissionInspector.RomProfile.STOCK_ANDROID,
+                false, false, true, "local_appops");
+        JumpPermissionInspector.SubjectPermAudit hostNoFsi = new JumpPermissionInspector.SubjectPermAudit(
+                "口袋车控", "com.otrong.carcontrol.phone", true, true, true, false,
+                stockNoFsi.status, stockNoFsi.source,
+                JumpPermissionInspector.PermStatus.ALLOWED, "android_saw_bal",
+                JumpPermissionInspector.PermStatus.ALLOWED, true,
+                JumpPermissionInspector.PermStatus.NOT_DECLARED,
+                true,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                false, 10, true,
+                Collections.<String>emptyList());
+        assertFalse(hostNoFsi.hasConfirmedBlocker());
+        String diag = JumpPermissionInspector.formatDiagnosticLines(
+                new JumpPermissionInspector.AuditReport(stockSys, hostNoFsi, null));
+        assertTrue(diag.contains("全屏锁屏通知(FSI)=NOT_DECLARED"));
+        assertFalse(diag.contains("全屏锁屏通知(FSI)=DENIED"));
+    }
+
+    private static String readPhoneManifest() throws Exception {
+        String[] candidates = new String[]{
+                "src/main/AndroidManifest.xml",
+                "app/src/main/AndroidManifest.xml",
+                "android/app/src/main/AndroidManifest.xml"
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            File f = new File(candidates[i]);
+            if (f.isFile()) {
+                return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).replace("\r\n", "\n");
+            }
+        }
+        throw new IllegalStateException("AndroidManifest.xml not found");
+    }
+
     private static String readPhoneSource(String fileName) throws Exception {
         String[] candidates = new String[]{
                 "src/main/java/com/otrong/carcontrol/phone/" + fileName,
