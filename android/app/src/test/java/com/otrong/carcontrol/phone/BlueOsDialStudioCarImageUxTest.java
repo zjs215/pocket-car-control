@@ -23,7 +23,16 @@ public final class BlueOsDialStudioCarImageUxTest {
         assertFalse(WearDialStudioModel.supportsWearableCarImage(
                 WearDeviceMode.BLUEOS, Collections.<String>emptyList()));
         assertFalse(WearDialStudioModel.supportsWearableCarImage(
+                WearDeviceMode.BLUEOS, Collections.singletonList("vivo WATCH 5"), false));
+        assertTrue(WearDialStudioModel.supportsWearableCarImage(
+                WearDeviceMode.BLUEOS, Collections.singletonList("vivo WATCH 5"), true));
+        assertTrue(WearDialStudioModel.supportsWearableCarImage(
+                WearDeviceMode.AUTO, Collections.singletonList("vivo WATCH 5 · 蓝河蓝牙"), true));
+
+        assertFalse(WearDialStudioModel.supportsWearableCarImage(
                 WearDeviceMode.ZEPP_OS, Collections.<String>emptyList()));
+        assertFalse(WearDialStudioModel.supportsWearableCarImage(
+                WearDeviceMode.ZEPP_OS, Collections.singletonList("Amazfit Balance"), true));
         assertFalse(WearDialStudioModel.supportsWearableCarImage(
                 WearDeviceMode.AUTO, Collections.singletonList("vivo WATCH 5 · 蓝河蓝牙")));
         assertFalse(WearDialStudioModel.supportsWearableCarImage(
@@ -36,18 +45,54 @@ public final class BlueOsDialStudioCarImageUxTest {
     }
 
     @Test
-    public void explainsBlueOsAndZeppNumericDialBehaviorWithoutBreakingVelaOrAndroidWatchCopy() {
-        String blueOsWearHint = WearDialStudioModel.describeCarModeHint(
+    public void explainsBlueOsStandardCachedSyncVersusLiteAndLegacyNumericFallback() {
+        String blueOsLegacyWearHint = WearDialStudioModel.describeCarModeHint(
                 WearDialStudioModel.StudioScope.WEARABLE_DIAL,
                 WearDeviceMode.BLUEOS,
                 Collections.singletonList("vivo WATCH 5"),
                 WearDialConfig.CarMode.AUTO,
                 "领克",
                 false);
-        assertTrue(blueOsWearHint.contains("vivo 运动健康"));
-        assertTrue(blueOsWearHint.contains("20B"));
-        assertTrue(blueOsWearHint.contains("不下发车图"));
-        assertTrue(blueOsWearHint.contains("仅在手机座舱生效"));
+        assertTrue(blueOsLegacyWearHint.contains("vivo 运动健康"));
+        assertTrue(blueOsLegacyWearHint.contains("20B"));
+        assertTrue(blueOsLegacyWearHint.contains("不下发车图"));
+        assertTrue(blueOsLegacyWearHint.contains("仅在手机座舱生效"));
+
+        String blueOsLiteWearHint = WearDialStudioModel.describeCarModeHint(
+                WearDialStudioModel.StudioScope.WEARABLE_DIAL,
+                WearDeviceMode.BLUEOS,
+                Collections.singletonList("vivo WATCH GT"),
+                WearDialConfig.CarMode.AUTO,
+                "领克",
+                false,
+                false,
+                true);
+        assertTrue(blueOsLiteWearHint.contains("Lite 轻量版"));
+        assertTrue(blueOsLiteWearHint.contains("不下发车图"));
+
+        String blueOsStandardAutoHint = WearDialStudioModel.describeCarModeHint(
+                WearDialStudioModel.StudioScope.WEARABLE_DIAL,
+                WearDeviceMode.BLUEOS,
+                Collections.singletonList("vivo WATCH 5"),
+                WearDialConfig.CarMode.AUTO,
+                "领克",
+                false,
+                true,
+                false);
+        assertTrue(blueOsStandardAutoHint.contains("vivo 运动健康"));
+        assertTrue(blueOsStandardAutoHint.contains("一次性加密缓存"));
+        assertTrue(blueOsStandardAutoHint.contains("零蓝牙车图流量"));
+
+        String blueOsStandardCustomHint = WearDialStudioModel.describeCarModeHint(
+                WearDialStudioModel.StudioScope.PHONE_COCKPIT,
+                WearDeviceMode.BLUEOS,
+                Collections.singletonList("vivo WATCH 5"),
+                WearDialConfig.CarMode.CUSTOM,
+                "领克",
+                true,
+                true,
+                false);
+        assertTrue(blueOsStandardCustomHint.contains("手机座舱与蓝河手表同步生效"));
 
         String blueOsCockpitCustomHint = WearDialStudioModel.describeCarModeHint(
                 WearDialStudioModel.StudioScope.PHONE_COCKPIT,
@@ -70,7 +115,6 @@ public final class BlueOsDialStudioCarImageUxTest {
         assertTrue(zeppWearHint.contains("华米 Zepp 手表"));
         assertTrue(zeppWearHint.contains("不下发车图"));
 
-        // Vela & Android Watch retain existing sync hints verbatim
         assertEquals(
                 WearDialStudioModel.PHONE_TO_WEAR_SYNC_HINT,
                 WearDialStudioModel.phoneToWearSyncHint(
@@ -85,28 +129,36 @@ public final class BlueOsDialStudioCarImageUxTest {
                         "领克",
                         true));
 
-        String blueOsSyncBanner = WearDialStudioModel.phoneToWearSyncHint(
-                WearDeviceMode.BLUEOS, Collections.<String>emptyList());
-        assertTrue(blueOsSyncBanner.contains("蓝河手表"));
-        assertTrue(blueOsSyncBanner.contains("车图仅在手机座舱生效"));
+        String blueOsLegacyBanner = WearDialStudioModel.phoneToWearSyncHint(
+                WearDeviceMode.BLUEOS, Collections.<String>emptyList(), false);
+        assertTrue(blueOsLegacyBanner.contains("蓝河手表"));
+        assertTrue(blueOsLegacyBanner.contains("车图仅在手机座舱生效"));
+
+        String blueOsStandardBanner = WearDialStudioModel.phoneToWearSyncHint(
+                WearDeviceMode.BLUEOS, Collections.<String>emptyList(), true);
+        assertTrue(blueOsStandardBanner.contains("车图、主指标"));
+        assertTrue(blueOsStandardBanner.contains("一次性加密缓存"));
     }
 
     @Test
-    public void computesSinglePageRoundQuickSlotCapacityWithoutCarImageOnBlueOs() {
+    public void computesSinglePageRoundQuickSlotCapacityAcrossLegacyLiteAndCarFetchStandardBlueOs() {
         List<CarAction> actions = Arrays.asList(
                 CarAction.LYNK_UNLOCK, CarAction.LYNK_WINDOW, CarAction.LYNK_KJCK, CarAction.LYNK_CCQK);
-        boolean wearShowCarOnBlueOs = WearDialStudioModel.supportsWearableCarImage(
-                WearDeviceMode.BLUEOS, Collections.singletonList("vivo WATCH 5"));
-        assertFalse(wearShowCarOnBlueOs);
+        boolean legacyOrLiteShowCar = WearDialStudioModel.supportsWearableCarImage(
+                WearDeviceMode.BLUEOS, Collections.singletonList("vivo WATCH 5"), false);
+        boolean standardCarFetchShowCar = WearDialStudioModel.supportsWearableCarImage(
+                WearDeviceMode.BLUEOS, Collections.singletonList("vivo WATCH 5"), true);
+        assertFalse(legacyOrLiteShowCar);
+        assertTrue(standardCarFetchShowCar);
 
-        int blueOsQuickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
-                WearDialStudioModel.PreviewFrame.ROUND, false, wearShowCarOnBlueOs, true);
-        int rasterWatchQuickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
-                WearDialStudioModel.PreviewFrame.ROUND, false, true, true);
-        assertEquals(3, blueOsQuickCap);
-        assertEquals(2, rasterWatchQuickCap);
+        int blueOsLegacyQuickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
+                WearDialStudioModel.PreviewFrame.ROUND, false, legacyOrLiteShowCar, true);
+        int blueOsStandardQuickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
+                WearDialStudioModel.PreviewFrame.ROUND, false, standardCarFetchShowCar, true);
+        assertEquals(3, blueOsLegacyQuickCap);
+        assertEquals(2, blueOsStandardQuickCap);
 
-        WearDialStudioModel.DualScreenPreviewSpec spec =
+        WearDialStudioModel.DualScreenPreviewSpec legacySpec =
                 WearDialStudioModel.compileDualScreenPreviewSpec(
                         BrandConfig.GALAXY,
                         Arrays.asList(CarAction.LOCK, CarAction.FIND, CarAction.TRUNK, CarAction.CLIMATE),
@@ -116,9 +168,23 @@ public final class BlueOsDialStudioCarImageUxTest {
                         WearDeviceMode.BLUEOS,
                         WearDialStudioModel.PreviewFrame.ROUND,
                         false,
-                        wearShowCarOnBlueOs,
+                        legacyOrLiteShowCar,
                         true);
-        assertEquals(Arrays.asList("车锁", "寻车", "后备箱"), spec.screen1QuickButtons());
+        assertEquals(Arrays.asList("车锁", "寻车", "后备箱"), legacySpec.screen1QuickButtons());
+
+        WearDialStudioModel.DualScreenPreviewSpec standardSpec =
+                WearDialStudioModel.compileDualScreenPreviewSpec(
+                        BrandConfig.GALAXY,
+                        Arrays.asList(CarAction.LOCK, CarAction.FIND, CarAction.TRUNK, CarAction.CLIMATE),
+                        Collections.<String>emptySet(),
+                        Collections.<String, String>emptyMap(),
+                        Collections.<CarAction, BrandAdapter.Control>emptyMap(),
+                        WearDeviceMode.BLUEOS,
+                        WearDialStudioModel.PreviewFrame.ROUND,
+                        false,
+                        standardCarFetchShowCar,
+                        true);
+        assertEquals(Arrays.asList("车锁", "寻车"), standardSpec.screen1QuickButtons());
         assertEquals(4, actions.size());
     }
 }

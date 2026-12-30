@@ -28,6 +28,12 @@
     },
     {
       "name": "blueos.app.app"
+    },
+    {
+      "name": "blueos.network.fetch"
+    },
+    {
+      "name": "blueos.storage.file"
     }
   ],
   "permissions": [

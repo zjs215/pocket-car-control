@@ -22,7 +22,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                    WatchSelfUpdateHello watchSelfUpdate,
                    WatchUpdateRequest watchUpdateRequest,
                    WatchUpdateProgress watchUpdateProgress,
-                   String screenForm) {
+                   String screenForm,
+                   boolean carFetch) {
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
     record WatchSelfUpdateHello(int bandCode, String platform, boolean canInstall, boolean wifiOnly) {}
     record WatchUpdateRequest(String mode, String bandApp, int bandCode, long resumeOffset, long targetVersionCode,
@@ -37,10 +38,24 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 String bandApp, boolean lite, String vehicleId,
                 WatchSelfUpdateHello watchSelfUpdate,
                 WatchUpdateRequest watchUpdateRequest,
+                WatchUpdateProgress watchUpdateProgress,
+                String screenForm) {
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck,
+                supportsWaitingUnlock, themeDay, themeAsset, themeSync, bandApp, lite, vehicleId,
+                watchSelfUpdate, watchUpdateRequest, watchUpdateProgress, screenForm, false);
+    }
+
+    BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
+                String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
+                boolean supportsWaitingUnlock,
+                Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync,
+                String bandApp, boolean lite, String vehicleId,
+                WatchSelfUpdateHello watchSelfUpdate,
+                WatchUpdateRequest watchUpdateRequest,
                 WatchUpdateProgress watchUpdateProgress) {
         this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck,
                 supportsWaitingUnlock, themeDay, themeAsset, themeSync, bandApp, lite, vehicleId,
-                watchSelfUpdate, watchUpdateRequest, watchUpdateProgress, "");
+                watchSelfUpdate, watchUpdateRequest, watchUpdateProgress, "", false);
     }
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
@@ -119,6 +134,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
         return "cancel".equals(type) && compactAck;
     }
 
+    static final String CAR_FETCH_FEATURE = "car_fetch";
+    static final String CAR_FETCH_REPLY_TYPE = "car_fetch_reply";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String THEME_ASSET_FEATURE = "theme_asset";
     static final String OPEN_PHONE_FEATURE = "open_phone";
@@ -175,9 +192,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 boolean isLite = Boolean.TRUE.equals(input.opt("lite"));
                 String screenForm = WearDeviceClassifier.ScreenFormFactor
                         .fromWireToken(input.optString("screen", "")).wireToken;
+                boolean carFetch = !isLite && Boolean.TRUE.equals(input.opt("carFetch"));
                 WatchSelfUpdateHello suHello = parseWatchSelfUpdateHello(input);
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
-                        false, null, null, null, validBandApp, isLite, "", suHello, null, null, screenForm);
+                        false, null, null, null, validBandApp, isLite, "", suHello, null, null, screenForm, carFetch);
             case WATCH_UPDATE_REQUEST_TYPE:
                 String mode = input.optString("mode", "").trim();
                 if (!"query_offer".equals(mode) && !"prepare_and_relay".equals(mode)
@@ -255,6 +273,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 if (!THEME_ID.matcher(themeId).matches() || revision < 1 || role == null || chunk < 0 || chunk >= 250) return null;
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null,
                         new ThemeAssetRequest(themeId, revision, role, chunk), null);
+            case CAR_FETCH_FEATURE:
+                String fetchHash = input.optString("hash");
+                if (!HASH.matcher(fetchHash).matches()) return null;
+                return new BandMessage(id, type, null, "", null, fetchHash, 0, "");
             case "car_image", "control_icon":
                 String hash = input.optString("hash");
                 int index = input.optInt("index", -1);
@@ -277,6 +299,22 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static JSONObject reply(String id, String status, String message) throws JSONException {
         return envelope(id, "reply")
                 .put("status", status).put("message", message);
+    }
+
+    static JSONObject carFetchReply(String id, String hash, java.util.List<String> urls, String keyB64, String error)
+            throws JSONException {
+        JSONObject out = envelope(id, CAR_FETCH_REPLY_TYPE).put("hash", hash == null ? "" : hash);
+        if (error != null && !error.isEmpty()) {
+            return out.put("error", error);
+        }
+        JSONArray urlArray = new JSONArray();
+        if (urls != null) {
+            for (int i = 0; i < urls.size(); i++) {
+                String u = urls.get(i);
+                if (u != null && !u.isEmpty()) urlArray.put(u);
+            }
+        }
+        return out.put("urls", urlArray).put("key", keyB64 == null ? "" : keyB64);
     }
 
     static JSONObject carImageReply(String id, String hash, int index, int total, String data) throws JSONException {

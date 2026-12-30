@@ -1237,14 +1237,35 @@ final class WearDialStudioModel {
     static boolean supportsWearableCarImage(
             WearDeviceMode deviceMode,
             List<String> connectedDevices) {
-        return resolveCarImageTransportFamily(deviceMode, connectedDevices).supportsWearableCarImage();
+        return supportsWearableCarImage(deviceMode, connectedDevices, false);
+    }
+
+    static boolean supportsWearableCarImage(
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices,
+            boolean blueOsCarImageSupported) {
+        WearDeviceMode family = resolveCarImageTransportFamily(deviceMode, connectedDevices);
+        if (family == WearDeviceMode.BLUEOS) {
+            return blueOsCarImageSupported;
+        }
+        return family.supportsWearableCarImage();
     }
 
     static String phoneToWearSyncHint(
             WearDeviceMode deviceMode,
             List<String> connectedDevices) {
+        return phoneToWearSyncHint(deviceMode, connectedDevices, false);
+    }
+
+    static String phoneToWearSyncHint(
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices,
+            boolean blueOsCarImageSupported) {
         WearDeviceMode family = resolveCarImageTransportFamily(deviceMode, connectedDevices);
         if (family == WearDeviceMode.BLUEOS) {
+            if (blueOsCarImageSupported) {
+                return "车图、主指标、外圈能量环与按键排序将同步至蓝河手表（车图经运动健康网络代理一次性加密缓存至表端）";
+            }
             return "主指标、外圈能量环与按键排序将同步至蓝河手表（车图仅在手机座舱生效）";
         }
         if (family == WearDeviceMode.ZEPP_OS) {
@@ -1272,16 +1293,40 @@ final class WearDialStudioModel {
             WearDialConfig.CarMode mode,
             String brandName,
             boolean hasCustomImage) {
+        return describeCarModeHint(scope, deviceMode, connectedDevices, mode, brandName, hasCustomImage, false, false);
+    }
+
+    static String describeCarModeHint(
+            StudioScope scope,
+            WearDeviceMode deviceMode,
+            List<String> connectedDevices,
+            WearDialConfig.CarMode mode,
+            String brandName,
+            boolean hasCustomImage,
+            boolean blueOsCarImageSupported,
+            boolean blueOsLiteActive) {
         WearDeviceMode family = resolveCarImageTransportFamily(deviceMode, connectedDevices);
+        String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前车型" : brandName.trim();
+        WearDialConfig.CarMode active = mode == null ? WearDialConfig.CarMode.AUTO : mode;
+        if (family == WearDeviceMode.BLUEOS && blueOsCarImageSupported && !blueOsLiteActive) {
+            return switch (active) {
+                case OFF -> describeCarModeHint(active, brandName, hasCustomImage);
+                case CUSTOM -> hasCustomImage
+                        ? ("已启用「" + safeBrand + "」专属相册抠底车图，手机座舱与蓝河手表同步生效（表端一次性加密缓存，日常控车零蓝牙传图流量）。")
+                        : "从相册导入爱车照片（支持透明 PNG 与纯色背景官图自动抠底，手机座舱与蓝河手表同步生效）。";
+                case AUTO -> "自动提取官方小组件车图，经「vivo 运动健康」网络通道一次性加密缓存至蓝河手表（日常零蓝牙车图流量；无车图时自动回退大数字仪表）。";
+            };
+        }
         if (family.supportsWearableCarImage()) {
             return describeCarModeHint(mode, brandName, hasCustomImage);
         }
-        String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前车型" : brandName.trim();
-        WearDialConfig.CarMode active = mode == null ? WearDialConfig.CarMode.AUTO : mode;
         boolean blueOs = family == WearDeviceMode.BLUEOS;
         if (scope == StudioScope.WEARABLE_DIAL) {
+            if (blueOs && blueOsLiteActive) {
+                return "当前连接蓝河手表 Lite 轻量版，为保障与「vivo 运动健康」20B 蓝牙稳定双连及极致流畅度，表端固定采用大数字与外圈能量环仪表（不下发车图）；此处车图设置仅在手机座舱生效。";
+            }
             return blueOs
-                    ? "蓝河手表为保障与「vivo 运动健康」20B 低功耗蓝牙稳定双连，表端固定采用大数字与外圈能量环仪表（不下发车图）；此处车图设置仅在手机座舱生效。"
+                    ? "蓝河手表为保障与「vivo 运动健康」20B 低功耗蓝牙稳定双连，当前表端采用大数字与外圈能量环仪表（不下发车图，升级蓝河标准版表端后支持一次性缓存车图）；此处车图设置仅在手机座舱生效。"
                     : "华米 Zepp 手表采用轻量本地伴生链路，表端固定采用大数字与外圈能量环仪表（不下发车图）；此处车图设置仅在手机座舱生效。";
         }
         if (active == WearDialConfig.CarMode.OFF) {

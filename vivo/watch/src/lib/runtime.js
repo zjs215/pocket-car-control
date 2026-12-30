@@ -5,6 +5,8 @@
 
 import bluetooth from '@blueos.bluetooth.ble'
 import storage from '@blueos.storage.storage'
+import fileStorage from '@blueos.storage.file'
+import networkFetch from '@blueos.network.fetch'
 import vibrator from '@blueos.hardware.vibrator.vibrator'
 import brightness from '@blueos.hardware.display.brightness'
 import manifest from '../manifest.json'
@@ -59,6 +61,97 @@ const brightnessAdapter = {
   }
 }
 
+const fileStorageAdapter = {
+  exists: function (uri, callback) {
+    if (!fileStorage) { callback(false); return }
+    if (typeof fileStorage.access === 'function') {
+      fileStorage.access({
+        uri: uri,
+        success: function () { callback(true) },
+        fail: function () { callback(false) }
+      })
+      return
+    }
+    if (typeof fileStorage.get === 'function') {
+      fileStorage.get({
+        uri: uri,
+        success: function () { callback(true) },
+        fail: function () { callback(false) }
+      })
+      return
+    }
+    callback(false)
+  },
+  writeBytes: function (uri, bytes, callback) {
+    if (!fileStorage || typeof fileStorage.writeArrayBuffer !== 'function') {
+      callback(false)
+      return
+    }
+    const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+    fileStorage.writeArrayBuffer({
+      uri: uri,
+      buffer: buf,
+      success: function () { callback(true) },
+      fail: function () { callback(false) }
+    })
+  },
+  remove: function (uri, callback) {
+    if (!fileStorage || typeof fileStorage.delete !== 'function') {
+      if (callback) callback(false)
+      return
+    }
+    fileStorage.delete({
+      uri: uri,
+      success: function () { if (callback) callback(true) },
+      fail: function () { if (callback) callback(false) }
+    })
+  },
+  list: function (dirUri, callback) {
+    if (!fileStorage || typeof fileStorage.list !== 'function') {
+      callback([])
+      return
+    }
+    fileStorage.list({
+      uri: dirUri,
+      success: function (data) {
+        const raw = data && Array.isArray(data.fileList) ? data.fileList : []
+        const uris = []
+        for (let i = 0; i < raw.length; i++) {
+          const item = raw[i]
+          const u = item && typeof item.uri === 'string' ? item.uri : ''
+          if (!u) continue
+          uris.push(u.indexOf('internal://') === 0 ? u : ('internal://files/' + u.replace(/^\/+/, '')))
+        }
+        callback(uris)
+      },
+      fail: function () { callback([]) }
+    })
+  }
+}
+
+const httpFetchAdapter = {
+  getText: function (url, timeoutMs, callback) {
+    if (!networkFetch || typeof networkFetch.fetch !== 'function') {
+      callback(false, 0, '')
+      return
+    }
+    networkFetch.fetch({
+      url: url,
+      method: 'GET',
+      responseType: 'text',
+      timeout: typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 8000,
+      success: function (res) {
+        const code = res && typeof res.code === 'number' ? res.code : 200
+        const body = res && typeof res.data === 'string' ? res.data : ''
+        callback(code >= 200 && code < 300, code, body)
+      },
+      fail: function (_data, code) {
+        callback(false, typeof code === 'number' ? code : 0, '')
+      }
+    })
+  }
+}
+
 export function createWatchAppSession(onRender, hostHooks) {
   let controller = null
   const missing = checkRuntimeCapabilities()
@@ -93,6 +186,8 @@ export function createWatchAppSession(onRender, hostHooks) {
   controller = createGarageController({
     transport: bleServer,
     storage: storageAdapter,
+    fileStore: isLite ? null : fileStorageAdapter,
+    httpFetch: isLite ? null : httpFetchAdapter,
     haptics: hapticsAdapter,
     brightness: brightnessAdapter,
     lite: isLite,

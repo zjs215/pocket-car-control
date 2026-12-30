@@ -55,7 +55,20 @@ test('stageVivoLiteBuild strips ~450 KB of wallpaper/day assets while preserving
 
     const baseManifest = JSON.parse(fs.readFileSync(path.join(srcRoot, 'manifest.json'), 'utf8'))
     const stagedManifest = JSON.parse(fs.readFileSync(path.join(stageDir, 'src/manifest.json'), 'utf8'))
-    assert.deepEqual(stagedManifest, baseManifest, 'Lite stage must keep package and version identical to manifest.json')
+    assert.equal(stagedManifest.package, baseManifest.package)
+    assert.equal(stagedManifest.versionName, baseManifest.versionName)
+    assert.equal(stagedManifest.versionCode, baseManifest.versionCode)
+    assert.deepEqual(stagedManifest.permissions, baseManifest.permissions)
+    assert.equal(baseManifest.features.some(f => f.name === 'blueos.network.fetch'), true)
+    assert.equal(baseManifest.features.some(f => f.name === 'blueos.storage.file'), true)
+    assert.equal(stagedManifest.features.some(f => f.name === 'blueos.network.fetch'), false, 'Lite must omit blueos.network.fetch')
+    assert.equal(stagedManifest.features.some(f => f.name === 'blueos.storage.file'), false, 'Lite must omit blueos.storage.file')
+
+    const stagedRuntime = fs.readFileSync(path.join(stageDir, 'src/lib/runtime.js'), 'utf8')
+    assert.equal(stagedRuntime.includes('@blueos.network.fetch'), false, 'Lite runtime.js must strip @blueos.network.fetch import')
+    assert.equal(stagedRuntime.includes('@blueos.storage.file'), false, 'Lite runtime.js must strip @blueos.storage.file import')
+    const stagedCarCache = fs.readFileSync(path.join(stageDir, 'src/lib/car-image-cache.mjs'), 'utf8')
+    assert.equal(stagedCarCache.includes('sha256Bytes'), false, 'Lite must stub out car-image-cache.mjs crypto/cache code')
 
     const liteFlagText = fs.readFileSync(path.join(stageDir, 'src/lib/lite-flag.mjs'), 'utf8')
     assert.equal(liteFlagText.includes('export const IS_LITE_BUILD = true'), true)

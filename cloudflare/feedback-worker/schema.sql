@@ -51,3 +51,16 @@ CREATE TABLE IF NOT EXISTS sync_state (
   updated_at INTEGER NOT NULL DEFAULT 0,
   cursor_value TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS ephemeral_car_blobs (
+  blob_id TEXT PRIMARY KEY,
+  read_token_hash TEXT NOT NULL,
+  payload_b64 TEXT NOT NULL,
+  byte_length INTEGER NOT NULL,
+  ip_day_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ephemeral_car_expires ON ephemeral_car_blobs(expires_at);
+CREATE INDEX IF NOT EXISTS idx_ephemeral_car_ip_created ON ephemeral_car_blobs(ip_day_hash, created_at);
