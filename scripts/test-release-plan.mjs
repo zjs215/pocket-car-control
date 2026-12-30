@@ -724,3 +724,79 @@ test('release-train.yml and sign-brand-pack.yml eliminate fragile gh pr checks -
   assert.match(signYml, /gh workflow run build\.yml --repo "\$\{GITHUB_REPOSITORY\}" --ref "\$BRANCH"/);
   assert.equal(/gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}/.test(signYml), false);
 });
+
+test('buildReleasePlan and resolveVersionCode stay idempotent on rerun after release PR merge (#837)', () => {
+  // First run: 1.1.3 (255/178/24) -> 1.1.4 increments all selected channels by +1
+  const beforeMerge = {
+    phone: { versionName: '1.1.3', versionCode: 255 },
+    wear: { versionName: '1.1.3', versionCode: 178 },
+    vivo: { versionName: '1.1.3', versionCode: 24 },
+  };
+  const firstPlan = buildReleasePlan({
+    version: '1.1.4',
+    channelsRaw: 'phone,wear,vivo',
+    dryRun: false,
+    hasVivoCreds: true,
+    existingTags: [],
+    currentVersions: beforeMerge,
+    mainCiOk: true,
+  });
+  assert.equal(firstPlan.errors.length, 0);
+  assert.equal(firstPlan.phoneCode, 256);
+  assert.equal(firstPlan.wearCode, 179);
+  assert.equal(firstPlan.vivoCode, 25);
+
+  // Rerun after manual merge of PR #626: main is already at 1.1.4 (256/179/25), tags not yet published.
+  // Must reuse 256/179/25 instead of bumping a second time to 257/180/26 (PR #627 regression).
+  const afterManualMerge = {
+    phone: { versionName: '1.1.4', versionCode: 256 },
+    wear: { versionName: '1.1.4', versionCode: 179 },
+    vivo: { versionName: '1.1.4', versionCode: 25 },
+  };
+  const rerunPlan = buildReleasePlan({
+    version: '1.1.4',
+    channelsRaw: 'phone,wear,vivo',
+    dryRun: false,
+    hasVivoCreds: true,
+    existingTags: [],
+    currentVersions: afterManualMerge,
+    mainCiOk: true,
+  });
+  assert.equal(rerunPlan.errors.length, 0);
+  assert.equal(rerunPlan.phoneCode, 256);
+  assert.equal(rerunPlan.wearCode, 179);
+  assert.equal(rerunPlan.vivoCode, 25);
+  assert.match(rerunPlan.summaryMarkdown, /已就位幂等复用/);
+
+  // Explicit versionCode matching current on an already-bumped versionName is also accepted idempotently
+  assert.equal(resolveVersionCode('256', 256, 'phone', { alreadyAtTargetVersion: true }), 256);
+  assert.equal(resolveVersionCode('260', 256, 'phone', { alreadyAtTargetVersion: true }), 260);
+  assert.throws(
+    () => resolveVersionCode('255', 256, 'phone', { alreadyAtTargetVersion: true }),
+    /大于或等于/,
+  );
+});
+
+test('release-train.yml protects every post-preflight job if-condition with !cancelled() so skipped sign-brand-packs never skips release-phone (#837)', () => {
+  const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const requiredGuardedJobs = [
+    'sign-brand-packs',
+    'bump-and-tag',
+    'release-phone',
+    'release-wear',
+    'release-vivo',
+    'sync-and-verify',
+  ];
+  for (const jobId of requiredGuardedJobs) {
+    const jobBlockRe = new RegExp(`^  ${jobId}:\\n(?:    .+\\n)+`, 'm');
+    const match = trainYml.match(jobBlockRe);
+    assert.ok(match, `Missing job block '${jobId}' in release-train.yml`);
+    const ifLine = match[0].split('\n').find((line) => /^    if:\s*/.test(line));
+    assert.ok(ifLine, `Missing job-level if condition on '${jobId}'`);
+    assert.match(
+      ifLine,
+      /^    if:\s*\$\{\{\s*!cancelled\(\)\s*&&/,
+      `Job '${jobId}' must start its if condition with !cancelled() && to avoid transitive skipped-dependency skips: ${ifLine}`,
+    );
+  }
+});
