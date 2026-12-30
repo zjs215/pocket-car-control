@@ -79,6 +79,11 @@ public class SnapshotRedactorTest {
         assertEquals("充电剩余 <NUM:2> 分钟", SnapshotRedactor.redactText("充电剩余 42 分钟"));
         assertEquals("开启您的爱车之旅", SnapshotRedactor.redactText("开启您的爱车之旅"));
         assertEquals("车端已关闭数据分享", SnapshotRedactor.redactText("车端已关闭数据分享"));
+        assertEquals("远程启动", SnapshotRedactor.redactText("远程启动"));
+        assertEquals("双闪鸣笛", SnapshotRedactor.redactText("双闪鸣笛"));
+        assertEquals("快速升温", SnapshotRedactor.redactText("快速升温"));
+        assertEquals("快速降温", SnapshotRedactor.redactText("快速降温"));
+        assertEquals("解锁尾门", SnapshotRedactor.redactText("解锁尾门"));
     }
 
     @Test

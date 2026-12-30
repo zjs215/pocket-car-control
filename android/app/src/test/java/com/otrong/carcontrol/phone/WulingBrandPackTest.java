@@ -31,7 +31,7 @@ public final class WulingBrandPackTest {
         BrandPack pack = BrandPack.parse(new JSONObject(new String(json, StandardCharsets.UTF_8)));
         assertEquals("WULING", pack.id());
         assertEquals("五菱汽车", pack.name());
-        assertEquals(2, pack.version());
+        assertEquals(3, pack.version());
         assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("V8.2.27", pack.officialVersionName());
         assertEquals("com.cloudy.linglingbang", pack.packageName());
@@ -47,16 +47,16 @@ public final class WulingBrandPackTest {
 
     @Test public void validatesBrandCenterAssetsSignedPackAndForegroundLaunchEligibility() throws Exception {
         Path dir = brandPacks();
-        byte[] icon = Files.readAllBytes(dir.resolve("assets/wuling/v2/icon.webp"));
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/wuling/v3/icon.webp"));
         BrandIcons.ImageInfo iconInfo = BrandIcons.header(icon);
         assertEquals("image/webp", iconInfo.mimeType());
         assertEquals(256, iconInfo.width());
         assertEquals(256, iconInfo.height());
 
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/wuling/v2/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/wuling/v3/preview.webp"));
         assertEquals("image/webp", BrandIcons.header(preview).mimeType());
 
-        Path signed = dir.resolve("wuling-v2.brandpack");
+        Path signed = dir.resolve("wuling-v3.brandpack");
         assertTrue(Files.isRegularFile(signed));
         byte[] signedBytes = Files.readAllBytes(signed);
         assertEquals("50d365f3cdc03364", new JSONObject(new String(signedBytes, StandardCharsets.UTF_8)).getString("kid"));
