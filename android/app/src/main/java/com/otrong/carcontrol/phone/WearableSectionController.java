@@ -1474,13 +1474,7 @@ final class WearableSectionController {
     }
 
     private void chooseDeviceMode() {
-        WearDeviceMode[] lockModes = new WearDeviceMode[]{
-                WearDeviceMode.AUTO,
-                WearDeviceMode.XIAOMI_VELA,
-                WearDeviceMode.ANDROID_WATCH,
-                WearDeviceMode.BLUEOS,
-                WearDeviceMode.ZEPP_OS
-        };
+        WearDeviceMode[] lockModes = WearAutoModeResolver.policyChoiceModes();
         int selected = 0;
         if (app.wearSelectionPolicy() == WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED) {
             WearDeviceMode current = app.wearDeviceMode();

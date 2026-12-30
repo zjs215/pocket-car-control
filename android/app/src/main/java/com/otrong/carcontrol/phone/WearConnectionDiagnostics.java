@@ -298,7 +298,7 @@ final class WearConnectionDiagnostics {
             case XIAOMI_VELA -> snap.miHealth();
             case BLUEOS -> snap.vivoHealth();
             case ZEPP_OS -> snap.zeppApp();
-            case AUTO, ANDROID_WATCH -> null;
+            case AUTO, ANDROID_WATCH, HUAWEI -> null;
         };
         if (companion != null && companion.installed() && !companion.appEnabled()) {
             String label = companion.label();

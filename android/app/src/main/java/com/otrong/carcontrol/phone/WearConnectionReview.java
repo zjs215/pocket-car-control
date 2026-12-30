@@ -23,6 +23,7 @@ final class WearConnectionReview {
                 case ANDROID_WATCH -> ModuleRegistry.Wear.SPP;
                 case BLUEOS -> ModuleRegistry.Wear.BLUEOS_BLE;
                 case ZEPP_OS -> ModuleRegistry.Wear.ZEPP_LOOPBACK;
+                case HUAWEI -> ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
             };
             String node = visibleNodes.size() == 1 ? visibleNodes.iterator().next() : boundNode;
             return new Signal(mode, channel, node, visibleNodes.size() > 1, false,
@@ -146,7 +147,7 @@ final class WearConnectionReview {
             case VELA -> facts.miHealth();
             case BLUEOS_BLE -> facts.vivoHealth();
             case ZEPP_LOOPBACK -> facts.zeppApp();
-            case SPP -> null;
+            case SPP, HUAWEI_WEAR_ENGINE -> null;
         };
         if (app == null) return "";
         if (!app.installed()) return "未检测到「" + app.label() + "」 · ";

@@ -33,6 +33,8 @@ final class WearVersionTracker {
     static final String KEY_SCREEN_BLUEOS = "wearHelloScreen_BLUEOS_BLE";
     static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
     static final String KEY_VERSION_HUAWEI = "wearHelloVersion_HUAWEI_WEAR_ENGINE";
+    static final String KEY_HELLO_AT_HUAWEI = "wearHelloAt_HUAWEI_WEAR_ENGINE";
+    static final String KEY_SCREEN_HUAWEI = "wearHelloScreen_HUAWEI_WEAR_ENGINE";
     static final String KEY_HELLO_AT_ZEPP = "wearHelloAt_ZEPP_LOOPBACK";
     static final String KEY_SCREEN_ZEPP = "wearHelloScreen_ZEPP_LOOPBACK";
     static final String KEY_LAST_TRANSPORT = "wearHelloLastTransport";
@@ -271,6 +273,9 @@ final class WearVersionTracker {
         if (effective == WearDeviceMode.ZEPP_OS) {
             return hasZeppTarget ? store.get(KEY_SCREEN_ZEPP) : "";
         }
+        if (effective == WearDeviceMode.HUAWEI) {
+            return store.get(KEY_SCREEN_HUAWEI);
+        }
         if (effective == WearDeviceMode.XIAOMI_VELA) {
             return store.get(KEY_SCREEN_VELA);
         }
@@ -289,6 +294,9 @@ final class WearVersionTracker {
             }
             if (liveTransports.contains(ModuleRegistry.Wear.ZEPP_LOOPBACK) && !store.get(KEY_SCREEN_ZEPP).isEmpty()) {
                 return store.get(KEY_SCREEN_ZEPP);
+            }
+            if (liveTransports.contains(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) && !store.get(KEY_SCREEN_HUAWEI).isEmpty()) {
+                return store.get(KEY_SCREEN_HUAWEI);
             }
         }
         ModuleRegistry.Wear last = parseTransport(store.get(KEY_LAST_TRANSPORT));
@@ -529,6 +537,14 @@ final class WearVersionTracker {
             store.put(KEY_VERSION_HUAWEI, "");
             changed = true;
         }
+        if (!store.get(KEY_SCREEN_HUAWEI).isEmpty()) {
+            store.put(KEY_SCREEN_HUAWEI, "");
+            changed = true;
+        }
+        if (!store.get(KEY_HELLO_AT_HUAWEI).isEmpty()) {
+            store.put(KEY_HELLO_AT_HUAWEI, "");
+            changed = true;
+        }
         if (ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE.name().equals(store.get(KEY_LAST_TRANSPORT))) {
             store.put(KEY_LAST_TRANSPORT, "");
             changed = true;
@@ -667,6 +683,7 @@ final class WearVersionTracker {
             case SPP -> KEY_HELLO_AT_SPP;
             case BLUEOS_BLE -> KEY_HELLO_AT_BLUEOS;
             case ZEPP_LOOPBACK -> KEY_HELLO_AT_ZEPP;
+            case HUAWEI_WEAR_ENGINE -> KEY_HELLO_AT_HUAWEI;
         };
     }
 
@@ -676,6 +693,7 @@ final class WearVersionTracker {
             case SPP -> KEY_SCREEN_SPP;
             case BLUEOS_BLE -> KEY_SCREEN_BLUEOS;
             case ZEPP_LOOPBACK -> KEY_SCREEN_ZEPP;
+            case HUAWEI_WEAR_ENGINE -> KEY_SCREEN_HUAWEI;
         };
     }
 

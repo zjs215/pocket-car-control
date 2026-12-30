@@ -429,14 +429,23 @@ final class WearAutoModeResolver {
         }
     }
 
-    static String[] policyChoiceLabels() {
-        return new String[]{
-                "自动识别（推荐） · 按已连接 / 已配对穿戴设备与运动健康环境自动匹配唯一通道",
-                WearDeviceMode.XIAOMI_VELA.choiceLabel,
-                WearDeviceMode.ANDROID_WATCH.choiceLabel,
-                WearDeviceMode.BLUEOS.choiceLabel,
-                WearDeviceMode.ZEPP_OS.choiceLabel
+    static WearDeviceMode[] policyChoiceModes() {
+        return new WearDeviceMode[]{
+                WearDeviceMode.AUTO,
+                WearDeviceMode.XIAOMI_VELA,
+                WearDeviceMode.ANDROID_WATCH,
+                WearDeviceMode.BLUEOS,
+                WearDeviceMode.ZEPP_OS,
+                WearDeviceMode.HUAWEI
         };
+    }
+
+    static String[] policyChoiceLabels() {
+        WearDeviceMode[] modes = policyChoiceModes();
+        String[] labels = new String[modes.length];
+        labels[0] = "自动识别（推荐） · 按已连接 / 已配对穿戴设备与运动健康环境自动匹配唯一通道";
+        for (int i = 1; i < modes.length; i++) labels[i] = modes[i].choiceLabel;
+        return labels;
     }
 
     static Resolution evaluate(Input input) {

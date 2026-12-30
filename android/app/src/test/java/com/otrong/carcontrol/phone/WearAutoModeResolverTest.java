@@ -34,6 +34,24 @@ public final class WearAutoModeResolverTest {
     }
 
     @Test
+    public void huaweiRemainsSelectableAndUsesItsOwnChannelAfterMigration() {
+        WearDeviceMode[] modes = WearAutoModeResolver.policyChoiceModes();
+        String[] labels = WearAutoModeResolver.policyChoiceLabels();
+        assertEquals(modes.length, labels.length);
+        assertEquals(WearDeviceMode.AUTO, modes[0]);
+        assertEquals(EnumSet.allOf(WearDeviceMode.class), EnumSet.copyOf(Arrays.asList(modes)));
+        int index = Arrays.asList(modes).indexOf(WearDeviceMode.HUAWEI);
+        assertEquals(WearDeviceMode.HUAWEI.choiceLabel, labels[index]);
+        assertEquals(WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED,
+                WearAutoModeResolver.resolvePolicy("", modes[index].id));
+        ModuleRegistry.Wear channel = ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
+        assertEquals(channel, WearAutoModeResolver.transportForConcreteMode(modes[index]));
+        assertEquals(modes[index], WearAutoModeResolver.modeForTransport(channel));
+        assertEquals(channel, WearConnectionReview.Signal.waiting(modes[index],
+                XiaomiNodeDiscovery.Result.INACTIVE, Set.of(), "").channel());
+    }
+
+    @Test
     public void migratesLegacyPreferencesLosslesslyBetweenAutoDetectAndManualLocked() {
         assertEquals(WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
                 WearAutoModeResolver.resolvePolicy("", ""));

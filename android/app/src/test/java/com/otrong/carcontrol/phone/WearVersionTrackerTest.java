@@ -282,7 +282,10 @@ public class WearVersionTrackerTest {
         Map<String, String> backing = new HashMap<String, String>();
         WearVersionTracker.Store store = WearVersionTracker.mapStore(backing);
 
-        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE, "0.1.0", false, 8000L));
+        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE, "0.1.0", false, "round", 8000L));
+        assertEquals("round", WearVersionTracker.resolveRememberedScreenForm(
+                store, WearDeviceMode.HUAWEI, Collections.emptySet(), false, false));
+        assertEquals("8000", store.get(WearVersionTracker.KEY_HELLO_AT_HUAWEI));
         WearVersionTracker.Snapshot hwLive = WearVersionTracker.resolve(
                 store, WearDeviceMode.HUAWEI, EnumSet.of(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE), false, false, false);
         assertEquals("0.1.0", hwLive.version());
@@ -290,6 +293,8 @@ public class WearVersionTrackerTest {
         assertTrue(hwLive.liveConnected());
 
         assertTrue(WearVersionTracker.clearHuaweiVersion(store));
+        assertEquals("", store.get(WearVersionTracker.KEY_SCREEN_HUAWEI));
+        assertEquals("", store.get(WearVersionTracker.KEY_HELLO_AT_HUAWEI));
         WearVersionTracker.Snapshot cleared = WearVersionTracker.resolve(
                 store, WearDeviceMode.HUAWEI, Collections.<ModuleRegistry.Wear>emptySet(), false, false, false);
         assertEquals("", cleared.version());
