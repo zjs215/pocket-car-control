@@ -2,6 +2,9 @@ package com.otrong.carcontrol.phone;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import org.junit.Test;
 
@@ -15,19 +18,19 @@ public final class MiuixLayoutAndPrimitivesTest {
 
     @Test
     public void squircleGeometryClampsRadiusAndComputesG2ControlArm() {
-        assertEquals(0f, MiuixUiPrimitives.clampedCornerRadius(0f, 100f, 23f), 0.001f);
-        assertEquals(0f, MiuixUiPrimitives.clampedCornerRadius(200f, 100f, -5f), 0.001f);
-        assertEquals(23f, MiuixUiPrimitives.clampedCornerRadius(320f, 140f, 23f), 0.001f);
+        assertEquals(0f, SquircleDrawable.clampedCornerRadius(0f, 100f, 23f), 0.001f);
+        assertEquals(0f, SquircleDrawable.clampedCornerRadius(200f, 100f, -5f), 0.001f);
+        assertEquals(23f, SquircleDrawable.clampedCornerRadius(320f, 140f, 23f), 0.001f);
         // Pill clamping when requested radius exceeds half of shortest side
-        assertEquals(24f, MiuixUiPrimitives.clampedCornerRadius(200f, 48f, 30f), 0.001f);
-        assertEquals(23f * 0.62f, MiuixUiPrimitives.controlArmOffset(23f), 0.001f);
+        assertEquals(24f, SquircleDrawable.clampedCornerRadius(200f, 48f, 30f), 0.001f);
+        assertEquals(23f * 0.62f, SquircleDrawable.controlArmOffset(23f), 0.001f);
 
-        assertEquals(0f, MiuixUiPrimitives.headerCollapseFraction(0, 112), 0.001f);
-        assertEquals(0.5f, MiuixUiPrimitives.headerCollapseFraction(56, 112), 0.001f);
-        assertEquals(1f, MiuixUiPrimitives.headerCollapseFraction(240, 112), 0.001f);
-        assertEquals(1.0f, MiuixUiPrimitives.headerTitleScale(0f), 0.001f);
-        assertEquals(0.95f, MiuixUiPrimitives.headerTitleScale(0.5f), 0.001f);
-        assertEquals(0.90f, MiuixUiPrimitives.headerTitleScale(1f), 0.001f);
+        assertEquals(0f, HandheldMotion.headerCollapseFraction(0, 112), 0.001f);
+        assertEquals(0.5f, HandheldMotion.headerCollapseFraction(56, 112), 0.001f);
+        assertEquals(1f, HandheldMotion.headerCollapseFraction(240, 112), 0.001f);
+        assertEquals(1.0f, HandheldMotion.headerTitleScale(0f), 0.001f);
+        assertEquals(0.95f, HandheldMotion.headerTitleScale(0.5f), 0.001f);
+        assertEquals(0.90f, HandheldMotion.headerTitleScale(1f), 0.001f);
     }
 
     @Test
@@ -254,14 +257,14 @@ public final class MiuixLayoutAndPrimitivesTest {
 
         // Regression guard for P0 white-screen overlay bug: inside a WRAP_CONTENT FrameLayout,
         // MATCH_PARENT backdrop children receive AT_MOST(screenHeight) and must NEVER expand to 2400px!
-        assertEquals(0, MiuixUiPrimitives.resolveBackdropDimension(atMost, 2400, 0));
-        assertEquals(24, MiuixUiPrimitives.resolveBackdropDimension(atMost, 2400, 24));
-        assertEquals(18, MiuixUiPrimitives.resolveBackdropDimension(atMost, 18, 24));
+        assertEquals(0, BackdropBlurView.resolveBackdropDimension(atMost, 2400, 0));
+        assertEquals(24, BackdropBlurView.resolveBackdropDimension(atMost, 2400, 24));
+        assertEquals(18, BackdropBlurView.resolveBackdropDimension(atMost, 18, 24));
 
         // AnchoredGlassBarHost passes MeasureSpec.EXACTLY(headerColumnHeight) (~186px), which fits 1:1
-        assertEquals(186, MiuixUiPrimitives.resolveBackdropDimension(exactly, 186, 0));
-        assertEquals(1080, MiuixUiPrimitives.resolveBackdropDimension(exactly, 1080, 0));
-        assertEquals(0, MiuixUiPrimitives.resolveBackdropDimension(unspec, 2400, 0));
+        assertEquals(186, BackdropBlurView.resolveBackdropDimension(exactly, 186, 0));
+        assertEquals(1080, BackdropBlurView.resolveBackdropDimension(exactly, 1080, 0));
+        assertEquals(0, BackdropBlurView.resolveBackdropDimension(unspec, 2400, 0));
     }
 
     @Test

@@ -2008,7 +2008,7 @@ final class WearableSectionController {
             if (auroraGlassActive) {
                 String auroraTag = day ? "miuix:aurora:day" : "miuix:aurora:night";
                 if (!auroraTag.equals(homeBackdrop.getTag())) {
-                    homeBackdrop.setImageDrawable(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(day));
+                    homeBackdrop.setImageDrawable(MiuixUiPrimitives.auroraBackdrop(day));
                     homeBackdrop.setTag(auroraTag);
                 }
             } else {

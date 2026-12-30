@@ -30,6 +30,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -538,7 +540,7 @@ final class KeySetupWizardDialog {
                 });
                 int fill = activeTier ? dialogs.palette().primary() : dialogs.palette().surface();
                 int stroke = activeTier ? dialogs.palette().accent() : dialogs.palette().border();
-                tierBtn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                tierBtn.setBackground(new SquircleDrawable(
                         fill, stroke, dp(13), Math.max(1f, dp(activeTier ? 2 : 1))));
                 tierBtn.setTextColor(activeTier ? dialogs.palette().accent() : dialogs.palette().ink());
                 tierBtn.setTypeface(Typeface.DEFAULT, activeTier ? Typeface.BOLD : Typeface.NORMAL);
@@ -918,10 +920,10 @@ final class KeySetupWizardDialog {
         int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x26000000;
         card.setForeground(new RippleDrawable(
                 ColorStateList.valueOf(ripple), null,
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(16), 0f)));
+                new SquircleDrawable(Color.WHITE, 0, dp(16), 0f)));
         card.setClickable(true);
         card.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(card);
+        HandheldMotion.attachSpringPress(card);
         card.setOnClickListener(v -> onClick.run());
     }
 
@@ -938,7 +940,7 @@ final class KeySetupWizardDialog {
         layout.setOrientation(LinearLayout.VERTICAL);
         int fill = highlighted ? dialogs.palette().primary() : dialogs.palette().control();
         int stroke = highlighted ? dialogs.palette().accent() : dialogs.palette().border();
-        layout.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        layout.setBackground(new SquircleDrawable(
                 fill, stroke, dp(16), Math.max(1f, dp(highlighted ? 2 : 1))));
         int pad = dp(13);
         layout.setPadding(pad, dp(11), pad, dp(11));

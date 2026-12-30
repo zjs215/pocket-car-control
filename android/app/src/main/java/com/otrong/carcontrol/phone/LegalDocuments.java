@@ -6,7 +6,6 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.text.Selection;
 import android.text.Spannable;
@@ -31,6 +30,8 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -295,7 +296,7 @@ final class LegalDocuments {
             int chipPadH = Math.round(8 * density);
             int chipPadV = Math.round(7 * density);
             chip.setPadding(chipPadH, chipPadV, chipPadH, chipPadV);
-            MiuixUiPrimitives.attachSpringPress(chip);
+            HandheldMotion.attachSpringPress(chip);
             tabChips.add(chip);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -337,7 +338,7 @@ final class LegalDocuments {
         int innerFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int innerStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float innerStrokePx = innerStroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        scroll.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        scroll.setBackground(new SquircleDrawable(
                 innerFill, innerStroke, Math.round(16 * density), innerStrokePx));
         scroll.setClipToOutline(true);
 
@@ -369,12 +370,12 @@ final class LegalDocuments {
                 if (selected) {
                     chip.setTextColor(Color.WHITE);
                     chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                    chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    chip.setBackground(new SquircleDrawable(
                             palette.accent(), 0, radiusPx, 0f));
                 } else {
                     chip.setTextColor(palette.ink());
                     chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-                    chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    chip.setBackground(new SquircleDrawable(
                             innerFill, innerStroke, radiusPx, innerStrokePx));
                 }
             }

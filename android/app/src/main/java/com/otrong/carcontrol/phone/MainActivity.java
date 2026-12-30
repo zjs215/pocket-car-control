@@ -28,7 +28,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -48,6 +47,10 @@ import android.window.OnBackInvokedDispatcher;
 import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import org.json.JSONException;
 
@@ -208,8 +211,8 @@ public final class MainActivity extends Activity {
     private final ThemeDialogs dialogs = new ThemeDialogs(this, themeStyles);
     private FrameLayout homeRoot;
     private FrameLayout sceneLayer;
-    private MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
-    private MiuixUiPrimitives.BackdropBlurView headerBlurView;
+    private AnchoredGlassBarHost headerGlassHost;
+    private BackdropBlurView headerBlurView;
     private View headerTintView;
     private ImageView homeBackdrop;
     private View homeFade;
@@ -1052,8 +1055,8 @@ public final class MainActivity extends Activity {
         });
 
         // Overlapping Pinned MIUIX Frosted-Glass Header Bar strictly anchored to headerColumn height
-        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(this);
-        headerBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(16), 0f);
+        headerGlassHost = new AnchoredGlassBarHost(this);
+        headerBlurView = new BackdropBlurView(this, dp(16), 0f);
         headerBlurView.setSourceView(sceneLayer);
         headerBlurView.setBlurEnabled(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
         headerBlurView.setAlpha(0f);
@@ -1090,7 +1093,7 @@ public final class MainActivity extends Activity {
         vehicleNameText.setContentDescription(
                 TopHeaderAndCarAudioPolicy.formatTopGarageCapsuleAccessibilityLabel(
                         app.needsBrandSelection(), app.brand.name, app.vehicleName(), app.boundVehicles().size()));
-        MiuixUiPrimitives.attachSpringPress(vehicleNameText);
+        HandheldMotion.attachSpringPress(vehicleNameText);
         vehicleNameText.setOnClickListener(v -> {
             if (TopHeaderAndCarAudioPolicy.resolveTopCapsuleTarget(app.needsBrandSelection())
                     == TopHeaderAndCarAudioPolicy.TopCapsuleTarget.BRAND_CENTER) {
@@ -1140,7 +1143,7 @@ public final class MainActivity extends Activity {
         keepAliveBadgeLp.setMarginStart(dp(5));
         headerKeepAliveCapsule.addView(headerKeepAliveBadgeText, keepAliveBadgeLp);
 
-        MiuixUiPrimitives.attachSpringPress(headerKeepAliveCapsule);
+        HandheldMotion.attachSpringPress(headerKeepAliveCapsule);
         headerKeepAliveCapsule.setOnClickListener(v -> showKeepAliveHealthSheet());
         LinearLayout.LayoutParams healthBounds = new LinearLayout.LayoutParams(
                 -2, dp(TopHeaderAndCarAudioPolicy.HEADER_NOTIFICATION_HEIGHT_DP));
@@ -1345,7 +1348,7 @@ public final class MainActivity extends Activity {
         departureCard.setVisibility(View.GONE);
         departureCard.setOnClickListener(view -> showDepartureGuard());
         ui.bindSurface(departureCard, PhoneUiKit.PANEL, 16);
-        MiuixUiPrimitives.attachSpringPress(departureCard);
+        HandheldMotion.attachSpringPress(departureCard);
         add(screen, departureCard, 8);
 
         officialUpgradeBanner = text("", 13, INK, true);
@@ -1370,7 +1373,7 @@ public final class MainActivity extends Activity {
         parkingCardHost.setOnClickListener(view -> startActivity(new Intent(this, ParkingActivity.class)
                 .putExtra("owner", app.activeVehicleId())));
         ui.bindSurface(parkingCardHost, PhoneUiKit.PANEL, 22);
-        MiuixUiPrimitives.attachSpringPress(parkingCardHost);
+        HandheldMotion.attachSpringPress(parkingCardHost);
 
         ImageView parkingIcon = buildCardHeaderAccentIcon(R.drawable.ic_ledger_parking);
         parkingCardHost.addView(parkingIcon, new LinearLayout.LayoutParams(dp(21), dp(21)));
@@ -1402,7 +1405,7 @@ public final class MainActivity extends Activity {
         recentControlsHost.setFocusable(true);
         recentControlsHost.setOnClickListener(view -> showRecentControls());
         ui.bindSurface(recentControlsHost, PhoneUiKit.PANEL, 22);
-        MiuixUiPrimitives.attachSpringPress(recentControlsHost);
+        HandheldMotion.attachSpringPress(recentControlsHost);
 
         ImageView recentIcon = buildCardHeaderAccentIcon(R.drawable.ic_auth_shield);
         recentControlsHost.addView(recentIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
@@ -1919,7 +1922,7 @@ public final class MainActivity extends Activity {
             activeScrollY = cockpitY;
         }
 
-        float fraction = MiuixUiPrimitives.headerCollapseFraction(activeScrollY, Math.max(1, dp(56)));
+        float fraction = HandheldMotion.headerCollapseFraction(activeScrollY, Math.max(1, dp(56)));
         boolean showChrome = fraction > 0.005f;
         boolean glass = ui.isGlassEffectEnabled();
         boolean photoScrim = ui.isPhotoScrimActive();
@@ -1938,7 +1941,7 @@ public final class MainActivity extends Activity {
                 activeHeaderPalette, photoScrim, glass, fraction);
 
         if (vehicleNameText != null) {
-            float scale = MiuixUiPrimitives.headerTitleScale(fraction);
+            float scale = HandheldMotion.headerTitleScale(fraction);
             vehicleNameText.setPivotX(vehicleNameText.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
                     ? vehicleNameText.getWidth() : 0f);
             vehicleNameText.setPivotY(vehicleNameText.getHeight() > 0 ? vehicleNameText.getHeight() / 2f : dp(20));
@@ -4354,7 +4357,7 @@ public final class MainActivity extends Activity {
         pill.setStateListAnimator(null);
         pill.setElevation(0f);
         themeStyles.bind(pill, (target, palette) -> applyAuthMasterPillStyle((Button) target, palette));
-        MiuixUiPrimitives.attachSpringPress(pill);
+        HandheldMotion.attachSpringPress(pill);
         return pill;
     }
 
