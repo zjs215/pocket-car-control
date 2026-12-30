@@ -1674,7 +1674,7 @@ final class WearDialStudioDialog {
     }
 
     private boolean hasReadyWearSyncSession() {
-        return (app.link != null && app.link.hasConfirmedSessions()) || app.hasActiveWearSession();
+        return app.hasActiveWearSession();
     }
 
     private boolean wearableSupportsCarImage() {

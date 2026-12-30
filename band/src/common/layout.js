@@ -161,6 +161,12 @@ export function watchHomeClasses(size, profile = 'circle', shortRect = false) {
       result[key] = base + ' ' + target + '-' + tier
     }
   }
+  if (profile === 'capsule') {
+    result.mileagePage += ' watch-mileage-page-capsule'
+    result.heroHeader += ' watch-hero-header-capsule'
+    result.model += ' watch-model-capsule'
+    result.car += ' watch-car-capsule'
+  }
   if (shortRect) result.car += ' watch-car-short'
   if (profile === 'circle' || profile === 'square') result.car += ' watch-car-circle'
   return result
@@ -177,6 +183,12 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
       const target = key === 'controlsPage' ? 'watch-controls-page' : base
       result[key] = base + ' ' + target + '-tall'
     }
+  }
+  if (profile === 'capsule') {
+    result.controlsPage += ' watch-controls-page-capsule'
+    result.grid += ' watch-grid-capsule'
+    result.controlRow += ' watch-control-row-capsule'
+    result.pager += ' watch-pager-capsule'
   }
   if (shortRect) {
     result.controlsPage += ' watch-controls-page-short'

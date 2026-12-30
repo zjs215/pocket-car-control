@@ -1240,7 +1240,7 @@ export function createGaragePage(options = {}) {
   },
 
   canSyncBandDisplay() {
-    return this.layoutProfile === 'rect' || (!LITE && (this.layoutProfile === 'capsule' || this.isCircularProfile()))
+    return this.layoutProfile === 'rect' || this.layoutProfile === 'capsule' || (!LITE && this.isCircularProfile())
   },
 
   updateHomeLayoutReady() {
@@ -1253,7 +1253,6 @@ export function createGaragePage(options = {}) {
   },
 
   isTwoPageShell() {
-    if (LITE && this.layoutProfile === 'capsule') return false
     if (this.isCircularProfile()) return this.circleTwoPage
     return (LITE || this.canSyncBandDisplay()) && this.rectTwoPage
   },
