@@ -3,6 +3,8 @@ param(
     [ValidateSet('debug', 'release')]
     [string]$Mode = 'release',
     [string]$SigningDir = 'D:\zzz\huawei-watch-signing',
+    [string]$ProfileFiles = '',
+    [string]$UnsignedHap = '',
     [string]$OutputDir = '',
     [switch]$SkipSign
 )
@@ -17,6 +19,12 @@ $nodeArgs = @(
     '--mode', $Mode,
     '--signing-dir', $SigningDir
 )
+if (![string]::IsNullOrWhiteSpace($ProfileFiles)) {
+    $nodeArgs += @('--profile-files', $ProfileFiles)
+}
+if (![string]::IsNullOrWhiteSpace($UnsignedHap)) {
+    $nodeArgs += @('--unsigned-hap', $UnsignedHap)
+}
 if (![string]::IsNullOrWhiteSpace($OutputDir)) {
     $nodeArgs += @('--output-dir', $OutputDir)
 }
