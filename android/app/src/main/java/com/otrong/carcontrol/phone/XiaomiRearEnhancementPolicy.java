@@ -1,0 +1,573 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.SharedPreferences;
+
+/**
+ * Pure JVM policy, user-selectable mode store, tiered anti-mistouch confirmation resolver,
+ * multi-display Shizuku lockscreen gate, 2-character micro-label formatter, and compact
+ * rear-screen execution receipt mapper for Xiaomi 17 Pro / 18 Pro rear-screen enhancements.
+ *
+ * <p>Preserves 100% backward compatibility with the original {@link XiaomiRearScreenModel} defaults
+ * while letting owners freely switch every dimension:
+ * <ul>
+ *   <li>{@link CarrierMode}: {@link CarrierMode#NATIVE_CARD} (original system ongoing card + AOD)
+ *       vs. {@link CarrierMode#WINDOW_OVERLAY} (zero status-bar / shade ongoing notification,
+ *       on-demand rear-display interactive overlay window when rear display lights up);</li>
+ *   <li>{@link ConfirmMode}: {@link ConfirmMode#ALL_DOUBLE_TAP} (default 3.5s double-tap)
+ *       vs. {@link ConfirmMode#HIGH_RISK_ONLY} (single-tap low-risk lock/find/climate, double-tap
+ *       elevated/high-risk unlock/trunk/window/engine) vs. {@link ConfirmMode#SINGLE_TAP};</li>
+ *   <li>{@code showButtonLabels}: pure caption-free icons (default) vs. crisp 2-char action labels;</li>
+ *   <li>{@code autoHealDismissed} &amp; {@code quietShadeNotice} for native card mode.</li>
+ * </ul>
+ */
+final class XiaomiRearEnhancementPolicy {
+
+    static final String KEY_CARRIER_MODE = "rear.card.carrierMode";
+    static final String KEY_CONFIRM_MODE = "rear.card.confirmMode";
+    static final String KEY_SHOW_BUTTON_LABELS = "rear.card.showButtonLabels";
+    static final String KEY_AUTO_HEAL_DISMISSED = "rear.card.autoHealDismissed";
+    static final String KEY_QUIET_SHADE_NOTICE = "rear.card.quietShadeNotice";
+
+    static final long SENDING_FEEDBACK_HOLD_MS = 9_500L;
+    static final long VERIFIED_FEEDBACK_HOLD_MS = 5_500L;
+    static final long FAILURE_FEEDBACK_HOLD_MS = 6_500L;
+
+    private XiaomiRearEnhancementPolicy() {}
+
+    /**
+     * User-selectable rear-screen carrier mode.
+     */
+    enum CarrierMode {
+        NATIVE_CARD(
+                "native_card",
+                "原生卡片",
+                "联动系统背屏卡片与息屏显示（原方案）"),
+        WINDOW_OVERLAY(
+                "window_overlay",
+                "无通知直显",
+                "不常驻主屏通知栏 · 点亮背屏独立悬浮直显");
+
+        final String id;
+        final String label;
+        final String subtitle;
+
+        CarrierMode(String id, String label, String subtitle) {
+            this.id = id;
+            this.label = label;
+            this.subtitle = subtitle;
+        }
+
+        boolean requiresOngoingNotification() {
+            return this == NATIVE_CARD;
+        }
+
+        boolean usesDirectRearOverlay() {
+            return this == WINDOW_OVERLAY;
+        }
+
+        static CarrierMode fromId(String raw) {
+            if (raw != null) {
+                for (CarrierMode mode : values()) {
+                    if (mode.id.equalsIgnoreCase(raw.trim())) {
+                        return mode;
+                    }
+                }
+            }
+            return NATIVE_CARD;
+        }
+
+        CarrierMode next() {
+            CarrierMode[] all = values();
+            return all[(ordinal() + 1) % all.length];
+        }
+    }
+
+    /**
+     * User-selectable anti-mistouch confirmation tier on the rear display.
+     */
+    enum ConfirmMode {
+        ALL_DOUBLE_TAP(
+                "all_double",
+                "全部双击",
+                "所有动作 3.5 秒二次点击确认（默认最稳）"),
+        HIGH_RISK_ONLY(
+                "high_risk_only",
+                "仅高风险双击",
+                "锁车/寻车/空调单击即控，解锁/尾门/车窗/启动双击"),
+        SINGLE_TAP(
+                "single_tap",
+                "单击直控",
+                "单击立即下发车控指令（请注意防反扣与口袋误触）");
+
+        final String id;
+        final String label;
+        final String subtitle;
+
+        ConfirmMode(String id, String label, String subtitle) {
+            this.id = id;
+            this.label = label;
+            this.subtitle = subtitle;
+        }
+
+        static ConfirmMode fromId(String raw, boolean legacyDoubleTapDefault) {
+            if (raw != null && !raw.trim().isEmpty()) {
+                for (ConfirmMode mode : values()) {
+                    if (mode.id.equalsIgnoreCase(raw.trim())) {
+                        return mode;
+                    }
+                }
+            }
+            return legacyDoubleTapDefault ? ALL_DOUBLE_TAP : SINGLE_TAP;
+        }
+
+        ConfirmMode next() {
+            ConfirmMode[] all = values();
+            return all[(ordinal() + 1) % all.length];
+        }
+    }
+
+    /**
+     * End-to-end execution lifecycle stage surfaced on the rear display.
+     */
+    enum ExecutionStage {
+        IDLE,
+        SENDING,
+        RELAYING,
+        HANDED_OFF,
+        NEED_FLIP_UNLOCK,
+        VERIFIED,
+        FAILED,
+        TIMEOUT_UNVERIFIED
+    }
+
+    record EnhancementOptions(
+            CarrierMode carrierMode,
+            ConfirmMode confirmMode,
+            boolean showButtonLabels,
+            boolean autoHealDismissed,
+            boolean quietShadeNotice) {
+
+        static final EnhancementOptions DEFAULT = new EnhancementOptions(
+                CarrierMode.NATIVE_CARD,
+                ConfirmMode.ALL_DOUBLE_TAP,
+                false,
+                true,
+                false);
+
+        boolean isAtDefault() {
+            return carrierMode == CarrierMode.NATIVE_CARD
+                    && confirmMode == ConfirmMode.ALL_DOUBLE_TAP
+                    && !showButtonLabels
+                    && autoHealDismissed
+                    && !quietShadeNotice;
+        }
+    }
+
+    static EnhancementOptions loadOptions(SharedPreferences prefs) {
+        if (prefs == null) {
+            return EnhancementOptions.DEFAULT;
+        }
+        CarrierMode carrier = CarrierMode.fromId(
+                prefs.getString(KEY_CARRIER_MODE, CarrierMode.NATIVE_CARD.id));
+        boolean legacyDoubleTap = prefs.getBoolean(XiaomiRearScreenModel.KEY_DOUBLE_TAP, true);
+        ConfirmMode confirm = prefs.contains(KEY_CONFIRM_MODE)
+                ? ConfirmMode.fromId(prefs.getString(KEY_CONFIRM_MODE, ""), legacyDoubleTap)
+                : (legacyDoubleTap ? ConfirmMode.ALL_DOUBLE_TAP : ConfirmMode.SINGLE_TAP);
+        boolean showLabels = prefs.getBoolean(KEY_SHOW_BUTTON_LABELS, false);
+        boolean autoHeal = prefs.getBoolean(KEY_AUTO_HEAL_DISMISSED, true);
+        boolean quietShade = prefs.getBoolean(KEY_QUIET_SHADE_NOTICE, false);
+        return new EnhancementOptions(carrier, confirm, showLabels, autoHeal, quietShade);
+    }
+
+    static void saveCarrierMode(SharedPreferences prefs, CarrierMode mode) {
+        if (prefs != null && mode != null) {
+            prefs.edit().putString(KEY_CARRIER_MODE, mode.id).apply();
+        }
+    }
+
+    static void saveConfirmMode(SharedPreferences prefs, ConfirmMode mode) {
+        if (prefs != null && mode != null) {
+            prefs.edit()
+                    .putString(KEY_CONFIRM_MODE, mode.id)
+                    .putBoolean(XiaomiRearScreenModel.KEY_DOUBLE_TAP, mode != ConfirmMode.SINGLE_TAP)
+                    .apply();
+        }
+    }
+
+    static void saveShowButtonLabels(SharedPreferences prefs, boolean showLabels) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_SHOW_BUTTON_LABELS, showLabels).apply();
+        }
+    }
+
+    static void saveAutoHealDismissed(SharedPreferences prefs, boolean autoHeal) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_AUTO_HEAL_DISMISSED, autoHeal).apply();
+        }
+    }
+
+    static void saveQuietShadeNotice(SharedPreferences prefs, boolean quietShade) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_QUIET_SHADE_NOTICE, quietShade).apply();
+        }
+    }
+
+    /**
+     * Multi-display lockscreen check for {@link ShizukuJump#lockedOff()}:
+     * When the user lights up Xiaomi 17/18 Pro's built-in secondary rear display, Android's global
+     * {@code PowerManager.isInteractive()} becomes {@code true} even though {@code DEFAULT_DISPLAY}
+     * remains {@code Display.STATE_OFF} and Keyguard remains locked. Allowing that exact state
+     * lets rear-screen taps use the independent {@code 720x1280} virtual display without waking
+     * the main front screen or displacing the rear-screen cockpit.
+     */
+    static boolean isLockedPrimaryOffForJump(
+            boolean deviceLocked,
+            boolean keyguardLocked,
+            boolean primaryDisplayOff,
+            boolean powerInteractive,
+            boolean rearHardwarePresentAndInteractive) {
+        if (!deviceLocked || !keyguardLocked || !primaryDisplayOff) {
+            return false;
+        }
+        return !powerInteractive || rearHardwarePresentAndInteractive;
+    }
+
+    /**
+     * Evaluates whether a specific rear-screen slot tap requires a second confirmation tap within
+     * {@link XiaomiRearScreenModel#DOUBLE_TAP_WINDOW_MS}.
+     */
+    static boolean requiresDoubleTapForAction(
+            ConfirmMode confirmMode,
+            BrandConfig brand,
+            CarAction action,
+            ControlDirection direction) {
+        ConfirmMode safe = confirmMode == null ? ConfirmMode.ALL_DOUBLE_TAP : confirmMode;
+        if (safe == ConfirmMode.ALL_DOUBLE_TAP) {
+            return true;
+        }
+        if (safe == ConfirmMode.SINGLE_TAP) {
+            return false;
+        }
+        if (action == null) {
+            return true;
+        }
+        // Stateful single-button LOCK without a known LOCK direction defaults to elevated safety.
+        if (action == CarAction.LOCK && direction == null) {
+            return true;
+        }
+        LockedActionQueue.RiskTier tier = LockedActionQueue.classifyRisk(brand, action, direction);
+        return tier != LockedActionQueue.RiskTier.L1_LOW;
+    }
+
+    /**
+     * Resolves the effective {@link LockedActionQueue.HighRiskMode} for a rear-screen command when
+     * Shizuku virtual-display jump is active and ready. Respects {@code UNLOCKED_ONLY} strictly;
+     * upgrades {@code CONFIRM_AFTER_UNLOCK} to {@code AUTO_ON_UNLOCK} only when the owner explicitly
+     * completed a two-tap confirmation on the rear display while {@code allowWhileLocked} is enabled.
+     */
+    static LockedActionQueue.HighRiskMode resolveEffectiveJumpHighRiskMode(
+            LockedActionQueue.HighRiskMode userHighRiskMode,
+            boolean rearOrigin,
+            boolean rearAllowWhileLocked,
+            boolean rearDoubleTapVerified,
+            boolean shizukuJumpReadyForLockedRear) {
+        LockedActionQueue.HighRiskMode safe = userHighRiskMode == null
+                ? LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK
+                : userHighRiskMode;
+        if (!rearOrigin
+                || !rearAllowWhileLocked
+                || !rearDoubleTapVerified
+                || !shizukuJumpReadyForLockedRear) {
+            return safe;
+        }
+        if (safe == LockedActionQueue.HighRiskMode.UNLOCKED_ONLY) {
+            return LockedActionQueue.HighRiskMode.UNLOCKED_ONLY;
+        }
+        return LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK;
+    }
+
+    /**
+     * Suppresses bright front-screen wakeup ({@code LockscreenRelayActivity}) when a rear-screen
+     * command queues into {@link LockedActionQueue} while the phone is face-down (primary display
+     * OFF, rear display interactive), keeping the continuation queued so flipping and unlocking
+     * the phone seamlessly resumes the official car app.
+     */
+    static boolean shouldSuppressFrontScreenWakeOnLockedFallback(
+            boolean rearOrigin,
+            boolean primaryDisplayOff,
+            boolean rearHardwareInteractive) {
+        return rearOrigin && primaryDisplayOff && rearHardwareInteractive;
+    }
+
+    /**
+     * Determines whether an accidental main-shade notification swipe-away in
+     * {@link CarrierMode#NATIVE_CARD} should automatically self-heal.
+     */
+    static boolean shouldAutoHealShadeDismissed(
+            CarrierMode carrierMode,
+            boolean autoHealEnabled,
+            boolean shadeDismissed,
+            boolean rearJustWoke,
+            boolean telemetrySignatureAdvanced) {
+        if (carrierMode != CarrierMode.NATIVE_CARD || !autoHealEnabled || !shadeDismissed) {
+            return false;
+        }
+        return rearJustWoke || telemetrySignatureAdvanced;
+    }
+
+    /**
+     * Formats a crisp 2-character (max 3 ASCII) micro-label for rear-screen quick-action buttons
+     * so visually similar official icons (e.g. Deepal / MG / Chery) are immediately distinguishable
+     * without exceeding the 4-slot capsule width.
+     */
+    static String formatMicroSlotLabel(
+            PhoneCockpitCard.TileModel tile,
+            boolean twoWheel,
+            boolean waitingSecondTap) {
+        if (tile == null) return "";
+        if (waitingSecondTap) return "确认";
+        CarAction action = tile.slotAction();
+        String sub = tile.subtitle() == null ? "" : tile.subtitle().trim();
+        String raw = tile.label() == null ? "" : tile.label().trim();
+        if (action == CarAction.UNLOCK || action == CarAction.LYNK_UNLOCK) {
+            return "解锁";
+        }
+        if (action == CarAction.LOCK) {
+            if ("当前未锁".equals(sub) || "未上锁".equals(sub)) {
+                return "锁车";
+            }
+            if ("已上锁".equals(sub)) {
+                return "解锁";
+            }
+            if (raw.contains("解") || raw.contains("开锁")) {
+                return "解锁";
+            }
+            if (raw.contains("闭") || raw.contains("上锁") || raw.contains("落锁") || raw.contains("锁车")) {
+                return "锁车";
+            }
+            return tile.unlockedIcon() ? "锁车" : "车锁";
+        }
+        if (action != null) {
+            switch (action) {
+                case FIND:
+                    return "寻车";
+                case CLIMATE:
+                case CLIMATE_TOGGLE:
+                    return "空调";
+                case TRUNK:
+                    return (twoWheel || raw.contains("座桶")) ? "座桶" : "尾门";
+                case LI_FRUNK:
+                    return "前备";
+                case WINDOW_VENT:
+                    return "透气";
+                case WINDOW_OPEN:
+                case WINDOW_TOGGLE:
+                case LYNK_WINDOW:
+                    return "车窗";
+                case SUNROOF:
+                    return raw.contains("遮阳") ? "遮阳" : "天窗";
+                case ENGINE:
+                    if (twoWheel || raw.contains("电源") || raw.contains("开关机")) {
+                        return "电源";
+                    }
+                    return raw.contains("熄火") ? "熄火" : "启动";
+                case LI_REMOTE:
+                    return "临权";
+                case SENTRY:
+                    return raw.contains("守卫") ? "守卫" : "哨兵";
+                case HEAT:
+                    return raw.contains("备车") ? "备车" : "升温";
+                case COOL:
+                    return "降温";
+                case DEFROST:
+                    return "除霜";
+                case PURIFY:
+                    return "净化";
+                case CHARGE_PORT:
+                    return "充电";
+                case LI_WHEEL:
+                    return "盘热";
+                case LI_LEFT:
+                    return "左门";
+                case LI_RIGHT:
+                    return "右门";
+                default:
+                    break;
+            }
+        }
+        String compact = XiaomiRearScreenModel.compactActionLabel(raw);
+        return compact.length() > 2 ? compact.substring(0, 2) : compact;
+    }
+
+    /**
+     * Converts verbose phone/wearable dispatch &amp; Shizuku degradation messages into concise
+     * rear-screen status lines (fitting cleanly within 17 Pro's compact status row without clipping).
+     */
+    static String formatCompactRearDispatchResult(
+            String rawState,
+            String rawNote,
+            String actionLabel,
+            boolean brandRequiresForeground,
+            boolean officialAppConfirmRequired,
+            boolean foregroundSwitchEnabled,
+            ShizukuJump.PrereqSnapshot shizukuSnap) {
+        String shortAct = shortenActionName(actionLabel);
+        String state = rawState == null ? "" : rawState.trim();
+        String note = rawNote == null ? "" : rawNote.trim();
+
+        if ("dispatched".equals(state)) {
+            if (officialAppConfirmRequired) {
+                return "请翻转在官方App确认";
+            }
+            if (brandRequiresForeground) {
+                return "已接力「" + shortAct + "」待回传";
+            }
+            return "已发「" + shortAct + "」待回传";
+        }
+
+        if ("waiting_unlock".equals(state)) {
+            if (note.contains("正在尝试锁屏跳转") || note.contains("无打扰临时屏")) {
+                return "虚拟屏接力「" + shortAct + "」…";
+            }
+            if (officialAppConfirmRequired) {
+                return "已就绪·请翻转确认";
+            }
+            if (brandRequiresForeground && foregroundSwitchEnabled) {
+                if (shizukuSnap != null) {
+                    switch (shizukuSnap.state()) {
+                        case NOT_INSTALLED:
+                            return "无Shizuku·请翻转解锁";
+                        case NOT_RUNNING:
+                            return "Shizuku未运行·请翻转";
+                        case UNAUTHORIZED:
+                            return "Shizuku未授权·请翻转";
+                        case READY:
+                            if (!shizukuSnap.jumpSwitchEnabled()) {
+                                return "未开增强·请翻转解锁";
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+            return "已入队·请翻转解锁";
+        }
+
+        if ("blocked".equals(state)) {
+            if (!foregroundSwitchEnabled && (brandRequiresForeground || note.contains("允许跳转官方"))) {
+                return "请在主屏开启允许跳转";
+            }
+            if (note.contains("仅亮屏解锁态可用")) {
+                return "高风险需翻转解锁操作";
+            }
+            if (note.contains("强制停止") || note.contains("未在后台运行")) {
+                return "请先点开一次官方App";
+            }
+            if (note.contains("语音操作等待确认")) {
+                return "有语音确认待处理";
+            }
+            if (note.contains("不可点击")) {
+                return "官方按钮暂不可点击";
+            }
+        }
+
+        if (!note.isEmpty()) {
+            return compactRawNote(note, 14);
+        }
+        return shortAct + " · " + (state.isEmpty() ? "未生效" : state);
+    }
+
+    static String formatCompactObservationOutcome(
+            ExecutionStage stage,
+            String actionLabel,
+            String rawDetail) {
+        String shortAct = shortenActionName(actionLabel);
+        if (stage == null) return "";
+        switch (stage) {
+            case SENDING:
+                return "执行「" + shortAct + "」中…";
+            case RELAYING:
+                return "虚拟屏接力「" + shortAct + "」…";
+            case HANDED_OFF:
+                return "已接力「" + shortAct + "」待回传";
+            case NEED_FLIP_UNLOCK:
+                if (rawDetail != null && rawDetail.contains("Shizuku")) {
+                    return compactRawNote(rawDetail, 14);
+                }
+                return "请翻转手机解锁确认";
+            case VERIFIED:
+                return "✓ 已完成「" + shortAct + "」";
+            case FAILED:
+                String reason = (rawDetail == null || rawDetail.trim().isEmpty())
+                        ? "官方返回失败"
+                        : compactRawNote(rawDetail.trim(), 10);
+                return "✗ " + reason;
+            case TIMEOUT_UNVERIFIED:
+                return "已发送·请核对车况";
+            default:
+                return "";
+        }
+    }
+
+    static long holdDurationForStage(ExecutionStage stage) {
+        if (stage == null) return 4_000L;
+        switch (stage) {
+            case SENDING:
+            case RELAYING:
+            case HANDED_OFF:
+                return SENDING_FEEDBACK_HOLD_MS;
+            case VERIFIED:
+            case TIMEOUT_UNVERIFIED:
+                return VERIFIED_FEEDBACK_HOLD_MS;
+            case FAILED:
+            case NEED_FLIP_UNLOCK:
+                return FAILURE_FEEDBACK_HOLD_MS;
+            default:
+                return 4_000L;
+        }
+    }
+
+    static int subtitleColorForStage(ExecutionStage stage, boolean pendingSecondTap) {
+        if (pendingSecondTap) {
+            return 0xFFFFD166;
+        }
+        if (stage == null) {
+            return 0xB8FFFFFF;
+        }
+        switch (stage) {
+            case VERIFIED:
+                return 0xFF5EEAD4;
+            case FAILED:
+            case NEED_FLIP_UNLOCK:
+                return 0xFFFFB4A2;
+            case SENDING:
+            case RELAYING:
+            case HANDED_OFF:
+                return 0xFF93C5FD;
+            default:
+                return 0xB8FFFFFF;
+        }
+    }
+
+    private static String shortenActionName(String label) {
+        if (label == null || label.trim().isEmpty()) return "车控";
+        String clean = XiaomiRearScreenModel.compactActionLabel(label.trim());
+        return clean.length() > 4 ? clean.substring(0, 4) : clean;
+    }
+
+    private static String compactRawNote(String raw, int maxCodePoints) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        int paren = s.indexOf('（');
+        if (paren > 4) {
+            s = s.substring(0, paren).trim();
+        }
+        int count = s.codePointCount(0, s.length());
+        if (count <= maxCodePoints) {
+            return s;
+        }
+        int endIdx = s.offsetByCodePoints(0, Math.max(1, maxCodePoints - 1));
+        return s.substring(0, endIdx) + "…";
+    }
+}

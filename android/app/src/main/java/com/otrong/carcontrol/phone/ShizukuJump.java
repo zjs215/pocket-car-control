@@ -800,8 +800,17 @@ final class ShizukuJump {
         PowerManager power = app.getSystemService(PowerManager.class);
         DisplayManager manager = app.getSystemService(DisplayManager.class);
         Display d = manager == null ? null : manager.getDisplay(Display.DEFAULT_DISPLAY);
-        return guard != null && guard.isDeviceLocked() && guard.isKeyguardLocked()
-                && power != null && !power.isInteractive() && d != null && d.getState() == Display.STATE_OFF;
+        boolean deviceLocked = guard != null && guard.isDeviceLocked();
+        boolean keyguardLocked = guard != null && guard.isKeyguardLocked();
+        boolean primaryOff = d != null && d.getState() == Display.STATE_OFF;
+        boolean interactive = power != null && power.isInteractive();
+        XiaomiRearCardController rear = app.xiaomiRearCard();
+        boolean rearInteractive = rear != null
+                && rear.isRearScreenSupported()
+                && rear.displayHelper().hasHardwareRearDisplay()
+                && rear.displayHelper().isRearDisplayInteractive();
+        return power != null && XiaomiRearEnhancementPolicy.isLockedPrimaryOffForJump(
+                deviceLocked, keyguardLocked, primaryOff, interactive, rearInteractive);
     }
 
     /**
