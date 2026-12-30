@@ -751,4 +751,106 @@ test('Outer perimeter progress ring supports Square (squircle_halo), Narrow-Rect
   const stadiumArcs = visibleNodes.filter(n => n.tag === 'progress' && n.classes.includes('sb-parc-cap'))
   assert.equal(stadiumArcs.length, 4, 'Capsule two-page perimeter_ring must mount 4 semicircular dome quadrant arcs')
   assert.ok(visibleNodes.some(n => n.classes.includes('sb-perim-cap-vbars-row')))
+
+  // 5. Boot compiled Lite Capsule Two-Page runtime (Xiaomi Smart Band 9 NFC 192x490) with perimeter_ring + headlight_crop
+  const liteBundlePath = path.join(__dirname, '../build-lite/pages/garage/index.js')
+  const liteCap = bootCompiledPage(
+    liteBundlePath,
+    { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' }
+  )
+  assert.equal(liteCap.page.layoutProfile, 'capsule')
+  assert.equal(liteCap.page.useTwoPageShell, false)
+  const liteCapHello = liteCap.sent.find(m => m.data && m.data.type === 'hello')
+  assert.equal(liteCapHello.data.lite, true)
+  assert.equal(liteCapHello.data.screen, 'capsule')
+  liteCap.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: liteCapHello.data.id,
+      type: 'hello-reply',
+      protocol: 1,
+      phoneApp: '1.1.5',
+      brand: 'MG',
+      vehicleId: 'v_mg07',
+      bandDisplay: { twoPage: true, revision: 3 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image', 'car_image_v1'],
+      dial: {
+        rev: 3,
+        capStyle: 'perimeter_ring',
+        capCar: 'headlight_crop',
+        ringCh: 'ev',
+        ringPct: 41
+      }
+    })
+  })
+  liteCap.advance(300)
+  const liteCapStatus = liteCap.sent.filter(m => m.data && m.data.type === 'status').pop()
+  liteCap.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: liteCapStatus.data.id,
+      type: 'reply',
+      mode: 'live',
+      status: 'ready',
+      brand: 'MG',
+      vehicleId: 'v_mg07',
+      vehicleName: 'MG 07',
+      vehicle: {
+        totalKm: 174,
+        electricPercent: 41,
+        motion: '已驻车',
+        updatedLabel: '刚刚',
+        updatedAt: 1795483100000
+      },
+      mapped: ['lock', 'trunk', 'climate', 'find'],
+      available: ['lock', 'trunk', 'climate', 'find'],
+      carImageHash: 'mg07full',
+      carImageChunks: 20,
+      carCropHash: 'mg07crop',
+      carCropChunks: 12,
+      dial: {
+        rev: 3,
+        capStyle: 'perimeter_ring',
+        capCar: 'headlight_crop',
+        ringCh: 'ev',
+        ringPct: 41
+      }
+    })
+  })
+  liteCap.advance(300)
+  assert.equal(liteCap.page.useTwoPageShell, true)
+  assert.equal(liteCap.page.squareBandDial.isPerimeterRing, true)
+  const liteCapImgReq = liteCap.sent.find(m => m.data && m.data.type === 'car_image')
+  assert.ok(liteCapImgReq, 'Lite capsule headlight_crop must request carCropHash')
+  assert.equal(liteCapImgReq.data.hash, 'mg07crop')
+
+  const liteCapVisible = liteCap.renderVisible()
+  const liteStadiumArcs = liteCapVisible.filter(n => n.tag === 'progress' && n.classes.includes('sb-parc-cap'))
+  assert.equal(liteStadiumArcs.length, 4, 'Lite capsule two-page perimeter_ring must mount 4 semicircular dome quadrant arcs')
+  assert.ok(liteCapVisible.some(n => n.classes.includes('sb-perim-cap-vbars-row')))
+  assert.ok(liteCapVisible.some(n => n.classes.includes('watch-connection-row-sb-center')))
+  assert.ok(liteCapVisible.some(n => n.text === 'MG 07' && n.classes.includes('watch-model-capsule')))
+  assert.ok(liteCapVisible.some(n => n.text === '电 41%' && n.classes.includes('sb-pill-ev')))
+  assert.equal(liteCapVisible.filter(n => n.classes.includes('watch-cell-capsule')).length, 4)
+
+  // Switching Lite Capsule back to Single-Page (twoPage: false) hides outer perimeter gauges cleanly
+  liteCap.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: 'cfg_cap_single',
+      type: 'config',
+      brand: 'MG',
+      bandDisplay: { twoPage: false, revision: 4 },
+      dial: {
+        rev: 4,
+        capStyle: 'perimeter_ring',
+        ringCh: 'ev',
+        ringPct: 41
+      }
+    })
+  })
+  liteCap.advance(100)
+  assert.equal(liteCap.page.useTwoPageShell, false)
+  assert.equal(liteCap.page.squareBandDial.perimeterEnabled, false)
+  assert.equal(liteCap.renderVisible().filter(n => n.tag === 'progress').length, 0)
 })
