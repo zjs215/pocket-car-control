@@ -150,27 +150,111 @@ final class WidgetTree {
         return visible;
     }
 
+    static boolean isVerifiedControlActionButton(Button button, boolean requireIconDrawableView) {
+        if (button == null || !button.role().isEmpty()) return false;
+        if (button.match() != null) {
+            return !requireIconDrawableView || button.iconView() instanceof ImageView;
+        }
+        return !requireIconDrawableView && button.lynkIcon() != null;
+    }
+
+    static boolean hasAnyVerifiedControlActionButton(List<Button> scannedButtons, boolean requireIconDrawableView) {
+        if (scannedButtons == null || scannedButtons.isEmpty()) return false;
+        for (int i = 0; i < scannedButtons.size(); i++) {
+            if (isVerifiedControlActionButton(scannedButtons.get(i), requireIconDrawableView)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean hasVerifiedControlButtons(ViewGroup root, String providerVersion, WidgetIcons icons, Runnable prepareLayout) {
+        if (root == null || providerVersion == null || (icons == null && lynkIcons == null)) {
+            return false;
+        }
+        if (config.readOnly() || confirmationVisible(root) || showsGuest(root) || showsModelUnavailable(root)) {
+            return false;
+        }
+        boolean requireIconView = config.pack != null && config.pack.hostObservedTime();
+        if (requireIconView && loading(root)) {
+            return false;
+        }
+        if (prepareLayout != null) {
+            prepareLayout.run();
+        }
+        return hasAnyVerifiedControlActionButton(buttons(root, providerVersion, true, icons), requireIconView);
+    }
+
     VehicleStatus read(View root, long now, ZoneId zone) {
+        return read(root, now, zone, null, null, null);
+    }
+
+    VehicleStatus read(View root, long now, ZoneId zone,
+                       String providerVersion, WidgetIcons icons, Runnable prepareLayout) {
         if (loading(root) || showsGuest(root)) return VehicleStatus.EMPTY;
-        if (config.external()) return readExternalIgnoringHeaderLoading(root, now, zone);
+        if (config.external()) {
+            return readExternalIgnoringHeaderLoading(root, now, zone, providerVersion, icons, prepareLayout);
+        }
         View mileage = named(root, config.mileage);
         View motion = motionView(named(root, config.alarm));
-        return WidgetReadings.parse(config, distance(mileage, config.mileageValue, config.mileageUnit),
-                energy(root, config.electric, config.electricBar),
-                energy(root, config.oil, config.oilBar),
-                text(motion), text(named(root, config.time)), now, zone);
+        WidgetReadings.Distance totalDist = distance(mileage, config.mileageValue, config.mileageUnit);
+        WidgetReadings.Energy electricEnergy = energy(root, config.electric, config.electricBar);
+        WidgetReadings.Energy fuelEnergy = energy(root, config.oil, config.oilBar);
+        String motionText = text(motion);
+        String timeText = text(named(root, config.time));
+        VehicleStatus primary = WidgetReadings.parse(
+                config, totalDist, electricEnergy, fuelEnergy, motionText, timeText, now, zone, false);
+        if (!VehicleStatus.EMPTY.equals(primary)) return primary;
+        if (root instanceof ViewGroup group
+                && !transientStatusBannerVisible(root)
+                && hasVerifiedControlButtons(group, providerVersion, icons, prepareLayout)) {
+            return WidgetReadings.parse(
+                    config, totalDist, electricEnergy, fuelEnergy, motionText, timeText, now, zone, true);
+        }
+        return VehicleStatus.EMPTY;
     }
 
     VehicleStatus readExternalIgnoringHeaderLoading(View root, long now, ZoneId zone) {
+        return readExternalIgnoringHeaderLoading(root, now, zone, null, null, null);
+    }
+
+    VehicleStatus readExternalIgnoringHeaderLoading(View root, long now, ZoneId zone,
+                                                    String providerVersion, WidgetIcons icons, Runnable prepareLayout) {
         if (!config.external() || root == null || showsGuest(root)) return VehicleStatus.EMPTY;
-        return config.pack.read(name -> packFieldText(root, name, now, zone),
+        boolean clock24 = android.text.format.DateFormat.is24HourFormat(root.getContext());
+        VehicleStatus primary = config.pack.read(
+                name -> packFieldText(root, name, now, zone),
                 name -> named(root, name) != null,
-                names -> firstProgressPercent(root, names), now, zone,
-                android.text.format.DateFormat.is24HourFormat(root.getContext()));
+                names -> firstProgressPercent(root, names),
+                now,
+                zone,
+                clock24,
+                false);
+        if (!VehicleStatus.EMPTY.equals(primary)) return primary;
+        if (root instanceof ViewGroup group
+                && !externalTransientTimeTipVisible(root)
+                && hasVerifiedControlButtons(group, providerVersion, icons, prepareLayout)) {
+            return config.pack.read(
+                    name -> packFieldText(root, name, now, zone),
+                    name -> named(root, name) != null,
+                    names -> firstProgressPercent(root, names),
+                    now,
+                    zone,
+                    clock24,
+                    true);
+        }
+        return VehicleStatus.EMPTY;
     }
 
     String diagnoseInvalidReading(View root, long now, ZoneId zone, long previousTime) {
+        return diagnoseInvalidReading(root, now, zone, previousTime, null, null);
+    }
+
+    String diagnoseInvalidReading(View root, long now, ZoneId zone, long previousTime,
+                                  String providerVersion, WidgetIcons icons) {
         if (loading(root)) return "widget_loading";
+        boolean verifiedButtons = root instanceof ViewGroup group
+                && hasVerifiedControlButtons(group, providerVersion, icons, null);
         if (config.external()) {
             String reason = config.pack.diagnoseEmpty(
                     name -> packFieldText(root, name, now, zone),
@@ -178,7 +262,8 @@ final class WidgetTree {
                     names -> firstProgressPercent(root, names),
                     now,
                     zone,
-                    android.text.format.DateFormat.is24HourFormat(root.getContext()));
+                    android.text.format.DateFormat.is24HourFormat(root.getContext()),
+                    verifiedButtons);
             if (!reason.isEmpty()) {
                 if ("time_unparsed".equals(reason)) {
                     String rawTime = config.pack.firstTimeText(name -> packFieldText(root, name, now, zone));
@@ -186,11 +271,12 @@ final class WidgetTree {
                 }
                 return reason;
             }
-            VehicleStatus update = BrandPack.reconcileRelativeTimestampJitter(read(root, now, zone), previousTime);
+            VehicleStatus update = BrandPack.reconcileRelativeTimestampJitter(
+                    read(root, now, zone, providerVersion, icons, null), previousTime);
             return update.updatedAt() > 0 && update.updatedAt() < previousTime ? "time_rollback" : "reading_pending";
         }
         if (showsGuest(root)) return "guest_or_unavailable";
-        VehicleStatus update = read(root, now, zone);
+        VehicleStatus update = read(root, now, zone, providerVersion, icons, null);
         if (update.updatedAt() > 0) {
             return update.updatedAt() < previousTime ? "time_rollback" : "reading_pending";
         }
