@@ -1133,6 +1133,8 @@ public final class GalaxyProximityService extends Service {
         runtime.arbiter.sample(source.name(), rssi, liveUnlock == null ? GalaxyUnlockProfiles.DEFAULT_DBM : liveUnlock.dbm(), at, now);
         if (!engine.recordSample(sample, !runtime.arbiter.home() && lockChoice != null, unlock, source == SampleSource.CONNECTION,
                 automationBlockedByEnvironment(), () -> liveUnlock)) return;
+        if (liveUnlock != null) app.trip.sample("galaxy/" + source.name(), rssi, liveUnlock.dbm(), at, now,
+                unlock && !runtime.arbiter.blockUnlock() && !runtime.chargingPaused() && !runtime.cabin.saving());
         FeedbackDiagnosticProbes.recordBlePostWakeSample(
                 app, "GALAXY_KEY", session, source.name(), rssi);
         if (source == SampleSource.CONNECTION) {

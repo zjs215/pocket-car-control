@@ -228,12 +228,15 @@ final class KeyPanelSmoke {
 
     private static void checkPlanEntry(View panel, String brand) {
         var title = find(panel, "自动车锁方案", TextView.class);
-        var subtitle = find(panel, "地点、时段和控锁设置", TextView.class);
+        var subtitle = find(panel, "默认距离、地点围栏与生效时段", TextView.class);
         require(leftAligned(title), brand + " plan entry title");
-        require(leftAligned(find(panel, "锁屏靠近与行程复盘", TextView.class)), brand + " journey entry");
+        require(leftAligned(find(panel, GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE, TextView.class)),
+                brand + " preferences entry");
+        require(find(panel, BluetoothKeyPanelController.JOURNEY_BUTTON_LABEL) != null,
+                brand + " footer journey button");
         require(leftAligned(subtitle), brand + " plan entry subtitle");
         require(find(panel, "口袋补偿", Switch.class) == null && find(panel, "允许唤醒官方钥匙", Switch.class) == null,
-                brand + " plan controls belong in the plan settings");
+                brand + " plan controls belong in secondary dialogs");
     }
 
     private static void checkPlanDialog(MainActivity activity, Context context, boolean galaxy) {
@@ -296,19 +299,24 @@ final class KeyPanelSmoke {
             require(leftAligned(find(root, "自动车锁方案", TextView.class)), "plan dialog heading");
             require(leftAligned(find(root, "未匹配地点或时段时使用", TextView.class)), "plan dialog caption");
             require(find(root, "口袋补偿", Switch.class) == null, "pocket switch belongs to an individual plan");
-            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
-            require(wake != null && wake.isEnabled() && !wake.isChecked(), "shared wake is available on the list");
-            require(leftAligned(find(root, "允许唤醒官方钥匙", TextView.class)), "shared wake label alignment");
-            var wakeCard = (View) wake.getParent().getParent();
-            var content = (LinearLayout) wakeCard.getParent();
-            require(content.getParent() instanceof ScrollView && content.getChildAt(content.getChildCount() - 1) == wakeCard,
-                    "shared wake is the last item in the plan list");
-            wake.performClick();
-            require(sharedWake.get(), "shared wake saves immediately");
+            require(find(root, "允许唤醒官方钥匙", Switch.class) == null,
+                    "wake switch moved out of plan list into preferences dialog");
             require(find(root, "核对车机") != null && find(root, galaxy ? "通知授权" : "打开领克 App") != null,
                     "shared vehicle actions are available from the plan list");
         } finally {
             list.dismiss();
+        }
+        var prefsDialog = plans.showPreferences(() -> {});
+        try {
+            var root = prefsDialog.getWindow().getDecorView();
+            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
+            require(wake != null && wake.isEnabled() && !wake.isChecked(), "shared wake is available in preferences");
+            require(leftAligned(find(root, "允许唤醒官方钥匙", TextView.class)), "shared wake label alignment");
+            wake.performClick();
+            require(sharedWake.get(), "shared wake saves immediately");
+            require(find(root, "锁屏靠近优先", Switch.class) != null, "locked approach priority switch in preferences");
+        } finally {
+            prefsDialog.dismiss();
         }
         var placeEditor = plans.editProfile(place);
         try {
@@ -346,10 +354,10 @@ final class KeyPanelSmoke {
         } finally {
             defaults.dismiss();
         }
-        var reopened = plans.show();
+        var reopened = plans.showPreferences(() -> {});
         try {
             var wake = find(reopened.getWindow().getDecorView(), "允许唤醒官方钥匙", Switch.class);
-            require(wake != null && wake.isChecked(), "list still reads the shared setting after editing plans");
+            require(wake != null && wake.isChecked(), "preferences still read the shared setting after editing plans");
         } finally {
             reopened.dismiss();
         }

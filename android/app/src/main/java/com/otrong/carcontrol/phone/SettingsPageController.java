@@ -75,6 +75,7 @@ final class SettingsPageController {
         String keepAliveReminderSubtitle();
         void openKeepAliveReminderManager();
         void reopenOnboardingChecklist();
+        void openShizukuSettings();
         void openRuntimeLogs();
         void checkForUpdates();
         String officialNoticesSubtitle();
@@ -112,6 +113,7 @@ final class SettingsPageController {
     private TextView batteryStatus;
     private TextView lockGuideStatus;
     private TextView reclaimDiagStatus;
+    private TextView shizukuSetting;
     private TextView updateVersionStatus;
     private TextView officialNoticesSetting;
     private TextView myFeedbackSetting;
@@ -375,6 +377,8 @@ final class SettingsPageController {
         lockGuideStatus = ui.addSettingsRow(background, "应用锁定引导", "", host::showLockGuide);
         reclaimDiagStatus = ui.addSettingsRow(background, "通知监听与受限解锁", notificationAccessSubtitle(false),
                 host::showNotificationKeepAliveGuide);
+        shizukuSetting = ui.addSettingsRow(background, TripSettings.DIALOG_TITLE,
+                TripSettings.currentSummary(app), host::openShizukuSettings);
         ui.addSettingsRow(background, "运行日志", "查看实时车控、蓝牙与穿戴通信事件记录",
                 host::openRuntimeLogs);
 
@@ -630,6 +634,9 @@ final class SettingsPageController {
         if (reclaimDiagStatus != null) {
             reclaimDiagStatus.setText(notificationAccessSubtitle(
                     MiHomeNotificationListener.hasAccess(activity)));
+        }
+        if (shizukuSetting != null) {
+            shizukuSetting.setText(TripSettings.currentSummary(app));
         }
         if (updateVersionStatus != null) {
             updateVersionStatus.setText(currentVersionSubtitle());

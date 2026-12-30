@@ -82,6 +82,7 @@ public final class GarageApp extends Application {
     GalaxyWidgets widgets;
     WearLink link;
     ActionRouter actions;
+    TripAssist trip;
     MiHomeVoiceStatus miHomeVoiceStatus;
     private MiHomeCustomCommands miHomeCustomCommands;
     private GalaxyProximity carKey;
@@ -205,6 +206,7 @@ public final class GarageApp extends Application {
         ProcessExitDiagnostics.inspectOnStartup(this, prefs,
                 (title, detail) -> appendEvent(title, detail, true));
         actions = new ActionRouter(this, prefs, main);
+        trip = new TripAssist(this, main);
         watchSelfUpdate = new PhoneWatchSelfUpdateCoordinator(this, prefs, main,
                 new PhoneWatchSelfUpdateCoordinator.Host() {
                     @Override public WearDeviceMode wearDeviceMode() { return GarageApp.this.wearDeviceMode(); }
@@ -250,6 +252,8 @@ public final class GarageApp extends Application {
             }
         });
         syncRestartReceiver();
+        trip.reload();
+        smartAlerts().syncManifestReceiver();
     }
 
     private GalaxyWidgets createWidgets() {

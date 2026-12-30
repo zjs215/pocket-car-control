@@ -40,6 +40,7 @@ final class BluetoothKeyPanelController {
     static final String CARD_TITLE = "无感钥匙";
     static final String REHEARSAL_BUTTON_LABEL = "无感钥匙演练";
     static final String REHEARSAL_DIALOG_TITLE = "无感钥匙演练";
+    static final String JOURNEY_BUTTON_LABEL = "行程复盘";
     static final String POWER_STATS_BUTTON_LABEL = "耗电统计";
     static final String POWER_STATS_DIALOG_TITLE = "耗电统计 · 无感钥匙运行明细";
 
@@ -160,6 +161,17 @@ final class BluetoothKeyPanelController {
         GalaxyProximity selectedProximity = proximity;
         keyPanel = buildKeyPanelViews(backend, selectedProximity, () -> keyCardContent(backend, selectedProximity));
         return keyPanel;
+    }
+
+    private String currentPreferencesSubtitle() {
+        boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
+        boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
+        return TripPolicy.keyPreferencesSummary(
+                app.lockedApproachPriority(),
+                app.networkSuppressionEnabled(),
+                app.smartNetworkSuppression(),
+                prepareActive,
+                vibrateOn);
     }
 
     MainActivity.KeyStep keyStep(GalaxyProximity galaxy) {
@@ -463,8 +475,9 @@ final class BluetoothKeyPanelController {
             ui.addSettingsRow(switches, "钥匙规则与关联车机", "车旁 3 步向导、更换钥匙或车载音响防误锁",
                     this::configureLynkKey);
         }
-        ui.addSettingsRow(switches, "自动车锁方案", "地点、时段和控锁设置", () -> showUnlockProfiles(backend, proximity));
-        ui.addSettingsRow(switches, "锁屏靠近与行程复盘", "锁屏测距偏好、自动车锁记录和官方回读", this::showJourney);
+        ui.addSettingsRow(switches, "自动车锁方案", "默认距离、地点围栏与生效时段", () -> showUnlockProfiles(backend, proximity));
+        TextView preferencesSummary = ui.addSettingsRow(switches, GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE,
+                currentPreferencesSubtitle(), () -> showKeyPreferences(backend, proximity));
         ui.add(card, switches, 2);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -477,21 +490,21 @@ final class BluetoothKeyPanelController {
         ui.add(card, washQuickBtn, 4);
 
         LinearLayout utilityRow = ui.row();
-        Button rehearsalBtn = ui.button(REHEARSAL_BUTTON_LABEL, () -> showRehearsal(backend, proximity), true);
-        rehearsalBtn.setMinimumHeight(ui.dp(38));
-        rehearsalBtn.setMinHeight(ui.dp(38));
-        Button historyBtn = ui.button(POWER_STATS_BUTTON_LABEL, () -> dialogs.builder()
+        Button rehearsalBtn = buildUtilityFooterPill(REHEARSAL_BUTTON_LABEL, () -> showRehearsal(backend, proximity));
+        Button journeyBtn = buildUtilityFooterPill(JOURNEY_BUTTON_LABEL, () -> showJourney(backend, proximity));
+        Button historyBtn = buildUtilityFooterPill(POWER_STATS_BUTTON_LABEL, () -> dialogs.builder()
                 .setTitle(POWER_STATS_DIALOG_TITLE)
                 .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
                         android.os.SystemClock.elapsedRealtime()))
-                .setPositiveButton("关闭", null).show(), true);
-        historyBtn.setMinimumHeight(ui.dp(38));
-        historyBtn.setMinHeight(ui.dp(38));
+                .setPositiveButton("关闭", null).show());
         LinearLayout.LayoutParams utilLp1 = new LinearLayout.LayoutParams(0, -2, 1f);
         LinearLayout.LayoutParams utilLp2 = new LinearLayout.LayoutParams(0, -2, 1f);
-        utilLp2.setMarginStart(ui.dp(6));
+        utilLp2.setMarginStart(ui.dp(5));
+        LinearLayout.LayoutParams utilLp3 = new LinearLayout.LayoutParams(0, -2, 1f);
+        utilLp3.setMarginStart(ui.dp(5));
         utilityRow.addView(rehearsalBtn, utilLp1);
-        utilityRow.addView(historyBtn, utilLp2);
+        utilityRow.addView(journeyBtn, utilLp2);
+        utilityRow.addView(historyBtn, utilLp3);
         ui.add(card, utilityRow, 4);
 
         masterSwitch.setOnCheckedChangeListener((button, checked) -> {
@@ -599,6 +612,7 @@ final class BluetoothKeyPanelController {
             }
             quickToggleRow.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
+            if (bound) updateKeyText(preferencesSummary, currentPreferencesSubtitle());
             utilityRow.setVisibility(shouldShowUtilityFooter(bound) ? View.VISIBLE : View.GONE);
             int switchesTopMargin = ui.dp(2);
             if (switchesBounds.topMargin != switchesTopMargin) {
@@ -811,18 +825,28 @@ final class BluetoothKeyPanelController {
         }
     }
 
-    private void showJourney() {
-        boolean priority = app.lockedApproachPriority();
-        String mode = priority ? "锁屏靠近优先已开启" : "当前使用均衡测距";
+    private Button buildUtilityFooterPill(String label, Runnable action) {
+        Button btn = ui.button(label, action, true);
+        btn.setSingleLine(true);
+        btn.setEllipsize(TextUtils.TruncateAt.END);
+        btn.setTextSize(12.5f);
+        btn.setMinimumHeight(ui.dp(38));
+        btn.setMinHeight(ui.dp(38));
+        btn.setPadding(ui.dp(4), ui.dp(5), ui.dp(4), ui.dp(5));
+        return btn;
+    }
+
+    private void showJourney(Backend backend, GalaxyProximity proximity) {
+        String vid = app.activeVehicleId();
+        boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
+        boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
+        int prewarms = app.trip == null ? 0 : app.trip.prewarmCount(vid);
+        int vibrates = app.trip == null ? 0 : app.trip.unlockVibrateCount(vid);
+        String header = TripPolicy.formatJourneyAssistHeader(
+                app.lockedApproachPriority(), prepareActive, vibrateOn, prewarms, vibrates);
         dialogs.builder().setTitle("行程复盘 · " + app.vehicleName())
-                .setMessage(mode + "\n开启后，锁屏时在返车过渡区每 0.5–1 秒测距一次。检测到靠近趋势或信号跨过弱信号门槛时，短时加快到每 0.25 秒一次。"
-                        + "启用离开上锁时，优先测距解锁后每 0.5 秒跟踪首次离车信号，连接车机音频后退出。长时间在车旁或未连接车机音频时会增加耗电。"
-                        + "此偏好适用于所有车辆，不改变解锁距离。\n\n"
-                        + app.keyJourneys.describe(app.activeVehicleId()))
-                .setNeutralButton(priority ? "改用均衡测距" : "开启靠近优先", (dialog, which) -> {
-                    app.setLockedApproachPriority(!priority);
-                    host.toast(priority ? "已切换到均衡测距" : "已开启锁屏靠近优先");
-                })
+                .setMessage(header + "\n\n" + app.keyJourneys.describe(vid))
+                .setNeutralButton("测距与反馈设置", (dialog, which) -> showKeyPreferences(backend, proximity))
                 .setPositiveButton("关闭", null).show();
     }
 
@@ -1215,29 +1239,50 @@ final class BluetoothKeyPanelController {
                 }).show();
     }
 
-    private void showUnlockProfiles(Backend backend, GalaxyProximity proximity) {
+    private GalaxyUnlockProfileDialogs buildUnlockProfileDialogs(Backend backend, GalaxyProximity proximity) {
         MainActivity.KeyStep step = keyStep(backend, proximity);
-        if (step == MainActivity.KeyStep.INACTIVE || step == MainActivity.KeyStep.UNSUPPORTED) return;
+        if (step == MainActivity.KeyStep.INACTIVE || step == MainActivity.KeyStep.UNSUPPORTED) return null;
         boolean bound = step == MainActivity.KeyStep.READY || step == MainActivity.KeyStep.MONITORING;
-        switch (backend) {
-            case GALAXY -> unlockProfileDialogs = new GalaxyUnlockProfileDialogs(
-                    activity, dialogs, proximity.unlockProfiles(),
-                    () -> {
-                        proximity.recheckMonitoring();
-                        app.galaxyProximityChanged();
-                    }, true, bound ? () -> chooseGalaxyProximityKey(proximity) : null,
+        Runnable notifyPanel = () -> {
+            switch (backend) {
+                case GALAXY -> {
+                    if (proximity != null) proximity.recheckMonitoring();
+                    app.galaxyProximityChanged();
+                }
+                case LYNK -> app.lynkKey.recheckMonitoring();
+                case GENERIC -> app.genericKey.recheckMonitoring();
+            }
+            renderIfReady();
+        };
+        return switch (backend) {
+            case GALAXY -> new GalaxyUnlockProfileDialogs(
+                    activity, dialogs, proximity.unlockProfiles(), notifyPanel,
+                    true, bound ? () -> chooseGalaxyProximityKey(proximity) : null,
                     host::openNotificationAccess, proximity::officialWakeEnabled, proximity::setOfficialWakeEnabled);
-            case LYNK -> unlockProfileDialogs = new GalaxyUnlockProfileDialogs(
-                    activity, dialogs, app.lynkKey.unlockProfiles(),
-                    app.lynkKey::recheckMonitoring, false, bound ? this::learnLynkVehicle : null, this::openLynkApp,
+            case LYNK -> new GalaxyUnlockProfileDialogs(
+                    activity, dialogs, app.lynkKey.unlockProfiles(), notifyPanel,
+                    false, bound ? this::learnLynkVehicle : null, this::openLynkApp,
                     app.lynkKey::officialWakeEnabled, app.lynkKey::setOfficialWakeEnabled);
-            case GENERIC -> unlockProfileDialogs = GalaxyUnlockProfileDialogs.forGeneric(
-                    activity, dialogs, app.genericKey.unlockProfiles(),
-                    app.genericKey::recheckMonitoring, app.brand.name,
+            case GENERIC -> GalaxyUnlockProfileDialogs.forGeneric(
+                    activity, dialogs, app.genericKey.unlockProfiles(), notifyPanel, app.brand.name,
                     app.isArmed() && !app.genericKey.blockedByForegroundLaunch() ? this::configureGenericKey : null,
                     this::openCurrentBrandApp);
-        }
+        };
+    }
+
+    private void showUnlockProfiles(Backend backend, GalaxyProximity proximity) {
+        GalaxyUnlockProfileDialogs built = buildUnlockProfileDialogs(backend, proximity);
+        if (built == null) return;
+        unlockProfileDialogs = built;
         unlockProfileDialogs.show();
+    }
+
+    private void showKeyPreferences(Backend backend, GalaxyProximity proximity) {
+        GalaxyUnlockProfileDialogs built = buildUnlockProfileDialogs(backend, proximity);
+        if (built == null) return;
+        unlockProfileDialogs = built;
+        unlockProfileDialogs.showPreferences(
+                () -> new TripSettings(activity, app, dialogs, ui).show(null, null, this::renderIfReady));
     }
 
     private boolean hasGalaxyProximityPermissions(Runnable continueAction) {
