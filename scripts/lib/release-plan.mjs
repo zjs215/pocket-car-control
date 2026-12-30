@@ -108,21 +108,26 @@ export function parseChannels(raw) {
 
 /**
  * Resolve the next versionCode for a channel.
- * Blank input increments current by 1; explicit input must be strictly greater than current.
+ * Blank input increments current by 1 when bumping to a new versionName, or
+ * idempotently preserves current when main is already bumped to targetVersion
+ * (preventing duplicate bump PRs on rerun after manual release PR merge).
  */
-export function resolveVersionCode(raw, current, label) {
+export function resolveVersionCode(raw, current, label, { alreadyAtTargetVersion = false } = {}) {
   const currentNum = Number(current);
   if (!Number.isInteger(currentNum) || currentNum < 0) {
     throw new Error(`${label} 当前 versionCode 非法：${current}`);
   }
   const text = String(raw ?? '').trim();
-  if (!text) return currentNum + 1;
+  if (!text) {
+    return alreadyAtTargetVersion ? currentNum : currentNum + 1;
+  }
   if (!POSITIVE_INT_RE.test(text)) {
     throw new Error(`${label}_version_code 必须为正整数，当前输入：${text}`);
   }
   const value = Number(text);
-  if (!Number.isSafeInteger(value) || value <= currentNum) {
-    throw new Error(`${label}_version_code (${value}) 必须严格大于当前值 (${currentNum})。`);
+  if (!Number.isSafeInteger(value) || (alreadyAtTargetVersion ? value < currentNum : value <= currentNum)) {
+    const comparator = alreadyAtTargetVersion ? '大于或等于' : '严格大于';
+    throw new Error(`${label}_version_code (${value}) 必须${comparator}当前值 (${currentNum})。`);
   }
   return value;
 }
@@ -264,9 +269,19 @@ export function buildReleasePlan({
   const runWear = channels.includes('wear');
   const runVivo = channels.includes('vivo');
 
-  const phoneCode = resolveVersionCode(phoneVersionCode, currentVersions.phone.versionCode, 'phone');
-  const wearCode = resolveVersionCode(wearVersionCode, currentVersions.wear.versionCode, 'wear');
-  const vivoCode = resolveVersionCode(vivoVersionCode, currentVersions.vivo.versionCode, 'vivo');
+  const phoneAlreadyBumped = currentVersions.phone.versionName === targetVersion;
+  const wearAlreadyBumped = currentVersions.wear.versionName === targetVersion;
+  const vivoAlreadyBumped = currentVersions.vivo.versionName === targetVersion;
+
+  const phoneCode = resolveVersionCode(phoneVersionCode, currentVersions.phone.versionCode, 'phone', {
+    alreadyAtTargetVersion: phoneAlreadyBumped,
+  });
+  const wearCode = resolveVersionCode(wearVersionCode, currentVersions.wear.versionCode, 'wear', {
+    alreadyAtTargetVersion: wearAlreadyBumped,
+  });
+  const vivoCode = resolveVersionCode(vivoVersionCode, currentVersions.vivo.versionCode, 'vivo', {
+    alreadyAtTargetVersion: vivoAlreadyBumped,
+  });
 
   const bp = validateBrandPackInputs({
     brandPacksRaw,
@@ -320,13 +335,22 @@ export function buildReleasePlan({
 
   const rows = [];
   if (runPhone) {
-    rows.push(`| phone | \`${currentVersions.phone.versionName}\` (${currentVersions.phone.versionCode}) | \`${targetVersion}\` (${phoneCode}) | \`phone-v${targetVersion}\` | \`publish-release.yml\` (APK v3.1 双签) |`);
+    const phoneTargetNote = phoneAlreadyBumped && phoneCode === currentVersions.phone.versionCode
+      ? `\`${targetVersion}\` (${phoneCode}, 已就位幂等复用)`
+      : `\`${targetVersion}\` (${phoneCode})`;
+    rows.push(`| phone | \`${currentVersions.phone.versionName}\` (${currentVersions.phone.versionCode}) | ${phoneTargetNote} | \`phone-v${targetVersion}\` | \`publish-release.yml\` (APK v3.1 双签) |`);
   }
   if (runWear) {
-    rows.push(`| wear | \`${currentVersions.wear.versionName}\` (${currentVersions.wear.versionCode}) | \`${targetVersion}\` (${wearCode}) | \`wear-v${targetVersion}\` | \`publish-release.yml\` |`);
+    const wearTargetNote = wearAlreadyBumped && wearCode === currentVersions.wear.versionCode
+      ? `\`${targetVersion}\` (${wearCode}, 已就位幂等复用)`
+      : `\`${targetVersion}\` (${wearCode})`;
+    rows.push(`| wear | \`${currentVersions.wear.versionName}\` (${currentVersions.wear.versionCode}) | ${wearTargetNote} | \`wear-v${targetVersion}\` | \`publish-release.yml\` |`);
   }
   if (runVivo) {
-    rows.push(`| vivo | \`${currentVersions.vivo.versionName}\` (${currentVersions.vivo.versionCode}) | \`${targetVersion}\` (${vivoCode}) | \`vivo-v${targetVersion}\` | \`scripts/build-vivo-watch.sh\` (标准版 + Lite 双 RPK，\`--prerelease\` 隔离) |`);
+    const vivoTargetNote = vivoAlreadyBumped && vivoCode === currentVersions.vivo.versionCode
+      ? `\`${targetVersion}\` (${vivoCode}, 已就位幂等复用)`
+      : `\`${targetVersion}\` (${vivoCode})`;
+    rows.push(`| vivo | \`${currentVersions.vivo.versionName}\` (${currentVersions.vivo.versionCode}) | ${vivoTargetNote} | \`vivo-v${targetVersion}\` | \`scripts/build-vivo-watch.sh\` (标准版 + Lite 双 RPK，\`--prerelease\` 隔离) |`);
   }
 
   const summaryMarkdown = [
