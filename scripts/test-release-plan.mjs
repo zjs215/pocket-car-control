@@ -778,7 +778,7 @@ test('buildReleasePlan and resolveVersionCode stay idempotent on rerun after rel
 });
 
 test('release-train.yml protects every post-preflight job if-condition with !cancelled() so skipped sign-brand-packs never skips release-phone (#837)', () => {
-  const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8');
+  const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8').replace(/\r\n/g, '\n');
   const requiredGuardedJobs = [
     'sign-brand-packs',
     'bump-and-tag',
