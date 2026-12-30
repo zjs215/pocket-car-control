@@ -62,6 +62,7 @@ final class JumpPermissionInspector {
     static final String OPSTR_RUN_IN_BACKGROUND = "android:run_in_background";
     static final String OPSTR_RUN_ANY_IN_BACKGROUND = "android:run_any_in_background";
     static final String OPSTR_USE_FULL_SCREEN_INTENT = "android:use_full_screen_intent";
+    static final String PERM_USE_FULL_SCREEN_INTENT = "android.permission.USE_FULL_SCREEN_INTENT";
 
     private static final String VIVO_BG_START_URI =
             "content://com.vivo.permissionmanager.provider.permission/start_bg_activity";
@@ -648,6 +649,7 @@ final class JumpPermissionInspector {
         boolean forceStopped = false;
         int uid = isHost ? Process.myUid() : -1;
         boolean declaresOverlay = isHost;
+        boolean declaresFullScreenIntent = false;
 
         try {
             PackageManager pm = context.getPackageManager();
@@ -660,6 +662,8 @@ final class JumpPermissionInspector {
                         appEnabled = pi.applicationInfo.enabled;
                         forceStopped = (pi.applicationInfo.flags & ApplicationInfo.FLAG_STOPPED) != 0;
                     }
+                    declaresFullScreenIntent = containsPermission(
+                            pi.requestedPermissions, PERM_USE_FULL_SCREEN_INTENT);
                     if (!isHost) {
                         declaresOverlay = containsPermission(
                                 pi.requestedPermissions, android.Manifest.permission.SYSTEM_ALERT_WINDOW);
@@ -730,7 +734,8 @@ final class JumpPermissionInspector {
                 if (nm != null) {
                     notificationsEnabled = nm.areNotificationsEnabled();
                     if (Build.VERSION.SDK_INT >= 34) {
-                        fsiStatus = nm.canUseFullScreenIntent() ? PermStatus.ALLOWED : PermStatus.DENIED;
+                        fsiStatus = resolveHostFullScreenIntentStatus(
+                                Build.VERSION.SDK_INT, declaresFullScreenIntent, nm.canUseFullScreenIntent());
                     }
                 }
             } catch (Throwable ignored) {
@@ -816,6 +821,29 @@ final class JumpPermissionInspector {
         static OpProbeResult unreadable(String source) {
             return new OpProbeResult(PermStatus.UNREADABLE, source, false);
         }
+    }
+
+    static PermStatus resolveHostFullScreenIntentStatus(int sdkInt,
+                                                        boolean declaresFullScreenIntent,
+                                                        boolean canUseFullScreenIntent) {
+        if (sdkInt < 34) return PermStatus.NOT_APPLICABLE;
+        if (!declaresFullScreenIntent) return PermStatus.NOT_DECLARED;
+        return canUseFullScreenIntent ? PermStatus.ALLOWED : PermStatus.DENIED;
+    }
+
+    static final class OpProbeResultView {
+        final PermStatus status;
+        final String source;
+
+        OpProbeResultView(PermStatus status, String source) {
+            this.status = status;
+            this.source = source;
+        }
+    }
+
+    static OpProbeResultView probeNonDedicatedRomLockscreenFallback(RomProfile rom, PermStatus hostFsiStatus) {
+        OpProbeResult res = probeLockscreenDisplay(null, null, null, null, rom, -1, "", hostFsiStatus);
+        return new OpProbeResultView(res.status, res.source);
     }
 
     private static OpProbeResult probeLockscreenDisplay(Context context,
