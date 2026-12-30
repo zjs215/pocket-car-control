@@ -508,9 +508,13 @@ export function createGarageController(options) {
     }
   }
 
-  function onShow() {
+  function cancelAutoExit() {
     cancelSchedule(autoExitTimer)
     autoExitTimer = null
+  }
+
+  function onShow() {
+    cancelAutoExit()
     if (!prefsLoaded) {
       prefsLoaded = true
       loadPrefs()
@@ -537,11 +541,14 @@ export function createGarageController(options) {
     }
   }
 
-  function onHide() {
+  function leaveForeground() {
     session.leaveForeground()
     if (transport) transport.prepareExit()
-    cancelSchedule(autoExitTimer)
-    autoExitTimer = null
+    cancelAutoExit()
+  }
+
+  function onHide() {
+    leaveForeground()
     if (!isLite && exitApp && autoExitEnabled && autoExitSeconds >= 10) {
       autoExitTimer = schedule(function () {
         autoExitTimer = null
@@ -553,9 +560,7 @@ export function createGarageController(options) {
   }
 
   function onDestroy() {
-    cancelSchedule(autoExitTimer)
-    autoExitTimer = null
-    onHide()
+    leaveForeground()
     session.clearToastTimer()
     if (transport) transport.close()
   }

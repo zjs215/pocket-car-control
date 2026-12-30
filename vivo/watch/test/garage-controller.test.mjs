@@ -113,6 +113,39 @@ function createHarness(options = {}) {
   }
 }
 
+for (const hidden of [false, true]) {
+  test(`destroying a ${hidden ? 'hidden' : 'visible'} page cancels auto-exit`, () => {
+    const h = createHarness()
+    h.controller.onShow()
+    h.controller.setAutoExitEnabled(true)
+    if (hidden) {
+      h.controller.onHide()
+      h.advance(29000)
+    }
+    h.controller.onDestroy()
+    h.advance(61000)
+    assert.equal(h.getExitCount(), 0)
+    assert.equal(h.transport.closed, 1)
+    assert.equal(h.getKeepScreen(), false)
+  })
+}
+
+test('waking the watch cancels the old deadline and the next hide starts a fresh one', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.setAutoExitEnabled(true)
+  h.controller.onHide()
+  h.advance(29000)
+  h.controller.onShow()
+  h.advance(2000)
+  assert.equal(h.getExitCount(), 0)
+  h.controller.onHide()
+  h.advance(29999)
+  assert.equal(h.getExitCount(), 0)
+  h.advance(1)
+  assert.equal(h.getExitCount(), 1)
+})
+
 function connectedForReplyChecks() {
   const h = createHarness()
   h.controller.onShow()
