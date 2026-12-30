@@ -36,12 +36,24 @@ import io.github.muntashirakon.adb.AdbStream;
  *   <li>Uses {@code libadb-android-bc} in-process sockets/USB strictly for Android 11+ wireless
  *       debugging TLS 1.3 ({@code STLS}) + SPAKE2 6-digit pairing and USB Host OTG cradle transfers
  *       (see {@link WatchTransportCompliance} for LGPL-3.0 &amp; unaudited security boundary notices).</li>
+ *   <li>Automatically wraps Huawei HarmonyOS 2-4 watch ({@code WATCH 3 / 4} series) APK installation
+ *       in an atomic post-upload on-watch {@code trap}-guarded {@code com.android.packageinstaller}
+ *       disable/re-enable transaction with connection-time self-healing.</li>
  *   <li>Strictly forbids logging any cryptographic key material or 6-digit pairing codes.</li>
  * </ul>
  */
 final class WatchAdb extends AbsAdbConnectionManager {
     static final int LEGACY_ADB_PORT = 5555;
     private static final String WATCH_FEATURE = "feature:android.hardware.type.watch";
+    private static final Pattern HUAWEI_HARMONY_WATCH_MODEL = Pattern.compile(
+            "^(?:huawei\\s*watch\\s*[34](?:\\s*pro(?:\\s*new|\\s*space\\s*edition)?)?(?:[-_\\s][0-9a-z]+)?"
+                    + "|(?:gll|arc)-(?:al|lx)[0-9a-z]+"
+                    + "|mds-al[0-9a-z]+"
+                    + "|wds-al00)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern HUAWEI_WEAR_OS_2_MODEL = Pattern.compile(
+            "^(?:huawei\\s*watch\\s*2(?:\\s*pro)?|(?:leo|saw|lna)-(?:al|bx|dl|lx)[0-9a-z]+)$",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern KNOWN_WATCH_MODEL = Pattern.compile(
             "^(?:m2501w1"
                     + "|xiaomi\\s*watch\\s*[256](?:\\s*(?:pro|esim))?"
@@ -52,7 +64,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
                     + "|opww(?:e)?2[3-9][0-9a-z]*"
                     + "|huawei\\s*watch\\s*[34](?:\\s*pro(?:\\s*new|\\s*space\\s*edition)?)?(?:[-_\\s][0-9a-z]+)?"
                     + "|(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+"
-                    + "|mds-al(?:00|10)"
+                    + "|mds-al[0-9a-z]+"
                     + "|wds-al00"
                     + "|(?:samsung\\s*)?galaxy\\s*watch\\s*(?:[4-9](?:\\s*(?:classic|pro))?|ultra|fe)(?:[-_\\s()0-9a-z]+)?"
                     + "|sm-r(?:8[6-9][0-9]|9[0-6][0-9])[0-9a-z]*"
@@ -78,7 +90,11 @@ final class WatchAdb extends AbsAdbConnectionManager {
     private static final int CHUNK_SIZE = 32 * 1024;
     private static final int MAX_REPLY_SIZE = 128 * 1024;
     private static final String WATCH_PACKAGE = InstallTarget.WATCH.packageName;
-    private static final String REMOTE_TMP_APK = "/data/local/tmp/pcc_watch_install.apk";
+    static final String REMOTE_TMP_APK = "/data/local/tmp/pcc_watch_install.apk";
+    static final String HUAWEI_PACKAGE_INSTALLER = "com.android.packageinstaller";
+    static final String LIST_DISABLED_PACKAGES_COMMAND = "pm list packages -d";
+    static final String ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND =
+            "pm enable " + HUAWEI_PACKAGE_INSTALLER;
     static final String WATCH_LAUNCH_COMMAND = "am start -n "
             + WATCH_PACKAGE + "/com.garage.watchcontrol.WatchActivity";
     private static final String RESOLVE_LAUNCHER_COMMAND =
@@ -112,8 +128,14 @@ final class WatchAdb extends AbsAdbConnectionManager {
         OutputStream outputStream() throws IOException;
     }
 
+    @FunctionalInterface
+    interface ShellRunner {
+        String run(String command) throws Exception;
+    }
+
     private final WatchIdentity identity;
     private volatile WatchDadbTransport activeDadb;
+    private volatile boolean connectedHuaweiHarmonyWatch;
 
     record Result(String model, boolean versionChecked, boolean selfUpdatePermissionGranted) {
         Result(String model, boolean versionChecked) {
@@ -309,7 +331,9 @@ final class WatchAdb extends AbsAdbConnectionManager {
             }
         }
         progress.report("正在发送手表 APK", 0);
-        String response = streamInstallWithSyncFallback(apk, progress);
+        String response = connectedHuaweiHarmonyWatch
+                ? installOnHuaweiHarmonyWatch(apk, progress)
+                : streamInstallWithSyncFallback(apk, progress);
         if (!containsInstallSuccess(response)) {
             throw toInstallFailure(response);
         }
@@ -341,8 +365,35 @@ final class WatchAdb extends AbsAdbConnectionManager {
         return installViaSyncPush(apk, progress);
     }
 
+    /**
+     * Huawei WATCH 3 / 4 (HarmonyOS 2-4 dual-framework) blocks unverified ADB installs via
+     * {@code com.android.packageinstaller} ("未知应用无法安装" / "不允许安装未知来源应用") and removes the
+     * user-visible unknown-sources switch. Upload the APK completely first while keeping the
+     * system installer untouched, then run a single on-watch {@code trap}-guarded shell transaction
+     * that temporarily disables {@code com.android.packageinstaller}, installs the staged APK, and
+     * immediately re-enables {@code com.android.packageinstaller} even if Wi-Fi drops mid-command.
+     */
+    private String installOnHuaweiHarmonyWatch(byte[] apk, BandProtocol.Progress progress) throws Exception {
+        syncPushTempApk(apk, "正在向华为手表传输 APK", progress);
+        progress.report("正在兼容华为未知应用校验并确认安装", -1);
+        return executeHuaweiGuardedPmInstall(REMOTE_TMP_APK, this::command);
+    }
+
     private String installViaSyncPush(byte[] apk, BandProtocol.Progress progress) throws Exception {
-        progress.report("正在通过兼容模式传输手表 APK", 0);
+        syncPushTempApk(apk, "正在通过兼容模式传输手表 APK", progress);
+        try {
+            progress.report("等待手表确认安装", -1);
+            return command("pm install -r " + REMOTE_TMP_APK);
+        } finally {
+            try {
+                command("rm -f " + REMOTE_TMP_APK);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void syncPushTempApk(byte[] apk, String progressLabel, BandProtocol.Progress progress) throws Exception {
+        progress.report(progressLabel, 0);
         String spec = REMOTE_TMP_APK + ",0644";
         byte[] specBytes = spec.getBytes(StandardCharsets.UTF_8);
         try (RawStream sync = openRawStream("sync:")) {
@@ -355,7 +406,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
                 writeSyncHeader(out, "DATA", length);
                 out.write(apk, offset, length);
                 offset += length;
-                progress.report("正在通过兼容模式传输手表 APK", offset * 100 / apk.length);
+                progress.report(progressLabel, offset * 100 / apk.length);
             }
             int mtimeSec = (int) (System.currentTimeMillis() / 1000L);
             writeSyncHeader(out, "DONE", mtimeSec);
@@ -375,15 +426,55 @@ final class WatchAdb extends AbsAdbConnectionManager {
                 throw new InstallFailure("手表文件同步响应异常");
             }
         }
+    }
+
+    static String buildHuaweiSafeInstallShellCommand(String remoteApkPath) {
+        return "trap '" + ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND + " >/dev/null 2>&1; "
+                + "rm -f " + remoteApkPath + " >/dev/null 2>&1' EXIT HUP INT TERM; "
+                + "pm disable-user --user 0 " + HUAWEI_PACKAGE_INSTALLER + " >/dev/null 2>&1 "
+                + "|| pm disable-user " + HUAWEI_PACKAGE_INSTALLER + " >/dev/null 2>&1 || true; "
+                + "pm install -r " + remoteApkPath + "; "
+                + ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND + " >/dev/null 2>&1 || true; "
+                + "rm -f " + remoteApkPath + " >/dev/null 2>&1 || true";
+    }
+
+    static String executeHuaweiGuardedPmInstall(String remoteApkPath, ShellRunner shell) throws Exception {
         try {
-            progress.report("等待手表确认安装", -1);
-            return command("pm install -r " + REMOTE_TMP_APK);
+            return shell.run(buildHuaweiSafeInstallShellCommand(remoteApkPath));
         } finally {
             try {
-                command("rm -f " + REMOTE_TMP_APK);
+                shell.run(ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND);
+            } catch (Exception ignored) {
+            }
+            try {
+                shell.run("rm -f " + remoteApkPath);
             } catch (Exception ignored) {
             }
         }
+    }
+
+    static boolean healHuaweiPackageInstallerIfDisabled(ShellRunner shell) {
+        try {
+            String disabled = shell.run(LIST_DISABLED_PACKAGES_COMMAND);
+            if (!isPackageInstallerDisabled(disabled)) {
+                return false;
+            }
+            shell.run(ENABLE_HUAWEI_PACKAGE_INSTALLER_COMMAND);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean isPackageInstallerDisabled(String disabledPackagesOutput) {
+        if (disabledPackagesOutput == null || disabledPackagesOutput.isEmpty()) return false;
+        String target = "package:" + HUAWEI_PACKAGE_INSTALLER;
+        for (String line : disabledPackagesOutput.replace("\r", "").split("\n")) {
+            if (target.equals(line.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void writeSyncHeader(OutputStream out, String id, int arg) throws IOException {
@@ -470,6 +561,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
 
     private String connectWatch(String ip, int port, boolean legacyPrompt, boolean fastProbe) throws Exception {
         closeDadbOnly();
+        connectedHuaweiHarmonyWatch = false;
         // Prioritize Apache-2.0 dadb daemonless direct TCP socket for port-5555 channels
         // (Huawei WATCH 3/4 HarmonyOS 2-4, Wear OS 2, and OTG tcpip:5555-activated watches).
         if (shouldTryDadbFirst(port, legacyPrompt)) {
@@ -479,7 +571,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
                 activeDadb = WatchDadbTransport.connectDirect(
                         ip, port, identity.key(), identity.certificate().getPublicKey(),
                         getDeviceName(), connectMs, socketMs);
-                return verifyConnectedDeviceIsWatch();
+                return verifyConnectedDeviceIsWatch(fastProbe);
             } catch (SocketTimeoutException authOrNetworkTimeout) {
                 closeDadbOnly();
                 throw new InstallFailure(legacyPrompt
@@ -504,7 +596,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
                     ? "手表未通过调试授权，请在手表屏幕勾选「始终允许」并点击允许调试后重试"
                     : "手表尚未授权本手机，请先在「1. 首次配对」完成 6 位码配对", unauthorised);
         }
-        return verifyConnectedDeviceIsWatch();
+        return verifyConnectedDeviceIsWatch(fastProbe);
     }
 
     static boolean shouldTryDadbFirst(int port, boolean legacyPrompt) {
@@ -542,6 +634,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
     }
 
     private String connectUsbWatch(Context context, UsbDevice device) throws Exception {
+        connectedHuaweiHarmonyWatch = false;
         try {
             if (!connectUsb(context, device)) {
                 throw new InstallFailure("等待手表 USB 调试授权超时：请在手表屏幕勾选「始终允许」并点确定，同时确认手表下拉/上滑 USB 用途已选为「传输文件」");
@@ -551,17 +644,54 @@ final class WatchAdb extends AbsAdbConnectionManager {
         } catch (IOException usbFailure) {
             throw new InstallFailure("无法打开手表 USB 调试连接：请确认手表已开启「开发者选项 → USB 调试」且 USB 用途设为「传输文件」", usbFailure);
         }
-        return verifyConnectedDeviceIsWatch();
+        return verifyConnectedDeviceIsWatch(false);
     }
 
-    private String verifyConnectedDeviceIsWatch() throws Exception {
+    private String verifyConnectedDeviceIsWatch(boolean fastProbe) throws Exception {
         String model = command("getprop ro.product.model").trim();
         String characteristics = command("getprop ro.build.characteristics").trim();
         String features = command("pm list features");
         if (!isWatch(model, characteristics, features)) {
             throw new InstallFailure("连接的设备未被识别为支持安装 APK 的智能手表（若本手机自身开启了无线调试，请先关闭手机自身的无线调试后重试）");
         }
+        boolean huaweiHarmony = isHuaweiHarmonyWatch("", model, "");
+        if (!huaweiHarmony && !fastProbe) {
+            String manufacturer = "";
+            String harmonyPlatform = "";
+            try {
+                manufacturer = command("getprop ro.product.manufacturer").trim();
+                harmonyPlatform = command("getprop hw_sc.build.platform.version").trim();
+                if (harmonyPlatform.isEmpty()) {
+                    harmonyPlatform = command("getprop ro.build.harmony.version").trim();
+                }
+            } catch (Exception ignored) {
+            }
+            huaweiHarmony = isHuaweiHarmonyWatch(manufacturer, model, harmonyPlatform);
+        }
+        connectedHuaweiHarmonyWatch = huaweiHarmony;
+        if (huaweiHarmony) {
+            healHuaweiPackageInstallerIfDisabled(this::command);
+        }
         return model;
+    }
+
+    static boolean isHuaweiHarmonyWatch(String manufacturer, String model, String harmonyVersion) {
+        String cleanModel = model == null ? "" : model.trim();
+        if (!cleanModel.isEmpty() && EXCLUDED_NON_APK_WATCH.matcher(cleanModel).matches()) {
+            return false;
+        }
+        if (!cleanModel.isEmpty() && HUAWEI_WEAR_OS_2_MODEL.matcher(cleanModel).matches()) {
+            return false;
+        }
+        if (!cleanModel.isEmpty() && HUAWEI_HARMONY_WATCH_MODEL.matcher(cleanModel).matches()) {
+            return true;
+        }
+        String cleanHarmony = harmonyVersion == null ? "" : harmonyVersion.trim();
+        if (!cleanHarmony.isEmpty()) {
+            return true;
+        }
+        String cleanManufacturer = manufacturer == null ? "" : manufacturer.trim().toLowerCase(Locale.ROOT);
+        return cleanManufacturer.contains("huawei") && cleanModel.toLowerCase(Locale.ROOT).contains("watch");
     }
 
     static boolean containsInstallSuccess(String response) {
@@ -721,8 +851,10 @@ final class WatchAdb extends AbsAdbConnectionManager {
         if (lower.contains("INSUFFICIENT_STORAGE")) {
             return "安装失败，手表存储空间不足，请先清理手表多余应用或表盘";
         }
-        if (lower.contains("USER_RESTRICTED")) {
-            return "安装被手表系统安全策略拦截：请在手表屏幕点击「允许/继续安装」，或在手表开发者选项中关闭「监控 ADB 安装应用」后重试";
+        if (lower.contains("USER_RESTRICTED")
+                || lower.contains("VERIFICATION_FAILURE")
+                || lower.contains("APP_SOURCE_NOT_TRUSTED")) {
+            return "安装被手表系统未知来源安全策略拦截：请在手表屏幕点击「允许/继续安装」，或在手表开发者选项中关闭「监控 ADB 安装应用」并保持亮屏后重试";
         }
         if (lower.contains("NO_CERTIFICATES") || lower.contains("PARSE_FAILED")) {
             return "安装包校验失败，请恢复自动选包或重新下载完整的手表 APK";

@@ -67,7 +67,7 @@ enum WearableProfile {
     private static final Pattern INTERNAL_MODEL_CODE = Pattern.compile(
             "(?:lchz|miwear|mijia|hqbd3|hmpace)\\.watch\\.[a-z0-9]+");
     private static final Pattern HUAWEI_WATCH_3_4_CODE = Pattern.compile(
-            "(?:^|[^a-z0-9])(?:(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+|mds-al(?:00|10)|wds-al00)(?![a-z0-9])");
+            "(?:^|[^a-z0-9])(?:(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+|mds-al[0-9a-z]+|wds-al00)(?![a-z0-9])");
     private static final Pattern OPPO_ONEPLUS_WATCH_CODE = Pattern.compile(
             "(?:^|[^a-z0-9])(?:ow(?:19|20)w[1-9]|oww(?:e)?2[0-9][0-9a-z]*|opww(?:e)?2[3-9][0-9a-z]*)(?![a-z0-9])");
     private static final Pattern SAMSUNG_WEAR_OS_CODE = Pattern.compile(

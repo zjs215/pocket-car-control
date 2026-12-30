@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **A 类 · OPPO Watch 全智能系列（1 / 2 / 3 / 4 Pro / SE / X / X2 / X3）与一加手表 2 / 2R / 3** | `wrist-car-control-watch.apk` | 必须先切至**全智能模式**。国行固件多无无线调试菜单，推荐直接用**原装 4 触点充电底座连手机 Type-C 口走 USB OTG 3 秒直装**（装完自动激活本次开机周期的 `:5555` 无线端口）；开放无线调试的固件亦支持手机热点双栈 mDNS 零输入 6 位码自动连贯安装（无线安装前请临时关闭手表蓝牙以防抢断 Wi-Fi） |
 | **A 类 · 小米 Watch 5 / 6 及标准 Wear OS 智能手表** | `wrist-car-control-watch.apk` | 开启手机个人热点（或同一 Wi-Fi）与手表无线调试，双栈 mDNS 自动捕获配对与连接双端口，**输满 6 位数字配对码即自动完成配对、推送安装与拉起应用**（亦兼容充电底座 USB OTG 直装） |
-| **A 类 · 华为 WATCH 3 / 3 Pro / 4 / 4 Pro（HarmonyOS 2–4 双框架）** | `wrist-car-control-watch.apk` | 开启手表「HDC 调试 + 通过 WLAN 调试」，助手自动并发扫描局域网/热点 `:5555` 端口免配对码直连，首次在手表屏幕勾选「始终允许」即可 |
+| **A 类 · 华为 WATCH 3 / 3 Pro / 4 / 4 Pro（HarmonyOS 2–4 双框架）** | `wrist-car-control-watch.apk` | 开启手表「HDC 调试 + 通过 WLAN 调试」并保持亮屏（若有「监控 ADB 安装应用」建议关闭），助手自动扫描 `:5555` 端口免配对码直连，先传包再通过表端 `trap` 原子事务自动绕过「未知应用无法安装」校验并即时恢复系统安装器 |
 | **B 类 · REDMI Watch 5（含 eSIM）/ 6、小米 Watch S3 / S4 / S5 / H1、小米手环 10 Pro** | `wrist-car-control.rpk`（普通 RPK） | 蓝牙直装（手环 8 Pro / Watch H1 内置 SPP V1 免解绑直连；其余走 Vela V2 协议，性能或槽位受限时可一键切换 Lite 包） |
 | **C 类 · 小米手环 8 Pro、9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 金属版）** | `wrist-car-control-lite.rpk`（Lite RPK） | 蓝牙直装轻量包，兼顾手环内存与帧率 |
 
