@@ -1502,20 +1502,16 @@ final class FeedbackDiagnosticProbes {
         } catch (RuntimeException ignored) {
         }
         int standbyBucket = -1;
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                UsageStatsManager usm = app.getSystemService(UsageStatsManager.class);
-                if (usm != null) standbyBucket = usm.getAppStandbyBucket();
-            } catch (RuntimeException ignored) {
-            }
+        try {
+            UsageStatsManager usm = app.getSystemService(UsageStatsManager.class);
+            if (usm != null) standbyBucket = usm.getAppStandbyBucket();
+        } catch (RuntimeException ignored) {
         }
         boolean bgRestricted = false;
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                ActivityManager am = app.getSystemService(ActivityManager.class);
-                if (am != null) bgRestricted = am.isBackgroundRestricted();
-            } catch (RuntimeException ignored) {
-            }
+        try {
+            ActivityManager am = app.getSystemService(ActivityManager.class);
+            if (am != null) bgRestricted = am.isBackgroundRestricted();
+        } catch (RuntimeException ignored) {
         }
         boolean notifListener = false;
         try {
@@ -1587,7 +1583,7 @@ final class FeedbackDiagnosticProbes {
                     if (pi != null) {
                         installed = true;
                         verName = pi.versionName == null ? "" : pi.versionName;
-                        verCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                        verCode = pi.getLongVersionCode();
                         if (pi.applicationInfo != null) {
                             enabled = pi.applicationInfo.enabled;
                             stopped = (pi.applicationInfo.flags & ApplicationInfo.FLAG_STOPPED) != 0;
@@ -1653,17 +1649,9 @@ final class FeedbackDiagnosticProbes {
         try {
             AppWidgetManager awm = AppWidgetManager.getInstance(context);
             if (awm != null) {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    List<AppWidgetProviderInfo> direct =
-                            awm.getInstalledProvidersForPackage(pkg, (UserHandle) null);
-                    if (direct != null) providers.addAll(direct);
-                } else {
-                    for (AppWidgetProviderInfo info : awm.getInstalledProviders()) {
-                        if (info != null && info.provider != null && pkg.equals(info.provider.getPackageName())) {
-                            providers.add(info);
-                        }
-                    }
-                }
+                List<AppWidgetProviderInfo> direct =
+                        awm.getInstalledProvidersForPackage(pkg, (UserHandle) null);
+                if (direct != null) providers.addAll(direct);
             }
         } catch (RuntimeException ignored) {
         }

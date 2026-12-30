@@ -94,7 +94,6 @@
     <string name="band_product">腕上车控 · %1$s</string>
     <string name="watch_product">腕上车控 · 手表 APK（mDNS 自动发现 / 免守护直连 / 底座 OTG）</string>
     <string name="band_guide">授权 wearablelog 文件夹后，从运动健康导出日志切回助手即可自动识别设备并读取 AuthKey；也可以手动导入单个 ZIP。</string>
-    <string name="band_setup">连接与日志设置</string>
     <string name="band_remembered">已记住设备 · %1$s</string>
     <string name="band_selected">已选设备 · %1$s</string>
     <string name="band_connected">设备已连接 · %1$s</string>
@@ -134,7 +133,6 @@
     <string name="catalog_badge_full_bt">普通 RPK · 蓝牙直装</string>
     <string name="catalog_badge_lite_bt">Lite RPK · 蓝牙直装</string>
     <string name="catalog_badge_lite_v1">Lite RPK · SPP V1 免解绑直装</string>
-    <string name="catalog_badge_full_v1">普通 RPK · SPP V1 免解绑直装</string>
     <string name="catalog_badge_watch_adb">手表 APK · mDNS 自动发现配对 / 底座 OTG</string>
     <string name="catalog_badge_oppo_watch_adb">手表 APK · 底座 OTG 3秒直装（国行免配对码）/ mDNS 无线</string>
     <string name="catalog_badge_samsung_watch_adb">手表 APK · mDNS 无线自动配对（关手表蓝牙保 WLAN 在线）</string>
@@ -153,8 +151,6 @@
     <string name="catalog_section_cat_a">A. Wear OS / 安卓 / 鸿蒙双框架全智能表 · Watch APK（OTG 或无线 ADB）</string>
     <string name="catalog_section_cat_b">B. 小米 / REDMI 手表与手环 10 Pro · Vela 普通（完整版）RPK 默认</string>
     <string name="catalog_section_cat_c">C. 小米手环 8 Pro–11 全系 · Vela Lite RPK 默认</string>
-    <string name="catalog_section_bands">小米手环系列</string>
-    <string name="catalog_section_watches">小米与 REDMI 手表系列</string>
     <string name="catalog_search_hint">搜索型号或纠错（如 三星 / TicWatch / Pixel / OPPO / 红米 / 华为）</string>
     <string name="catalog_unsupported_toggle">D. 不支持穿戴清单（无对应手表仍可仅用手机端控车）</string>
     <string name="catalog_unsupported_body">以下型号无法安装表端应用：
@@ -192,7 +188,6 @@
     <string name="wizard_transfer_4">安装回执</string>
     <string name="wizard_step4_title">第 4 步 · 回连运动健康并验收车况</string>
     <string name="wizard_step4_body">蓝牙安装期间穿戴设备与运动健康的连接可能已断开。请先点下方按钮打开小米运动健康恢复连接，再打开腕上车控刷新车况。</string>
-    <string name="reject_save_downloads">一键保存 RPK 到「下载/腕上车控」</string>
     <string name="reject_save_short">保存 RPK 到下载</string>
     <string name="reject_switch_lite_retry">改用 Lite 包重试</string>
     <string name="reject_clean_retry">清理空间后重试</string>
@@ -212,7 +207,6 @@
     <string name="watch_oppo_tip">OPPO / 一加四步避坑指南（必看）：\n1. 切全智能模式：若手表显示 10–16 天长续航或找不到「其他设置」，先长按侧键切回「全智能模式」；\n2. 开开发者调试：手表「设置 → 其他设置 → 关于手表」连点「版本号」7 次，返回进「开发者选项」开启「ADB / USB 调试」；\n3. 国行无「无线调试」菜单？直接把手表放上原装 4 触点充电底座插到本手机 Type-C 口，手表上滑通知栏选「传输文件」，点下方「通过 USB 底座一键直装」即可 3 秒装完（免第三方工具）；\n4. 若走无线调试：连接 Wi-Fi 后 / 配对前请先下拉手表控制中心临时关闭「蓝牙」图标以保持 WLAN 在线；遇到公共 Wi-Fi AP 隔离时请切换连接本手机「个人热点」并保持亮屏。</string>
     <string name="watch_huawei_tip">华为 WATCH 3 / 4 准备（5555 免守护直连 · 自动兼容未知应用限制）：\n1. 连接后临时关闭手表蓝牙保 WLAN 在线：先在手表下拉菜单临时关闭「蓝牙」，让手表连本手机「个人热点」或同一 Wi-Fi，安装全程保持手表亮屏（华为手表息屏会自动断开 WLAN）；\n2. 在手表「设置 → 关于」连点版本号开启开发人员选项，进入「设置 → 系统和更新 → 开发人员选项」开启「HDC 调试」与「通过 WLAN 调试」（若有「监控 ADB 安装应用」请关闭），助手会自动发现 5555 端口并在安装时自动绕过未知应用拦截、装完即时恢复；\n3. 手机需为安卓或未升纯血鸿蒙 NEXT 的鸿蒙 2–4 系统（GT / FIT 系列与鸿蒙 NEXT 不适用）。</string>
     <string name="watch_usb_card_title">原装充电底座连手机 OTG 直装（国行免配对码 · 免第三方工具）</string>
-    <string name="watch_usb_status_idle">未检测到 USB 底座 · 插线后开启手表「USB 调试」并将手表 USB 用途设为「传输文件」</string>
     <string name="watch_usb_status_non_adb">已检测到 USB 接入但未暴露调试口：请在手表开启「开发者选项 → USB / ADB 调试」，并在手表上滑通知栏将 USB 用途切为「传输文件」</string>
     <string name="watch_usb_status_ready">已识别到 USB 调试手表（%1$s）· 可直接一键有线直装并自动激活无线更新</string>
     <string name="watch_usb_install_action">通过 USB 底座一键直装（免填 IP / 免配对码）</string>

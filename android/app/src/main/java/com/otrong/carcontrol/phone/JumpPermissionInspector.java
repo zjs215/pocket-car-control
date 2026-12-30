@@ -717,17 +717,15 @@ final class JumpPermissionInspector {
         boolean notificationsEnabled = true;
         PermStatus fsiStatus = PermStatus.NOT_APPLICABLE;
         if (isHost) {
-            if (Build.VERSION.SDK_INT >= 28) {
-                try {
-                    ActivityManager am = context.getSystemService(ActivityManager.class);
-                    osBgRestricted = am != null && am.isBackgroundRestricted();
-                } catch (Throwable ignored) {
-                }
-                try {
-                    UsageStatsManager usm = context.getSystemService(UsageStatsManager.class);
-                    if (usm != null) standbyBucket = usm.getAppStandbyBucket();
-                } catch (Throwable ignored) {
-                }
+            try {
+                ActivityManager am = context.getSystemService(ActivityManager.class);
+                osBgRestricted = am != null && am.isBackgroundRestricted();
+            } catch (Throwable ignored) {
+            }
+            try {
+                UsageStatsManager usm = context.getSystemService(UsageStatsManager.class);
+                if (usm != null) standbyBucket = usm.getAppStandbyBucket();
+            } catch (Throwable ignored) {
             }
             try {
                 NotificationManager nm = context.getSystemService(NotificationManager.class);
