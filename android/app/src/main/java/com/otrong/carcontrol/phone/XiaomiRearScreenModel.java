@@ -129,6 +129,17 @@ final class XiaomiRearScreenModel {
     static final float REAR_TOTAL_HEIGHT_DP = 212f;
     static final float REAR_CUTOUT_LEFT_DP = 105f;
 
+    /** DPI-invariant 1000-permille content split: 30.3% left camera cutout avoidance + 69.7% right safe cockpit area. */
+    static final int CONTENT_WEIGHT_SUM_PERMILLE = 1000;
+    static final int CONTENT_CUTOUT_WEIGHT_PERMILLE = 303;
+    static final int CONTENT_PANEL_WEIGHT_PERMILLE = 697;
+
+    static final int DEFAULT_REAR_WIDTH_PX = 904;
+    static final int DEFAULT_REAR_HEIGHT_PX = 572;
+    static final int WIDE_REAR_WIDTH_PX = 976;
+    static final int WIDE_REAR_HEIGHT_PX = 596;
+    static final int STOCK_REAR_DENSITY_DPI = 450;
+
     private XiaomiRearScreenModel() {}
 
     enum BackgroundStyle {
@@ -688,6 +699,11 @@ final class XiaomiRearScreenModel {
         boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
         Integer elecPct = rawStatus != null ? sanitizePercent(rawStatus.electricPercent()) : null;
         Integer fuelPct = (!twoWheel && rawStatus != null) ? sanitizePercent(rawStatus.fuelPercent()) : null;
+        if (elecPct != null && elecPct == 0
+                && (rawStatus == null || rawStatus.electricKm() == null)
+                && fuelPct != null && fuelPct > 0) {
+            elecPct = null;
+        }
 
         if (cockpitModel != null && cockpitModel.energyBars() != null) {
             for (PhoneCockpitCard.EnergyBarModel bar : cockpitModel.energyBars()) {
@@ -1094,15 +1110,182 @@ final class XiaomiRearScreenModel {
     }
 
     /**
-     * Deterministically selects an explicit {@code sp} text size that keeps single-energy and
-     * dual-energy PHEV hero lines (e.g. {@code 168 km · 电95% 油8%}) 100% untruncated inside the
-     * ~145dp clock-safe header width on compact 904x572 (Xiaomi 17 Pro) rear displays.
+     * DPI-invariant physical-pixel layout specification derived strictly from the rear display's
+     * hardware pixel dimensions (e.g. {@code 904x572} on Xiaomi 17 Pro, {@code 976x596} on Xiaomi
+     * 17 Pro Max / 18 Pro) so custom secondary-display densities ({@code wm density <dpi> -d 1})
+     * never shrink, stretch, or clip telemetry, vehicle showcase, or 4-slot quick-action capsules.
      */
-    static float recommendRearHeroTextSizeSp(String heroLine) {
-        if (heroLine == null || heroLine.isEmpty()) return 16.5f;
+    record RearPhysicalLayoutSpec(
+            int displayWidthPx,
+            int displayHeightPx,
+            float pxPerRefDp,
+            int cutoutLeftPx,
+            int contentPanelWidthPx,
+            int padStartPx,
+            int padTopPx,
+            int padEndPx,
+            int padBottomPx,
+            int innerWidthPx,
+            int clockMarginEndPx,
+            int clockSafeHeaderWidthPx,
+            int titleHeightPx,
+            int heroHeightPx,
+            int heroMarginTopPx,
+            int statusRowHeightPx,
+            int statusRowMarginTopPx,
+            int refreshBtnWidthPx,
+            int refreshBtnHeightPx,
+            int refreshBtnMarginStartPx,
+            int refreshBtnPadHPx,
+            int refreshBtnPadVPx,
+            int refreshBgSidePx,
+            int refreshIconSidePx,
+            int subtitleMaxWidthPx,
+            int carWidthPx,
+            int carHeightPx,
+            int carMarginBottomPx,
+            int buttonRowHeightPx,
+            int slotGapPx,
+            int slotCornerRadiusPx,
+            int slotIconSidePx,
+            int slotDotSidePx,
+            int slotDotMarginTopPx,
+            int slotDotMarginEndPx,
+            int aodCarWidthPx,
+            int aodCarHeightPx,
+            int aodTitleHeightPx,
+            int aodTitleMarginTopPx,
+            int aodHeroHeightPx,
+            int aodHeroMarginTopPx,
+            int aodSubtitleHeightPx,
+            int aodSubtitleMarginTopPx) {
+
+        String signature() {
+            return displayWidthPx + "x" + displayHeightPx;
+        }
+    }
+
+    static RearPhysicalLayoutSpec resolveRearPhysicalLayout(int rawDisplayWidthPx, int rawDisplayHeightPx) {
+        boolean valid = rawDisplayWidthPx > 0 && rawDisplayHeightPx > 0;
+        int w = valid
+                ? clampInt(Math.max(rawDisplayWidthPx, rawDisplayHeightPx), 480, 2560)
+                : DEFAULT_REAR_WIDTH_PX;
+        int h = valid
+                ? clampInt(Math.min(rawDisplayWidthPx, rawDisplayHeightPx), 300, 1600)
+                : DEFAULT_REAR_HEIGHT_PX;
+        if (w < h) {
+            int tmp = w;
+            w = h;
+            h = tmp;
+        }
+
+        float scale = h / REAR_TOTAL_HEIGHT_DP;
+        int cutoutLeftPx = Math.round(w * (CONTENT_CUTOUT_WEIGHT_PERMILLE / (float) CONTENT_WEIGHT_SUM_PERMILLE));
+        int contentPanelWidthPx = Math.max(180, w - cutoutLeftPx);
+
+        int padStartPx = scaleRefDpToPx(8f, scale);
+        int padTopPx = scaleRefDpToPx(8f, scale);
+        int padEndPx = scaleRefDpToPx(8f, scale);
+        int padBottomPx = scaleRefDpToPx(9f, scale);
+        int innerWidthPx = Math.max(120, contentPanelWidthPx - padStartPx - padEndPx);
+
+        int clockMarginEndPx = scaleRefDpToPx(56f, scale);
+        int clockSafeHeaderWidthPx = Math.max(96, innerWidthPx - clockMarginEndPx);
+        int titleHeightPx = scaleRefDpToPx(16f, scale);
+        int heroHeightPx = scaleRefDpToPx(22f, scale);
+        int heroMarginTopPx = scaleRefDpToPx(1f, scale);
+        int statusRowHeightPx = scaleRefDpToPx(22f, scale);
+        int statusRowMarginTopPx = scaleRefDpToPx(1f, scale);
+
+        int refreshBtnWidthPx = scaleRefDpToPx(26f, scale);
+        int refreshBtnHeightPx = scaleRefDpToPx(22f, scale);
+        int refreshBtnMarginStartPx = scaleRefDpToPx(3f, scale);
+        int refreshBtnPadHPx = scaleRefDpToPx(3f, scale);
+        int refreshBtnPadVPx = scaleRefDpToPx(1f, scale);
+        int refreshBgSidePx = scaleRefDpToPx(20f, scale);
+        int refreshIconSidePx = scaleRefDpToPx(12f, scale);
+        int subtitleMaxWidthPx = Math.max(80, innerWidthPx - refreshBtnWidthPx - refreshBtnMarginStartPx);
+
+        int carWidthPx = Math.min(Math.round(innerWidthPx * 0.72f), scaleRefDpToPx(162f, scale));
+        int carHeightPx = scaleRefDpToPx(82f, scale);
+        int carMarginBottomPx = scaleRefDpToPx(4f, scale);
+
+        int buttonRowHeightPx = scaleRefDpToPx(42f, scale);
+        int slotGapPx = scaleRefDpToPx(6f, scale);
+        int slotCornerRadiusPx = scaleRefDpToPx(15f, scale);
+        int slotIconSidePx = scaleRefDpToPx(22f, scale);
+        int slotDotSidePx = Math.max(6, Math.round(4.5f * scale));
+        int slotDotMarginTopPx = Math.round(5.5f * scale);
+        int slotDotMarginEndPx = Math.round(6.5f * scale);
+
+        int aodCarWidthPx = Math.min(Math.round(innerWidthPx * 0.74f), scaleRefDpToPx(160f, scale));
+        int aodCarHeightPx = scaleRefDpToPx(84f, scale);
+        int aodTitleHeightPx = scaleRefDpToPx(17f, scale);
+        int aodTitleMarginTopPx = scaleRefDpToPx(4f, scale);
+        int aodHeroHeightPx = scaleRefDpToPx(23f, scale);
+        int aodHeroMarginTopPx = scaleRefDpToPx(2f, scale);
+        int aodSubtitleHeightPx = scaleRefDpToPx(16f, scale);
+        int aodSubtitleMarginTopPx = scaleRefDpToPx(2f, scale);
+
+        return new RearPhysicalLayoutSpec(
+                w,
+                h,
+                scale,
+                cutoutLeftPx,
+                contentPanelWidthPx,
+                padStartPx,
+                padTopPx,
+                padEndPx,
+                padBottomPx,
+                innerWidthPx,
+                clockMarginEndPx,
+                clockSafeHeaderWidthPx,
+                titleHeightPx,
+                heroHeightPx,
+                heroMarginTopPx,
+                statusRowHeightPx,
+                statusRowMarginTopPx,
+                refreshBtnWidthPx,
+                refreshBtnHeightPx,
+                refreshBtnMarginStartPx,
+                refreshBtnPadHPx,
+                refreshBtnPadVPx,
+                refreshBgSidePx,
+                refreshIconSidePx,
+                subtitleMaxWidthPx,
+                carWidthPx,
+                carHeightPx,
+                carMarginBottomPx,
+                buttonRowHeightPx,
+                slotGapPx,
+                slotCornerRadiusPx,
+                slotIconSidePx,
+                slotDotSidePx,
+                slotDotMarginTopPx,
+                slotDotMarginEndPx,
+                aodCarWidthPx,
+                aodCarHeightPx,
+                aodTitleHeightPx,
+                aodTitleMarginTopPx,
+                aodHeroHeightPx,
+                aodHeroMarginTopPx,
+                aodSubtitleHeightPx,
+                aodSubtitleMarginTopPx);
+    }
+
+    private static int scaleRefDpToPx(float refDp, float pxPerRefDp) {
+        return Math.max(1, Math.round(refDp * pxPerRefDp));
+    }
+
+    private static int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    static float measureTextEmUnits(String text) {
+        if (text == null || text.isEmpty()) return 0f;
         float emUnits = 0f;
-        for (int i = 0; i < heroLine.length(); i++) {
-            char c = heroLine.charAt(i);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
             if (c == ' ' || c == '·' || c == '.') {
                 emUnits += 0.34f;
             } else if (c <= 0x7F) {
@@ -1111,10 +1294,81 @@ final class XiaomiRearScreenModel {
                 emUnits += 1.00f;
             }
         }
+        return emUnits;
+    }
+
+    /**
+     * Deterministically selects an explicit {@code sp} text size that keeps single-energy and
+     * dual-energy PHEV hero lines (e.g. {@code 168 km · 电95% 油8%}) 100% untruncated inside the
+     * ~145dp clock-safe header width on compact 904x572 (Xiaomi 17 Pro) rear displays.
+     */
+    static float recommendRearHeroTextSizeSp(String heroLine) {
+        if (heroLine == null || heroLine.isEmpty()) return 16.5f;
+        float emUnits = measureTextEmUnits(heroLine);
         float maxSafeWidthDp = 136f;
         float fitted = emUnits <= 0.1f ? 16.5f : (maxSafeWidthDp / emUnits);
         float stepped = Math.round(fitted * 2f) * 0.5f;
         return clampFloat(stepped, 11.5f, 16.5f);
+    }
+
+    static float recommendRearTitleTextSizePx(String title, RearPhysicalLayoutSpec spec) {
+        RearPhysicalLayoutSpec safe = spec == null
+                ? resolveRearPhysicalLayout(DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX)
+                : spec;
+        return fitPhysicalTextSizePx(title, safe.clockSafeHeaderWidthPx(), 9.5f, 11.5f, safe.pxPerRefDp());
+    }
+
+    static float recommendRearHeroTextSizePx(String heroLine, RearPhysicalLayoutSpec spec) {
+        RearPhysicalLayoutSpec safe = spec == null
+                ? resolveRearPhysicalLayout(DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX)
+                : spec;
+        float refSp = recommendRearHeroTextSizeSp(heroLine);
+        return Math.round(refSp * safe.pxPerRefDp() * 2f) * 0.5f;
+    }
+
+    static float recommendRearSubtitleTextSizePx(String subtitleLine, RearPhysicalLayoutSpec spec) {
+        RearPhysicalLayoutSpec safe = spec == null
+                ? resolveRearPhysicalLayout(DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX)
+                : spec;
+        return fitPhysicalTextSizePx(subtitleLine, safe.subtitleMaxWidthPx(), 8.8f, 10.5f, safe.pxPerRefDp());
+    }
+
+    static float recommendRearAodTitleTextSizePx(String title, RearPhysicalLayoutSpec spec) {
+        RearPhysicalLayoutSpec safe = spec == null
+                ? resolveRearPhysicalLayout(DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX)
+                : spec;
+        return fitPhysicalTextSizePx(title, safe.innerWidthPx(), 9.5f, 12.0f, safe.pxPerRefDp());
+    }
+
+    static float recommendRearAodHeroTextSizePx(String heroLine, RearPhysicalLayoutSpec spec) {
+        RearPhysicalLayoutSpec safe = spec == null
+                ? resolveRearPhysicalLayout(DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX)
+                : spec;
+        return fitPhysicalTextSizePx(heroLine, safe.innerWidthPx(), 11.0f, 17.0f, safe.pxPerRefDp());
+    }
+
+    static float recommendRearAodSubtitleTextSizePx(String subtitleLine, RearPhysicalLayoutSpec spec) {
+        RearPhysicalLayoutSpec safe = spec == null
+                ? resolveRearPhysicalLayout(DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX)
+                : spec;
+        return fitPhysicalTextSizePx(subtitleLine, safe.innerWidthPx(), 9.0f, 11.0f, safe.pxPerRefDp());
+    }
+
+    private static float fitPhysicalTextSizePx(
+            String text,
+            int availWidthPx,
+            float minRefSp,
+            float maxRefSp,
+            float pxPerRefDp) {
+        float minPx = minRefSp * pxPerRefDp;
+        float maxPx = maxRefSp * pxPerRefDp;
+        float emUnits = measureTextEmUnits(text);
+        if (emUnits <= 0.1f) {
+            return Math.round(maxPx * 2f) * 0.5f;
+        }
+        float safeAvailPx = availWidthPx * 0.90f;
+        float fittedPx = clampFloat(safeAvailPx / emUnits, minPx, maxPx);
+        return Math.round(fittedPx * 2f) * 0.5f;
     }
 
     static String formatRearSubtitle(

@@ -120,29 +120,46 @@ public final class XiaomiRearScreenCockpitTest {
             Element root = doc.getDocumentElement();
             assertNotNull(root);
 
-            boolean[] found105dpCutoutMargin = {false};
+            boolean[] foundHardcoded105dpCutoutMargin = {false};
             Map<String, Element> byId = new HashMap<>();
-            inspectElementTree(root, layoutName, forbiddenShortTags, allowedTags, found105dpCutoutMargin, byId);
-            assertTrue(layoutName + " must reserve 105dp left margin for Xiaomi 17/18 Pro dual-camera cutout",
-                    found105dpCutoutMargin[0]);
+            inspectElementTree(root, layoutName, forbiddenShortTags, allowedTags, foundHardcoded105dpCutoutMargin, byId);
+            assertFalse(layoutName + " must NOT use hardcoded 105dp marginStart (collapses under custom low DPI)",
+                    foundHardcoded105dpCutoutMargin[0]);
+
+            Element contentHostEl = byId.get("xiaomi_rear_content_host");
+            Element cutoutSpacerEl = byId.get("xiaomi_rear_cutout_spacer");
+            Element contentPanelEl = "xiaomi_rear_card.xml".equals(layoutName)
+                    ? byId.get("xiaomi_rear_content_panel")
+                    : byId.get("xiaomi_rear_aod_content_panel");
+            assertNotNull(layoutName + " must declare DPI-invariant xiaomi_rear_content_host", contentHostEl);
+            assertNotNull(layoutName + " must declare DPI-invariant xiaomi_rear_cutout_spacer", cutoutSpacerEl);
+            assertNotNull(layoutName + " must declare right content panel", contentPanelEl);
+            assertEquals("1000", contentHostEl.getAttribute("android:weightSum"));
+            assertEquals("0dp", cutoutSpacerEl.getAttribute("android:layout_width"));
+            assertEquals("303", cutoutSpacerEl.getAttribute("android:layout_weight"));
+            assertEquals("0dp", contentPanelEl.getAttribute("android:layout_width"));
+            assertEquals("697", contentPanelEl.getAttribute("android:layout_weight"));
 
             Element carEl = byId.get("xiaomi_rear_car_image");
             assertNotNull(layoutName + " must contain xiaomi_rear_car_image", carEl);
             String carWidthAttr = carEl.getAttribute("android:layout_width");
-            assertTrue(layoutName + " car width should be >= 150dp showcase size, got " + carWidthAttr,
+            assertTrue(layoutName + " car fallback width should be >= 150dp showcase size, got " + carWidthAttr,
                     carWidthAttr.endsWith("dp") && Integer.parseInt(carWidthAttr.replace("dp", "")) >= 150);
 
             Element heroEl = byId.get("xiaomi_rear_hero");
             assertNotNull(layoutName + " must contain xiaomi_rear_hero", heroEl);
             assertEquals("match_parent", heroEl.getAttribute("android:layout_width"));
-            assertEquals("uniform", heroEl.getAttribute("android:autoSizeTextType"));
-            assertFalse(layoutName + " xiaomi_rear_hero must NOT set singleLine=true (breaks AOSP autoSizeText horizontal shrink)",
+            assertFalse(layoutName + " xiaomi_rear_hero must NOT set XML autoSizeTextType=uniform (blocks runtime COMPLEX_UNIT_PX setTextSize in AOSP TextView)",
+                    "uniform".equalsIgnoreCase(heroEl.getAttribute("android:autoSizeTextType")));
+            assertFalse(layoutName + " xiaomi_rear_hero must NOT set singleLine=true",
                     "true".equalsIgnoreCase(heroEl.getAttribute("android:singleLine")));
-            assertFalse(layoutName + " xiaomi_rear_hero must use fixed dp height rather than wrap_content for reliable uniform autoSize",
+            assertFalse(layoutName + " xiaomi_rear_hero must use fixed fallback height rather than wrap_content",
                     "wrap_content".equalsIgnoreCase(heroEl.getAttribute("android:layout_height")));
 
             Element titleEl = byId.get("xiaomi_rear_title");
             assertNotNull(layoutName + " must contain xiaomi_rear_title", titleEl);
+            assertFalse(layoutName + " xiaomi_rear_title must NOT set XML autoSizeTextType=uniform",
+                    "uniform".equalsIgnoreCase(titleEl.getAttribute("android:autoSizeTextType")));
             assertFalse(layoutName + " xiaomi_rear_title must NOT set singleLine=true",
                     "true".equalsIgnoreCase(titleEl.getAttribute("android:singleLine")));
 
@@ -919,5 +936,105 @@ public final class XiaomiRearScreenCockpitTest {
         String studioSrc = new String(Files.readAllBytes(studioFile.toPath()), StandardCharsets.UTF_8);
         assertTrue("Studio rear-screen tab must wire rearButtonBgSwitch and save setShowButtonBackground",
                 studioSrc.contains("rearCtrl.setShowButtonBackground(draftRearShowButtonBg)"));
+    }
+
+    @Test
+    public void resolvesDpiInvariantPhysicalPixelLayoutAndLiveDensitySyncAcrossXiaomi17ProAnd18Pro() throws Exception {
+        assertEquals(1000, XiaomiRearScreenModel.CONTENT_WEIGHT_SUM_PERMILLE);
+        assertEquals(
+                XiaomiRearScreenModel.CONTENT_WEIGHT_SUM_PERMILLE,
+                XiaomiRearScreenModel.CONTENT_CUTOUT_WEIGHT_PERMILLE
+                        + XiaomiRearScreenModel.CONTENT_PANEL_WEIGHT_PERMILLE);
+
+        // 1. Xiaomi 17 Pro Max / 18 Pro (976x596 physical px): identical physical geometry at 450dpi, 320dpi, or 180dpi
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec spec18Pro =
+                XiaomiRearScreenModel.resolveRearPhysicalLayout(976, 596);
+        assertEquals(976, spec18Pro.displayWidthPx());
+        assertEquals(596, spec18Pro.displayHeightPx());
+        assertEquals(296, spec18Pro.cutoutLeftPx());
+        assertEquals(680, spec18Pro.contentPanelWidthPx());
+        assertEquals(118, spec18Pro.buttonRowHeightPx());
+        assertEquals(62, spec18Pro.slotIconSidePx());
+        assertEquals(42, spec18Pro.slotCornerRadiusPx());
+        assertTrue("Car showcase on 976x596 must span >= 440px physical width", spec18Pro.carWidthPx() >= 440);
+        assertTrue("Car showcase on 976x596 must span >= 225px physical height", spec18Pro.carHeightPx() >= 225);
+
+        int headerTotal18 = spec18Pro.titleHeightPx()
+                + spec18Pro.heroMarginTopPx() + spec18Pro.heroHeightPx()
+                + spec18Pro.statusRowMarginTopPx() + spec18Pro.statusRowHeightPx();
+        int totalStack18 = spec18Pro.padTopPx() + headerTotal18
+                + spec18Pro.carHeightPx() + spec18Pro.carMarginBottomPx()
+                + spec18Pro.buttonRowHeightPx() + spec18Pro.padBottomPx();
+        assertTrue("Screen-on vertical stack on 976x596 must never overlap (" + totalStack18 + " <= 596)",
+                totalStack18 <= spec18Pro.displayHeightPx());
+
+        // Portrait-reported display dimensions (596x976) must normalize identically to landscape (976x596)
+        assertEquals(spec18Pro, XiaomiRearScreenModel.resolveRearPhysicalLayout(596, 976));
+
+        // 2. Xiaomi 17 Pro (904x572 physical px) & fallback (0x0)
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec spec17Pro =
+                XiaomiRearScreenModel.resolveRearPhysicalLayout(904, 572);
+        assertEquals(spec17Pro, XiaomiRearScreenModel.resolveRearPhysicalLayout(0, 0));
+        assertEquals(274, spec17Pro.cutoutLeftPx());
+        assertEquals(630, spec17Pro.contentPanelWidthPx());
+        assertEquals(113, spec17Pro.buttonRowHeightPx());
+        int headerTotal17 = spec17Pro.titleHeightPx()
+                + spec17Pro.heroMarginTopPx() + spec17Pro.heroHeightPx()
+                + spec17Pro.statusRowMarginTopPx() + spec17Pro.statusRowHeightPx();
+        int totalStack17 = spec17Pro.padTopPx() + headerTotal17
+                + spec17Pro.carHeightPx() + spec17Pro.carMarginBottomPx()
+                + spec17Pro.buttonRowHeightPx() + spec17Pro.padBottomPx();
+        assertTrue("Screen-on vertical stack on 904x572 must never overlap (" + totalStack17 + " <= 572)",
+                totalStack17 <= spec17Pro.displayHeightPx());
+
+        // 3. Physical-pixel text sizers keep Geely '311 km · 油49%' crisp & fit long PHEV / warning strings without truncation
+        float geelyHeroPx18 = XiaomiRearScreenModel.recommendRearHeroTextSizePx("311 km · 油49%", spec18Pro);
+        float longPhevPx18 = XiaomiRearScreenModel.recommendRearHeroTextSizePx("1303 km · 电100% 油100%", spec18Pro);
+        assertEquals(46.5f, geelyHeroPx18, 0.6f);
+        assertTrue("Long dual-100% PHEV hero px must step down smoothly while remaining >= 32px",
+                longPhevPx18 >= 32.0f && longPhevPx18 < geelyHeroPx18);
+        assertTrue("Rendered long PHEV hero width must fit inside clock-safe header width",
+                XiaomiRearScreenModel.measureTextEmUnits("1303 km · 电100% 油100%") * longPhevPx18
+                        <= spec18Pro.clockSafeHeaderWidthPx());
+
+        String longLockWarn = "锁屏保护中 · 请解锁或开启背屏锁屏直控";
+        float shortSubPx = XiaomiRearScreenModel.recommendRearSubtitleTextSizePx("已驻车 · 12-29 17:18", spec18Pro);
+        float longSubPx = XiaomiRearScreenModel.recommendRearSubtitleTextSizePx(longLockWarn, spec18Pro);
+        assertEquals(29.5f, shortSubPx, 0.6f);
+        assertTrue("Long warning subtitle must fit inside status row without getting chopped by old 172dp limit",
+                XiaomiRearScreenModel.measureTextEmUnits(longLockWarn) * longSubPx <= spec18Pro.subtitleMaxWidthPx());
+
+        // 4. Pure-ICE vehicle reporting electricPercent=0 without electricKm mirrors fuel% cleanly in DUAL_MIRROR
+        VehicleStatus geelyFuelWithZeroEvField = new VehicleStatus(
+                Integer.valueOf(311), null, Integer.valueOf(311),
+                Integer.valueOf(0), Integer.valueOf(49), "已驻车", 1700000000L, "12-29 17:18");
+        XiaomiRearScreenModel.LensRingsSpec mirrorFuel = XiaomiRearScreenModel.resolveLensRings(
+                XiaomiRearScreenModel.LensRingMode.DUAL_MIRROR, VehicleType.CAR, geelyFuelWithZeroEvField, null);
+        assertTrue(mirrorFuel.topRing().hasProgress());
+        assertEquals(49, mirrorFuel.topRing().percent());
+        assertEquals(XiaomiRearScreenModel.LensRingTheme.FUEL_AMBER, mirrorFuel.topRing().theme());
+        assertEquals(49, mirrorFuel.bottomRing().percent());
+
+        // 5. Static guards on subtitle status row XML, COMPLEX_UNIT_PX RemoteViews sizing, and live DPI change reposting
+        File activeXmlFile = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
+        String activeXml = new String(Files.readAllBytes(activeXmlFile.toPath()), StandardCharsets.UTF_8);
+        assertFalse("xiaomi_rear_subtitle must NOT hardcode android:maxWidth=172dp (truncates at 180dpi)",
+                activeXml.contains("android:maxWidth=\"172dp\""));
+
+        File ctrlFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
+        String ctrlSrc = new String(Files.readAllBytes(ctrlFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Controller must size text and layout in physical COMPLEX_UNIT_PX",
+                ctrlSrc.contains("TypedValue.COMPLEX_UNIT_PX")
+                        && ctrlSrc.contains("applyScreenOnPhysicalLayoutApi31(")
+                        && ctrlSrc.contains("applyAodPhysicalLayoutApi31(")
+                        && ctrlSrc.contains("setViewOutlinePreferredRadius("));
+        assertTrue("Controller slot signature must track displayMetricsSignature so live wm density changes trigger repost",
+                ctrlSrc.contains("slotSig.append(\"layout=\")"));
+
+        File helperFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearDisplayHelper.java");
+        String helperSrc = new String(Files.readAllBytes(helperFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("DisplayHelper must track rear densityDpi and fire callback on live density/resolution change",
+                helperSrc.contains("matchedRearDensityDpi")
+                        && helperSrc.contains("if (prevActive != nowActive || metricsChanged)"));
     }
 }

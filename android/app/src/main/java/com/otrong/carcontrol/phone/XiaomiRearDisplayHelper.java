@@ -26,6 +26,7 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
 import android.graphics.Rect;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.DisplayCutout;
 import java.util.ArrayList;
@@ -221,8 +222,9 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     private volatile int matchedRearDisplayId = -1;
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
-    private volatile int matchedRearWidthPx = 904;
-    private volatile int matchedRearHeightPx = 572;
+    private volatile int matchedRearWidthPx = XiaomiRearScreenModel.DEFAULT_REAR_WIDTH_PX;
+    private volatile int matchedRearHeightPx = XiaomiRearScreenModel.DEFAULT_REAR_HEIGHT_PX;
+    private volatile int matchedRearDensityDpi = XiaomiRearScreenModel.STOCK_REAR_DENSITY_DPI;
     private volatile List<int[]> cachedRearCutoutRects = Collections.emptyList();
     private volatile Boolean cachedFocusAllowed;
     private volatile Boolean cachedMiuiKeyguardAllowed;
@@ -261,6 +263,26 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     int rearDisplayId() {
         return matchedRearDisplayId;
+    }
+
+    int rearDisplayWidthPx() {
+        return matchedRearWidthPx;
+    }
+
+    int rearDisplayHeightPx() {
+        return matchedRearHeightPx;
+    }
+
+    int rearDisplayDensityDpi() {
+        return matchedRearDensityDpi;
+    }
+
+    String displayMetricsSignature() {
+        return matchedRearWidthPx + "x" + matchedRearHeightPx + "@" + matchedRearDensityDpi;
+    }
+
+    XiaomiRearScreenModel.RearPhysicalLayoutSpec resolveRearPhysicalLayout() {
+        return XiaomiRearScreenModel.resolveRearPhysicalLayout(matchedRearWidthPx, matchedRearHeightPx);
     }
 
     /**
@@ -330,11 +352,23 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void updateHardwareCutoutCache(Display rearDisplay) {
         try {
             Display.Mode mode = rearDisplay.getMode();
-            int rawW = mode == null ? 0 : mode.getPhysicalWidth();
-            int rawH = mode == null ? 0 : mode.getPhysicalHeight();
+            int modeW = mode == null ? 0 : mode.getPhysicalWidth();
+            int modeH = mode == null ? 0 : mode.getPhysicalHeight();
+            DisplayMetrics realMetrics = new DisplayMetrics();
+            rearDisplay.getRealMetrics(realMetrics);
+            if (realMetrics.densityDpi > 0) {
+                matchedRearDensityDpi = realMetrics.densityDpi;
+            }
+            int rawW = (realMetrics.widthPixels > 0 && realMetrics.heightPixels > 0)
+                    ? realMetrics.widthPixels
+                    : modeW;
+            int rawH = (realMetrics.widthPixels > 0 && realMetrics.heightPixels > 0)
+                    ? realMetrics.heightPixels
+                    : modeH;
             if (rawW > 0 && rawH > 0) {
                 matchedRearWidthPx = Math.max(rawW, rawH);
                 matchedRearHeightPx = Math.min(rawW, rawH);
@@ -416,9 +450,15 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     public void onDisplayChanged(int displayId) {
         if (displayId != matchedRearDisplayId && matchedRearDisplayId != -1) return;
         boolean prevActive = XiaomiRearScreenModel.isRearDisplayStateInteractive(lastDisplayState);
+        int prevW = matchedRearWidthPx;
+        int prevH = matchedRearHeightPx;
+        int prevDpi = matchedRearDensityDpi;
         refreshMatchedDisplay();
         boolean nowActive = XiaomiRearScreenModel.isRearDisplayStateInteractive(lastDisplayState);
-        if (prevActive != nowActive) {
+        boolean metricsChanged = prevW != matchedRearWidthPx
+                || prevH != matchedRearHeightPx
+                || prevDpi != matchedRearDensityDpi;
+        if (prevActive != nowActive || metricsChanged) {
             onRearDisplayStateChanged.run();
         }
     }
