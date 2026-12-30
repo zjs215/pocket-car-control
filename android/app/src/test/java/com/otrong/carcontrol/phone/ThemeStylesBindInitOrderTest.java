@@ -143,7 +143,7 @@ public final class ThemeStylesBindInitOrderTest {
         int navBind = navBar.indexOf("ui.themeStyles().bind(this,");
         assertTrue("MiuixNavigationBar bind must exist", navBind >= 0);
         assertAssignedBefore(navBar, navBind, "MiuixNavigationBar",
-                Arrays.asList("backdropBlurView", "chromeOverlayView", "barContentView", "liquidGlassLensView"));
+                Arrays.asList("backdropBlurView", "chromeOverlayView", "navGlass"));
 
         // 4. LedgerEditor: all hero pod & slot views initialized before bind
         String ledgerEditor = readUtf8(phoneMainDir.resolve("LedgerEditor.java"));

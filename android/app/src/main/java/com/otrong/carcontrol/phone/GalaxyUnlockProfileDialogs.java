@@ -37,7 +37,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
-import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -540,12 +542,12 @@ final class GalaxyUnlockProfileDialogs {
         float density = activity.getResources().getDisplayMetrics().density;
         enabled.setSwitchMinWidth(dp(46));
         enabled.setThumbTextPadding(0);
-        enabled.setThumbDrawable(MiuixUiPrimitives.createSuperSwitchThumb(density));
+        enabled.setThumbDrawable(SuperSwitchDrawables.thumb(density));
         enabled.setThumbTintList(null);
         int unchecked = dialogs.isDay()
                 ? MiuixUiPrimitives.LIGHT_SWITCH_OFF
                 : MiuixUiPrimitives.DARK_SWITCH_OFF;
-        enabled.setTrackDrawable(MiuixUiPrimitives.createSuperSwitchTrack(
+        enabled.setTrackDrawable(SuperSwitchDrawables.track(
                 dialogs.palette().accent(), unchecked, density));
         enabled.setTrackTintList(null);
         enabled.setChecked(checked);
@@ -995,13 +997,13 @@ final class GalaxyUnlockProfileDialogs {
                 int fill = dialogs.isDay() ? 0xfffff7e8 : 0x2ef5a623;
                 int stroke = dialogs.isDay() ? 0xffe6a23c : 0x99f5a623;
                 int ink = dialogs.isDay() ? 0xff8a4b08 : 0xffffd591;
-                safetyBanner.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                safetyBanner.setBackground(new SquircleDrawable(
                         fill, stroke, dp(12), Math.max(1f, dp(1))));
                 safetyText.setTextColor(ink);
                 safetyText.setText(earlyWarn);
                 safetyBanner.setVisibility(View.VISIBLE);
             } else if (!farNotice.isEmpty()) {
-                safetyBanner.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                safetyBanner.setBackground(new SquircleDrawable(
                         dialogs.palette().primary(), dialogs.palette().border(), dp(12), Math.max(1f, dp(1))));
                 safetyText.setTextColor(dialogs.palette().muted());
                 safetyText.setText(farNotice);
@@ -1106,7 +1108,7 @@ final class GalaxyUnlockProfileDialogs {
                 : MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, selected);
         float strokePx = stroke == 0 ? 0f : (selected ? Math.max(1.5f, dp(2)) : Math.max(1f, dp(1) * 0.65f));
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(13), strokePx));
+        btn.setBackground(new SquircleDrawable(fill, stroke, dp(13), strokePx));
         btn.setTextColor(selected ? dialogs.palette().accent() : dialogs.palette().ink());
         btn.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
@@ -1429,7 +1431,7 @@ final class GalaxyUnlockProfileDialogs {
         int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-        panel.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(16), strokePx));
+        panel.setBackground(new SquircleDrawable(fill, stroke, dp(16), strokePx));
         panel.setPadding(dp(13), dp(11), dp(13), dp(11));
         return panel;
     }
@@ -1437,9 +1439,9 @@ final class GalaxyUnlockProfileDialogs {
     private void clickable(View view, Runnable action) {
         int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x26000000;
         view.setForeground(new RippleDrawable(ColorStateList.valueOf(ripple), null,
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f)));
+                new SquircleDrawable(Color.WHITE, 0, dp(15), 0f)));
         view.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(view);
+        HandheldMotion.attachSpringPress(view);
         view.setOnClickListener(ignored -> action.run());
     }
 

@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import org.junit.Test;
 
@@ -451,9 +452,9 @@ public class LedgerAnalyticsTest {
 
     @Test
     public void ledgerHeaderRemainsTransparentAtTopAndUsesLightBaseInDayMode() {
-        assertEquals(0f, MiuixUiPrimitives.headerCollapseFraction(0, 144), 0.0001f);
-        assertEquals(0.5f, MiuixUiPrimitives.headerCollapseFraction(72, 144), 0.0001f);
-        assertEquals(1f, MiuixUiPrimitives.headerCollapseFraction(200, 144), 0.0001f);
+        assertEquals(0f, HandheldMotion.headerCollapseFraction(0, 144), 0.0001f);
+        assertEquals(0.5f, HandheldMotion.headerCollapseFraction(72, 144), 0.0001f);
+        assertEquals(1f, HandheldMotion.headerCollapseFraction(200, 144), 0.0001f);
 
         int dayFallback = LedgerUi.colors(ThemeStyles.DAY).background();
         int nightFallback = LedgerUi.colors(ThemeStyles.NIGHT).background();

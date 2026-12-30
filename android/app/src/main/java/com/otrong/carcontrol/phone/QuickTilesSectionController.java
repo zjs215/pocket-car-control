@@ -21,6 +21,7 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.util.Collections;
 import java.util.List;
@@ -219,7 +220,7 @@ final class QuickTilesSectionController {
             ui.applyButtonBackground(view, palette, false);
             bindOfficialOrFallbackIcon(iconView, action, resolved, snapshotRaw, palette, ready);
         });
-        MiuixUiPrimitives.attachSpringPress(chip);
+        HandheldMotion.attachSpringPress(chip);
         chip.setOnClickListener(v -> requestAddQuickTile(action));
         return chip;
     }

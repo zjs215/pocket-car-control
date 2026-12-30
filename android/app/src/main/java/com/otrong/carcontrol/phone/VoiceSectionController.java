@@ -37,6 +37,8 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.phone.MiHomeVoiceStatus.TestEntry;
 
 import java.text.SimpleDateFormat;
@@ -443,7 +445,7 @@ final class VoiceSectionController {
         row.addView(chevron);
 
         row.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
         row.setOnClickListener(v -> onClick.run());
         return row;
     }
@@ -485,7 +487,7 @@ final class VoiceSectionController {
         row.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
 
         row.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
         row.setOnClickListener(v -> toggle.toggle());
         return row;
     }
@@ -495,10 +497,10 @@ final class VoiceSectionController {
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f
                 : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-        MiuixUiPrimitives.SquircleDrawable surface =
-                new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(16), strokePx);
-        MiuixUiPrimitives.SquircleDrawable mask =
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, ui.dp(16), 0f);
+        SquircleDrawable surface =
+                new SquircleDrawable(fill, stroke, ui.dp(16), strokePx);
+        SquircleDrawable mask =
+                new SquircleDrawable(Color.WHITE, 0, ui.dp(16), 0f);
         int ripple = (palette.accent() & 0x00FFFFFF) | 0x26000000;
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
     }
@@ -613,7 +615,7 @@ final class VoiceSectionController {
                         int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
                         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
                         float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-                        tv.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(15), strokePx));
+                        tv.setBackground(new SquircleDrawable(fill, stroke, ui.dp(15), strokePx));
                         return tv;
                     }
                 };

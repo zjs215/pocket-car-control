@@ -22,6 +22,7 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -422,7 +423,7 @@ final class VehicleGarageController {
         standaloneManageBtn.setPadding(ui.dp(11), ui.dp(5), ui.dp(11), ui.dp(5));
         standaloneManageBtn.setFocusable(true);
         standaloneManageBtn.setContentDescription("打开" + GARAGE_TITLE);
-        MiuixUiPrimitives.attachSpringPress(standaloneManageBtn);
+        HandheldMotion.attachSpringPress(standaloneManageBtn);
         standaloneManageBtn.setOnClickListener(v -> showGarageManagerDialog());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-2, -2);
         btnLp.setMarginStart(ui.dp(8));
@@ -464,7 +465,7 @@ final class VehicleGarageController {
             int stroke = cap.active() ? ((mintFg & 0x00ffffff) | 0x42000000) : 0;
             pill.setBackground(ui.squircle(fill, stroke, 14));
             pill.setFocusable(true);
-            MiuixUiPrimitives.attachSpringPress(pill);
+            HandheldMotion.attachSpringPress(pill);
 
             int fg = cap.active() ? mintFg : inkFg;
             PhoneCockpitCard.CategoryGlyphView glyph =
@@ -569,7 +570,7 @@ final class VehicleGarageController {
             int stroke = item.active() ? ((mint & 0x00FFFFFF) | 0x45000000) : 0;
             v.setBackground(ui.squircle(fill, stroke, 18));
         });
-        MiuixUiPrimitives.attachSpringPress(card);
+        HandheldMotion.attachSpringPress(card);
 
         // Left: Official Brand Icon inside a crisp 44dp squircle avatar
         BrandConfig itemBrand = app.findBrandConfigById(item.brandId());
@@ -726,7 +727,7 @@ final class VehicleGarageController {
                 ((TextView) v).setTextColor(mint);
             }
         });
-        MiuixUiPrimitives.attachSpringPress(pill);
+        HandheldMotion.attachSpringPress(pill);
         pill.setOnClickListener(v -> onClick.run());
         return pill;
     }
@@ -745,7 +746,7 @@ final class VehicleGarageController {
             v.setBackground(ui.rounded(isDay ? 0x1411141C : 0x22FFFFFF, 16));
             ((TextView) v).setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, pal));
         });
-        MiuixUiPrimitives.attachSpringPress(chip);
+        HandheldMotion.attachSpringPress(chip);
         chip.setOnClickListener(v -> onClick.run());
         return chip;
     }
@@ -788,7 +789,7 @@ final class VehicleGarageController {
         row.setPadding(ui.dp(14), ui.dp(13), ui.dp(14), ui.dp(13));
         row.setFocusable(true);
         ui.bindSurface(row, PhoneUiKit.CONTROL, 16);
-        MiuixUiPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
 
         LinearLayout copy = ui.column();
         ui.add(copy, ui.text(title, 15, PhoneUiKit.INK, true), 0);

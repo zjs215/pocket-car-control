@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+
 import org.junit.Test;
 
 import java.io.IOException;
@@ -53,7 +55,7 @@ public final class BottomNavScrollHideTrackerTest {
     @Test
     public void returningIntoTopPinZoneAlwaysForcesBarVisibleEvenWithSmallStep() {
         int maxRange = 1000;
-        BottomNavScrollHideTracker nearTopTracker = new BottomNavScrollHideTracker(72, 84, 48, 168);
+        BottomNavScrollHideTracker nearTopTracker = BottomNavScrollHideTracker.forDensity(3.0f);
 
         assertFalse(nearTopTracker.onScroll(72, maxRange, false));
         assertTrue(nearTopTracker.onScroll(156, maxRange, false)); // +84px -> hidden
@@ -137,7 +139,7 @@ public final class BottomNavScrollHideTrackerTest {
         Path mainPath = resolvePhoneFile("MainActivity.java");
         Path navPath = resolvePhoneFile("MiuixNavigationBar.java");
         String mainSrc = readUtf8(mainPath);
-        String navSrc = readUtf8(navPath);
+        String navSrc = readUtf8(navPath) + readUtf8(resolveInteractionFile());
 
         assertTrue("MainActivity must isolate scroll hide tracking to activeHomeTab only",
                 mainSrc.contains("if (sourceTab != activeHomeTab)"));
@@ -153,6 +155,14 @@ public final class BottomNavScrollHideTrackerTest {
                 navSrc.contains("if (hidden && isUserInteracting())"));
         assertTrue("MiuixNavigationBar must skip backdrop blur invalidation when fully hidden off-screen",
                 navSrc.contains("if (getVisibility() != View.VISIBLE || isFullyScrollHidden()) return;"));
+    }
+
+    private static Path resolveInteractionFile() {
+        for (String prefix : new String[]{"../", "", "android/"}) {
+            Path file = Paths.get(prefix + "shared/src/handheld/java/com/otrong/carcontrol/handheld/SlidingTabBar.java");
+            if (Files.isRegularFile(file)) return file;
+        }
+        throw new AssertionError("Unable to locate SlidingTabBar.java");
     }
 
     private static Path resolvePhoneFile(String fileName) {

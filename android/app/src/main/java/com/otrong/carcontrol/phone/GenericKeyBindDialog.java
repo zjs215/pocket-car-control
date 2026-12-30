@@ -17,7 +17,6 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -36,9 +35,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -842,13 +842,13 @@ final class GenericKeyBindDialog {
         int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x26000000;
         row.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(ripple),
-                new MiuixUiPrimitives.SquircleDrawable(
+                new SquircleDrawable(
                         dialogs.palette().control(), dialogs.palette().border(), dp(15), Math.max(1f, dp(1))),
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f)));
+                new SquircleDrawable(Color.WHITE, 0, dp(15), 0f)));
         row.setPadding(dp(13), dp(10), dp(13), dp(10));
         row.setClickable(true);
         row.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
         row.setOnClickListener(v -> onClick.run());
 
         TextView title = new TextView(dialogs.context());
@@ -903,7 +903,7 @@ final class GenericKeyBindDialog {
     private LinearLayout surface() {
         LinearLayout layout = new LinearLayout(dialogs.context());
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        layout.setBackground(new SquircleDrawable(
                 dialogs.palette().control(), dialogs.palette().border(), dp(16), Math.max(1f, dp(1))));
         int pad = dp(13);
         layout.setPadding(pad, pad, pad, pad);
@@ -955,11 +955,11 @@ final class GenericKeyBindDialog {
         int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x26000000;
         btn.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(ripple),
-                new MiuixUiPrimitives.SquircleDrawable(
+                new SquircleDrawable(
                         dialogs.palette().control(), dialogs.palette().border(), dp(14), Math.max(1f, dp(1))),
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(14), 0f)));
+                new SquircleDrawable(Color.WHITE, 0, dp(14), 0f)));
         btn.setPadding(dp(13), dp(8), dp(13), dp(8));
-        MiuixUiPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         if (action != null) btn.setOnClickListener(v -> action.run());
         return btn;
     }

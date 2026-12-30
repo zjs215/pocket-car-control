@@ -28,6 +28,10 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -141,7 +145,7 @@ final class NearbyBandPicker {
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
         filterRow.setGravity(Gravity.CENTER_VERTICAL);
         filterRow.setPadding(dp(13), dp(9), dp(11), dp(9));
-        filterRow.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+        filterRow.setBackground(new SquircleDrawable(
                 this.palette.tile(), 0, dp(15), 0f));
 
         TextView filterLabel = new TextView(activity);
@@ -158,9 +162,9 @@ final class NearbyBandPicker {
         filterXiaomi.setSplitTrack(false);
         filterXiaomi.setSwitchMinWidth(dp(46));
         filterXiaomi.setThumbTextPadding(0);
-        filterXiaomi.setThumbDrawable(InstallerMiuixPrimitives.createSuperSwitchThumb(density));
+        filterXiaomi.setThumbDrawable(SuperSwitchDrawables.thumb(density));
         filterXiaomi.setThumbTintList(null);
-        filterXiaomi.setTrackDrawable(InstallerMiuixPrimitives.createSuperSwitchTrack(
+        filterXiaomi.setTrackDrawable(SuperSwitchDrawables.track(
                 this.palette.accent(), this.palette.switchOff(), density));
         filterXiaomi.setTrackTintList(null);
         filterXiaomi.setChecked(true);
@@ -396,13 +400,13 @@ final class NearbyBandPicker {
         row.setPadding(dp(13), dp(10), dp(13), dp(10));
 
         int fill = highlighted ? palette.primaryTile() : palette.tile();
-        Drawable surface = new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(15), 0f);
-        Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+        Drawable surface = new SquircleDrawable(fill, 0, dp(15), 0f);
+        Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
         row.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(palette)), surface, mask));
         row.setClickable(true);
         row.setFocusable(true);
-        InstallerMiuixPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
         row.setOnClickListener(v -> {
             close();
             select.accept(entry);
@@ -435,7 +439,7 @@ final class NearbyBandPicker {
             pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             pill.setTextColor(entry.paired() ? palette.success() : palette.accent());
             pill.setPadding(dp(8), dp(3), dp(8), dp(3));
-            pill.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+            pill.setBackground(new SquircleDrawable(
                     entry.paired() ? palette.successTile() : palette.primaryTile(), 0, dp(99), 0f));
             LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

@@ -48,6 +48,8 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -2567,7 +2569,7 @@ final class WearDialStudioDialog {
             b.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(PhoneUiKit.rippleColor(palette)), states, mask));
         });
-        MiuixUiPrimitives.attachSpringPress(chip);
+        HandheldMotion.attachSpringPress(chip);
         chip.setOnClickListener(v -> onClick.run());
         return chip;
     }
@@ -2584,8 +2586,8 @@ final class WearDialStudioDialog {
             int idleFill = Color.TRANSPARENT;
             ColorStateList fillList = new ColorStateList(
                     PhoneUiKit.BUTTON_STATES, new int[]{idleFill, activeFill, idleFill});
-            MiuixUiPrimitives.SquircleDrawable surface =
-                    new MiuixUiPrimitives.SquircleDrawable(fillList, 0, ui.dp(11), 0f);
+            SquircleDrawable surface =
+                    new SquircleDrawable(fillList, 0, ui.dp(11), 0f);
             ((Button) target).setTextColor(new ColorStateList(PhoneUiKit.BUTTON_STATES, new int[]{
                     PhoneUiKit.foreground(PhoneUiKit.MUTED, palette),
                     PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
@@ -2611,8 +2613,8 @@ final class WearDialStudioDialog {
             int activeFill = PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette);
             ColorStateList fillList = new ColorStateList(
                     PhoneUiKit.BUTTON_STATES, new int[]{idleFill, activeFill, idleFill});
-            MiuixUiPrimitives.SquircleDrawable surface =
-                    new MiuixUiPrimitives.SquircleDrawable(fillList, 0, ui.dp(12), 0f);
+            SquircleDrawable surface =
+                    new SquircleDrawable(fillList, 0, ui.dp(12), 0f);
             ((Button) target).setTextColor(new ColorStateList(PhoneUiKit.BUTTON_STATES, new int[]{
                     PhoneUiKit.foreground(0xff81939a, palette),
                     PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
@@ -2745,7 +2747,7 @@ final class WearDialStudioDialog {
         JSONObject rawJson;
         try {
             if (hasLive) {
-                rawJson = new JSONObject(live.json().toString());
+                rawJson = live.json();
                 if (twoWheel) {
                     rawJson.remove("fuelKm");
                     rawJson.remove("fuelPercent");

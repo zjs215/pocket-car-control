@@ -21,6 +21,8 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -931,7 +933,7 @@ final class FeedbackDialog {
                 day, glass, accentBorder, palette.accent(), palette.border());
         float density = activity.getResources().getDisplayMetrics().density;
         float strokePx = stroke == 0 ? 0f : (accentBorder ? Math.max(1.2f, density) : Math.max(1f, density * 0.65f));
-        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
+        box.setBackground(new SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
         return box;
     }
 
@@ -948,8 +950,8 @@ final class FeedbackDialog {
         btn.setMinimumHeight(dp(activity, 38));
         btn.setStateListAnimator(null);
         btn.setPadding(dp(activity, 14), dp(activity, 6), dp(activity, 14), dp(activity, 6));
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
-        MiuixUiPrimitives.attachSpringPress(btn);
+        btn.setBackground(new SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
+        HandheldMotion.attachSpringPress(btn);
         return btn;
     }
 
@@ -977,7 +979,7 @@ final class FeedbackDialog {
             int softFill = Color.argb(day ? 34 : 52, Color.red(accent), Color.green(accent), Color.blue(accent));
             chip.setTextColor(accent);
             chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            chip.setBackground(new SquircleDrawable(
                     softFill, accent, dp(activity, 11), Math.max(1.2f, density)));
         } else {
             int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(day, glass, palette.control());
@@ -986,7 +988,7 @@ final class FeedbackDialog {
             float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
             chip.setTextColor(palette.ink());
             chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-            chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            chip.setBackground(new SquircleDrawable(
                     fill, stroke, dp(activity, 11), strokePx));
         }
         return chip;
@@ -1013,7 +1015,7 @@ final class FeedbackDialog {
             if (selected) {
                 chip.setTextColor(Color.WHITE);
                 chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
+                chip.setBackground(new SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
             } else {
                 boolean day = MiuixUiPrimitives.isDayPalette(palette);
                 boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
@@ -1023,7 +1025,7 @@ final class FeedbackDialog {
                 float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
                 chip.setTextColor(palette.ink());
                 chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-                chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                chip.setBackground(new SquircleDrawable(
                         fill, stroke, dp(activity, 13), strokePx));
             }
         }

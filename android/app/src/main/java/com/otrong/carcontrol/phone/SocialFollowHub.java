@@ -35,6 +35,8 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -258,7 +260,7 @@ final class SocialFollowHub {
             int chipPadH = Math.round(6 * density);
             int chipPadV = Math.round(6 * density);
             chip.setPadding(chipPadH, chipPadV, chipPadH, chipPadV);
-            MiuixUiPrimitives.attachSpringPress(chip);
+            HandheldMotion.attachSpringPress(chip);
             tabChips.add(chip);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -282,7 +284,7 @@ final class SocialFollowHub {
         int innerFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int innerStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float innerStrokePx = innerStroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        card.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        card.setBackground(new SquircleDrawable(
                 innerFill, innerStroke, Math.round(18 * density), innerStrokePx));
 
         TextView accountView = new TextView(dialogs.context());
@@ -341,9 +343,9 @@ final class SocialFollowHub {
         primaryBtn.setMinHeight(Math.round(40 * density));
         primaryBtn.setMinimumHeight(Math.round(40 * density));
         primaryBtn.setStateListAnimator(null);
-        primaryBtn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        primaryBtn.setBackground(new SquircleDrawable(
                 palette.accent(), 0, Math.round(13 * density), 0f));
-        MiuixUiPrimitives.attachSpringPress(primaryBtn);
+        HandheldMotion.attachSpringPress(primaryBtn);
         LinearLayout.LayoutParams primaryLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         primaryLp.topMargin = Math.round(10 * density);
@@ -385,12 +387,12 @@ final class SocialFollowHub {
                 if (isSelected) {
                     chip.setTextColor(Color.WHITE);
                     chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                    chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    chip.setBackground(new SquircleDrawable(
                             palette.accent(), 0, chipRadiusPx, 0f));
                 } else {
                     chip.setTextColor(palette.ink());
                     chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-                    chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    chip.setBackground(new SquircleDrawable(
                             innerFill, innerStroke, chipRadiusPx, innerStrokePx));
                 }
             }
@@ -445,9 +447,9 @@ final class SocialFollowHub {
         int secFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int secStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float secStrokePx = secStroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        btn.setBackground(new SquircleDrawable(
                 secFill, secStroke, Math.round(12 * density), secStrokePx));
-        MiuixUiPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         return btn;
     }
 

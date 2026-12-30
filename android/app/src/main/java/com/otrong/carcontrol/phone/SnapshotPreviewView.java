@@ -33,6 +33,7 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -68,6 +69,7 @@ final class SnapshotPreviewView extends View {
     private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
     private final Map<String, Bitmap> iconCache = new HashMap<>();
     private final RectF tmpRect = new RectF();
     private final Rect srcIconRect = new Rect();
@@ -179,14 +181,15 @@ final class SnapshotPreviewView extends View {
             } else if (node.progressPercent() != null) {
                 float barH = Math.min(nh, density * 8f);
                 float barTop = tmpRect.centerY() - barH * 0.5f;
-                RectF track = new RectF(tmpRect.left, barTop, tmpRect.right, barTop + barH);
+                tmpRect.top = barTop;
+                tmpRect.bottom = barTop + barH;
                 fillPaint.setColor(dayMode ? 0xFFE1E8F5 : 0xFF25324C);
-                canvas.drawRoundRect(track, barH * 0.5f, barH * 0.5f, fillPaint);
-                float progW = track.width() * (node.progressPercent() / 100f);
+                canvas.drawRoundRect(tmpRect, barH * 0.5f, barH * 0.5f, fillPaint);
+                float progW = tmpRect.width() * (node.progressPercent() / 100f);
                 if (progW > 1f) {
-                    RectF active = new RectF(track.left, barTop, track.left + progW, barTop + barH);
+                    tmpRect.right = tmpRect.left + progW;
                     fillPaint.setColor(passColor(dayMode));
-                    canvas.drawRoundRect(active, barH * 0.5f, barH * 0.5f, fillPaint);
+                    canvas.drawRoundRect(tmpRect, barH * 0.5f, barH * 0.5f, fillPaint);
                 }
                 continue;
             }
@@ -200,9 +203,9 @@ final class SnapshotPreviewView extends View {
                 srcIconRect.set(0, 0, iconBmp.getWidth(), iconBmp.getHeight());
                 dstIconRect.set(cx - iconSide * 0.5f, topY, cx + iconSide * 0.5f, topY + iconSide);
                 canvas.drawBitmap(iconBmp, srcIconRect, dstIconRect, null);
-                RectF textArea = new RectF(tmpRect.left + density * 2f, dstIconRect.bottom,
+                tmpRect.set(tmpRect.left + density * 2f, dstIconRect.bottom,
                         tmpRect.right - density * 2f, tmpRect.bottom);
-                drawCenteredLabel(canvas, textArea, node.labelText(),
+                drawCenteredLabel(canvas, tmpRect, node.labelText(),
                         node.unavailableGate() ? warnColor(dayMode) : palette.ink(),
                         sp(10f), node.clickable());
             } else if (iconBmp != null) {
@@ -236,8 +239,8 @@ final class SnapshotPreviewView extends View {
                 TextUtils.TruncateAt.END);
         String str = clipped.toString();
         float tw = textPaint.measureText(str);
-        Paint.FontMetrics fm = textPaint.getFontMetrics();
-        float baseline = box.centerY() - (fm.ascent + fm.descent) * 0.5f;
+        textPaint.getFontMetrics(fontMetrics);
+        float baseline = box.centerY() - (fontMetrics.ascent + fontMetrics.descent) * 0.5f;
         canvas.drawText(str, box.centerX() - tw * 0.5f, baseline, textPaint);
     }
 
@@ -317,7 +320,7 @@ final class SnapshotPreviewView extends View {
         int fill = day ? 0xFFF4F7FD : 0xFF131B2D;
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.7f);
-        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        box.setBackground(new SquircleDrawable(
                 fill, stroke, dp(ctx, 16), strokePx));
         box.setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10));
         box.setLayoutParams(new LinearLayout.LayoutParams(
@@ -391,7 +394,7 @@ final class SnapshotPreviewView extends View {
             rowView.setOrientation(LinearLayout.HORIZONTAL);
             for (int c = 0; c < cols; c++) {
                 View cell = new View(ctx);
-                cell.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                cell.setBackground(new SquircleDrawable(
                         cellColor, cellStroke, dp(ctx, 4), Math.max(1f, density * 0.7f)));
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 14));
                 if (c > 0) clp.setMarginStart(dp(ctx, 3));
@@ -429,7 +432,7 @@ final class SnapshotPreviewView extends View {
         tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         tag.setTextColor(day ? 0xFF334155 : 0xFFE2E8F0);
         tag.setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2));
-        tag.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        tag.setBackground(new SquircleDrawable(
                 day ? 0xD8E2E8F0 : 0xCC1E293B, 0, dp(ctx, 8), 0f));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -506,7 +509,7 @@ final class SnapshotPreviewView extends View {
                 ? MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false)
                 : ((statusColor & 0x00FFFFFF) | (day ? 0x7A000000 : 0x90000000));
         float strokePx = stroke == 0 ? 0f : Math.max(1.1f, density * 0.85f);
-        card.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(ctx, 14), strokePx));
+        card.setBackground(new SquircleDrawable(fill, stroke, dp(ctx, 14), strokePx));
 
         String prefix = switch (audit.level()) {
             case READY -> "✓ ";
@@ -686,7 +689,7 @@ final class SnapshotPreviewView extends View {
         int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
-        jsonView.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        jsonView.setBackground(new SquircleDrawable(
                 fill, stroke, dp(ctx, 14), strokePx));
         jsonView.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
         jsonView.setVisibility(View.GONE);
@@ -732,7 +735,7 @@ final class SnapshotPreviewView extends View {
         if (selected) {
             tab.setTextColor(Color.WHITE);
             tab.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            tab.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            tab.setBackground(new SquircleDrawable(
                     palette.accent(), 0, dp(ctx, 12), 0f));
         } else {
             int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
@@ -741,7 +744,7 @@ final class SnapshotPreviewView extends View {
                     : Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.65f);
             tab.setTextColor(palette.ink());
             tab.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-            tab.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            tab.setBackground(new SquircleDrawable(
                     fill, stroke, dp(ctx, 12), strokePx));
         }
     }

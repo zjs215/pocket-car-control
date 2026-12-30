@@ -17,6 +17,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
 
 /**
  * Shared MIUIX (Xiaomi HyperOS) palette constants, frosted-glass state coordinator, and theme-bound
@@ -160,7 +163,7 @@ final class PhoneUiKit {
             }
             applyButtonBackground(target, palette, quiet);
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(view -> clicked.run());
         return button;
     }
@@ -185,7 +188,7 @@ final class PhoneUiKit {
             Drawable mask = squircle(Color.WHITE, 0, 999);
             target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
         });
-        MiuixUiPrimitives.attachSpringPress(pill);
+        HandheldMotion.attachSpringPress(pill);
         pill.setOnClickListener(view -> clicked.run());
         return pill;
     }
@@ -209,7 +212,7 @@ final class PhoneUiKit {
             ((ImageButton) view).setImageTintList(ColorStateList.valueOf(tint));
             applyHeaderCircleBackground(view, palette, usePhotoOverlay);
         });
-        MiuixUiPrimitives.attachSpringPress(button);
+        HandheldMotion.attachSpringPress(button);
         button.setOnClickListener(view -> clicked.run());
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(dp(40), dp(40));
         bounds.setMarginStart(dp(6));
@@ -263,7 +266,7 @@ final class PhoneUiKit {
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         item.addView(chevron);
         item.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(item);
+        HandheldMotion.attachSpringPress(item);
         item.setOnClickListener(view -> open.run());
         add(parent, item, 8);
         return detail;
@@ -279,7 +282,7 @@ final class PhoneUiKit {
         int control = surfaceColor(CONTROL, palette);
         int active = surfaceColor(PRIMARY_CONTROL, palette);
         ColorStateList fillList = new ColorStateList(BUTTON_STATES, new int[]{control, active, control});
-        Drawable surface = new MiuixUiPrimitives.SquircleDrawable(fillList, 0, dp(15), 0f);
+        Drawable surface = new SquircleDrawable(fillList, 0, dp(15), 0f);
         Drawable mask = squircle(Color.WHITE, 0, 15);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
     }
@@ -288,7 +291,7 @@ final class PhoneUiKit {
         themeStyles.bind(view, (target, palette) -> {
             if (radius <= 0) {
                 if (color == BG && glassEffectEnabled && palette != null) {
-                    target.setBackground(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(
+                    target.setBackground(MiuixUiPrimitives.auroraBackdrop(
                             palette == ThemeStyles.DAY));
                 } else {
                     target.setBackgroundColor(surfaceColor(color, palette));
@@ -310,7 +313,7 @@ final class PhoneUiKit {
         float density = activity.getResources().getDisplayMetrics().density;
         toggle.setSwitchMinWidth(dp(46));
         toggle.setThumbTextPadding(0);
-        toggle.setThumbDrawable(MiuixUiPrimitives.createSuperSwitchThumb(density));
+        toggle.setThumbDrawable(SuperSwitchDrawables.thumb(density));
         toggle.setThumbTintList(null);
         themeStyles.bind(toggle, (view, palette) -> {
             Switch sw = (Switch) view;
@@ -318,7 +321,7 @@ final class PhoneUiKit {
             int uncheckedTrack = palette == ThemeStyles.DAY
                     ? MiuixUiPrimitives.LIGHT_SWITCH_OFF
                     : MiuixUiPrimitives.DARK_SWITCH_OFF;
-            sw.setTrackDrawable(MiuixUiPrimitives.createSuperSwitchTrack(checkedTrack, uncheckedTrack, density));
+            sw.setTrackDrawable(SuperSwitchDrawables.track(checkedTrack, uncheckedTrack, density));
             sw.setTrackTintList(null);
         });
         return toggle;
@@ -328,7 +331,7 @@ final class PhoneUiKit {
         float strokePx = ((strokeColor >>> 24) & 0xFF) == 0
                 ? 0f
                 : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-        return new MiuixUiPrimitives.SquircleDrawable(fillColor, strokeColor, dp(radiusDp), strokePx);
+        return new SquircleDrawable(fillColor, strokeColor, dp(radiusDp), strokePx);
     }
 
     GradientDrawable rounded(int color, int radius) {

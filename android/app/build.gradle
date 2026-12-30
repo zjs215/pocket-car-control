@@ -67,6 +67,7 @@ android {
     }
     sourceSets {
         main.java.srcDir '../shared/src/main/java'
+        main.java.srcDir '../shared/src/handheld/java'
         main.java.srcDir '../shared-wear/src/main/java'
         main.assets.srcDir '../shared/src/main/assets'
         debug.res.srcDir new File(workspace, '.local/android-res')
