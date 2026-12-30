@@ -55,7 +55,8 @@ class GalaxyWidgets implements BrandAdapter {
     private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
     // A setup broadcast or a delayed Lynk button may start a fresh timeout after the initial wait.
     static final long MAX_REFRESH_WAIT_MS = REFRESH_TIMEOUT_MS + Math.max(
-            LYNK_REFRESH_BUTTON_WAIT_MS, WidgetConfigurationPolicy.SETUP_BROADCAST_REFRESH_TIMEOUT_MS);
+            LYNK_REFRESH_BUTTON_WAIT_MS, WidgetConfigurationPolicy.SETUP_BROADCAST_REFRESH_TIMEOUT_MS)
+            + OfficialWidgetWakePolicy.MAX_REFRESH_RECOVERY_EXTENSION_MS;
     private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
     static final long EXTERNAL_CONTROL_MAX_AGE_MS = 10 * 60_000L;
     static final String WAITING_FOR_WIDGET_REASON = "等待官方卡片更新";
@@ -118,6 +119,23 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean readingDirty;
         private long dirtyReceivedAt;
         private boolean refreshTimedOut;
+        private long noFrameDormantAtRevision = -1L;
+
+        void markNoFrameDormant(long revision) {
+            if (revision >= 0L) {
+                this.noFrameDormantAtRevision = Math.max(this.noFrameDormantAtRevision, revision);
+            }
+        }
+
+        void clearNoFrameDormancyIfAdvanced(long currentRevision) {
+            if (OfficialWidgetWakePolicy.shouldClearNoFrameDormancy(this.noFrameDormantAtRevision, currentRevision)) {
+                this.noFrameDormantAtRevision = -1L;
+            }
+        }
+
+        long noFrameDormantAtRevision() {
+            return noFrameDormantAtRevision;
+        }
         private long confirmedReadingWall;
         private long confirmedReadingElapsed = -1;
         private long liveLockEventWall;
@@ -230,6 +248,11 @@ class GalaxyWidgets implements BrandAdapter {
         boolean setupBroadcastFallback;
         boolean observedPassively;
         boolean wearRetryScheduled;
+        boolean userInitiatedForeground;
+        boolean proximityRefresh;
+        boolean autoWakeAttempted;
+        Runnable pendingProviderNudge;
+        Runnable pendingWakeFollowUp;
         PowerManager.WakeLock wearWake;
 
         Refresh(Card card, String previousControlsSignature) {
@@ -1401,6 +1424,9 @@ class GalaxyWidgets implements BrandAdapter {
     private StatusPush recordReading(Card card, long receivedAt, boolean providerFrame) {
         card.readingDirty = false;
         card.dirtyReceivedAt = 0L;
+        if (card.view != null) {
+            card.clearNoFrameDormancyIfAdvanced(card.view.revision);
+        }
         if (showsUnavailable(card) || showsSetup(card)) {
             card.refreshTimedOut = false;
             card.plug.observe(null, SystemClock.elapsedRealtime());
@@ -3051,11 +3077,66 @@ class GalaxyWidgets implements BrandAdapter {
         }, 4_000L);
     }
 
+    ComponentName providerComponent() {
+        return providerName;
+    }
+
+    OfficialWidgetWakePolicy.PackageRuntimeState inspectOfficialPackageState() {
+        return OfficialWidgetWakePolicy.inspect(context, packageName, providerName);
+    }
+
+    OfficialWidgetWakePolicy.DormancyReason cardDormancyReason(
+            Card card, OfficialWidgetWakePolicy.PackageRuntimeState pkgState) {
+        if (card == null) return OfficialWidgetWakePolicy.DormancyReason.NONE;
+        long currentRev = card.view == null ? -1L : card.view.revision;
+        card.clearNoFrameDormancyIfAdvanced(currentRev);
+        return OfficialWidgetWakePolicy.resolveDormancyReason(
+                pkgState, card.noFrameDormantAtRevision(), currentRev);
+    }
+
+    OfficialWidgetWakePolicy.DormancyReason primaryDormancyReason(
+            OfficialWidgetWakePolicy.PackageRuntimeState pkgState) {
+        return cardDormancyReason(primary(), pkgState);
+    }
+
+    void markPrimaryNoFrameDormant(long atRevision) {
+        Card card = primary();
+        if (card != null) {
+            card.markNoFrameDormant(atRevision);
+        }
+    }
+
+    boolean nudgePrimaryProviderUpdate() {
+        Card card = primary();
+        return card != null && requestProviderWidgetUpdate(card);
+    }
+
+    boolean isCardEligibleForRefreshWake(Card card) {
+        if (card == null) return false;
+        boolean lynkNormal = config == BrandConfig.LYNKCO && hasNormalLayout(card) && !tree.loading(card.view);
+        boolean confirmVisible = hasOfficialConfirmation()
+                || (config == BrandConfig.LYNKCO && tree.confirmationVisible(card.view));
+        return OfficialWidgetWakePolicy.isCardEligibleForRefreshWake(
+                config.readOnly(),
+                true,
+                needsConfiguration(card),
+                confirmVisible,
+                refreshButton(card) != null,
+                lynkNormal,
+                showsSetup(card) || showsUnavailable(card));
+    }
+
     void refresh(RefreshResult result) {
         refreshWithEvidence((state, note, evidence) -> result.accept(state, note));
     }
 
     void refreshWithEvidence(DetailedRefreshResult result) {
+        refreshWithEvidence(result, false, false);
+    }
+
+    void refreshWithEvidence(DetailedRefreshResult result,
+                             boolean userInitiatedForeground,
+                             boolean proximityRefresh) {
         if (config.readOnly()) {
             result.accept("cached", "请在官方 App 刷新车况");
             return;
@@ -3067,6 +3148,9 @@ class GalaxyWidgets implements BrandAdapter {
         }
         watchPrimaryRefresh(card);
         if (refresh != null && refresh.card == card) {
+            if (userInitiatedForeground) {
+                refresh.userInitiatedForeground = true;
+            }
             refresh.waiters.add(result);
             return;
         }
@@ -3080,6 +3164,8 @@ class GalaxyWidgets implements BrandAdapter {
             if (lynk && hasNormalLayout(card) && !tree.loading(card.view)) {
                 var waiting = startRefresh(card, LYNK_REFRESH_BUTTON_WAIT_MS);
                 waiting.waitingForButton = true;
+                waiting.userInitiatedForeground = userInitiatedForeground;
+                waiting.proximityRefresh = proximityRefresh;
                 waiting.waiters.add(result);
                 return;
             }
@@ -3091,9 +3177,24 @@ class GalaxyWidgets implements BrandAdapter {
             if (WidgetConfigurationPolicy.canFallbackToProviderBroadcastRefresh(
                     config.readOnly(), false, false, loading,
                     showsUnavailable(card), showsSetup(card), isLayoutPending(card))) {
+                OfficialWidgetWakePolicy.PackageRuntimeState setupPkgState = inspectOfficialPackageState();
+                ActionRouter setupRouter = (context.getApplicationContext() instanceof GarageApp app)
+                        ? app.actions : null;
                 Refresh fallback = startRefresh(card, WidgetConfigurationPolicy.SETUP_BROADCAST_REFRESH_TIMEOUT_MS);
                 fallback.setupBroadcastFallback = true;
+                fallback.userInitiatedForeground = userInitiatedForeground;
+                fallback.proximityRefresh = proximityRefresh;
                 fallback.waiters.add(result);
+                if (setupPkgState.forceStopped()
+                        && setupRouter != null
+                        && scheduleRefreshWakeAttempt(
+                                fallback,
+                                setupRouter,
+                                setupPkgState,
+                                OfficialWidgetWakePolicy.DormancyReason.FORCE_STOPPED,
+                                true)) {
+                    return;
+                }
                 if (!requestProviderWidgetUpdate(card)) {
                     finishRefresh("blocked", WidgetConfigurationPolicy.setupRefreshBlockedNote(config.appName));
                 }
@@ -3106,8 +3207,78 @@ class GalaxyWidgets implements BrandAdapter {
                     ? config.name + "卡片正在获取车况" : "当前卡片没有可用的刷新按钮");
             return;
         }
-        startRefresh(card, REFRESH_TIMEOUT_MS).waiters.add(result);
+        OfficialWidgetWakePolicy.PackageRuntimeState pkgState = inspectOfficialPackageState();
+        OfficialWidgetWakePolicy.DormancyReason dormancy = cardDormancyReason(card, pkgState);
+        ActionRouter router = (context.getApplicationContext() instanceof GarageApp app) ? app.actions : null;
+        Refresh started = startRefresh(card, REFRESH_TIMEOUT_MS);
+        started.userInitiatedForeground = userInitiatedForeground;
+        started.proximityRefresh = proximityRefresh;
+        started.waiters.add(result);
+        if (dormancy != OfficialWidgetWakePolicy.DormancyReason.NONE
+                && isCardEligibleForRefreshWake(card)
+                && router != null
+                && scheduleRefreshWakeAttempt(started, router, pkgState, dormancy, true)) {
+            return;
+        }
         clickRefresh(button);
+    }
+
+    private boolean scheduleRefreshWakeAttempt(
+            Refresh pending,
+            ActionRouter router,
+            OfficialWidgetWakePolicy.PackageRuntimeState pkgState,
+            OfficialWidgetWakePolicy.DormancyReason reason,
+            boolean preWake) {
+        boolean launched = router.tryWakeOfficialAppForRefresh(
+                pending.userInitiatedForeground,
+                pending.proximityRefresh,
+                reason,
+                preWake,
+                () -> {
+                    if (refresh != pending) return;
+                    pending.pendingProviderNudge = () -> {
+                        if (refresh == pending && primary() == pending.card) {
+                            requestProviderWidgetUpdate(pending.card);
+                        }
+                    };
+                    main.postDelayed(pending.pendingProviderNudge,
+                            OfficialWidgetWakePolicy.PROVIDER_NUDGE_AFTER_WAKE_MS);
+                    pending.pendingWakeFollowUp = () -> {
+                        if (refresh != pending) return;
+                        if (primary() != pending.card) {
+                            finishRefresh("blocked", "车辆卡片已切换");
+                            return;
+                        }
+                        main.removeCallbacks(refreshTimeout);
+                        main.postDelayed(refreshTimeout, OfficialWidgetWakePolicy.POST_WAKE_REFRESH_TIMEOUT_MS);
+                        requestProviderWidgetUpdate(pending.card);
+                        View freshButton = refreshButton(pending.card);
+                        if (freshButton != null) {
+                            clickRefresh(freshButton);
+                        }
+                    };
+                    main.postDelayed(pending.pendingWakeFollowUp,
+                            OfficialWidgetWakePolicy.WAKE_SETTLE_DELAY_MS);
+                },
+                () -> {
+                    if (refresh != pending) return;
+                    if (preWake) {
+                        main.removeCallbacks(refreshTimeout);
+                        main.postDelayed(refreshTimeout, OfficialWidgetWakePolicy.POST_WAKE_REFRESH_TIMEOUT_MS);
+                        View fallbackBtn = refreshButton(pending.card);
+                        if (fallbackBtn != null) {
+                            clickRefresh(fallbackBtn);
+                            return;
+                        }
+                    }
+                    finishTimedOutRefreshTerminal(inspectOfficialPackageState());
+                });
+        if (launched) {
+            pending.autoWakeAttempted = true;
+            main.removeCallbacks(refreshTimeout);
+            main.postDelayed(refreshTimeout, OfficialWidgetWakePolicy.MAX_REFRESH_RECOVERY_EXTENSION_MS);
+        }
+        return launched;
     }
 
     boolean hasRefreshButton() {
@@ -3271,34 +3442,69 @@ class GalaxyWidgets implements BrandAdapter {
 
     private void finishTimedOutRefresh() {
         if (refresh == null) return;
+        OfficialWidgetWakePolicy.PackageRuntimeState pkgState = inspectOfficialPackageState();
         if (refresh.setupBroadcastFallback) {
             boolean stillSetup = showsSetup(refresh.card);
-            String note = stillSetup
-                    ? WidgetConfigurationPolicy.setupRefreshBlockedNote(config.appName)
-                    : "已请求" + config.appName + "刷新小组件，请稍候或打开" + config.appName + "核对";
+            String note = pkgState.forceStopped()
+                    ? OfficialWidgetWakePolicy.formatRefreshTimeoutNote(
+                            config.appName, pkgState, false, false, false, false, false, "",
+                            refresh.autoWakeAttempted)
+                    : (stillSetup
+                            ? WidgetConfigurationPolicy.setupRefreshBlockedNote(config.appName)
+                            : "已请求" + config.appName + "刷新小组件，请稍候或打开" + config.appName + "核对");
             finishRefresh(stillSetup ? "blocked" : "cached", note);
             return;
         }
+        long currentRev = refresh.card.view == null ? refresh.revision : refresh.card.view.revision;
+        boolean noFrameDormant = OfficialWidgetWakePolicy.shouldRecordNoFrameDormancy(
+                true,
+                refresh.revision,
+                currentRev,
+                refresh.waitingForButton,
+                refresh.setupBroadcastFallback,
+                hasOfficialConfirmation(refresh.card.id),
+                false);
+        if (noFrameDormant) {
+            refresh.card.markNoFrameDormant(refresh.revision);
+            ActionRouter router = (context.getApplicationContext() instanceof GarageApp app) ? app.actions : null;
+            if (!refresh.autoWakeAttempted
+                    && isCardEligibleForRefreshWake(refresh.card)
+                    && router != null
+                    && scheduleRefreshWakeAttempt(
+                            refresh,
+                            router,
+                            pkgState,
+                            OfficialWidgetWakePolicy.DormancyReason.NO_FRAME_TIMEOUT,
+                            false)) {
+                return;
+            }
+        }
+        finishTimedOutRefreshTerminal(pkgState);
+    }
+
+    private void finishTimedOutRefreshTerminal(OfficialWidgetWakePolicy.PackageRuntimeState pkgState) {
+        if (refresh == null) return;
+        boolean redrawn = refresh.card.view != null && refresh.card.view.revision > refresh.revision;
         boolean redrawnPendingConfirm = !refresh.waitingForButton
                 && refresh.receivedRedrawnOldState
                 && !config.hasPeriodicRedrawNoise();
         refresh.card.refreshTimedOut = !redrawnPendingConfirm;
-        String note = "刷新超时，尚未取得真实车况";
-        if (refresh.waitingForButton) {
-            note = "领克右上角刷新控件未提供可点击动作";
-        } else if (redrawnPendingConfirm) {
-            note = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
-        } else if (refresh.receivedSameTime) {
-            note = "卡片已回传，车况时间仍为 " + refresh.card.latest.updatedLabel();
-        } else if (refresh.card.latest.updatedAt() != 0) {
-            note = "刷新超时，仍显示上次车况";
-        }
+        String note = OfficialWidgetWakePolicy.formatRefreshTimeoutNote(
+                config.appName,
+                pkgState,
+                refresh.waitingForButton,
+                redrawnPendingConfirm,
+                redrawn,
+                refresh.receivedSameTime,
+                refresh.card.latest.updatedAt() != 0,
+                refresh.card.latest.updatedLabel(),
+                refresh.autoWakeAttempted);
         String weakWifi = NetworkSuppressionGate.weakWifiHint(context,
                 context.getApplicationContext() instanceof GarageApp app ? app.networkSuppressionMinDbm()
                         : NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM);
         if (!weakWifi.isEmpty()) note = note + " · " + weakWifi;
-        RefreshEvidence evidence = RefreshEvidence.timeout(refresh.waitingForButton,
-                refresh.card.view.revision > refresh.revision, refresh.settledSameTimeReply, redrawnPendingConfirm);
+        RefreshEvidence evidence = RefreshEvidence.timeout(
+                refresh.waitingForButton, redrawn, refresh.settledSameTimeReply, redrawnPendingConfirm);
         finishRefresh("cached", note, evidence);
     }
 
@@ -3311,6 +3517,12 @@ class GalaxyWidgets implements BrandAdapter {
         Refresh finished = refresh;
         refresh = null;
         main.removeCallbacks(refreshTimeout);
+        if (finished.pendingProviderNudge != null) {
+            main.removeCallbacks(finished.pendingProviderNudge);
+        }
+        if (finished.pendingWakeFollowUp != null) {
+            main.removeCallbacks(finished.pendingWakeFollowUp);
+        }
         try {
             for (DetailedRefreshResult result : finished.waiters) result.accept(status, note, evidence);
         } finally {
