@@ -179,7 +179,13 @@ final class WidgetTree {
                     now,
                     zone,
                     android.text.format.DateFormat.is24HourFormat(root.getContext()));
-            if (!reason.isEmpty()) return reason;
+            if (!reason.isEmpty()) {
+                if ("time_unparsed".equals(reason)) {
+                    String rawTime = config.pack.firstTimeText(name -> packFieldText(root, name, now, zone));
+                    return formatInvalidReadingReason(reason, rawTime);
+                }
+                return reason;
+            }
             VehicleStatus update = BrandPack.reconcileRelativeTimestampJitter(read(root, now, zone), previousTime);
             return update.updatedAt() > 0 && update.updatedAt() < previousTime ? "time_rollback" : "reading_pending";
         }
@@ -190,8 +196,26 @@ final class WidgetTree {
         }
         String label = text(named(root, config.time));
         if (label.isEmpty()) return "time_empty";
-        if (WidgetReadings.parseTimestamp(label, now, zone) == 0) return "time_unparsed";
+        if (WidgetReadings.parseTimestamp(label, now, zone) == 0) {
+            return formatInvalidReadingReason("time_unparsed", label);
+        }
         return "energy_empty";
+    }
+
+    static String formatInvalidReadingReason(String reason, String rawTimeText) {
+        if (reason == null) return "";
+        if (!"time_unparsed".equals(reason) || rawTimeText == null) {
+            return reason;
+        }
+        String masked = SnapshotRedactor.redactText(rawTimeText.trim());
+        if (masked.isEmpty()) {
+            return reason;
+        }
+        String compact = masked.replace('\r', ' ').replace('\n', ' ').trim();
+        if (compact.length() > 48) {
+            compact = compact.substring(0, 48) + "...";
+        }
+        return "time_unparsed:" + compact;
     }
 
     boolean loading(View root) {

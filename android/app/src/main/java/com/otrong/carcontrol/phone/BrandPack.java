@@ -419,6 +419,10 @@ record BrandPack(String id, String name, int version, String packageName, String
         return List.of(resource(fields, key));
     }
 
+    String firstTimeText(Function<String, String> text) {
+        return firstText(text, times);
+    }
+
     private static String firstText(Function<String, String> text, List<String> keys) {
         for (String key : keys) {
             String v = text.apply(key);
