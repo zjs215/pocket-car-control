@@ -409,9 +409,7 @@ final class InstallerUiKit {
         TextView btn = new TextView(activity);
         btn.setText(glyph);
         btn.setContentDescription(description);
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            btn.setTooltipText(description);
-        }
+        btn.setTooltipText(description);
         btn.setGravity(Gravity.CENTER);
         btn.setTextSize(15f);
         btn.setClickable(true);

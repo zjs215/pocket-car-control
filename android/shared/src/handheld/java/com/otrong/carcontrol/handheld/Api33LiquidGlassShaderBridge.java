@@ -3,7 +3,6 @@ package com.otrong.carcontrol.handheld;
 import android.annotation.TargetApi;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
-import android.os.Build;
 import android.view.View;
 
 @TargetApi(33)
@@ -100,8 +99,7 @@ public final class Api33LiquidGlassShaderBridge {
         this.shader = shader;
     }
 
-    public static Api33LiquidGlassShaderBridge tryCreate() {
-        if (Build.VERSION.SDK_INT < 33) return null;
+    static Api33LiquidGlassShaderBridge tryCreate() {
         try {
             return new Api33LiquidGlassShaderBridge(new RuntimeShader(LIQUID_GLASS_AGSL_SHADER));
         } catch (Throwable ignored) {
@@ -109,7 +107,7 @@ public final class Api33LiquidGlassShaderBridge {
         }
     }
 
-    public boolean applyToView(
+    boolean applyToView(
             View target,
             int width,
             int height,
@@ -120,7 +118,6 @@ public final class Api33LiquidGlassShaderBridge {
             float cornerRadius,
             float lift,
             boolean dayMode) {
-        if (Build.VERSION.SDK_INT < 33) return false;
         try {
             shader.setFloatUniform("uResolution", (float) width, (float) height);
             shader.setFloatUniform("uLensCenter", cx, cy);
@@ -135,13 +132,11 @@ public final class Api33LiquidGlassShaderBridge {
         }
     }
 
-    public void clearFromView(View target) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                target.setRenderEffect(null);
-            } catch (Throwable ignored) {
-                // Ignore stub/teardown failures
-            }
+    void clearFromView(View target) {
+        try {
+            target.setRenderEffect(null);
+        } catch (Throwable ignored) {
+            // Ignore stub/teardown failures
         }
     }
 }

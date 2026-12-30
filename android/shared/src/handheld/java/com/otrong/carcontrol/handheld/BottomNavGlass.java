@@ -204,7 +204,7 @@ public final class BottomNavGlass {
         }
 
         void clearShaderEffect() {
-            if (agslActiveOnNode && Build.VERSION.SDK_INT >= 33 && agslBridge != null) {
+            if (agslActiveOnNode && agslBridge != null) {
                 agslBridge.clearFromView(this);
             }
             agslActiveOnNode = false;

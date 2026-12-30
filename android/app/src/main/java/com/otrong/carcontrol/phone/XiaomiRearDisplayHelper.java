@@ -543,7 +543,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             }
         }
         if (pi == null) return SubScreenPackageProbe.ABSENT;
-        long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        long code = pi.getLongVersionCode();
         String verName = pi.versionName;
         XiaomiRearScreenModel.SubScreenCenterStatus st =
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, code, verName);
