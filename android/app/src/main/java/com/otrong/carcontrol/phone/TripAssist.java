@@ -22,6 +22,7 @@ final class TripAssist {
     final SharedPreferences prefs;
     final TripBridge bridge;
     private final TripNetwork network;
+    private final ShizukuDisconnectNotice disconnectNotice;
     private final TripPolicy.Approach approach = new TripPolicy.Approach();
     private final EnumSet<TripPolicy.Feature> options = EnumSet.noneOf(TripPolicy.Feature.class);
     private final LinkedHashMap<String, int[]> vehicleStats = new LinkedHashMap<>();
@@ -33,6 +34,7 @@ final class TripAssist {
         this.main = main;
         prefs = app.getSharedPreferences("trip_support_local", Context.MODE_PRIVATE);
         bridge = new TripBridge(app, main, prefs, this::log);
+        disconnectNotice = new ShizukuDisconnectNotice(app, main);
         network = new TripNetwork(app, main, bridge);
     }
 
@@ -83,6 +85,7 @@ final class TripAssist {
         if (current()) for (TripPolicy.Feature feature : TripPolicy.Feature.values()) {
             if (prefs.getBoolean(key(feature.name()), false)) options.add(feature);
         }
+        disconnectNotice.watch(app.actions.jump.enabled() || hasSystemAcceleration());
     }
 
     void reset() {

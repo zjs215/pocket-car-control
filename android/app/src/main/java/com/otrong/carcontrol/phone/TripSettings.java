@@ -445,7 +445,6 @@ final class TripSettings {
         if (!systemOn || !checked(PREPARE) || mode != null) {
             trip.stopResources();
         }
-        trip.reload();
 
         boolean jumpChecked = false;
         if (jumpToggle != null) {
@@ -460,6 +459,7 @@ final class TripSettings {
             }
         }
 
+        trip.reload();
         if (jumpChecked) {
             app.actions.jump.request(activity, this::toast, true);
         } else if (systemOn && !TripBridge.available()) {
