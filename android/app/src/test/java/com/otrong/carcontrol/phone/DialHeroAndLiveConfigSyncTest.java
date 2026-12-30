@@ -206,7 +206,7 @@ public final class DialHeroAndLiveConfigSyncTest {
         JSONObject bandDisplay = new JSONObject().put("twoPage", true).put("revision", 4);
         JSONObject theme = new JSONObject().put("themeId", "classic").put("mode", "schedule");
 
-        String wire = BandMessage.configPush(
+        String wire = new WearConfig(
                 BandMessage.TRIGGER_DIALOG,
                 true,
                 dial,
@@ -215,7 +215,8 @@ public final class DialHeroAndLiveConfigSyncTest {
                 theme,
                 bandDisplay,
                 "veh_lynk08",
-                "领克 08 EM-P");
+                "领克 08 EM-P")
+                .encode(WearConfig.Target.VELA).text();
         assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
 
         JSONObject parsed = new JSONObject(wire);
@@ -233,7 +234,7 @@ public final class DialHeroAndLiveConfigSyncTest {
             huge.append("0123456789");
         }
         JSONObject oversizedTheme = new JSONObject().put("themeId", "classic").put("blob", huge.toString());
-        String trimmedWire = BandMessage.configPush(
+        String trimmedWire = new WearConfig(
                 BandMessage.TRIGGER_LONG_PRESS,
                 false,
                 dial,
@@ -242,7 +243,8 @@ public final class DialHeroAndLiveConfigSyncTest {
                 oversizedTheme,
                 bandDisplay,
                 "veh_lynk08",
-                "领克 08 EM-P");
+                "领克 08 EM-P")
+                .encode(WearConfig.Target.VELA).text();
         assertTrue(trimmedWire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
         JSONObject trimmedParsed = new JSONObject(trimmedWire);
         assertFalse(trimmedParsed.has("theme"));

@@ -225,7 +225,7 @@ public final class GarageApp extends Application {
                         }, ignored -> {});
                     }
                     @Override public void broadcastToAllWatchSpp(String jsonFrame) {
-                        link.broadcastConfigBySession(s -> s.transport() == ModuleRegistry.Wear.SPP ? jsonFrame : null);
+                        link.broadcastToWatchSpp(jsonFrame);
                     }
                     @Override public void recordUiEvent(String title, String detail, boolean warning) {
                         appendEvent(title, detail, warning);
@@ -1310,31 +1310,6 @@ public final class GarageApp extends Application {
         return theme;
     }
 
-    static JSONObject sanitizeBlueOsTheme(JSONObject rawTheme) throws JSONException {
-        if (rawTheme == null) return null;
-        JSONObject copy = new JSONObject(rawTheme.toString());
-        JSONObject online = copy.optJSONObject("online");
-        if (online != null && "classic".equals(copy.optString("themeId"))) {
-            String onlineId = online.optString("id", "").trim();
-            String mappedScene = null;
-            for (ThemeConfig.Scene scene : ThemeConfig.Scene.values()) {
-                if (scene != ThemeConfig.Scene.CLASSIC
-                        && scene.name().toLowerCase(java.util.Locale.ROOT).equals(onlineId)) {
-                    mappedScene = onlineId;
-                    break;
-                }
-            }
-            if (mappedScene == null) {
-                return null;
-            }
-            copy.put("themeId", mappedScene);
-        }
-        copy.remove("online");
-        copy.remove(ThemeConfig.FOLLOW_TOKEN);
-        copy.remove(WearThemeSync.RETRY_TOKEN);
-        return copy;
-    }
-
     boolean isBlueOsLiteActive() {
         return link != null && link.isBlueOsLiteActive();
     }
@@ -1498,39 +1473,19 @@ public final class GarageApp extends Application {
     }
 
     private void pushWearableConfig() {
-        if (!serviceRunning || link == null || needsBrandSelection()) return;
+        if (!serviceRunning || link == null || !link.hasConfirmedSessions() || needsBrandSelection()) return;
         try {
             BrandConfig wireBrand = effectiveWireBrand();
             WearDialConfig.Snapshot dial = wearDialSnapshot();
             JSONObject rawVehicle = widgets == null ? null : widgets.read().json();
             int slotBudget = WearDialConfig.maxAllowedSlots(wireBrand.id, dial.brandProfile());
             JSONObject dialJson = dial.toDialJson(rawVehicle, slotBudget);
-            JSONObject fullTheme = wearableThemeReply();
-            JSONObject blueOsTheme = sanitizeBlueOsTheme(fullTheme);
-            JSONObject bandDisplayJson = bandDisplay.json();
-            String activeVehId = activeVehicleId();
-            int fleetCount = vehicleProfiles == null ? 1 : Math.max(1, vehicleProfiles.listVehicles().size());
-            String sppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, fullTheme, null, activeVehId, vehicleName);
-            String velaPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, fullTheme, bandDisplayJson, activeVehId, vehicleName);
-            String blueOsPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, blueOsTheme, bandDisplayJson, activeVehId, vehicleName);
-            String blueOsLitePayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, null, bandDisplayJson, activeVehId, vehicleName);
-            String zeppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, blueOsTheme, null, activeVehId, vehicleName);
-            link.broadcastConfigBySession(session -> {
-                ModuleRegistry.Wear transport = session.transport();
-                if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
-                    boolean lite = link.sessions().isLiteSession(session);
-                    link.sessions().recordBlueOsTheme(session, lite ? null : blueOsTheme);
-                    return lite ? blueOsLitePayload : blueOsPayload;
-                }
-                if (transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) return zeppPayload;
-                if (transport == ModuleRegistry.Wear.VELA) return velaPayload;
-                return sppPayload;
-            }, deliveredSession -> {
+            WearConfig config = new WearConfig(wearableTriggerMode, wearableHaptics, dialJson,
+                    wireBrand.id, wireBrand.name, wearableThemeReply(), bandDisplay.json(),
+                    activeVehicleId(), vehicleName);
+            int fleetCount = diagnosticProbes == null || vehicleProfiles == null
+                    ? 1 : Math.max(1, vehicleProfiles.listVehicles().size());
+            link.broadcastConfig(config, deliveredSession -> {
                 if (diagnosticProbes != null) {
                     diagnosticProbes.wearWireRing().recordOutbound(
                             System.currentTimeMillis(),
@@ -2945,48 +2900,7 @@ public final class GarageApp extends Application {
                                     System.currentTimeMillis(), session, "hello-reply",
                                     "ver=" + BuildConfig.VERSION_NAME + " brand=" + helloBrand.id);
                         }
-                    }, () -> {
-                        BrandConfig wireBrand = effectiveWireBrand();
-                        WearDialConfig.Snapshot dial = wearDialSnapshot();
-                        JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
-                            .put("brand", wireBrand.id).put("brandName", wireBrand.name)
-                            .put("vehicleType", wireBrand.vehicleType().id)
-                            .put("haptics", wearableHaptics)
-                            .put("trigger", wearableTriggerMode)
-                            .put("theme", wearableThemeReply())
-                            .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(wireBrand.id, dial.brandProfile())));
-                        String currentVehId = activeVehicleId();
-                        if (!currentVehId.isEmpty()) {
-                            hello.put("vehicleId", currentVehId);
-                        }
-                    if (session.transport() == ModuleRegistry.Wear.VELA) {
-                        hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
-                    }
-                    if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
-                        boolean blueOsLite = link.sessions().isLiteSession(session);
-                        if (!link.isBlueOsDynamicMtuActive()) {
-                            applyBlueOsHelloFields(hello, null, null, blueOsLite);
-                            return compactBlueOsHelloReplyFor20B(hello);
-                        }
-                        JSONObject blueOsTheme = blueOsLite ? null : sanitizeBlueOsTheme(wearableThemeReply());
-                        link.sessions().recordBlueOsTheme(session, blueOsTheme);
-                        return applyBlueOsHelloFields(
-                                hello,
-                                blueOsTheme,
-                                bandDisplay.json(),
-                                blueOsLite);
-                    }
-                    if (session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
-                        return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json(), false);
-                    }
-                        hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE)
-                                .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE)
-                                .put(BandMessage.SWITCH_VEHICLE_FEATURE);
-                        if (session.transport() == ModuleRegistry.Wear.SPP) {
-                            hello.getJSONArray("features").put(BandMessage.WATCH_APK_RELAY_FEATURE);
-                        }
-                        return hello;
-                    });
+                    }, () -> buildHelloReply(session, request.id(), helloBrand));
                     if (session.transport() == ModuleRegistry.Wear.SPP && watchSelfUpdate != null) {
                         watchSelfUpdate.onWatchSppHello(session, request);
                     }
@@ -3160,12 +3074,50 @@ public final class GarageApp extends Application {
         }
     }
 
+    private JSONObject buildHelloReply(WearTransport.Session session, String id, BrandConfig brand)
+            throws JSONException {
+        ModuleRegistry.Wear transport = session.transport();
+        boolean blueOs = transport == ModuleRegistry.Wear.BLUEOS_BLE;
+        boolean lite = blueOs && link.sessions().isLiteSession(session);
+        boolean compact = blueOs && !link.isBlueOsDynamicMtuActive();
+        JSONObject hello = BandMessage.helloReply(id, BuildConfig.VERSION_NAME)
+                .put("brand", brand.id).put("brandName", brand.name);
+        if (!compact) {
+            WearDialConfig.Snapshot dial = wearDialSnapshot();
+            hello.put("vehicleType", brand.vehicleType().id)
+                    .put("haptics", wearableHaptics)
+                    .put("trigger", wearableTriggerMode)
+                    .put("theme", lite ? null : wearableThemeReply())
+                    .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile())));
+        }
+        String vehicleId = activeVehicleId();
+        if (!vehicleId.isEmpty()) hello.put("vehicleId", vehicleId);
+
+        if (compact) {
+            applyBlueOsHelloFields(hello, null, null, lite);
+            return compactBlueOsHelloReplyFor20B(hello);
+        }
+        if (blueOs || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
+            return applyBlueOsHelloFields(hello, WearConfig.sanitizeBlueOsTheme(hello.optJSONObject("theme")),
+                    bandDisplay.json(), lite);
+        }
+        if (transport == ModuleRegistry.Wear.VELA) {
+            hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
+        }
+        JSONArray features = hello.getJSONArray("features");
+        features.put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE)
+                .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE)
+                .put(BandMessage.SWITCH_VEHICLE_FEATURE);
+        if (transport == ModuleRegistry.Wear.SPP) features.put(BandMessage.WATCH_APK_RELAY_FEATURE);
+        return hello;
+    }
+
     private void sendThemeAssetChunk(WearTransport.Session session, BandMessage request) {
         if (themeAssetReplies == null) themeAssetReplies = new ThemeAssetReplies(this);
         boolean vela = session.transport() == ModuleRegistry.Wear.VELA;
         String text = BandMessage.encodeReply(request.id(),
                 () -> themeAssetReplies.reply(request, wearableTheme.online(), vela),
-                error -> Log.e(TAG, "event=theme_asset_reply_failed", error));
+                error -> Log.e(TAG, "event=theme_asset_reply_failed", error)).text();
         link.send(session, text, failure -> Log.i(TAG, "event=theme_asset_send_failed"));
     }
 
@@ -3213,7 +3165,7 @@ public final class GarageApp extends Application {
             return controlIcon
                     ? BandMessage.controlIconReply(request.id(), hash, index, packaged.chunks().size(), packaged.chunks().get(index))
                     : BandMessage.carImageReply(request.id(), hash, index, packaged.chunks().size(), packaged.chunks().get(index));
-        }, error -> Log.e(TAG, "event=" + label + "_reply_failed id=" + request.id(), error));
+        }, error -> Log.e(TAG, "event=" + label + "_reply_failed id=" + request.id(), error)).text();
         link.send(session, text, reason -> Log.i(TAG, "event=" + label + "_send_failed id=" + request.id() + " reason=" + reason));
     }
 
@@ -3222,29 +3174,20 @@ public final class GarageApp extends Application {
     }
 
     private BandMessage.ReplyBuilder withState(WearTransport.Session session, BandMessage.ReplyBuilder builder) {
+        ModuleRegistry.Wear transport = session.transport();
+        boolean blueOs = transport == ModuleRegistry.Wear.BLUEOS_BLE;
         Boolean themeDay = link.sessions().themeDayFor(session);
         return () -> {
             JSONObject base = builder.build();
-            if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
-                    && isBlueOsCompactConfirmReply(base)) {
-                return base;
-            }
-            boolean includeRasterAssets = session.transport() != ModuleRegistry.Wear.BLUEOS_BLE
-                    && session.transport() != ModuleRegistry.Wear.ZEPP_LOOPBACK;
-            boolean velaLiteSession = session.transport() == ModuleRegistry.Wear.VELA
-                    && link != null && link.sessions().isLiteSession(session);
-            JSONObject response = wireState(base, themeDay, includeRasterAssets, velaLiteSession);
-            if (session.transport() == ModuleRegistry.Wear.VELA) {
+            if (blueOs && isBlueOsCompactConfirmReply(base)) return base;
+            boolean lite = (blueOs || transport == ModuleRegistry.Wear.VELA) && link.sessions().isLiteSession(session);
+            JSONObject response = wireState(base, themeDay, transport, lite);
+            if (transport == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
-            } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
-                boolean blueOsLite = link.sessions().isLiteSession(session);
-                JSONObject stateTheme = blueOsLite
-                        ? null
-                        : link.sessions().filterUnchangedBlueOsStateTheme(
-                                session, sanitizeBlueOsTheme(wearableThemeReply()));
+            } else if (blueOs || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
+                JSONObject stateTheme = WearConfig.sanitizeBlueOsTheme(response.optJSONObject("theme"));
+                if (blueOs) stateTheme = link.sessions().filterUnchangedBlueOsStateTheme(session, stateTheme);
                 applyBlueOsStateFields(response, stateTheme, bandDisplay.json());
-            } else if (session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
-                applyBlueOsStateFields(response, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json());
             }
             return response;
         };
@@ -3261,10 +3204,10 @@ public final class GarageApp extends Application {
 
     private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
                            WearStatusReplies.Attempt attempt, BandMessage.ReplyBuilder builder) {
-        String text = BandMessage.encodeReply(id, builder,
+        BandMessage.EncodedFrame frame = BandMessage.encodeReply(id, builder,
                 error -> Log.e(TAG, "event=reply_state_failed id=" + id, error),
                 attempt == null ? () -> {} : attempt::failed);
-        link.send(session, text,
+        link.sendFrame(session, frame,
                 attempt == null ? onDelivered : attempt::submitted,
                 reason -> {
                     if (attempt != null) attempt.failed();
@@ -3276,14 +3219,13 @@ public final class GarageApp extends Application {
     }
 
     JSONObject wireState(JSONObject response, Boolean themeDay) throws JSONException {
-        return wireState(response, themeDay, true);
+        return wireState(response, themeDay, ModuleRegistry.Wear.SPP, false);
     }
 
-    JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets) throws JSONException {
-        return wireState(response, themeDay, includeRasterAssets, false);
-    }
-
-    JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets, boolean velaLiteSession) throws JSONException {
+    private JSONObject wireState(JSONObject response, Boolean themeDay, ModuleRegistry.Wear transport,
+                                 boolean lite) throws JSONException {
+        boolean includeRasterAssets = transport == ModuleRegistry.Wear.SPP || transport == ModuleRegistry.Wear.VELA;
+        boolean velaLiteSession = transport == ModuleRegistry.Wear.VELA && lite;
         var fleet = currentFleet();
         BrandConfig wireBrand = effectiveWireBrand(fleet.active);
         JSONArray available = new JSONArray();
@@ -3295,7 +3237,7 @@ public final class GarageApp extends Application {
                 .put("vehicleType", wireBrand.vehicleType().id)
                 .put("haptics", wearableHaptics)
                 .put("trigger", wearableTriggerMode)
-                .put("theme", wearableThemeReply())
+                .put("theme", transport == ModuleRegistry.Wear.BLUEOS_BLE && lite ? null : wearableThemeReply())
                 .put("brand", wireBrand.id).put("brandName", wireBrand.name).put("available", available).put("vehicle", BrandPack.adaptTwoWheelWireVehicleJson(wireBrand, effectiveReading));
         DepartureGuard.Report departure = smartAlerts == null ? null : smartAlerts.currentReport();
         if (departure != null && !departure.wrist().isEmpty() && antiCrossover.allowCacheWrite()) {
@@ -3333,7 +3275,7 @@ public final class GarageApp extends Application {
         if (brand.external()) response.put("brandControls", !brand.readOnly())
                 .put("refreshBeforePrepare", brand.controls != null && actions.confirmations.strictRefreshEnabled());
         WearDialConfig.Snapshot dialSnapshot = wearDialSnapshot(activeVehId);
-        CarImage.Packaged overrideCarImage = customCarImages == null || dialSnapshot == null ? null
+        CarImage.Packaged overrideCarImage = !includeRasterAssets || customCarImages == null || dialSnapshot == null ? null
                 : customCarImages.packagedForVehicleMode(activeVehId, wireBrand.id,
                         dialSnapshot.brandProfile().carMode(), velaLiteSession);
         boolean wantsHeadlightCrop = includeRasterAssets
@@ -3349,7 +3291,7 @@ public final class GarageApp extends Application {
                 headlightCropCarImage = widgets.headlightCropForWear();
             }
         }
-        boolean cardDisablesCar = widgets != null && widgets.currentCardDisablesCarImage();
+        boolean cardDisablesCar = includeRasterAssets && widgets != null && widgets.currentCardDisablesCarImage();
         if (brand.readOnly()) {
             response.put("mapped", new JSONArray())
                     .put("controlNotice", "当前品牌仅支持读取车况");

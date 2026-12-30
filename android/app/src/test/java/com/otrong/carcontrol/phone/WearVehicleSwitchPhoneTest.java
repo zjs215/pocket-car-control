@@ -135,9 +135,10 @@ public final class WearVehicleSwitchPhoneTest {
                     BandMessage.decode(invalid.toString().getBytes(StandardCharsets.UTF_8)));
         }
 
-        JSONObject cfg = new JSONObject(BandMessage.configPush(
+        JSONObject cfg = new JSONObject(new WearConfig(
                 "long_press", true, new JSONObject().put("rev", 4),
-                "BYD", "比亚迪", null, null, "veh_byd_02"));
+                "BYD", "比亚迪", null, null, "veh_byd_02", "")
+                .encode(WearConfig.Target.WATCH).text());
         assertEquals("BYD", cfg.getString("brand"));
         assertEquals("veh_byd_02", cfg.getString("vehicleId"));
 
@@ -160,7 +161,7 @@ public final class WearVehicleSwitchPhoneTest {
         reply.put("message", "x".repeat(Math.max(1, overPad)));
         assertTrue(reply.toString().getBytes(StandardCharsets.UTF_8).length > BandMessage.MAX_BYTES);
 
-        String encoded = BandMessage.encodeReply("st_budget_1", () -> reply, err -> fail(err.toString()));
+        String encoded = BandMessage.encodeReply("st_budget_1", () -> reply, err -> fail(err.toString())).text();
         assertTrue(encoded.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
         JSONObject wire = new JSONObject(encoded);
         JSONArray wireVehicles = wire.getJSONArray("vehicles");

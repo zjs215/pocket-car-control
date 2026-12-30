@@ -52,7 +52,7 @@ public class ParkingCardTest {
         int free = BandMessage.MAX_BYTES - reply.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         reply.put("fill", new String(new char[free]).replace((char) 0, 'x'));
         vehicle.put("parking", first.wire());
-        JSONObject sent = new JSONObject(BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())));
+        JSONObject sent = new JSONObject(BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())).text());
         var card = sent.getJSONObject("vehicle").getJSONObject("parking");
         assertEquals(first.spot(), card.getString("spot"));
         assertFalse(card.has("remindAt"));
@@ -65,7 +65,7 @@ public class ParkingCardTest {
         int slack = BandMessage.MAX_BYTES - reply.toString().length() - 13;
         reply.put("fill", new String(new char[slack]).replace((char) 0, 'x'));
         vehicle.put("parking", first.wire());
-        String encoded = BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString()));
+        String encoded = BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())).text();
         var parsed = new JSONObject(encoded);
         assertFalse(parsed.getJSONObject("vehicle").has("parking"));
         assertEquals("unlock", parsed.getJSONObject("controlDirections").getString("lock"));
@@ -82,7 +82,7 @@ public class ParkingCardTest {
             int free = BandMessage.MAX_BYTES - reply.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
             reply.put("fill", new String(new char[free]).replace((char) 0, 'x'));
             vehicle.put("parking", first.wire());
-            JSONObject sent = new JSONObject(BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())));
+            JSONObject sent = new JSONObject(BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())).text());
             assertEquals("离车后车窗未关", sent.getString("departureGuard"));
             JSONObject reading = sent.getJSONObject("vehicle");
             assertEquals(fitsSpot, reading.has("parking"));
