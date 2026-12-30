@@ -135,6 +135,11 @@ final class WidgetIcons {
     private static final Map<String, Match> NIU_4X2_DIGEST16 = Collections.singletonMap(
             NIU_4X2_SOLID_CIRCLE_ALPHA + ":0f03714c68653b0f",
             new Match(CarAction.FIND, ""));
+    private static final Match NIO_CLOSED_PADLOCK_MATCH =
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK);
+    private static final List<String> NIO_LAYOUT_A_CLOSED_LOCK_DIGEST16 = java.util.Arrays.asList(
+            "0000018007e004200c303fbc3f9c2004218423c42184218420043ffc3ffc0000:0c163b494c4c4901",
+            "0000018007e004200c303ffc3f9c200421c423c42184218420043ffc3ffc0000:0c162b494c4c4901");
     private static final Map<String, Match> YADEA_VEHICLE_DIGEST16 = Map.of(
             "000003c007e006600c300c301ff83ffc300c300c300c300c300c3ffc1ff80000:0c16123361616103",
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
@@ -263,7 +268,10 @@ final class WidgetIcons {
         if (allowsRenderedFallback(config)) {
             boolean allowRasterAlpha = config.hasCollectionSlots()
                     || image.getColorFilter() != null
-                    || image.getImageTintList() != null;
+                    || image.getImageTintList() != null
+                    || "NIO".equals(config.id)
+                    || "ONVO".equals(config.id)
+                    || "FIREFLY".equals(config.id);
             if (drawable instanceof BitmapDrawable bitmapDrawable) {
                 Bitmap raw = bitmapDrawable.getBitmap();
                 if (raw != null && !raw.isRecycled()) {
@@ -311,6 +319,9 @@ final class WidgetIcons {
             }
             if ("NIU".equals(config.id)) {
                 return matchRenderedNiu4x2(drawable);
+            }
+            if ("NIO".equals(config.id)) {
+                return matchRenderedNioLayoutA(drawable);
             }
             if ("YADEA".equals(config.id)) {
                 return matchRenderedDigest16(drawable, YADEA_VEHICLE_DIGEST16);
@@ -604,6 +615,87 @@ final class WidgetIcons {
 
     static Match matchYadeaVehicleDigest16(String digest16) {
         return matchDigest16(digest16, YADEA_VEHICLE_DIGEST16);
+    }
+
+    private static final int NIO_CLOSED_LOCK_MAX_ALPHA_DIST = 8;
+    private static final int NIO_CLOSED_LOCK_MAX_DHASH_DIST = 4;
+    private static final int NIO_SHACKLE_MIN_ROW_ALPHA = 160;
+    private static final int NIO_EXTERIOR_SHACKLE_MAX_ALPHA = 64;
+
+    private static Match matchRenderedNioLayoutA(Drawable drawable) {
+        Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            return matchNioLayoutAPixels(pixels);
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static Match matchNioLayoutAPixels(int[] pixels48) {
+        if (pixels48 == null || pixels48.length != DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE) {
+            return null;
+        }
+        String digest16 = SnapshotRedactor.computeIconDigest16(pixels48);
+        if (!matchesNioClosedLockDigest16(digest16)) {
+            return null;
+        }
+        // Geometric double-guard on full 48x48 alpha grid: both left (x=13..16) and right (x=31..34) 2px
+        // shackle legs must remain continuously opaque all the way into the padlock body (y=11..17), with
+        // zero swung-open exterior shackle on either side, ensuring an unlocked padlock can never invert.
+        if (!isClosedNioThinPadlockShackle(pixels48)) {
+            return null;
+        }
+        return NIO_CLOSED_PADLOCK_MATCH;
+    }
+
+    static boolean matchesNioClosedLockDigest16(String digest16) {
+        if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return false;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        for (int i = 0; i < NIO_LAYOUT_A_CLOSED_LOCK_DIGEST16.size(); i++) {
+            String ref = NIO_LAYOUT_A_CLOSED_LOCK_DIGEST16.get(i);
+            int aDist = hexHammingDistance(alphaHex, ref.substring(0, 64));
+            int dDist = hexHammingDistance(dhashHex, ref.substring(65));
+            if (aDist >= 0 && aDist <= NIO_CLOSED_LOCK_MAX_ALPHA_DIST
+                    && dDist >= 0 && dDist <= NIO_CLOSED_LOCK_MAX_DHASH_DIST) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isClosedNioThinPadlockShackle(int[] pixels48) {
+        if (pixels48 == null || pixels48.length != DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE) return false;
+        for (int y = 11; y <= 17; y++) {
+            int leftMax = 0;
+            for (int x = 13; x <= 16; x++) {
+                int a = (pixels48[y * DEFAULT_RENDER_SIZE + x] >>> 24) & 0xff;
+                if (a > leftMax) leftMax = a;
+            }
+            if (leftMax < NIO_SHACKLE_MIN_ROW_ALPHA) return false;
+
+            int rightMax = 0;
+            for (int x = 31; x <= 34; x++) {
+                int a = (pixels48[y * DEFAULT_RENDER_SIZE + x] >>> 24) & 0xff;
+                if (a > rightMax) rightMax = a;
+            }
+            if (rightMax < NIO_SHACKLE_MIN_ROW_ALPHA) return false;
+        }
+        for (int y = 5; y <= 15; y++) {
+            for (int x = 1; x <= 10; x++) {
+                if (((pixels48[y * DEFAULT_RENDER_SIZE + x] >>> 24) & 0xff) >= NIO_EXTERIOR_SHACKLE_MAX_ALPHA) {
+                    return false;
+                }
+            }
+            for (int x = 37; x <= 46; x++) {
+                if (((pixels48[y * DEFAULT_RENDER_SIZE + x] >>> 24) & 0xff) >= NIO_EXTERIOR_SHACKLE_MAX_ALPHA) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     static Match matchFreelander4x2Digest16(String digest16) {
@@ -1439,9 +1531,9 @@ final class WidgetIcons {
         }
         int minDiffPixels = Math.max(6, sample.length / 384);
         return diffPixels >= minDiffPixels
-                && diffBestCost <= diffPixels * 48L
-                && diffSecondCost - diffBestCost >= diffPixels * 96L
-                && diffSecondCost >= diffBestCost * 3L;
+                && diffBestCost <= diffPixels * 56L
+                && diffSecondCost - diffBestCost >= diffPixels * 88L
+                && diffSecondCost * 2L >= diffBestCost * 5L;
     }
 
     // Geely's Wg_Middle omits contentDescription and encodes state via *_opened assets
