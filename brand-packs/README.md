@@ -5,7 +5,7 @@
 - [理想汽车 v3](lixiang-v3.brandpack)
 - [深蓝汽车 v4](deepal-v4.brandpack)
 - [长安引力域 v4](changan-v4.brandpack)
-- [长城汽车 v2](gwm-v2.brandpack)
+- [长城汽车 v3](gwm-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [蔚来 v2](nio-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [乐道 v1](onvo-v1.brandpack)
 - [零跑 v2](leapmotor-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
@@ -13,7 +13,7 @@
 - [比亚迪 v2](byd-v2.brandpack)
 - [奇瑞汽车 v2](chery-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [阿维塔 v2](avatr-v2.brandpack)
-- [小鹏汽车 v1](xpeng-v1.brandpack)
+- [小鹏汽车 v2](xpeng-v2.brandpack)
 - [MG v1](mg-v1.brandpack)
 - [小米汽车 v1](xiaomi-v1.brandpack)
 - [长安启源 v1](qiyuan-v1.brandpack)
@@ -30,7 +30,7 @@
 - [广汽传祺 v2](trumpchi-v2.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
 - [极越汽车 v4](jiyue-v4.brandpack)
-- [五菱汽车 v1](wuling-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [五菱汽车 v3](wuling-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [捷途汽车 v2](jetour-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [梅赛德斯-奔驰 v2](mercedes-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [别克 v2](buick-v2.brandpack)
@@ -62,6 +62,7 @@
 - [福特派互联 v1](ford-v1.brandpack)（只读车况）
 - [林肯之道 v1](lincoln-v1.brandpack)
 - [奔达 v1](benda-v1.brandpack)（两轮燃油摩托 · 需跳官方App执行）
+- [FREELANDER神行者 v1](freelander-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -87,9 +88,11 @@
 
 长安官方 App 签名证书 SHA-256 为 `d8e4296eade7685be5a0cd0a4f0cae172b4bc160094fc71eb1bf42f06eb4d178`。手机 Manifest 保持通用 `APPWIDGET_UPDATE` 查询，不写死品牌包名。APK 经加固，登录后的官方按钮是否可点击、点击目标是容器还是图标、闭锁/解锁/空调/鸣笛资源语义、真实刷新与车况回读、实体穿戴通信和实车动作均待车主在安全条件下验证。
 
-## 长城汽车 v1
+## 长城汽车 v3（需跳转官方 App 执行）
 
-官方 App 2.2.5（2250，`com.gwm.fusion`，兼容哈弗、魏牌、坦克、欧拉、长城炮共用客户端），仅支持官方 4x2 中号小组件 `com.gwm.widgets.MiddleAppWidgetProvider`（布局 `widget_layout_layout_middle`）。请先在长城汽车 App 登录并选择车辆，再在口袋车控绑定 4x2 中号小组件；不要绑定 2x2 小号（无车控按钮）或 4x4 大号小组件。
+> **使用条件标记（`foregroundLaunch: true`）**：长城汽车官方小组件车控动作需拉起长城汽车 App 前台完成确认（`AUQM` / `HSMU` 真机快照均实证 `redirectedToOfficialApp: true`）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合穿戴、语音或系统快捷磁贴**即可顺畅控车（通用蓝牙靠近解闭锁按策略自动禁用）。
+
+官方 App 2.2.5（2250，`com.gwm.fusion`，兼容哈弗、魏牌、坦克、欧拉、长城炮共用客户端），支持官方 4x2 中号小组件 `com.gwm.widgets.MiddleAppWidgetProvider`（布局 `widget_layout_layout_middle`）与 4x4 大号车控小组件（布局 `widget_layout_layout_large`）。请先在长城汽车 App 登录并选择车辆，再在口袋车控绑定 4x2 或 4x4 车控小组件；不要绑定 2x2 小号（无车控按钮）。
 
 支持插混/增程（总可续航、纯电续航与电量条、燃油续航与油量条）、纯电（电量百分比与进度条）、纯燃油（排除「总里程」表显里程误当续航）及双油箱车型（主副油箱续航累加），自动过滤未刷新的 XML 模板占位数据（`05-12 12:45`），支持分钟精度刷新与车辆图片同步。四槽 `icon_buttons` 按官方 `widget_ic_control_*` 图标识别六项动作：闭锁、解锁、空调（按高亮态区分开关方向）、切换车窗（自动跳过带「未学习」防夹角标的槽位）、寻车（含闪灯鸣笛/鸣笛/闪灯变体）、尾门（按高亮态区分开关方向）；中号卡片无车名文本，车控令牌绑定卡片 revision 与车型图哈希防串卡，且每次执行前先触发官方刷新核对。发动机启停、天窗、车门、前机舱盖等需 PIN 码或高风险机械动作未纳入映射。支持米家语音（`GWM_EXTERNAL`：测试、闭锁、解锁、空调、切换车窗、尾门、寻车）、OPPO 小布确认页与系统快捷磁贴（车锁、空调、尾门、寻车），外置品牌指令均需确认。
 
@@ -153,9 +156,9 @@
 
 官方 App 4.9.3（129，`com.avatar.buyer.client`），支持官方 4×2 车控小组件 `com.avatar.car.ui.widget.CarWidgetProvider`（布局 `widget_car`）；不要绑定 2×2 纯展示小组件（`CarWidgetSmallProvider`）。支持综合续航（`tv_drive_km` + `tv_drive_p_km`）、纯电/增程分项续航（`tv_electric_drivekm` / `tv_oil_drivekm`）、电量百分比（`tv_power_percent`）、驻车/哨兵/车控提示与更新时间回读，并在未登录层（`rl_no_login`）可见时拦截车况。四槽 `icon_buttons`（`iv_control_1..4` + 同级进度条 `loadingPb1..4`）识别车锁、空调、车窗、后备箱、前备厢、寻车六项车控（电动平开门因 48×48 轮廓与车窗过近且语义非侧滑门保持排除，蓝牙钥匙、电动尾翼、充电口盖保持排除），兼容无显式刷新按钮卡片在 120 秒新鲜车况窗口内的控车校验。官方签名证书 SHA-256 为 `2378587d71f6feb44575567889367c16d34112844d6cb52b62ffefb10197b596`。
 
-## 小鹏汽车 v1
+## 小鹏汽车 v2
 
-官方 App 5.25.0（10885，`com.xiaopeng.mycarinfo`），支持新版 4×2 车控小组件 `com.xiaopeng.common.car.widget.provider.WidgetProviderWideV2`（同时兼容 `widget_wide_v2`、`widget_wide_v2_light`、`widget_wide_v2_night` 三套昼夜布局）；不要绑定旧版 V1 4×2（`WidgetProviderWide`）或 2×2 小组件。支持车牌/车名（`plate_number`）、纯电及鲲鹏超级增程综合与油电分项续航（`odometer_info`、`tv_super_charge`、`tv_super_fuel`）、电量百分比与进度条（`charge_soc` / `charge_seekbar`）及更新时间（`calender`）回读，自动过滤车型图加载失败占位控件（`img_reload`）及未登录/无车层。四槽 `icon_buttons`（`ic_widget_1..4`）识别车锁、空调、极速降温、极速升温、智能除味、车窗、后备箱、哨兵模式、寻车九项车控（家充桩/能耗报告跳转入口、侧滑门及需卡内二次点击的远程启动/临停锁车保持排除；注意后备箱若官方触发「请确认周边安全后再次点击」提示请以实车测试为准）。官方签名证书 SHA-256 为 `162fb40e0725bcfcc0932a4d6bcd9606973b6443ebe1d2fa84ae735867286ee7`。
+官方 App 5.25.0（10885，`com.xiaopeng.mycarinfo`），支持新版 4×2 车控小组件 `com.xiaopeng.common.car.widget.provider.WidgetProviderWideV2`（同时兼容 `widget_wide_v2`、`widget_wide_v2_light`、`widget_wide_v2_night` 三套昼夜布局，最低手机版本 `203`）；不要绑定旧版 V1 4×2（`WidgetProviderWide`）或 2×2 小组件。支持车牌/车名（`plate_number`）、纯电及鲲鹏超级增程综合与油电分项续航（`odometer_info`、`tv_super_charge`、`tv_super_fuel`）、电量百分比与进度条（`charge_soc` / `charge_seekbar`）及更新时间（`calender`）回读，自动过滤车型图加载失败占位控件（`img_reload`）及未登录/无车层。四槽 `icon_buttons`（`ic_widget_1..4`）识别车锁（含双锁按钮车型独立解/闭锁）、空调、极速降温、极速升温、智能除味、车窗、后备箱、哨兵模式、钥匙启动（`ic_widget_ble_start*` 无状态单点车控）、寻车十项车控（家充桩/能耗报告跳转入口、侧滑门及需卡内二次点击的远程启动 `ic_widget_remote_start_close` / 临停锁车保持严格排除）。官方签名证书 SHA-256 为 `162fb40e0725bcfcc0932a4d6bcd9606973b6443ebe1d2fa84ae735867286ee7`。
 
 ## MG v1
 
@@ -263,11 +266,11 @@
 
 支持五类动力车况子面板回读（新版 F 系/Pro `layout_mos_f` 总续航与油电分项续航及「充电中」提示、MOS 纯电 `layout_mos_ev` 续航与电量、MOS 燃油 `layout_mos_fv` 续航与油量进度条、MOS 插混 `layout_phev_mos` 油电双续航与进度条、早期非 MOS `layout_non_mos` 剩余电量百分比）、实车图片（`img_widget_f_car_img` / `img_widget_car_img` / `img_non_mos`）及分钟精度斜杠更新时间（`tv_widget_time`，如 `更新于10/16 14:00`）兼左上角徽标刷新触发区（`widget_refresh`），并在未登录/未实名/未绑车提示（`tv_widget_not_login`）或加载校验态（`tv_widget_data_loading_progress` / `tv_widget_information_verification_in`）及 `- -/- - - -:- -` 占位时自动拦截。车控区同时兼容三套互斥面板共 10 个槽位（银基四槽 `fl_lock`/`fl_air`/`fl_star`/`fl_horn`、F 系右侧卡片按钮 `img_widget_f_car_lock`/`img_widget_f_car_air`/`img_widget_f_car_flash`、双胶囊栏 `layout_widget_bottom_Left`/`layout_widget_bottom_right`/`layout_widget_bottom_right_close_air`），支持日间与深色模式图标及胶囊方向文案识别四项后台车控：车锁（`mos_widget_car_lock_close` / `img_widget_f_lock` 闭锁态点击解锁，`mos_widget_car_lock_open` / `img_widget_f_unlock` 开锁态点击上锁）、空调（开启/关闭）、发动机（`mos_widget_car_star_close` 启动 / `mos_widget_car_star` 熄火）与寻车（闪灯鸣笛），自动排除遥控泊车（`img_widget_f_car_rpa`）及充电地图、智慧加油、车辆位置、社区等前台跳页入口；接入米家语音（`SVW_EXTERNAL` 共 11 条指令）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `21dcf0c4c803242c512d8dea201c96a1d74e46751fbc888efa651838cb8825c0`。
 
-## 五菱汽车 v1（需跳转官方 App 执行）
+## 五菱汽车 v3（需跳转官方 App 执行）
 
 > **使用条件标记（`foregroundLaunch: true`）**：五菱官方车控小组件点击车控槽位需拉起五菱汽车 App 执行。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅控车。
 
-官方 App V8.2.26（1956，`com.cloudy.linglingbang`），支持官方 4×2 车控小组件 `com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2`（布局 `layout_car_widget_control_4x2`，同时兼容 4×5 `CarWidgetControl4x5` 的纯电/插混/燃油三套布局）；不要绑定无车控槽位的纯展示组件 `CarWidget4x2` 或 `CarWidget2x2`。支持车辆名称（`tv_car_name`）、纯电/插混电量百分比与进度条（`tv_battery` + `bar_battery`）、纯燃油车型自动按标签切换为油量百分比（`剩余油量` + `bar_battery_fuel`）、4×5 纯电/混动续航（`tv_mileage` / `tv_hybrid_mileage`）与车型图（`iv_image`）及更新时间（`tv_time`，兼容 `下午 2:45` 与 `车况更新于：` 前缀）回读，并在无数据遮罩（`ly_control_no_data`）或 `--` 占位时自动拦截。四槽 `icon_buttons`（`ly_control_item_0..3` / `iv_control_icon_0..3` / `tv_control_name_0..3`）结合实时状态/动作文字标签（如 `已上锁`/`已解锁`、`车窗已关`/`车窗已开`、`开后备箱`、`双闪鸣笛`）与 `ic_travel_car_control_*` 透明图标双模识别车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉模式、双闪鸣笛九项车控，接入米家语音（`WULING_EXTERNAL` 共 20 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f`。
+官方 App V8.2.27（1966，`com.cloudy.linglingbang`），支持官方 4×2 车控小组件 `com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2`（布局 `layout_car_widget_control_4x2`、`layout_car_widget_control_phev_4x2`、`layout_car_widget_control_fuel_4x2`，同时兼容 4×5 `CarWidgetControl4x5` 的纯电/插混/燃油三套布局）；不要绑定无车控槽位的纯展示组件 `CarWidget4x2` 或 `CarWidget2x2`。支持车辆名称（`tv_car_name`）、纯电/插混电量百分比与进度条（`tv_battery` + `bar_battery`）、纯燃油车型自动按标签切换为油量百分比（`剩余油量` + `bar_battery_fuel`）、4×5 纯电/混动续航（`tv_mileage` / `tv_hybrid_mileage`）与车型图（`iv_image`）及更新时间（`tv_time`，兼容 `下午 2:45` 与 `车况更新于：` 前缀）回读，并在无数据遮罩（`ly_control_no_data`）或 `--` 占位时自动拦截。四槽 `icon_buttons`（`ly_control_item_0..3` / `iv_control_icon_0..3` / `tv_control_name_0..3`）结合实时状态/动作文字标签（如 `已上锁`/`已解锁`、`车窗已关`/`车窗已开`、`开后备箱`、`双闪鸣笛`）与 `ic_travel_car_control_*` 透明图标双模识别车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉模式、双闪鸣笛九项车控，接入米家语音（`WULING_EXTERNAL` 共 20 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f`。
 
 ## 捷途汽车 v2（需跳转官方 App 执行）
 

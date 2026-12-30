@@ -297,6 +297,8 @@ final class XiaomiLink implements WearTransport {
 
     XiaomiNodeDiscovery.Result nodeResult() { return discovery.result(); }
 
+    Set<String> visibleNodes() { return Set.copyOf(connected); }
+
     boolean isAuthorizing() {
         return active && pendingAuthorization != null;
     }

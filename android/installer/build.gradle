@@ -36,18 +36,28 @@ android {
         applicationId 'com.otrong.carcontrol.installer'
         minSdk 28
         targetSdk 35
-        versionCode 103
-        versionName '1.0.2'
+        versionCode 106
+        versionName '1.0.3'
     }
 
-    if (installerStore.isFile()) {
-        signingConfigs {
+    // HarmonyOS 4.x (e.g. HUAWEI P50) package installer requires META-INF JAR (V1) certificate
+    // entries; when minSdk >= 24 AGP omits JAR V1 signing unless V1+V2+V3 are explicitly enabled.
+    signingConfigs {
+        debug {
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+        }
+        if (installerStore.isFile()) {
             installerKey {
                 storeFile installerStore
                 storeType installerSigning.getProperty('storeType', 'PKCS12')
                 storePassword installerSigning.getProperty('password')
                 keyAlias installerSigning.getProperty('alias', 'androiddebugkey')
                 keyPassword installerSigning.getProperty('keyPassword', installerSigning.getProperty('password'))
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
             }
         }
     }
@@ -67,6 +77,7 @@ android {
         }
     }
 
+    sourceSets.main.java.srcDir '../shared-wear/src/main/java'
     sourceSets.main.assets.srcDir assetsDir
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

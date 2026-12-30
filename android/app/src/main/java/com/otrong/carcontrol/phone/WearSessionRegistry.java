@@ -26,6 +26,7 @@ final class WearSessionRegistry {
 
     record HelloEvidence(String version, boolean lite, long receivedAtMs, boolean requestedStatus) {}
     private final Map<WearTransport.Session, HelloEvidence> hellos = new LinkedHashMap<>();
+    final WearStatusReplies statusReplies = new WearStatusReplies();
 
     boolean recordStatusRequest(WearTransport.Session session) {
         HelloEvidence hello = hellos.get(session);
@@ -62,6 +63,7 @@ final class WearSessionRegistry {
 
     void recordInboundActivity(WearTransport.Session session, long nowElapsedMs) {
         if (session == null || nowElapsedMs < 0L) return;
+        if (!isActiveWearSession(session, nowElapsedMs)) statusReplies.forget(session);
         lastInboundElapsedMs.put(session, nowElapsedMs);
     }
 
@@ -93,6 +95,7 @@ final class WearSessionRegistry {
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite, long nowMs) {
         if (session == null) return;
+        statusReplies.forget(session);
         ModuleRegistry.Wear transport = session.transport();
         if (transport == ModuleRegistry.Wear.VELA || transport == ModuleRegistry.Wear.SPP) {
             hellos.put(session, new HelloEvidence(bandApp == null ? "" : bandApp.trim(), lite, nowMs, false));
@@ -188,6 +191,7 @@ final class WearSessionRegistry {
 
     void onDisconnected(WearTransport.Session session) {
         if (session == null) return;
+        statusReplies.forget(session);
         nodeThemeDay.remove(session);
         hellos.remove(session);
         velaVersionedHelloSessions.remove(session);
@@ -198,6 +202,7 @@ final class WearSessionRegistry {
     }
 
     void clear() {
+        statusReplies.clear();
         nodeThemeDay.clear();
         hellos.clear();
         velaVersionedHelloSessions.clear();
@@ -205,6 +210,33 @@ final class WearSessionRegistry {
         liteSessions.clear();
         blueOsDeliveredThemes.clear();
         lastInboundElapsedMs.clear();
+    }
+
+    private final Map<WearTransport.Session, String> sessionScreenForm = new LinkedHashMap<>();
+
+    void recordScreenForm(WearTransport.Session session, String rawScreenForm) {
+        if (session == null) return;
+        String valid = com.otrong.carcontrol.wear.WearDeviceClassifier.ScreenFormFactor
+                .fromWireToken(rawScreenForm).wireToken;
+        if (!valid.isEmpty()) {
+            sessionScreenForm.put(session, valid);
+        }
+    }
+
+    String latestLiveScreenForm() {
+        String latest = "";
+        var it = sessionScreenForm.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            if (!lastInboundElapsedMs.containsKey(entry.getKey())) {
+                it.remove();
+                continue;
+            }
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                latest = entry.getValue();
+            }
+        }
+        return latest;
     }
 
     int trackedSessionCount() {

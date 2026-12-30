@@ -151,7 +151,7 @@ jobs:
   sign-brand-packs:
     name: Sign Brand Packs (Artifact Mode)
     needs: preflight
-    if: ${{ !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.run_sign_brand_packs == 'true' }}
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.run_sign_brand_packs == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -408,7 +408,7 @@ jobs:
   release-phone:
     name: Release Phone (APK v3.1 Dual-Sign)
     needs: [preflight, bump-and-tag]
-    if: ${{ !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && needs.preflight.outputs.run_phone == 'true' }}
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && needs.preflight.outputs.run_phone == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

@@ -5,6 +5,7 @@
 | 内容 | 来源与处理 |
 | --- | --- |
 | Gradle Wrapper | Gradle，Apache-2.0。保留启动脚本原有声明，包含 wrapper JAR 和配置 |
+| [Shizuku API / Provider](https://github.com/RikkaApps/Shizuku-API) | [MIT](android/app/src/main/resources/META-INF/SHIZUKU_API_LICENSE.txt)，Maven Central 依赖 13.1.5。仅用于手机端可选的临时屏幕跳转。Shizuku 管理器需用户自行安装 |
 | Android Gradle Plugin | Google Maven 下载，Apache-2.0，固定版本见 `android/build.gradle` |
 | JUnit 4 | 测试依赖，EPL-1.0，版本见 `android/app/build.gradle` |
 | JSON-java | 测试依赖，版本 20240303，使用该版本上游许可证 |

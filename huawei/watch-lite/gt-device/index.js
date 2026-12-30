@@ -88,7 +88,7 @@ function connect(vm){
 function send(vm,hello){
  var id=(hello?"hello_":"status_")+(++seq)+"_"+String(Date.now()%1000000);
  var req={v:1,type:hello?"hello":"status",id:id};
- if(hello){req.minPhoneApp="0.1.14";req.bandApp="0.1.16";req.lite=true}
+ if(hello){req.minPhoneApp="0.1.14";req.bandApp="0.1.17";req.lite=true}
  waiting=id;
  arm(8000,function(){if(waiting===id)issue(vm)});
  function fail(){if(waiting===id)issue(vm)}
@@ -571,7 +571,7 @@ function dashboard(vm){
 }
 function screen(vm){
  if(mode==="settings"){
-  return box(454,454,[text("穿戴设置",254,42,26),text("腕上车控  0.1.16",282,36,20,muted),
+  return box(454,454,[text("穿戴设置",254,42,26),text("腕上车控  0.1.17",282,36,20,muted),
    text(photoState(),312,37,19,green),box(246,60,[button("重新读取车图",224,vm.picture)]),
    box(246,62,[button(page?"本次切为单屏":"本次切为双页",224,vm.toggle)]),
    box(246,62,[button("重新连接",224,vm.sync)]),box(246,62,[button("返回",164,vm.back,true)])])

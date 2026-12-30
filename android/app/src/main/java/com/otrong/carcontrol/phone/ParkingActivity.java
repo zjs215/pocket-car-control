@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -29,6 +30,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -49,6 +51,8 @@ import com.otrong.carcontrol.appearance.ThemeStyles;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -66,7 +70,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ParkingActivity extends Activity {
     private static final int CAPTURE = 321, NOTIFY = 322, IMPORT_OCR_PACK = 323;
-    private static final int[] MINUTES = {0, 30, 60, 120};
     private static final String[] QUICK_FLOORS = {"B1", "B2", "B3", "B4", "地面"};
 
     private static final String CAMERA_AUTO_LAUNCH_AFTER_IMPORT = "离线识别引擎已导入就绪，正在启动相机…";
@@ -105,10 +108,15 @@ public final class ParkingActivity extends Activity {
     private TextView ocrStatusBadge;
     private TextView info;
     private TextView timerValueView;
+    private TextView timerHint;
+    private TextView elapsedTag;
+    private TextView savedDetails;
+    private final Runnable timerTick = this::updateTimer;
     private Switch promptSwitch;
     private Button camera, quarkDownload, localImport, engineManage, save, cancelBtn;
     private File pendingPhoto;
-    private int minutes;
+    private ParkingTimer timer;
+    private boolean notificationsBlocked;
     private boolean editing;
     private boolean downloading;
     private boolean importing;
@@ -141,7 +149,9 @@ public final class ParkingActivity extends Activity {
 
         original = state == null ? ParkingCard.read(this, owner) : ParkingCard.decode(state.getString("original"));
         editing = state == null ? original != null : state.getBoolean("editing");
-        minutes = state == null ? (original == null ? 0 : -1) : state.getInt("minutes");
+        timer = state == null || !state.containsKey("timerAt")
+                ? ParkingTimer.saved(editing ? original : null)
+                : new ParkingTimer(state.getLong("timerAt"), state.getInt("minutes"));
         captureAfterImport = state != null && state.getBoolean("captureAfterImport", false);
 
         setContentView(buildScreen());
@@ -170,6 +180,7 @@ public final class ParkingActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        notificationsBlocked = !ParkingReminder.notificationsEnabled(this);
         if (homeDisplayPrefs != null) {
             boolean glass = MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplayPrefs);
             dialogs.setMiuixGlassBlurEnabled(glass);
@@ -181,6 +192,7 @@ public final class ParkingActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        if (timerValueView != null) timerValueView.removeCallbacks(timerTick);
         if (themeClock != null) {
             themeClock.stop();
         }
@@ -322,18 +334,19 @@ public final class ParkingActivity extends Activity {
             LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(0, -2, 1f);
             tagLp.setMarginStart(dp(7));
             bannerHeader.addView(savedTag, tagLp);
-            TextView elapsedTag = buildSoftBadge(
-                    original.time() + " · 已停 " + original.elapsed(System.currentTimeMillis()), true);
+            elapsedTag = buildSoftBadge("", true);
             bannerHeader.addView(elapsedTag);
             ui.add(savedBannerCard, bannerHeader, 0);
 
             TextView spotTitle = ui.text(original.description(), 20, PhoneUiKit.INK, true);
             ui.add(savedBannerCard, spotTitle, 8);
+            savedDetails = ui.text("", 13, PhoneUiKit.MUTED, false);
+            ui.add(savedBannerCard, savedDetails, 4);
 
             LinearLayout savedActions = ui.row();
             Button newParkBtn = ui.button("记录新停车", () -> {
                 editing = false;
-                minutes = 0;
+                timer = ParkingTimer.OFF;
                 setFields("", "", "", "");
                 updateTimer();
                 updateSave();
@@ -342,7 +355,8 @@ public final class ParkingActivity extends Activity {
             newParkBtn.setMinHeight(dp(40));
             newParkBtn.setMinimumHeight(dp(40));
             newParkBtn.setTextSize(13.5f);
-            Button clearSpotBtn = ui.button("清除车位", this::confirmClearSpot);
+            Button clearSpotBtn = ui.button(SettingsPageController.showsHomeLedger(homeDisplayPrefs)
+                    ? "结束停车" : "清除车位", this::confirmClearSpot);
             clearSpotBtn.setMinHeight(dp(40));
             clearSpotBtn.setMinimumHeight(dp(40));
             clearSpotBtn.setTextSize(13.5f);
@@ -417,11 +431,7 @@ public final class ParkingActivity extends Activity {
         number = addInsetInputSlot(inputsRow, "车位号", "058", 8, true, 1.25f);
         ui.add(spotCard, inputsRow, 12);
 
-        floor.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) { syncFloorChipHighlights(); }
-        });
+        afterEdit(floor, this::syncFloorChipHighlights);
 
         LinearLayout floorChipsRow = ui.row();
         floorChipButtons.clear();
@@ -451,6 +461,9 @@ public final class ParkingActivity extends Activity {
         timerValueView = ui.text("关闭 ›", 13, PhoneUiKit.MUTED, true);
         timerRow.addView(timerValueView);
         ui.add(reminderCard, timerRow, 11);
+        timerHint = ui.text("", 12, PhoneUiKit.MUTED, false);
+        timerHint.setPaddingRelative(dp(12), 0, dp(12), 0);
+        ui.add(reminderCard, timerHint, 6);
 
         promptSwitch = ui.styledSwitch("跟随离车提醒，提示我记车位");
         promptSwitch.setChecked(ParkingCard.prefs(this).getBoolean("offer." + owner, false));
@@ -472,7 +485,7 @@ public final class ParkingActivity extends Activity {
 
         // ======================== PRIMARY SAVE & CANCEL ========================
         save = buildPrimarySaveButton(() -> {
-            if (Build.VERSION.SDK_INT >= 33 && (minutes > 0 || promptSwitch.isChecked())
+            if (Build.VERSION.SDK_INT >= 33 && wantsNotification()
                     && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
             } else {
@@ -873,6 +886,7 @@ public final class ParkingActivity extends Activity {
         rootHost.setBackgroundColor(rootBg);
         int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : rootBg;
         ThemeStyles.applySystemBars(getWindow(), barColor, day);
+        updateTimer();
         syncHeaderScroll();
     }
 
@@ -917,14 +931,119 @@ public final class ParkingActivity extends Activity {
     }
 
     private void confirmClearSpot() {
+        if (!validOwner()) return;
+        if (SettingsPageController.showsHomeLedger(homeDisplayPrefs)) {
+            new CheckoutDialog();
+            return;
+        }
         dialogs.builder()
                 .setTitle("清除停车记录？")
                 .setMessage("当前座驾的停车计时将取消，手表在下一次收到车况同步后也会一并清除。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清除记录", (d, w) -> {
-                    if (validOwner()) finishWith(null);
+                    if (validOwner()) clearSpot("已清除车位");
                 })
                 .show();
+    }
+
+    private static void afterEdit(EditText field, Runnable action) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { action.run(); }
+        });
+    }
+
+    private TextView inlineError(LinearLayout body, EditText field) {
+        TextView error = ui.text("", 13, 0xffffbd69, true);
+        error.setVisibility(View.GONE);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.add(body, error, 8);
+        afterEdit(field, () -> error.setVisibility(View.GONE));
+        return error;
+    }
+
+    private final class CheckoutDialog {
+        private final EditText amount;
+        private final TextView error;
+        private final AlertDialog dialog;
+        private final Button confirm;
+
+        CheckoutDialog() {
+            LinearLayout body = ui.column();
+            body.setPadding(dp(20), dp(4), dp(20), dp(4));
+            String parked = app.activeVehicleProfile().displayName() + " · 已停 " + original.elapsed(System.currentTimeMillis());
+            ui.add(body, ui.text(parked, 15, PhoneUiKit.INK, true), 0);
+            ui.add(body, ui.text("结束后取消提醒，手表同步后也会清除车位。", 13, PhoneUiKit.MUTED, false), 6);
+            LinearLayout row = ui.row();
+            amount = addInsetInputSlot(row, "实付停车费（元，选填）", "留空不记账", 64, false, 1);
+            // Keep pasted text intact so the ledger validator can reject malformed amounts.
+            amount.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            ui.add(body, row, 14);
+            error = inlineError(body, amount);
+            ui.add(body, ui.text("账本不会保存车位和备注。", 13, PhoneUiKit.MUTED, false), 8);
+            dialog = dialogs.builder().setTitle("结束本次停车？").setView(body)
+                    .setNegativeButton("取消", null).setPositiveButton("仅清除车位", null).show();
+            confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            afterEdit(amount, () -> confirm.setText(value(amount).isEmpty() ? "仅清除车位" : "记账并清除"));
+            confirm.setOnClickListener(v -> submit());
+        }
+
+        private void submit() {
+            if (!validOwner()) return;
+            LedgerEntry fee;
+            try {
+                fee = ParkingCheckout.expense(owner, original, value(amount), LocalDateTime.now());
+            } catch (IllegalArgumentException invalid) {
+                error.setText(invalid.getMessage());
+                error.setVisibility(View.VISIBLE);
+                amount.requestFocus();
+                return;
+            }
+            if (fee == null) {
+                dialog.dismiss();
+                clearSpot("已清除车位");
+                return;
+            }
+            setBusy(true);
+            LedgerStore.execute(() -> {
+                ParkingCheckout.Result result = ParkingCheckout.record(app, original, fee);
+                runOnUiThread(() -> complete(fee, result));
+            });
+        }
+
+        private void setBusy(boolean busy) {
+            dialog.setCancelable(!busy);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!busy);
+            amount.setEnabled(!busy);
+            confirm.setEnabled(!busy);
+            confirm.setText(busy ? "正在记账…" : "记账并清除");
+            error.setVisibility(View.GONE);
+        }
+
+        private void complete(LedgerEntry fee, ParkingCheckout.Result result) {
+            if (isFinishing() || isDestroyed()) return;
+            if (result == ParkingCheckout.Result.SAVED) {
+                dialog.dismiss();
+                String paid = getString(R.string.ledger_display_amount, LedgerEntry.amount(fee.cents()));
+                if (canEditOriginal()) {
+                    clearSpot("停车费 " + paid + " 已记入账本，车位已清除");
+                } else {
+                    toast("停车费 " + paid + " 已记入原座驾。停车记录有变化，未清除车位");
+                    finish();
+                }
+            } else if (result == ParkingCheckout.Result.CHANGED) {
+                dialog.dismiss();
+                toast("停车记录已变化，请重新打开");
+                finish();
+            } else {
+                setBusy(false);
+                error.setText(result == ParkingCheckout.Result.DUPLICATE
+                        ? "本次停车已记账。可在账本修改，或留空仅清除车位。"
+                        : "记账失败，车位已保留。请重试或留空仅清除车位。");
+                error.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     @FunctionalInterface
@@ -1270,47 +1389,109 @@ public final class ParkingActivity extends Activity {
     }
 
     private void chooseTime() {
-        int currentIndex = 0;
-        for (int i = 0; i < MINUTES.length; i++) {
-            if (MINUTES[i] == minutes) {
-                currentIndex = i;
-                break;
-            }
-        }
+        ParkingTimer.Choices choices = timer.choices(editing ? original : null,
+                System.currentTimeMillis(), ZoneId.systemDefault());
         dialogs.builder()
-                .setTitle("从现在起提醒我")
-                .setSingleChoiceItems(
-                        new String[]{"不提醒", "30 分钟后", "1 小时后", "2 小时后"},
-                        currentIndex,
-                        (dialog, which) -> {
-                            if (which >= 0 && which < MINUTES.length) {
-                                minutes = MINUTES[which];
-                                updateTimer();
-                            }
-                            dialog.dismiss();
-                        })
+                .setTitle("停车提醒")
+                .setSingleChoiceItems(choices.labels(), choices.checked(), (dialog, which) -> {
+                    dialog.dismiss();
+                    ParkingTimer selected = choices.rows().get(which).timer();
+                    if (selected == null) {
+                        chooseCustomTime();
+                    } else {
+                        timer = selected;
+                        updateTimer();
+                    }
+                })
                 .setNegativeButton("取消", null)
                 .show();
     }
 
+    private void chooseCustomTime() {
+        LinearLayout body = ui.column();
+        body.setPadding(dp(20), dp(6), dp(20), dp(4));
+        LinearLayout row = ui.row();
+        EditText input = addInsetInputSlot(row, "保存后多少分钟提醒", "1 至 1440 分钟", 16, false, 1);
+        input.setRawInputType(InputType.TYPE_CLASS_NUMBER);
+        ui.add(body, row, 0);
+        TextView error = inlineError(body, input);
+        if (timer.minutes() > 0) {
+            input.setText(String.valueOf(timer.minutes()));
+            input.selectAll();
+        }
+        AlertDialog dialog = dialogs.builder().setTitle("自定义停车提醒").setView(body)
+                .setPositiveButton("确定", null).setNegativeButton("取消", null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            try {
+                timer = ParkingTimer.custom(value(input));
+                updateTimer();
+                dialog.dismiss();
+            } catch (IllegalArgumentException invalid) {
+                error.setText(invalid.getMessage());
+                error.setVisibility(View.VISIBLE);
+                input.requestFocus();
+            }
+        });
+        // The sheet posts a focus request for rotary scrolling. Focus its only field afterwards.
+        input.post(() -> {
+            if (!dialog.isShowing() || !input.requestFocus()) return;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller = input.getWindowInsetsController();
+                if (controller != null) controller.show(WindowInsets.Type.ime());
+            } else {
+                InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+                if (keyboard != null) keyboard.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
     private void updateTimer() {
         if (timerValueView == null) return;
+        timerValueView.removeCallbacks(timerTick);
         long now = System.currentTimeMillis();
-        boolean active = minutes > 0 || (minutes < 0 && original != null && original.remindAt() > now);
-        String delay = minutes > 0 ? minutes + " 分钟后"
-                : (minutes < 0 && original != null && original.remindAt() > now)
-                ? "约 " + ((original.remindAt() - now + 59999) / 60000) + " 分钟后"
-                : "关闭";
-        timerValueView.setText(delay + "  ›");
+        boolean active = timer.deadline(now) > 0;
+        String clock = timer.clock(now, ZoneId.systemDefault());
+        String label = timer.minutes() > 0 ? timer.minutes() + " 分钟后"
+                : active ? clock : timer.at() > 0 ? "已到时" : "关闭";
+        String value = label + "  ›";
+        timerValueView.setText(value);
         int tone = active ? PhoneUiKit.MINT : PhoneUiKit.MUTED;
-        themeStyles.bind(timerValueView, (target, palette) ->
-                ((TextView) target).setTextColor(PhoneUiKit.foreground(tone, palette)));
+        timerValueView.setTextColor(PhoneUiKit.foreground(tone, activePalette));
+        timerHint.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (active) {
+            String hint = timer.minutes() > 0 ? "从保存时起算，预计 " + clock + " 提醒"
+                    : ParkingTimer.countdown(timer.at(), now);
+            String details = hint + (notificationsBlocked ? "。保存时需开启停车通知。" : "。系统省电时可能延迟。");
+            timerHint.setText(details);
+        }
+        long delay = timer.minutes() > 0 ? 60_000L - now % 60_000L : ParkingTimer.nextChange(timer.at(), now);
+        if (original != null) {
+            String elapsed = "已停 " + original.elapsed(now);
+            elapsedTag.setText(elapsed);
+            String details = original.time() + " 停车";
+            if (original.hasReminder()) {
+                details += notificationsBlocked && original.remindAt() > now
+                        ? " · 停车通知已关闭" : " · " + ParkingTimer.countdown(original.remindAt(), now);
+            }
+            savedDetails.setText(details);
+            long elapsedTick = 60_000L - Math.max(0, now - original.parkedAt()) % 60_000L;
+            delay = delay > 0 ? Math.min(delay, elapsedTick) : elapsedTick;
+            long savedTick = ParkingTimer.nextChange(ParkingTimer.saved(original).at(), now);
+            if (savedTick > 0) delay = Math.min(delay, savedTick);
+        }
+        if (delay > 0) timerValueView.postDelayed(timerTick, delay);
+    }
+
+    private boolean wantsNotification() {
+        return timer.deadline(System.currentTimeMillis()) > 0 || promptSwitch.isChecked();
+    }
+
+    private boolean canEditOriginal() {
+        return ParkingCard.canEdit(owner, app.activeVehicleId(), original, ParkingCard.read(this, owner));
     }
 
     private boolean validOwner() {
-        if (ParkingCard.canEdit(owner, app.activeVehicleId(), original, ParkingCard.read(this, owner))) {
-            return true;
-        }
+        if (canEditOriginal()) return true;
         toast("座驾或停车记录已变化，请重新打开");
         finish();
         return false;
@@ -1320,12 +1501,15 @@ public final class ParkingActivity extends Activity {
         if (!validOwner()) return;
         long now = System.currentTimeMillis();
         long at = editing ? original.parkedAt() : now;
-        long reminder = minutes < 0 && original != null ? Math.max(0L, original.remindAt())
-                : minutes > 0 ? now + minutes * 60000L : 0L;
+        long reminder = timer.deadline(now);
         try {
             ParkingCard card = new ParkingCard(
                     value(floor), value(zone), value(number), value(note),
-                    at, reminder > now ? reminder : 0L);
+                    at, reminder);
+            if ((reminder > 0 || promptSwitch.isChecked()) && !ParkingReminder.notificationsEnabled(this)) {
+                showNotificationsOff();
+                return;
+            }
             ParkingCard.prefs(this).edit().putBoolean("offer." + owner, promptSwitch.isChecked()).apply();
             finishWith(card);
         } catch (IllegalArgumentException invalid) {
@@ -1333,31 +1517,50 @@ public final class ParkingActivity extends Activity {
         }
     }
 
+    private void showNotificationsOff() {
+        dialogs.builder().setTitle("停车通知已关闭")
+                .setMessage("请开启应用通知和「停车记忆卡」通知，返回后再保存。仅存车位会关闭本车的定时提醒和离车记车位提示。")
+                .setPositiveButton("去设置", (dialog, which) -> {
+                    try {
+                        startActivity(ParkingReminder.notificationSettings(this));
+                    } catch (ActivityNotFoundException | SecurityException unavailable) {
+                        toast("请在系统设置中开启口袋车控的停车记忆卡通知");
+                    }
+                })
+                .setNeutralButton("仅存车位", (dialog, which) -> {
+                    promptSwitch.setChecked(false);
+                    timer = ParkingTimer.OFF;
+                    updateTimer();
+                    persist();
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void clearSpot(String message) {
+        ParkingReminder.schedule(this, owner, 0);
+        ParkingCard.save(this, owner, null);
+        app.changed();
+        toast(message);
+        finish();
+    }
+
     private void finishWith(ParkingCard card) {
-        long at = card == null ? 0 : card.remindAt();
+        long at = card.remindAt();
         boolean scheduled = ParkingReminder.schedule(this, owner, at);
-        if (!scheduled && card != null) {
+        if (!scheduled) {
             card = new ParkingCard(card.floor(), card.zone(), card.number(), card.note(), card.parkedAt(), 0);
         }
         ParkingCard.save(this, owner, card);
         app.changed();
-        toast(card == null ? "已清除车位"
-                : scheduled ? "已保存，打开腕上车控即可同步车位"
-                : "已保存，停车提醒未启用，请检查通知权限");
+        toast(!scheduled && at > 0 ? "已保存车位，停车提醒设置失败，请重新设置"
+                : at > 0 ? "车位已保存，提醒时间 " + ParkingTimer.saved(card).clock(System.currentTimeMillis(), ZoneId.systemDefault())
+                : "车位已保存");
         finish();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(code, permissions, grantResults);
-        if (code == NOTIFY) {
-            if (grantResults.length == 0 || grantResults[0] != PackageManager.PERMISSION_GRANTED) {
-                toast("未获通知权限，仍可保存车位");
-                promptSwitch.setChecked(false);
-                minutes = 0;
-                updateTimer();
-            }
-            persist();
-        }
+        if (code == NOTIFY) persist();
     }
 
     private void launchCamera() {
@@ -1448,7 +1651,8 @@ public final class ParkingActivity extends Activity {
         if (original != null) out.putString("original", original.encode());
         out.putBoolean("editing", editing);
         out.putBoolean("offer", promptSwitch != null && promptSwitch.isChecked());
-        out.putInt("minutes", minutes);
+        out.putLong("timerAt", timer.at());
+        out.putInt("minutes", timer.minutes());
         out.putBoolean("captureAfterImport", captureAfterImport);
         out.putString("floor", value(floor));
         out.putString("zone", value(zone));

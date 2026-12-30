@@ -31,12 +31,12 @@ public final class WulingBrandPackTest {
         BrandPack pack = BrandPack.parse(new JSONObject(new String(json, StandardCharsets.UTF_8)));
         assertEquals("WULING", pack.id());
         assertEquals("五菱汽车", pack.name());
-        assertEquals(1, pack.version());
+        assertEquals(3, pack.version());
         assertEquals(203, pack.minPhoneVersionCode());
-        assertEquals("V8.2.26", pack.officialVersionName());
+        assertEquals("V8.2.27", pack.officialVersionName());
         assertEquals("com.cloudy.linglingbang", pack.packageName());
         assertEquals("com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2", pack.provider());
-        assertEquals(1956L, pack.officialVersion());
+        assertEquals(1966L, pack.officialVersion());
         assertEquals("1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f", pack.certificate());
         assertEquals(List.of("iv_image"), pack.vehicleImages());
         assertTrue(pack.controls().foregroundLaunch());
@@ -47,16 +47,16 @@ public final class WulingBrandPackTest {
 
     @Test public void validatesBrandCenterAssetsSignedPackAndForegroundLaunchEligibility() throws Exception {
         Path dir = brandPacks();
-        byte[] icon = Files.readAllBytes(dir.resolve("assets/wuling/v1/icon.webp"));
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/wuling/v3/icon.webp"));
         BrandIcons.ImageInfo iconInfo = BrandIcons.header(icon);
         assertEquals("image/webp", iconInfo.mimeType());
         assertEquals(256, iconInfo.width());
         assertEquals(256, iconInfo.height());
 
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/wuling/v1/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/wuling/v3/preview.webp"));
         assertEquals("image/webp", BrandIcons.header(preview).mimeType());
 
-        Path signed = dir.resolve("wuling-v1.brandpack");
+        Path signed = dir.resolve("wuling-v3.brandpack");
         assertTrue(Files.isRegularFile(signed));
         byte[] signedBytes = Files.readAllBytes(signed);
         assertEquals("50d365f3cdc03364", new JSONObject(new String(signedBytes, StandardCharsets.UTF_8)).getString("kid"));

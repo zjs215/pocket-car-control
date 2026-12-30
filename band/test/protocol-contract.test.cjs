@@ -134,6 +134,7 @@ test('Vela compiled runtime honors shared BandMessage v1 hello, hybrid state, di
   assert.equal(helloReq.type, 'hello')
   assert.equal(helloReq.minPhoneApp, fixtures.meta.minPhoneApp)
   assert.equal(helloReq.bandApp, manifest.versionName)
+  assert.equal(helloReq.screen, 'square')
 
   // 2. Inbound hello-reply triggers status request
   link.receive({ ...fixtures.phoneMessages.helloReply, id: helloReq.id })

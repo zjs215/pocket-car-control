@@ -9,10 +9,14 @@ import org.json.JSONObject;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /** The active parking card is user-entered data, never telemetry or evidence of a vehicle action. */
 record ParkingCard(String floor, String zone, String number, String note, long parkedAt, long remindAt) {
+    private static final String CARD_PREFIX = "card.";
+
     ParkingCard {
         floor = normalize(floor, 5);
         zone = normalize(zone, 4);
@@ -49,10 +53,14 @@ record ParkingCard(String floor, String zone, String number, String note, long p
         return minutes < 60 ? minutes + " 分钟" : minutes / 60 + " 小时 " + minutes % 60 + " 分钟";
     }
 
+    boolean hasReminder() {
+        return remindAt > parkedAt && remindAt < 10_000_000_000_000L;
+    }
+
     JSONObject wire() throws JSONException {
         JSONObject result = new JSONObject().put("spot", spot()).put("at", parkedAt);
         if (!note.isEmpty() && !note.equals(spot())) result.put("note", note);
-        if (remindAt > parkedAt && remindAt < 10_000_000_000_000L) result.put("remindAt", remindAt);
+        if (hasReminder()) result.put("remindAt", remindAt);
         return result;
     }
 
@@ -82,7 +90,20 @@ record ParkingCard(String floor, String zone, String number, String note, long p
     }
 
     static ParkingCard read(Context context, String owner) {
-        return owner == null || owner.isBlank() ? null : decode(prefs(context).getString("card." + owner, ""));
+        return owner == null || owner.isBlank() ? null : decode(prefs(context).getString(CARD_PREFIX + owner, ""));
+    }
+
+    static Map<String, Long> upcoming(Map<String, ?> saved, long now) {
+        Map<String, Long> deadlines = new HashMap<>();
+        saved.forEach((key, value) -> {
+            if (!key.startsWith(CARD_PREFIX) || !(value instanceof String raw)) return;
+            String owner = key.substring(CARD_PREFIX.length());
+            ParkingCard card = decode(raw);
+            if (!owner.isBlank() && card != null && card.hasReminder() && card.remindAt > now) {
+                deadlines.put(owner, card.remindAt);
+            }
+        });
+        return deadlines;
     }
 
     static boolean canEdit(String owner, String active, ParkingCard original, ParkingCard current) {
@@ -92,8 +113,9 @@ record ParkingCard(String floor, String zone, String number, String note, long p
     static void save(Context context, String owner, ParkingCard card) {
         if (owner == null || owner.isBlank()) return;
         SharedPreferences.Editor edit = prefs(context).edit();
-        if (card == null) edit.remove("card." + owner);
-        else edit.putString("card." + owner, card.encode());
+        if (card == null) edit.remove(CARD_PREFIX + owner);
+        else edit.putString(CARD_PREFIX + owner, card.encode());
         edit.apply();
+        ParkingAlarmRecovery.syncEnabled(context);
     }
 }

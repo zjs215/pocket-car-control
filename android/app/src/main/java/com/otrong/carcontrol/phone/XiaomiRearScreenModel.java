@@ -40,6 +40,7 @@ final class XiaomiRearScreenModel {
     static final String KEY_DOUBLE_TAP = "rear.card.doubleTapConfirm";
     static final String KEY_ALLOW_LOCKED = "rear.card.allowWhileLocked";
     static final String KEY_BG_STYLE = "rear.card.bgStyle";
+    static final String KEY_SHOW_BUTTON_BG = "rear.card.showButtonBg";
     static final String KEY_LENS_RING_MODE = "rear.card.lensRingMode";
     static final String KEY_LENS_RING_SCALE = "rear.card.lensRingScale";
     static final String KEY_LENS_RING_OFFSET = "rear.card.lensRingOffset";
@@ -90,7 +91,7 @@ final class XiaomiRearScreenModel {
     static final String QUARK_REAR_UPDATE_FOLDER = "小米背屏官方软件更新包";
 
     static String buildStep4VersionGuideBody() {
-        return "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上）。"
+        return "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x）。"
                 + "背屏软件不是最新版的，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
                 + "』目录下载官方更新包（" + BrandCatalog.QUARK_SHARE_URL + "）。";
     }
@@ -114,12 +115,14 @@ final class XiaomiRearScreenModel {
     static final int LENS_RING_BMP_H_PX = 252;
 
     /** Hardware-verified dual-camera cutout centers & ring radius calibrated on real Xiaomi 17 Pro (904x572) & 17 Pro Max / 18 Pro (976x596). */
-    static final float DEFAULT_LENS_CX_HEIGHT_RATIO = 0.2628f;
-    static final float DEFAULT_LENS_CX_RATIO = 0.1663f;
-    static final float DEFAULT_TOP_LENS_CY_RATIO = 0.2595f;
-    static final float DEFAULT_BOT_LENS_CY_RATIO = 0.7320f;
+    static final float DEFAULT_LENS_CX_HEIGHT_RATIO = 0.2636f;
+    static final float WIDE_REAR_LENS_CX_HEIGHT_RATIO = 0.2548f;
+    static final float DEFAULT_LENS_CX_RATIO = 0.1668f;
+    static final float DEFAULT_TOP_LENS_CY_RATIO = 0.2576f;
+    static final float DEFAULT_BOT_LENS_CY_RATIO = 0.7466f;
     static final float DEFAULT_LENS_RING_RADIUS_H_RATIO = 0.2275f;
     static final float DEFAULT_REAR_DISPLAY_ASPECT = 904f / 572f;
+    static final float MERGED_LEFT_CUTOUT_CX_RATIO = 0.514f;
 
     /** Logical rear display proportions on Xiaomi 17/18 Pro Max (976x596 @ 450dpi = 347x212dp, left 105dp cutout). */
     static final float REAR_TOTAL_WIDTH_DP = 347f;
@@ -354,7 +357,31 @@ final class XiaomiRearScreenModel {
             List<CarAction> preferredSlots,
             LensRingMode lensRingMode,
             LensRingScale lensRingScale,
-            LensRingOffset lensRingOffset) {
+            LensRingOffset lensRingOffset,
+            boolean showButtonBackground) {
+
+        Config(
+                boolean enabled,
+                boolean previewPageEnabled,
+                boolean doubleTapConfirm,
+                boolean allowWhileLocked,
+                BackgroundStyle backgroundStyle,
+                List<CarAction> preferredSlots,
+                LensRingMode lensRingMode,
+                LensRingScale lensRingScale,
+                LensRingOffset lensRingOffset) {
+            this(
+                    enabled,
+                    previewPageEnabled,
+                    doubleTapConfirm,
+                    allowWhileLocked,
+                    backgroundStyle,
+                    preferredSlots,
+                    lensRingMode,
+                    lensRingScale,
+                    lensRingOffset,
+                    true);
+        }
 
         Config(
                 boolean enabled,
@@ -372,7 +399,8 @@ final class XiaomiRearScreenModel {
                     preferredSlots,
                     LensRingMode.AUTO,
                     LensRingScale.STANDARD,
-                    LensRingOffset.CENTER);
+                    LensRingOffset.CENTER,
+                    true);
         }
 
         static final Config DEFAULT = new Config(
@@ -384,7 +412,8 @@ final class XiaomiRearScreenModel {
                 List.of(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK),
                 LensRingMode.AUTO,
                 LensRingScale.STANDARD,
-                LensRingOffset.CENTER);
+                LensRingOffset.CENTER,
+                true);
     }
 
     static void migrateLegacyPreviewPrefIfNeeded(
@@ -417,7 +446,8 @@ final class XiaomiRearScreenModel {
                     Config.DEFAULT.preferredSlots(),
                     Config.DEFAULT.lensRingMode(),
                     Config.DEFAULT.lensRingScale(),
-                    Config.DEFAULT.lensRingOffset());
+                    Config.DEFAULT.lensRingOffset(),
+                    Config.DEFAULT.showButtonBackground());
         }
         if (defaultPreviewPageEnabled) {
             migrateLegacyPreviewPrefIfNeeded(prefs, true);
@@ -432,9 +462,12 @@ final class XiaomiRearScreenModel {
         LensRingMode ringMode = LensRingMode.fromId(prefs.getString(KEY_LENS_RING_MODE, LensRingMode.AUTO.id));
         LensRingScale ringScale = LensRingScale.fromId(prefs.getString(KEY_LENS_RING_SCALE, LensRingScale.STANDARD.id));
         LensRingOffset ringOffset = LensRingOffset.fromId(prefs.getString(KEY_LENS_RING_OFFSET, LensRingOffset.CENTER.id));
+        boolean showButtonBg = prefs.getBoolean(KEY_SHOW_BUTTON_BG, true);
         String rawSlots = prefs.getString(KEY_SLOTS_PREFIX + sanitizeScope(vehicleScopeKey), "");
         List<CarAction> parsed = parseSlotCsv(rawSlots);
-        return new Config(enabled, preview, doubleTap, allowLocked, style, parsed, ringMode, ringScale, ringOffset);
+        return new Config(
+                enabled, preview, doubleTap, allowLocked, style, parsed,
+                ringMode, ringScale, ringOffset, showButtonBg);
     }
 
     static void saveEnabled(SharedPreferences prefs, boolean enabled) {
@@ -461,6 +494,12 @@ final class XiaomiRearScreenModel {
     static void saveBackgroundStyle(SharedPreferences prefs, BackgroundStyle style) {
         if (prefs != null && style != null) {
             prefs.edit().putString(KEY_BG_STYLE, style.id).apply();
+        }
+    }
+
+    static void saveShowButtonBackground(SharedPreferences prefs, boolean showButtonBackground) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_SHOW_BUTTON_BG, showButtonBackground).apply();
         }
     }
 
@@ -542,7 +581,10 @@ final class XiaomiRearScreenModel {
         LensRingScale safeScale = scale == null ? LensRingScale.STANDARD : scale;
         LensRingOffset safeOffset = offset == null ? LensRingOffset.CENTER : offset;
 
-        float topCx = (DEFAULT_LENS_CX_HEIGHT_RATIO * h) / w;
+        float defaultCxHeightRatio = aspect >= 1.61f
+                ? WIDE_REAR_LENS_CX_HEIGHT_RATIO
+                : DEFAULT_LENS_CX_HEIGHT_RATIO;
+        float topCx = (defaultCxHeightRatio * h) / w;
         float topCy = DEFAULT_TOP_LENS_CY_RATIO;
         float botCx = topCx;
         float botCy = DEFAULT_BOT_LENS_CY_RATIO;
@@ -582,9 +624,19 @@ final class XiaomiRearScreenModel {
                         topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
                         botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
                         radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
+                    } else if (rTop[1] > 6) {
+                        // Top cutout has true vertical bounds while bottom safe-inset cutout extends to bottom display edge
+                        topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
+                        float holeDiamPx = topH;
+                        topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
+                        botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
+                        radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
+                        if (rBot[1] > h * 0.48f && rBot[1] + holeDiamPx <= h + 4) {
+                            botCy = (rBot[1] + holeDiamPx * 0.5f) / h;
+                        }
                     } else {
-                        topCx = (rTop[2] * 0.511f) / w;
-                        botCx = (rBot[2] * 0.511f) / w;
+                        topCx = (rTop[2] * MERGED_LEFT_CUTOUT_CX_RATIO) / w;
+                        botCx = (rBot[2] * MERGED_LEFT_CUTOUT_CX_RATIO) / w;
                     }
                 }
             } else if (leftCutouts.size() == 1) {
@@ -600,7 +652,7 @@ final class XiaomiRearScreenModel {
                             radiusH = holeR + 0.013f;
                         }
                     } else {
-                        topCx = (merged[2] * 0.511f) / w;
+                        topCx = (merged[2] * MERGED_LEFT_CUTOUT_CX_RATIO) / w;
                         botCx = topCx;
                     }
                 }
@@ -614,8 +666,8 @@ final class XiaomiRearScreenModel {
 
         topCx = clampFloat(topCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
         botCx = clampFloat(botCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
-        topCy = clampFloat(topCy, radiusH + 0.012f, 0.492f);
-        botCy = clampFloat(botCy, 0.508f, 1.0f - radiusH - 0.012f);
+        topCy = clampFloat(topCy, radiusH + 0.008f, 0.492f);
+        botCy = clampFloat(botCy, 0.508f, 1.0f - radiusH - 0.008f);
 
         return new LensGeometry(topCx, topCy, botCx, botCy, radiusH, aspect);
     }
@@ -793,6 +845,9 @@ final class XiaomiRearScreenModel {
         if (versionCode >= MIN_SUBSCREEN_LIVE_UPDATE_VERSION_CODE) {
             return SubScreenCenterStatus.TRANSITIONAL;
         }
+        if (extractSubScreenMajorVersion(versionName) >= 2) {
+            return SubScreenCenterStatus.READY;
+        }
         int dateStamp = extractSubScreenDateStampYyMmDd(versionName);
         if (dateStamp >= RECOMMENDED_17PRO_DATE_STAMP_YYMMDD) {
             return SubScreenCenterStatus.READY;
@@ -804,6 +859,28 @@ final class XiaomiRearScreenModel {
             return SubScreenCenterStatus.LEGACY_BLOCKED;
         }
         return SubScreenCenterStatus.TRANSITIONAL;
+    }
+
+    static int extractSubScreenMajorVersion(String versionName) {
+        if (versionName == null || versionName.trim().isEmpty()) return -1;
+        String clean = versionName.trim();
+        if (clean.regionMatches(true, 0, "RELEASE-", 0, "RELEASE-".length())) {
+            clean = clean.substring("RELEASE-".length()).trim();
+        }
+        if (clean.startsWith("v") || clean.startsWith("V")) {
+            clean = clean.substring(1).trim();
+        }
+        int dot = clean.indexOf('.');
+        if (dot <= 0) return -1;
+        String head = clean.substring(0, dot);
+        for (int i = 0; i < head.length(); i++) {
+            if (!Character.isDigit(head.charAt(i))) return -1;
+        }
+        try {
+            return Integer.parseInt(head);
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
     }
 
     static int extractSubScreenDateStampYyMmDd(String versionName) {
@@ -1086,6 +1163,13 @@ final class XiaomiRearScreenModel {
         if (!armed || !tile.ready()) return SlotVisualState.DISABLED;
         if (tile.active()) return SlotVisualState.ACTIVE;
         return SlotVisualState.READY_IDLE;
+    }
+
+    static boolean shouldShowSlotBackgroundLayer(
+            SlotVisualState layerState,
+            SlotVisualState activeState,
+            boolean showButtonBackground) {
+        return showButtonBackground && layerState != null && layerState == activeState;
     }
 
     static String formatSlotButtonText(PhoneCockpitCard.TileModel tile, boolean waitingSecondTap) {

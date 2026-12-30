@@ -2,19 +2,19 @@
   "schema": 2,
   "id": "WULING",
   "name": "五菱汽车",
-  "version": 1,
+  "version": 3,
   "minPhoneVersionCode": 203,
-  "officialVersionName": "V8.2.26",
+  "officialVersionName": "V8.2.27",
   "packageName": "com.cloudy.linglingbang",
   "provider": "com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2",
-  "officialVersion": 1956,
+  "officialVersion": 1966,
   "certificate": "1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f",
   "layout": "layout_car_widget_control_4x2",
   "icon": {
-    "path": "wuling/v1/icon.webp",
+    "path": "wuling/v3/icon.webp",
     "sha256": "7711aa13cbbb01a3da9b19deeb77727529d6560211474e3a145274bffdc6786f"
   },
-  "changeNotes": "新增五菱汽车 V8.2.26 4x2/4x5 车控小组件试装适配（需跳官方 App 执行，开启允许跳转后解锁态配合语音或磁贴可用）：支持纯电、混动与燃油电量/油量、续航与更新时间同步，支持车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉与双闪鸣笛九项车控。",
+  "changeNotes": "五菱汽车 v3：新增 V8.2.27 第二套实证控车按钮组（远程启动、双闪鸣笛、快速升温）文案与暖黄/冰蓝色度隔离图标指纹，保留混动/燃油 4x2 油电双进度条回读（需跳官方 App 执行）。",
   "fields": {
     "vehicleName": "tv_car_name",
     "vehicleImage": "iv_image",
@@ -23,9 +23,13 @@
     "electric": "tv_mileage",
     "battery": "tv_battery",
     "electricBars": [
-      "bar_battery"
+      "bar_battery",
+      "bar_battery_mid",
+      "bar_battery_low"
     ],
     "fuelBars": [
+      "bar_phev_fuel",
+      "bar_phev_fuel_low",
       "bar_battery_fuel"
     ],
     "motion": "tv_control_no_data",
@@ -35,6 +39,8 @@
     "profile": "icon_buttons",
     "vehicleContainer": "ll_root",
     "alternateLayout": [
+      "layout_car_widget_control_phev_4x2",
+      "layout_car_widget_control_fuel_4x2",
       "layout_car_widget_control_4x5",
       "layout_car_widget_control_phev_4x5",
       "layout_car_widget_control_fuel_4x5"
@@ -97,6 +103,8 @@
           "已解锁",
           "未上锁",
           "未闭锁",
+          "车门未锁",
+          "未锁车",
           "车锁已开",
           "关车锁",
           "上锁",
@@ -144,6 +152,8 @@
           "尾箱",
           "开尾箱",
           "开尾门",
+          "解锁尾门",
+          "尾门解锁",
           "后备箱已关",
           "尾门已关"
         ],
@@ -236,12 +246,16 @@
         "openLabels": [
           "热车",
           "开启热车",
-          "温暖模式"
+          "温暖模式",
+          "快速升温",
+          "极速升温"
         ],
         "closeLabels": [
           "关热车",
           "关闭热车",
-          "温暖模式已开启"
+          "关闭快速升温",
+          "温暖模式已开启",
+          "快速升温已开启"
         ]
       },
       {

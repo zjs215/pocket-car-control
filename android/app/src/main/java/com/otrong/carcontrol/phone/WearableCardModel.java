@@ -1,8 +1,11 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 /**
  * Pure-Java presentation rules and compact summaries for the streamlined Wearable home card
- * (header status, progressive-disclosure onboarding/alert CTAs, and 2x2 Bento settings grid).
+ * (header status, progressive-disclosure onboarding/alert CTAs, auto-detection transparency,
+ * and 2x2 Bento settings grid).
  */
 final class WearableCardModel {
     private static final String DIAL_BUTTON_PREFIX = "自定义穿戴表盘 · ";
@@ -343,6 +346,100 @@ final class WearableCardModel {
                 huaweiHealthInstalled,
                 huaweiWatchCertConfigured,
                 huaweiSummary);
+    }
+
+    static String autoAwareDeviceTileSummary(WearAutoModeResolver.Resolution resolution,
+                                             WearDeviceMode mode,
+                                             WearVersionTracker.Snapshot wearSnap,
+                                             String latestWearVersion,
+                                             boolean blueOsBound,
+                                             String blueOsSummary,
+                                             boolean zeppBound,
+                                             String zeppSummary,
+                                             boolean hasDetectedUnboundBlueOs) {
+        return autoAwareDeviceTileSummary(resolution, mode, wearSnap, latestWearVersion,
+                blueOsBound, blueOsSummary, zeppBound, zeppSummary, hasDetectedUnboundBlueOs,
+                true, true, "");
+    }
+
+    static String autoAwareDeviceTileSummary(WearAutoModeResolver.Resolution resolution,
+                                             WearDeviceMode mode,
+                                             WearVersionTracker.Snapshot wearSnap,
+                                             String latestWearVersion,
+                                             boolean blueOsBound,
+                                             String blueOsSummary,
+                                             boolean zeppBound,
+                                             String zeppSummary,
+                                             boolean hasDetectedUnboundBlueOs,
+                                             boolean huaweiHealthInstalled,
+                                             boolean huaweiWatchCertConfigured,
+                                             String huaweiSummary) {
+        String base = deviceTileSummary(
+                mode, wearSnap, latestWearVersion, blueOsBound, blueOsSummary,
+                zeppBound, zeppSummary, hasDetectedUnboundBlueOs,
+                huaweiHealthInstalled, huaweiWatchCertConfigured, huaweiSummary);
+        if (resolution == null) return base;
+        String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
+        if (resolution.isAutoDetect()
+                && resolution.unsupportedOnlyPeer() != null
+                && !AppUpdater.isVersion(effectiveVer)) {
+            return "暂不支持表端 · " + resolution.unsupportedOnlyPeer().displayName();
+        }
+        if (resolution.isAutoDetect()
+                && mode != null
+                && mode != WearDeviceMode.AUTO
+                && !base.startsWith("可更新至")
+                && !base.startsWith("已刷入")
+                && !base.startsWith("自动")) {
+            return "自动 · " + base;
+        }
+        return base;
+    }
+
+    static String modeCardSummary(WearAutoModeResolver.Resolution resolution, WearDeviceMode effectiveMode) {
+        WearDeviceMode safeMode = effectiveMode == null ? WearDeviceMode.AUTO : effectiveMode;
+        if (resolution == null || !resolution.isAutoDetect()) {
+            return "手动锁定 · " + safeMode.choiceLabel;
+        }
+        if (resolution.unsupportedOnlyPeer() != null) {
+            return "自动识别 · " + formatUnsupportedPeerNotice(resolution.unsupportedOnlyPeer());
+        }
+        if (safeMode == WearDeviceMode.AUTO) {
+            return "自动识别已开启 · 将根据已连接 / 已配对的穿戴设备与运动健康环境自动匹配唯一通信通道";
+        }
+        String matched = resolution.matchedDeviceLabel();
+        String head = matched.isEmpty()
+                ? ("自动识别 · 已匹配「" + safeMode.shortLabel + "」")
+                : ("自动识别 · 已匹配 " + matched + "（" + safeMode.shortLabel + "）");
+        String reason = resolution.reasonSummary();
+        return reason.isEmpty() ? head : (head + "\n" + reason);
+    }
+
+    static String modeButtonLabel(WearAutoModeResolver.Resolution resolution, WearDeviceMode effectiveMode) {
+        WearDeviceMode safeMode = effectiveMode == null ? WearDeviceMode.AUTO : effectiveMode;
+        if (resolution != null && resolution.isAutoDetect()) {
+            if (safeMode == WearDeviceMode.AUTO) {
+                return "穿戴设备类型 · 自动识别（待匹配）";
+            }
+            return "自动识别 · " + safeMode.shortLabel + "（点击可手动锁定）";
+        }
+        return "手动锁定 · 当前为「" + safeMode.shortLabel + "」（点击可恢复自动）";
+    }
+
+    static String formatUnsupportedPeerNotice(WearAutoModeResolver.Peer unsupportedPeer) {
+        if (unsupportedPeer == null) return "";
+        String name = unsupportedPeer.displayName().isEmpty() ? "当前蓝牙穿戴" : unsupportedPeer.displayName();
+        WearDeviceClassifier.Ecosystem eco = unsupportedPeer.classification().ecosystem();
+        if (eco == WearDeviceClassifier.Ecosystem.UNSUPPORTED_REDMI_WATCH_4) {
+            return "检测到已配对 " + name + "：官方「小米运动健康」未向 Redmi Watch 4 开放第三方跨端通信节点，暂无法建立车控同步；你仍可直接在手机端独立使用原生座舱、控制中心磁贴、语音与无感钥匙。";
+        }
+        return "检测到已配对 " + name + "：该机型属于未开放第三方车控应用的轻智能系统，无需开启穿戴通信，你可直接在手机端独立使用原生座舱、控制中心磁贴、语音与无感钥匙。";
+    }
+
+    static String formatManualSwitchSuggestionText(WearAutoModeResolver.SwitchSuggestion suggestion) {
+        if (suggestion == null) return "";
+        return "检测到已连接「" + suggestion.peerName() + "」，但当前穿戴类型仍手动锁定为「"
+                + suggestion.lockedMode().shortLabel + "」";
     }
 
     static boolean isDeviceTileHighlighted(WearDeviceMode mode,

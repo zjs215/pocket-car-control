@@ -48,6 +48,10 @@ record BrandPack(String id, String name, int version, String packageName, String
     private static final Pattern TIME_PREFIX = Pattern.compile(
             "^(?:(?:车况|最后|上次)?更新(?:于|时间)?[:：]?|今天|updated\\s+(?:on|at|from\\s+vehicle)\\s*|vehicle\\s+updated\\s*) *",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern LEADING_TIME_DASH = Pattern.compile(
+            "^[-–—]\\s*(?=[0-9]|刚刚|最近|近期|昨天|今天|凌晨|上午|早上|中午|下午|傍晚|晚上"
+                    + "|(?:车况|最后|上次)?更新|同步|updated|vehicle\\s+updated|just\\s+now|recently|yesterday)",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern TIME_SUFFIX = Pattern.compile(" *(?:已?从车辆上?同步|更新)$");
     private static final Pattern DATED_SECONDS = Pattern.compile("(.* [0-9]{1,2}:[0-5][0-9]):([0-5][0-9])");
     private static final Pattern EMBEDDED_TIME_CLAUSE = Pattern.compile(
@@ -415,6 +419,10 @@ record BrandPack(String id, String name, int version, String packageName, String
         return List.of(resource(fields, key));
     }
 
+    String firstTimeText(Function<String, String> text) {
+        return firstText(text, times);
+    }
+
     private static String firstText(Function<String, String> text, List<String> keys) {
         for (String key : keys) {
             String v = text.apply(key);
@@ -485,11 +493,25 @@ record BrandPack(String id, String name, int version, String packageName, String
     static final long RELATIVE_HOUR_JITTER_TOLERANCE_MS = 3_660_000L;
     static final long RELATIVE_DAY_JITTER_TOLERANCE_MS = 86_460_000L;
 
+    static String stripLeadingTimeDash(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || isDashPlaceholder(trimmed)) return trimmed;
+        return LEADING_TIME_DASH.matcher(trimmed).replaceFirst("").trim();
+    }
+
+    private static String extractNormalizedStampCandidate(String raw) {
+        String first = stripLeadingTimeDash(raw);
+        String afterPrefix = TIME_PREFIX.matcher(first).replaceFirst("");
+        String afterDash = stripLeadingTimeDash(afterPrefix);
+        return TIME_SUFFIX.matcher(afterDash).replaceFirst("").trim();
+    }
+
     static long relativeTimestampJitterToleranceMs(String label) {
         if (label == null) return 0L;
         String trimmed = label.trim();
         if (trimmed.isEmpty()) return 0L;
-        String stamp = TIME_SUFFIX.matcher(TIME_PREFIX.matcher(trimmed).replaceFirst("")).replaceFirst("").trim();
+        String stamp = extractNormalizedStampCandidate(trimmed);
         if (stamp.isEmpty()) return 0L;
         if (JUST_NOW.matcher(stamp).matches() || MINUTES_AGO.matcher(stamp).matches()) {
             return RELATIVE_MINUTE_JITTER_TOLERANCE_MS;
@@ -527,7 +549,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     }
 
     private NormalizedStamp normalizeTimestamp(String label, long now, ZoneId zone, boolean clock24) {
-        String stamp = TIME_SUFFIX.matcher(TIME_PREFIX.matcher(label.trim()).replaceFirst("")).replaceFirst("").trim();
+        String stamp = extractNormalizedStampCandidate(label);
         int seconds = 0;
         var justNow = JUST_NOW.matcher(stamp);
         var minutesAgo = MINUTES_AGO.matcher(stamp);
@@ -646,6 +668,9 @@ record BrandPack(String id, String name, int version, String packageName, String
                     label = embeddedClause;
                 }
             }
+            if (normalized != null) {
+                label = stripLeadingTimeDash(label);
+            }
         }
         if (normalized == null) return VehicleStatus.EMPTY;
         String stamp = normalized.stamp();
@@ -685,8 +710,32 @@ record BrandPack(String id, String name, int version, String packageName, String
                 fuelDistance = deputyDistance;
             }
         }
-        Integer electricPercent = owner == null ? firstPercent(text, batteries, percent)
-                : readOwnerPercent(text, batteries, owner.batteryUnits());
+        boolean wulingBatteryIsKm = "WULING".equals(id)
+                && "km".equalsIgnoreCase(text.apply("tv_battery_suffix").trim());
+        if (wulingBatteryIsKm) {
+            WidgetReadings.Distance wulingKm = units(text.apply("tv_battery"), "km");
+            if (wulingKm.kilometers() != null) {
+                String wulingLabel = text.apply("tv_battery_label");
+                boolean wulingPhevDual = visible.test("layout_phev_dual_bar")
+                        || visible.test("bar_phev_fuel")
+                        || visible.test("bar_phev_fuel_low")
+                        || wulingLabel.contains("续航")
+                        || wulingLabel.contains("综合");
+                boolean wulingFuelOnly = !wulingPhevDual
+                        && (wulingLabel.contains("油")
+                        || (visible.test("bar_battery_fuel") && !visible.test("bar_battery")));
+                if (wulingPhevDual) {
+                    if (totalDistance.kilometers() == null) totalDistance = wulingKm;
+                } else if (wulingFuelOnly) {
+                    if (fuelDistance.kilometers() == null) fuelDistance = wulingKm;
+                } else if (electricDistance.kilometers() == null) {
+                    electricDistance = wulingKm;
+                }
+            }
+        }
+        Integer electricPercent = wulingBatteryIsKm ? null
+                : (owner == null ? firstPercent(text, batteries, percent)
+                        : readOwnerPercent(text, batteries, owner.batteryUnits()));
         if (owner == null && electricPercent == null) {
             for (String key : batteries) {
                 if (!electrics.contains(key)) continue;

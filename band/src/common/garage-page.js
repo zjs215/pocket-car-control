@@ -7,7 +7,7 @@ import { clearCachedCarImage, createCarImageCacheState, persistCarImageCache, re
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
-import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
+import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses, wireScreenFormFactor } from './layout.js'
 import manifest from '../manifest.json'
 import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
@@ -267,6 +267,9 @@ function totalReading(data, electricPercent, fuelPercent, dial) {
   if (electricKm === '—' && fuelKm !== '—') return { value: fuelKm, unit: '\u00a0km' }
   if (electricPercent !== null && fuelPercent === null && fuelKm === '—') {
     return { value: String(electricPercent), unit: '%' }
+  }
+  if (fuelPercent !== null && electricPercent === null && electricKm === '—' && fuelKm === '—') {
+    return { value: String(fuelPercent), unit: '%' }
   }
   return { value: '—', unit: '\u00a0km' }
 }
@@ -727,6 +730,9 @@ export function createGaragePage(options = {}) {
       const s = this.dialScaleTag
       return s ? (' dial-range-total-' + s) : ''
     },
+    isPureFuelPercentHero() {
+      return this.totalUnit === '%' && this.fuelPercent !== null && this.electricPercent === null
+    },
     dialRoundNameScale() {
       const s = this.dialScaleTag
       if (!s) return ''
@@ -929,6 +935,7 @@ export function createGaragePage(options = {}) {
     this.controlIconsLoading = false
     this.layoutDetected = false
     this.layoutResolved = false
+    this.deviceScreenConfirmed = LITE_ROUND_PAGE
     this.shortRect = false
     this.layoutAssetsExpired = false
     this.layoutReadyTimer = setTimeout(() => {
@@ -1163,8 +1170,9 @@ export function createGaragePage(options = {}) {
   detectLayout() {
     if (this.layoutDetected) return
     this.layoutDetected = true
-    detectDeviceProfile((profile, watchHomeSize, shortRect) => {
+    detectDeviceProfile((profile, watchHomeSize, shortRect, confirmed) => {
       if (this.destroyed) return
+      if (confirmed) this.deviceScreenConfirmed = true
       if (REDIRECT_TO_ROUND && profile === 'circle') {
         let redirected = false
         try {
@@ -1232,7 +1240,7 @@ export function createGaragePage(options = {}) {
   },
 
   canSyncBandDisplay() {
-    return this.layoutProfile === 'rect' || (!LITE && (this.layoutProfile === 'capsule' || this.isCircularProfile()))
+    return this.layoutProfile === 'rect' || this.layoutProfile === 'capsule' || (!LITE && this.isCircularProfile())
   },
 
   updateHomeLayoutReady() {
@@ -1245,7 +1253,6 @@ export function createGaragePage(options = {}) {
   },
 
   isTwoPageShell() {
-    if (LITE && this.layoutProfile === 'capsule') return false
     if (this.isCircularProfile()) return this.circleTwoPage
     return (LITE || this.canSyncBandDisplay()) && this.rectTwoPage
   },
@@ -3269,6 +3276,10 @@ export function createGaragePage(options = {}) {
       request.bandApp = manifest.versionName
       request.minPhoneApp = MIN_PHONE_APP
       if (LITE) request.lite = true
+      if (this.deviceScreenConfirmed) {
+        const screen = wireScreenFormFactor(this.layoutProfile)
+        if (screen) request.screen = screen
+      }
     }
     if (type === 'status' && !LITE && this.canSyncBandDisplay() && this.displayPending
         && this.features && this.features.includes(BAND_DISPLAY_FEATURE)) {

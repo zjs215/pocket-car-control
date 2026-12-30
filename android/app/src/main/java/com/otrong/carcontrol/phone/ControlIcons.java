@@ -77,8 +77,12 @@ final class ControlIcons {
             visible++;
         }
         if (visible == 0 || alphaSum == 0) return null;
-        // Self-contained two-tone badges (e.g. >=12.5% dark glyph on >=12.5% light rounded badge) carry internal contrast.
-        if (darkAlphaSum * 8 >= alphaSum && lightAlphaSum * 8 >= alphaSum) return null;
+        // Self-contained two-tone badges carry internal foreground-vs-disc contrast and must never be
+        // flattened into a single solid ink color (which wipes thin 5%-8% dark glyphs inside >=50% opaque
+        // white circular badges such as Deepal 1.10.7 control buttons into blank discs).
+        if (isSelfContainedTwoToneBadge(visible, pixels.length, alphaSum, darkAlphaSum, lightAlphaSum)) {
+            return null;
+        }
         int avgLum = (int) (lumSum / alphaSum);
         int avgChroma = (int) (chromaSum / alphaSum);
         // Preserve vivid semantic icons (active green/blue/amber/red or >=10% saturated status badge).
@@ -86,6 +90,22 @@ final class ControlIcons {
         if (!themeDay.booleanValue() && avgLum < NIGHT_ADAPT_MAX_LUM) return Integer.valueOf(NIGHT_INK_RGB);
         if (themeDay.booleanValue() && avgLum > DAY_ADAPT_MIN_LUM) return Integer.valueOf(DAY_INK_RGB);
         return null;
+    }
+
+    static boolean isSelfContainedTwoToneBadge(
+            int visiblePixels,
+            int totalPixels,
+            long alphaSum,
+            long darkAlphaSum,
+            long lightAlphaSum) {
+        if (alphaSum <= 0 || totalPixels <= 0) return false;
+        if (darkAlphaSum * 8 >= alphaSum && lightAlphaSum * 8 >= alphaSum) {
+            return true;
+        }
+        // Opaque filled badge disc (>=50% canvas coverage) with a thin contrasting inner line glyph (>=4% ink)
+        return visiblePixels * 2 >= totalPixels
+                && ((lightAlphaSum * 2 >= alphaSum && darkAlphaSum * 25 >= alphaSum)
+                || (darkAlphaSum * 2 >= alphaSum && lightAlphaSum * 25 >= alphaSum));
     }
 
     static Bitmap adaptContrast(Bitmap source, Boolean themeDay) {

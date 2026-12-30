@@ -4,6 +4,7 @@ import com.otrong.carcontrol.appearance.OnlineTheme.Asset;
 import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.WearThemeSync;
 import com.otrong.carcontrol.protocol.WatchFraming;
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -20,7 +21,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                    String bandApp, boolean lite, String vehicleId,
                    WatchSelfUpdateHello watchSelfUpdate,
                    WatchUpdateRequest watchUpdateRequest,
-                   WatchUpdateProgress watchUpdateProgress) {
+                   WatchUpdateProgress watchUpdateProgress,
+                   String screenForm) {
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
     record WatchSelfUpdateHello(int bandCode, String platform, boolean canInstall, boolean wifiOnly) {}
     record WatchUpdateRequest(String mode, String bandApp, int bandCode, long resumeOffset, long targetVersionCode,
@@ -32,10 +34,23 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
                 boolean supportsWaitingUnlock,
                 Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync,
+                String bandApp, boolean lite, String vehicleId,
+                WatchSelfUpdateHello watchSelfUpdate,
+                WatchUpdateRequest watchUpdateRequest,
+                WatchUpdateProgress watchUpdateProgress) {
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck,
+                supportsWaitingUnlock, themeDay, themeAsset, themeSync, bandApp, lite, vehicleId,
+                watchSelfUpdate, watchUpdateRequest, watchUpdateProgress, "");
+    }
+
+    BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
+                String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
+                boolean supportsWaitingUnlock,
+                Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync,
                 String bandApp, boolean lite, String vehicleId) {
         this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck,
                 supportsWaitingUnlock, themeDay, themeAsset, themeSync, bandApp, lite, vehicleId,
-                null, null, null);
+                null, null, null, "");
     }
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
@@ -224,9 +239,11 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 String rawBandApp = input.optString("bandApp", "").trim();
                 String validBandApp = AppUpdater.isVersion(rawBandApp) ? rawBandApp : "";
                 boolean isLite = Boolean.TRUE.equals(input.opt("lite"));
+                String screenForm = WearDeviceClassifier.ScreenFormFactor
+                        .fromWireToken(input.optString("screen", "")).wireToken;
                 WatchSelfUpdateHello suHello = parseWatchSelfUpdateHello(input);
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
-                        false, null, null, null, validBandApp, isLite, "", suHello, null, null);
+                        false, null, null, null, validBandApp, isLite, "", suHello, null, null, screenForm);
             case WATCH_UPDATE_REQUEST_TYPE:
                 String mode = input.optString("mode", "").trim();
                 if (!"query_offer".equals(mode) && !"prepare_and_relay".equals(mode)
@@ -242,7 +259,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 long targetVc = Math.max(0L, input.optLong("targetVersionCode", 0L));
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
                         false, null, null, null, reqBandApp, false, "", null,
-                        new WatchUpdateRequest(mode, reqBandApp, reqCode, resumeOffset, targetVc, updateId, sha, wifiOnly), null);
+                        new WatchUpdateRequest(mode, reqBandApp, reqCode, resumeOffset, targetVc, updateId, sha, wifiOnly), null, "");
             case WATCH_UPDATE_PROGRESS_TYPE:
                 String state = input.optString("state", "").trim();
                 if (!UPDATE_PROGRESS_STATE.matcher(state).matches()) return null;
@@ -256,7 +273,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 long targetCode = Math.max(0L, input.optLong("targetCode", 0L));
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
                         false, null, null, null, "", false, "", null, null,
-                        new WatchUpdateProgress(state, pct, prgCode, canInstall, prgMsg, targetVer, targetCode, updateId));
+                        new WatchUpdateProgress(state, pct, prgCode, canInstall, prgMsg, targetVer, targetCode, updateId), "");
             case "refresh", OPEN_PHONE_FEATURE: return new BandMessage(id, type, null, "", null);
             case SWITCH_VEHICLE_FEATURE, CONFIRM_VEHICLE_SWITCH_FEATURE:
                 String targetVehicleId = input.optString("vehicleId", "").trim();
@@ -370,11 +387,14 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     }
 
     static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {
+        return encodeReply(id, builder, onError, () -> {});
+    }
+
+    static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError, Runnable onFallback) {
         try {
             JSONObject reply = builder.build();
             String text = reply.toString();
             if (fits(text)) return text;
-            // A parking note must not displace a departure warning or control evidence.
             JSONObject reading = reply.optJSONObject("vehicle");
             if (reading != null && reading.has("parking")) {
                 JSONObject parking = reading.optJSONObject("parking");
@@ -423,7 +443,6 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 if (fits(text)) return text;
             }
             if ("LYNKCO".equals(reply.optString("brand"))) {
-                // Preserve the ordered slots and their evidence even when optional metadata is large.
                 for (String field : new String[]{"blocked", "vehicleName"}) {
                     if (reply.remove(field) == null) continue;
                     text = reply.toString();
@@ -455,11 +474,13 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 text = reply.toString();
                 if (fits(text)) return text;
             }
-            return errorReply(id, "too_large");
         } catch (JSONException | RuntimeException invalid) {
+            onFallback.run();
             onError.accept(invalid);
             return errorReply(id, "internal");
         }
+        onFallback.run();
+        return errorReply(id, "too_large");
     }
 
     private static boolean fits(String text) {

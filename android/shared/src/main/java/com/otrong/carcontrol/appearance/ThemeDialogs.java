@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.appearance;
 
+import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -403,10 +405,24 @@ public final class ThemeDialogs {
         heading.setTextColor(colors.ink());
         heading.setTextSize(19.5f);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setAccessibilityHeading(true);
+        markAccessibilityHeading(heading);
         container.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return container;
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private static void markAccessibilityHeading(View view) {
+        if (view != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Api28ViewImpl.setAccessibilityHeading(view, true);
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.P)
+    private static final class Api28ViewImpl {
+        static void setAccessibilityHeading(View view, boolean isHeading) {
+            view.setAccessibilityHeading(isHeading);
+        }
     }
 
     TextView heading(Context context, CharSequence title) {
@@ -415,7 +431,7 @@ public final class ThemeDialogs {
         heading.setTextColor(palette().ink());
         heading.setTextSize(22);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setAccessibilityHeading(true);
+        markAccessibilityHeading(heading);
         heading.setPadding(dp(24), dp(22), dp(24), dp(12));
         return heading;
     }

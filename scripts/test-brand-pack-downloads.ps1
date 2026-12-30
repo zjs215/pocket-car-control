@@ -138,7 +138,7 @@ if (@($previewCatalog.brands).Count -ne $activePacks.Count) {
     throw "Preview catalog brand count ($(@($previewCatalog.brands).Count)) does not match active packs ($($activePacks.Count))."
 }
 $foregroundTag = [regex]::Unescape('\u9700\u8df3\u5b98\u65b9App\uff08\u89e3\u9501/\u8bed\u97f3\uff09')
-foreach ($fgSlug in 'leapmotor', 'chery', 'roewe', 'jetour', 'cheryqq', 'freelander', 'nio') {
+foreach ($fgSlug in 'leapmotor', 'chery', 'roewe', 'jetour', 'cheryqq', 'freelander', 'nio', 'gwm') {
     $fgBrand = @($previewCatalog.brands | Where-Object { $_.id -eq $fgSlug })[0]
     if (!$fgBrand -or ($fgBrand.features -notcontains $foregroundTag)) {
         throw "Foreground-launch brand '$fgSlug' is missing required catalog feature tag '$foregroundTag'."

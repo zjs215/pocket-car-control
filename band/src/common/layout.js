@@ -161,6 +161,12 @@ export function watchHomeClasses(size, profile = 'circle', shortRect = false) {
       result[key] = base + ' ' + target + '-' + tier
     }
   }
+  if (profile === 'capsule') {
+    result.mileagePage += ' watch-mileage-page-capsule'
+    result.heroHeader += ' watch-hero-header-capsule'
+    result.model += ' watch-model-capsule'
+    result.car += ' watch-car-capsule'
+  }
   if (shortRect) result.car += ' watch-car-short'
   if (profile === 'circle' || profile === 'square') result.car += ' watch-car-circle'
   return result
@@ -178,6 +184,12 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
       result[key] = base + ' ' + target + '-tall'
     }
   }
+  if (profile === 'capsule') {
+    result.controlsPage += ' watch-controls-page-capsule'
+    result.grid += ' watch-grid-capsule'
+    result.controlRow += ' watch-control-row-capsule'
+    result.pager += ' watch-pager-capsule'
+  }
   if (shortRect) {
     result.controlsPage += ' watch-controls-page-short'
     result.settingsPill += ' watch-settings-pill-short'
@@ -185,11 +197,19 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
   return result
 }
 
+export function wireScreenFormFactor(profile) {
+  if (profile === 'circle' || profile === 'round') return 'round'
+  if (profile === 'square') return 'square'
+  if (profile === 'rect') return 'rect'
+  if (profile === 'capsule') return 'capsule'
+  return ''
+}
+
 export function detectDeviceProfile(onResolved) {
   try {
     const device = require('@system.device')
     if (!device || typeof device.getInfo !== 'function') {
-      onResolved(DEFAULT_LAYOUT, 'standard')
+      onResolved(DEFAULT_LAYOUT, 'standard', false, false)
       return
     }
     device.getInfo({
@@ -198,11 +218,13 @@ export function detectDeviceProfile(onResolved) {
         const width = Number(info && (info.screenWidth || info.windowWidth))
         const height = Number(info && (info.screenHeight || info.windowHeight))
         const shortRect = profile === 'rect' && width > 0 && height > 0 && (height / width) * 336 < 440
-        onResolved(profile, resolveWatchHomeSize(info), shortRect)
+        const hasInfo = Boolean(info && typeof info === 'object'
+          && (info.screenShape || width > 0 || height > 0))
+        onResolved(profile, resolveWatchHomeSize(info), shortRect, hasInfo)
       },
-      fail: () => onResolved(DEFAULT_LAYOUT, 'standard')
+      fail: () => onResolved(DEFAULT_LAYOUT, 'standard', false, false)
     })
   } catch (_) {
-    onResolved(DEFAULT_LAYOUT, 'standard')
+    onResolved(DEFAULT_LAYOUT, 'standard', false, false)
   }
 }

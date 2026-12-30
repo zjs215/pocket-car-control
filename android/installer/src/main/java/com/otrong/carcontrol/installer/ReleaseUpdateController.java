@@ -26,7 +26,8 @@ import java.util.List;
 /**
  * Coordinates online release update checking (across {@code STABLE} and opt-in {@code PREVIEW}
  * tracks), channel switching with 28dp HyperOS informed-consent bottom sheet, release notes
- * display, self-update, and Android PackageInstaller sessions for the companion phone APK.
+ * display, self-update, Android PackageInstaller sessions for the companion phone APK, and
+ * Quark Netdisk fallback guidance when download or installation times out.
  */
 final class ReleaseUpdateController {
     private static final long UPDATE_INTERVAL_MS = 300_000;
@@ -49,18 +50,21 @@ final class ReleaseUpdateController {
         int accentColor();
         int secondaryColor();
         default void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {}
+        default void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide, String statusMessage) {}
         default void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {}
         default void onPhoneInstalled(UpdateChannel.Channel channel, String releaseTag) {}
         default InstallerUiKit uiKit() { return null; }
         default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
-    private record PreparedPhone(int id, String source, String releaseTag, boolean preview) {}
+    private record PreparedPhone(int id, String source, String releaseTag,
+                                 boolean preview, boolean selfUpdate, int expectedVersionCode) {}
 
     private final Activity activity;
     private final Handler main;
     private final InstallerOperationRunner runner;
     private final Host host;
+    private final Runnable phoneSessionWatchdog = this::onPhoneInstallSessionTimeout;
 
     private TextView updateSourceView;
     private LinearLayout selfUpdatePanel;
@@ -89,6 +93,8 @@ final class ReleaseUpdateController {
     private String phoneSource = "";
     private String phoneReleaseTag = "";
     private boolean phonePreviewSession;
+    private boolean phoneSelfSession;
+    private int phoneExpectedCode;
 
     private final BroadcastReceiver phoneInstallResults = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -151,6 +157,7 @@ final class ReleaseUpdateController {
     }
 
     void unregisterPhoneResults() {
+        main.removeCallbacks(phoneSessionWatchdog);
         activity.unregisterReceiver(phoneInstallResults);
     }
 
@@ -169,7 +176,7 @@ final class ReleaseUpdateController {
             return;
         }
         GitHubRelease.Release release = updates.forTarget(InstallTarget.PHONE);
-        runner.runOperation("正在准备口袋车控", "未能准备口袋车控安装。请重试。", 65, false, operation -> {
+        runner.runOperation("正在准备口袋车控", 65, false, operation -> {
             InstallPackages.Selected selected = host.installPackages().resolve(InstallTarget.PHONE, release, operation::report);
             AppUpdate.Installed installed = PhoneInstall.installedVersion(activity);
             if (installed != null && installed.code() > selected.versionCode()) {
@@ -182,8 +189,14 @@ final class ReleaseUpdateController {
                     PhoneInstall.prepare(activity, selected.bytes()),
                     selected.label(),
                     selected.releaseTag(),
-                    selected.preview());
-        }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()));
+                    selected.preview(),
+                    false,
+                    selected.versionCode());
+        }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()),
+                failure -> handleReleaseOperationFailure(
+                        QuarkSoftPrompt.TimeoutScope.PHONE_APP, failure, "未能准备口袋车控安装。请重试。"),
+                lastStage -> handleReleaseOperationTimeout(
+                        QuarkSoftPrompt.TimeoutScope.PHONE_APP, lastStage));
     }
 
     void updateInstaller(int selfPermissionRequestCode) {
@@ -196,15 +209,43 @@ final class ReleaseUpdateController {
             openInstallPermission(selfPermissionRequestCode);
             return;
         }
-        runner.runOperation("正在下载安装助手新版", "安装助手更新失败。请检查网络或重试。", 90, false, operation -> {
+        runner.runOperation("正在下载安装助手新版", 90, false, operation -> {
             operation.report("正在下载安装助手 v" + asset.displayVersion(), -1);
             GitHubRelease.Download download = GitHubRelease.download(asset);
             operation.report("正在提交给安卓安装程序", -1);
-            return new PreparedPhone(PhoneInstall.prepareSelf(activity, download.bytes()),
+            return new PreparedPhone(
+                    PhoneInstall.prepareSelf(activity, download.bytes()),
                     download.source() + " · v" + asset.displayVersion(),
                     asset.tag(),
-                    asset.isPreview());
-        }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()));
+                    asset.isPreview(),
+                    true,
+                    asset.versionCode());
+        }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()),
+                failure -> handleReleaseOperationFailure(
+                        QuarkSoftPrompt.TimeoutScope.INSTALLER_SELF, failure, "安装助手更新失败。请检查网络或重试。"),
+                lastStage -> handleReleaseOperationTimeout(
+                        QuarkSoftPrompt.TimeoutScope.INSTALLER_SELF, lastStage));
+    }
+
+    private void handleReleaseOperationFailure(QuarkSoftPrompt.TimeoutScope scope,
+                                               Exception failure,
+                                               String fallbackMessage) {
+        String message = InstallerOperationRunner.failureMessage(failure, fallbackMessage);
+        QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(scope, false, "", failure);
+        if (guide != null) {
+            host.onOperationTimeoutQuarkGuide(guide, message);
+        } else {
+            host.setStatus(message);
+        }
+    }
+
+    private void handleReleaseOperationTimeout(QuarkSoftPrompt.TimeoutScope scope, String lastStage) {
+        QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.evaluateTimeoutGuide(scope, true, lastStage, null);
+        if (guide != null) {
+            host.onOperationTimeoutQuarkGuide(guide, guide.statusFallback());
+        } else {
+            host.setStatus("下载或安装响应超时，请稍后重试。");
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -231,17 +272,100 @@ final class ReleaseUpdateController {
         phoneSource = prepared.source();
         phoneReleaseTag = prepared.releaseTag() == null ? "" : prepared.releaseTag();
         phonePreviewSession = prepared.preview();
+        phoneSelfSession = prepared.selfUpdate();
+        phoneExpectedCode = prepared.expectedVersionCode();
         refreshPhoneVersion();
         try {
             PhoneInstall.commit(activity, phoneSession);
             host.setStatus(phoneSource + "\n等待安卓系统确认安装。");
+            schedulePhoneSessionWatchdog();
         } catch (IOException | SecurityException | IllegalStateException failed) {
+            main.removeCallbacks(phoneSessionWatchdog);
             PhoneInstall.abandon(activity, phoneSession);
-            phoneSession = -1;
-            phoneReleaseTag = "";
-            phonePreviewSession = false;
+            clearPendingPhoneSessionState();
             refreshPhoneVersion();
             host.setStatus("安卓安装程序无法打开，请检查安装权限后重试。");
+        }
+    }
+
+    private void schedulePhoneSessionWatchdog() {
+        main.removeCallbacks(phoneSessionWatchdog);
+        main.postDelayed(phoneSessionWatchdog, QuarkSoftPrompt.PHONE_INSTALL_SESSION_TIMEOUT_MS);
+    }
+
+    private void clearPendingPhoneSessionState() {
+        phoneSession = -1;
+        phoneReleaseTag = "";
+        phonePreviewSession = false;
+        phoneSelfSession = false;
+        phoneExpectedCode = 0;
+    }
+
+    void reconcilePendingPhoneSessionOnResume() {
+        if (phoneSession < 0) return;
+        if (checkAndFinalizeIfAlreadyInstalled()) {
+            return;
+        }
+    }
+
+    private boolean checkAndFinalizeIfAlreadyInstalled() {
+        if (phoneSession < 0 || phoneExpectedCode <= 0) return false;
+        AppUpdate.Installed installed = phoneSelfSession
+                ? PhoneInstall.selfVersion(activity)
+                : PhoneInstall.installedVersion(activity);
+        if (installed != null && installed.code() >= phoneExpectedCode) {
+            main.removeCallbacks(phoneSessionWatchdog);
+            String finishedTag = phoneReleaseTag;
+            boolean finishedPreview = phonePreviewSession;
+            boolean finishedSelf = phoneSelfSession;
+            String finishedSource = phoneSource;
+            clearPendingPhoneSessionState();
+            refreshPhoneVersion();
+            if (!finishedSelf) {
+                finalizeSuccessfulPhoneCompanionInstall(finishedSource, finishedPreview, finishedTag);
+            } else {
+                host.setStatus(finishedSource + "\n车控安装助手已完成更新。");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void onPhoneInstallSessionTimeout() {
+        if (activity.isDestroyed() || phoneSession < 0) return;
+        if (checkAndFinalizeIfAlreadyInstalled()) {
+            return;
+        }
+        boolean wasSelf = phoneSelfSession;
+        int abandonedId = phoneSession;
+        clearPendingPhoneSessionState();
+        PhoneInstall.abandon(activity, abandonedId);
+        host.focusPhoneFeedback();
+        refreshPhoneVersion();
+        QuarkSoftPrompt.TimeoutScope scope = wasSelf
+                ? QuarkSoftPrompt.TimeoutScope.INSTALLER_SELF
+                : QuarkSoftPrompt.TimeoutScope.PHONE_APP;
+        QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.buildTimeoutGuide(
+                QuarkSoftPrompt.TimeoutKind.INSTALL_TIMEOUT, scope);
+        if (guide != null) {
+            host.onOperationTimeoutQuarkGuide(guide, guide.statusFallback());
+        }
+    }
+
+    private void finalizeSuccessfulPhoneCompanionInstall(String sourceLabel,
+                                                         boolean finishedPreview,
+                                                         String finishedTag) {
+        host.deviceSettings().edit().putString("target", InstallTarget.PHONE.name()).apply();
+        host.onPhoneInstalled(
+                finishedPreview ? UpdateChannel.Channel.PREVIEW : UpdateChannel.Channel.STABLE,
+                finishedTag);
+        host.setStatus(sourceLabel + "\n口袋车控已安装，可直接打开。");
+        AppUpdate.Installed installed = PhoneInstall.installedVersion(activity);
+        String installedVer = installed == null ? "" : installed.version();
+        QuarkSoftPrompt.Trigger trigger = QuarkSoftPrompt.recordAndEvaluatePhoneInstall(
+                host.deviceSettings(), installedVer, System.currentTimeMillis());
+        if (trigger != null) {
+            host.onQuarkSoftPrompt(trigger);
         }
     }
 
@@ -255,37 +379,44 @@ final class ReleaseUpdateController {
             if (confirm != null && host.isVisible()) {
                 try {
                     activity.startActivity(confirm);
+                    schedulePhoneSessionWatchdog();
                     return;
                 } catch (ActivityNotFoundException | SecurityException ignored) {
                 }
             }
             PhoneInstall.abandon(activity, phoneSession);
         }
+        main.removeCallbacks(phoneSessionWatchdog);
+        String finishedSource = phoneSource;
         String finishedTag = phoneReleaseTag;
         boolean finishedPreview = phonePreviewSession;
-        phoneSession = -1;
-        phoneReleaseTag = "";
-        phonePreviewSession = false;
+        boolean finishedSelf = phoneSelfSession;
+        clearPendingPhoneSessionState();
         host.focusPhoneFeedback();
         refreshPhoneVersion();
         if (state == PackageInstaller.STATUS_SUCCESS) {
-            host.deviceSettings().edit().putString("target", InstallTarget.PHONE.name()).apply();
-            host.onPhoneInstalled(
-                    finishedPreview ? UpdateChannel.Channel.PREVIEW : UpdateChannel.Channel.STABLE,
-                    finishedTag);
-            host.setStatus(phoneSource + "\n口袋车控已安装，可直接打开。");
-            AppUpdate.Installed installed = PhoneInstall.installedVersion(activity);
-            String installedVer = installed == null ? "" : installed.version();
-            QuarkSoftPrompt.Trigger trigger = QuarkSoftPrompt.recordAndEvaluatePhoneInstall(
-                    host.deviceSettings(), installedVer, System.currentTimeMillis());
-            if (trigger != null) {
-                host.onQuarkSoftPrompt(trigger);
+            if (finishedSelf) {
+                host.setStatus(finishedSource + "\n车控安装助手已更新。");
+            } else {
+                finalizeSuccessfulPhoneCompanionInstall(finishedSource, finishedPreview, finishedTag);
             }
         } else if (state == PackageInstaller.STATUS_FAILURE_ABORTED) {
-            host.setStatus("已取消口袋车控安装。");
+            host.setStatus(finishedSelf ? "已取消安装助手更新。" : "已取消口袋车控安装。");
         } else if (state == PackageInstaller.STATUS_FAILURE_CONFLICT) {
-            host.setStatus("安卓系统报告应用冲突，请核对已装口袋车控的安装来源。");
+            host.setStatus("安卓系统报告应用冲突，请核对已装应用的安装来源。");
         } else {
+            String extraMsg = result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            if (QuarkSoftPrompt.isTimeoutMessage(extraMsg)) {
+                QuarkSoftPrompt.TimeoutScope scope = finishedSelf
+                        ? QuarkSoftPrompt.TimeoutScope.INSTALLER_SELF
+                        : QuarkSoftPrompt.TimeoutScope.PHONE_APP;
+                QuarkSoftPrompt.TimeoutGuide guide = QuarkSoftPrompt.buildTimeoutGuide(
+                        QuarkSoftPrompt.TimeoutKind.INSTALL_TIMEOUT, scope);
+                if (guide != null) {
+                    host.onOperationTimeoutQuarkGuide(guide, guide.statusFallback());
+                    return;
+                }
+            }
             host.setStatus("安卓系统未完成安装。请核对安装权限和系统提示后重试。");
         }
     }

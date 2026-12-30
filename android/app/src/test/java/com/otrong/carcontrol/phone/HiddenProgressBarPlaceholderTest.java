@@ -175,14 +175,18 @@ public final class HiddenProgressBarPlaceholderTest {
         PhoneCockpitCard.EnergyBarModel evBar = cockpitModel.energyBars().get(0);
         assertEquals("纯电", evBar.kindLabel());
         assertEquals("145 km", evBar.valueLabel());
-        assertFalse("Unknown electricPercent must hide progress track instead of faking ~50%", evBar.hasPercent());
+        assertFalse("Unknown electricPercent keeps exact hasPercent false instead of faking 50% text", evBar.hasPercent());
         assertEquals(0, evBar.percent());
+        assertTrue(evBar.hasTrack());
+        assertEquals(29, evBar.trackPercent());
 
         PhoneCockpitCard.EnergyBarModel fuelBar = cockpitModel.energyBars().get(1);
         assertEquals("燃油", fuelBar.kindLabel());
         assertEquals("155 km", fuelBar.valueLabel());
-        assertFalse("Unknown fuelPercent must hide progress track instead of faking ~50%", fuelBar.hasPercent());
+        assertFalse("Unknown fuelPercent keeps exact hasPercent false instead of faking 50% text", fuelBar.hasPercent());
         assertEquals(0, fuelBar.percent());
+        assertTrue(fuelBar.hasTrack());
+        assertEquals(19, fuelBar.trackPercent());
 
         assertEquals("300 km", XiaomiRearScreenModel.formatRearHeroLine(cockpitModel));
     }

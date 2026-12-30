@@ -17,7 +17,12 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.concurrent.TimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -1227,5 +1232,80 @@ final class AppUpdater {
     private static String safeReason(IOException error) {
         String message = error == null ? "" : error.getMessage();
         return (message == null || message.isBlank()) ? "网络请求失败" : message;
+    }
+
+    static boolean isTimeoutError(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        String lower = raw.toLowerCase(Locale.ROOT);
+        return lower.contains("超时")
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+                || lower.contains("time out");
+    }
+
+    static boolean isTimeoutException(Throwable error) {
+        if (error == null) return false;
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        return scanTimeoutChain(error, visited, 0);
+    }
+
+    private static boolean scanTimeoutChain(Throwable cur, Set<Throwable> visited, int depth) {
+        if (cur == null || depth > 16 || !visited.add(cur)) return false;
+        if (cur instanceof SocketTimeoutException || cur instanceof TimeoutException) {
+            return true;
+        }
+        if (!(cur instanceof InterruptedException)) {
+            if (cur instanceof InterruptedIOException && isTimeoutError(cur.getMessage())) {
+                return true;
+            }
+            if (isTimeoutError(cur.getMessage())) {
+                return true;
+            }
+        }
+        if (scanTimeoutChain(cur.getCause(), visited, depth + 1)) {
+            return true;
+        }
+        for (Throwable sup : cur.getSuppressed()) {
+            if (scanTimeoutChain(sup, visited, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasSystemInstallTimedOut(boolean awaitingInstallerReturn,
+                                            boolean installerInstalled,
+                                            long startedElapsedMs,
+                                            long nowElapsedMs,
+                                            long timeoutMs) {
+        return awaitingInstallerReturn
+                && !installerInstalled
+                && startedElapsedMs > 0L
+                && timeoutMs > 0L
+                && nowElapsedMs >= startedElapsedMs
+                && (nowElapsedMs - startedElapsedMs) >= timeoutMs;
+    }
+
+    static String formatDownloadFailureTitle(boolean installerApk, boolean timedOut) {
+        if (installerApk) {
+            return timedOut ? "安装助手下载超时" : "安装助手下载未完成";
+        }
+        return timedOut ? "安装包下载超时" : "下载或校验未完成";
+    }
+
+    static String formatDownloadFailureMessage(String reason, boolean installerApk, boolean timedOut) {
+        String clean = (reason == null || reason.trim().isEmpty()) ? "下载或校验未完成" : reason.trim();
+        if (timedOut) {
+            String target = installerApk ? "「车控安装助手」与穿戴全套安装包" : "「口袋车控」全套安装包";
+            return clean + "\n\n当前在线直连响应超时，可直接跳转夸克网盘高速获取最新" + target + "（保存整包后即可直接下载安装）。";
+        }
+        if (installerApk) {
+            return clean + "\n\n你也可以直接跳转夸克网盘获取最新「车控安装助手」与全套离线安装包。";
+        }
+        return clean + "\n\n你也可以跳转夸克网盘或前往官网手动下载最新安装包。";
+    }
+
+    static String formatInstallerSystemInstallTimeoutMessage() {
+        return "系统安装程序长时间未完成「车控安装助手」安装（如遇系统安全守护扫描卡顿或拦截，可直接跳转夸克网盘保存最新 APK 手动点击安装）。";
     }
 }

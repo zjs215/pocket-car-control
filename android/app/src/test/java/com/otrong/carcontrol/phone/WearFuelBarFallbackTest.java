@@ -9,6 +9,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 public final class WearFuelBarFallbackTest {
 
@@ -56,7 +57,7 @@ public final class WearFuelBarFallbackTest {
         assertEquals("Outer ring right blue fuel arc and horizontal bar fallback share 28%",
                 28, ring.secondaryPct());
 
-        // Phone native cockpit card continues hiding unknown fuel % track and never fabricates "28%" text
+        // Phone native cockpit card renders 28% estimated fuel progress track (1:1 with watch) while keeping text pure "225 km"
         PhoneCockpitCard.Model cockpit = PhoneCockpitCard.compileModel(
                 BrandConfig.GALAXY,
                 "深蓝L07",
@@ -68,7 +69,14 @@ public final class WearFuelBarFallbackTest {
                 true);
         assertEquals("350", cockpit.heroNumber());
         assertEquals(2, cockpit.energyBars().size());
+        assertTrue(cockpit.energyBars().get(0).hasPercent());
+        assertTrue(cockpit.energyBars().get(0).hasTrack());
+        assertEquals(53, cockpit.energyBars().get(0).trackPercent());
         assertEquals("225 km", cockpit.energyBars().get(1).valueLabel());
-        assertFalse(cockpit.energyBars().get(1).hasPercent());
+        assertFalse("Exact fuelPercent remains absent so rear-screen/text never fabricates 28%",
+                cockpit.energyBars().get(1).hasPercent());
+        assertTrue("Phone cockpit fuel track must render proportional 28% fill matching watch #616",
+                cockpit.energyBars().get(1).hasTrack());
+        assertEquals(28, cockpit.energyBars().get(1).trackPercent());
     }
 }

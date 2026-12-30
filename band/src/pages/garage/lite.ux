@@ -9,7 +9,7 @@
             <text class="{{ ui.motion }}" if="{{ hasDisplayMotion }}">{{ motion }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
-            <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">总续航: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
+            <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">{{ isPureFuelPercentHero ? '当前油量: ' : (totalUnit === '%' ? '当前电量: ' : '总续航: ') }}</span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
             <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
                 <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -187,15 +187,15 @@
       </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (squareBandDial.perimeterEnabled ? ' watch-mileage-sb-clear' : ' watch-mileage-page-classic') }}" @click="onBackdropAbsorb">
-          <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
-            <div class="{{ 'watch-connection-row' + (squareBandDial.perimeterEnabled ? ' watch-connection-row-sb-center' : (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '')) }}">
+          <div class="{{ 'watch-home-top' + (hasRealCarImage ? ' watch-home-top-with-car' : ' watch-home-top-no-car') }}">
+            <div class="{{ 'watch-connection-row' + ((layoutProfile === 'capsule' || squareBandDial.perimeterEnabled) ? ' watch-connection-row-sb-center' : (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '')) }}">
               <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' && !squareBandDial.perimeterEnabled }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
-            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
+            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? ' watch-hero-header-with-car' : ' watch-hero-header-no-car') }}">
               <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' || squareBandDial.perimeterEnabled }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
@@ -209,7 +209,7 @@
                   <text class="{{ 'sb-pill-text ' + squareBandDial.badgeSecondaryClass }}" show="{{ !!squareBandDial.badgeSecondaryText }}">{{ squareBandDial.badgeSecondaryText }}</text>
                 </div>
               </div>
-              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
+              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? ' watch-energy-summary-with-car' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -460,8 +460,13 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 
   .watch-home-top {
   width: 100%;
+  padding-top: 0px;
   flex-direction: column;
   align-items: center;
+}
+
+  .watch-home-top-with-car {
+  padding-top: 0px;
 }
 
   .watch-home-top-no-car {
@@ -495,6 +500,7 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   .watch-connection-row {
   width: 100%;
   height: 22px;
+  margin-bottom: 0px;
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
@@ -586,6 +592,7 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 
   .watch-home-footer {
   width: 100%;
+  padding-bottom: 0px;
   flex-direction: column;
   align-items: center;
 }
@@ -621,6 +628,14 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   padding-right: 16px;
 }
 
+  .watch-mileage-page-capsule {
+  padding: 28px 22px 26px;
+}
+
+  .watch-model-capsule {
+  max-width: 236px;
+}
+
   .watch-hero-unit-tall, .watch-hero-unit-ghost-tall {
   font-size: 19px;
   padding-bottom: 9px;
@@ -654,9 +669,24 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   margin-top: 8px;
 }
 
+  .watch-car-capsule {
+  width: 272px;
+  margin-top: 28px;
+}
+
   .watch-car-short {
   height: 120px;
   margin-top: 8px;
+}
+
+  .watch-hero-header-with-car {
+  margin-top: 0px;
+  justify-content: flex-start;
+}
+
+  .watch-hero-header-capsule {
+  width: 272px;
+  margin-top: 14px;
 }
 
   .watch-hero-header-no-car {
@@ -670,6 +700,10 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 
   .watch-hero-tall-no-car {
   font-size: 66px;
+}
+
+  .watch-energy-summary-with-car {
+  margin-top: 3px;
 }
 
   .watch-energy-summary-no-car {
@@ -699,6 +733,25 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   .watch-control-row-tall {
   width: 300px;
   margin-top: 8px;
+}
+
+  .watch-controls-page-capsule {
+  padding: 32px 24px 32px;
+}
+
+  .watch-grid-capsule {
+  width: 272px;
+  margin-top: 26px;
+}
+
+  .watch-control-row-capsule {
+  width: 272px;
+  margin-top: 10px;
+}
+
+  .watch-pager-capsule {
+  right: 18px;
+  top: 396px;
 }
 
   .watch-cell-single {

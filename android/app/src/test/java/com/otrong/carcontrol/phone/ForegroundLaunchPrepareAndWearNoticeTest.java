@@ -12,9 +12,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Pure Java 8 regression suite for FB-261228-GBSS:
+ * Pure Java 8 regression suite for FB-261228-GBSS & Issue #571:
  * 1. Early prepare-stage foreground launch interception when "允许跳转官方 App 执行" is disabled;
- * 2. Explicit "未发送：" wearable blocked hint without ever bypassing the user permission toggle.
+ * 2. Explicit "未发送：" wearable blocked hint with full prerequisite guidance without bypassing
+ *    the user permission toggle.
  */
 public final class ForegroundLaunchPrepareAndWearNoticeTest {
 
@@ -26,15 +27,21 @@ public final class ForegroundLaunchPrepareAndWearNoticeTest {
         // 1. Toggle OFF (default): pre-blocked at prepare (even before direction resolution / refreshLi)
         String wearPreRefreshLock = ForegroundLaunchPolicy.prepareBlockedHint(
                 baojun, CarAction.LOCK, ControlDirection.LOCK, false, false, baojun.appName, true);
-        assertEquals("未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」", wearPreRefreshLock);
+        assertEquals(
+                "未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）",
+                wearPreRefreshLock);
 
         String wearStatelessFind = ForegroundLaunchPolicy.prepareBlockedHint(
                 baojun, CarAction.FIND, null, false, false, baojun.appName, true);
-        assertEquals("未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」", wearStatelessFind);
+        assertEquals(
+                "未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）",
+                wearStatelessFind);
 
         String phonePreBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 baojun, CarAction.CLIMATE, ControlDirection.OPEN, false, baojun.appName);
-        assertEquals("该操作会跳转宝骏汽车+前台执行，请在授权确认中开启「允许跳转官方 App 执行」", phonePreBlock);
+        assertEquals(
+                "该操作会跳转宝骏汽车+前台执行，请在「授权确认」开启「允许跳转官方 App 执行」（如需锁屏息屏跳转，请同时安装并启动 Shizuku 服务、完成 ADB 授权并开启「Shizuku 增强模式」）",
+                phonePreBlock);
 
         // 2. Toggle ON: prepare proceeds normally without pre-blocking (security gate respected, not bypassed)
         assertEquals("", ForegroundLaunchPolicy.prepareBlockedHint(
@@ -78,15 +85,18 @@ public final class ForegroundLaunchPrepareAndWearNoticeTest {
                 hybrid, CarAction.CLIMATE, ControlDirection.OPEN, false, false, hybrid.appName, true));
 
         // Foreground-required LOCK(unlock) or action-level FIND -> pre-blocked at prepare when toggle is OFF
-        assertEquals("未发送：需跳极狐执行，请在手机开启「允许跳转官方 App 执行」",
+        assertEquals(
+                "未发送：需跳极狐执行，请在手机开启「允许跳转官方 App 执行」（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）",
                 ForegroundLaunchPolicy.prepareBlockedHint(
                         hybrid, CarAction.LOCK, ControlDirection.UNLOCK, false, false, hybrid.appName, true));
-        assertEquals("未发送：需跳极狐执行，请在手机开启「允许跳转官方 App 执行」",
+        assertEquals(
+                "未发送：需跳极狐执行，请在手机开启「允许跳转官方 App 执行」（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）",
                 ForegroundLaunchPolicy.prepareBlockedHint(
                         hybrid, CarAction.FIND, null, false, false, hybrid.appName, true));
 
         // Conservative fallback after target resolution when direction is still unknown on a direction-gated slot
-        assertEquals("未发送：需跳极狐执行，请在手机开启「允许跳转官方 App 执行」",
+        assertEquals(
+                "未发送：需跳极狐执行，请在手机开启「允许跳转官方 App 执行」（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）",
                 ForegroundLaunchPolicy.prepareBlockedHint(
                         hybrid, CarAction.LOCK, null, true, false, hybrid.appName, true));
 
@@ -99,7 +109,8 @@ public final class ForegroundLaunchPrepareAndWearNoticeTest {
 
     @Test
     public void wearBlockedHintAndActionRouterPrepareGuardsRemainWired() throws Exception {
-        assertEquals("未发送：需跳官方 App执行，请在手机开启「允许跳转官方 App 执行」",
+        assertEquals(
+                "未发送：需跳官方 App执行，请在手机开启「允许跳转官方 App 执行」（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）",
                 ForegroundLaunchPolicy.wearBlockedHint(ForegroundLaunchPolicy.Readiness.DISABLED, ""));
         assertEquals("", ForegroundLaunchPolicy.wearBlockedHint(ForegroundLaunchPolicy.Readiness.READY, "宝骏汽车+"));
         assertEquals("", ForegroundLaunchPolicy.wearBlockedHint(ForegroundLaunchPolicy.Readiness.SCREEN_OFF, "宝骏汽车+"));
@@ -108,13 +119,13 @@ public final class ForegroundLaunchPrepareAndWearNoticeTest {
         String routerSrc = readPhoneSource("ActionRouter.java");
         assertTrue(routerSrc.contains("ForegroundLaunchPolicy.prepareBlockedHint(\n"
                 + "                app.brand, request.action(), request.direction(), false,\n"
-                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true)"));
+                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot())"));
         assertTrue(routerSrc.contains("ForegroundLaunchPolicy.prepareBlockedHint(\n"
                 + "                app.brand, request.action(), target.direction(), true,\n"
-                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true)"));
+                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot())"));
         assertTrue(routerSrc.contains("authorized.entry() == LegacyEntry.WEAR\n"
-                + "                        ? ForegroundLaunchPolicy.wearBlockedHint(readiness, externalCarApp())\n"
-                + "                        : ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp())"));
+                + "                        ? ForegroundLaunchPolicy.wearBlockedHint(readiness, externalCarApp(), shizuku)\n"
+                + "                        : ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp(), shizuku)"));
     }
 
     private static JSONObject loadBrandPackJson(String fileName) throws Exception {

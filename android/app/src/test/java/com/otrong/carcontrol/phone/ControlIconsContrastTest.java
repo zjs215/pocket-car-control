@@ -32,7 +32,7 @@ public final class ControlIconsContrastTest {
         // Ninebot cool slate-navy monochrome glyph (#34415A, lum ~65, chroma 38 > legacy 24 cap)
         int[] coolSlateDarkIcon = new int[100];
         Arrays.fill(coolSlateDarkIcon, 0, 28, (255 << 24) | 0x34415A);
-        // Subtle 7% light anti-aliased edge halo must NOT falsely trigger the two-tone badge skip
+        // Subtle 7% light anti-aliased edge halo on a 30%-coverage transparent line icon must still adapt
         Arrays.fill(coolSlateDarkIcon, 28, 30, (255 << 24) | 0xC8D0DC);
         assertEquals(
                 Integer.valueOf(ControlIcons.NIGHT_INK_RGB),
@@ -51,7 +51,7 @@ public final class ControlIconsContrastTest {
     }
 
     @Test
-    public void preservesVividSemanticColorsStatusDotsAndGenuineTwoToneBadges() {
+    public void preservesVividSemanticColorsStatusDotsAndDeepalThinGlyphFilledBadges() {
         // Ninebot active green lock/power icon (#18C93E) stays untouched
         int[] vividGreen = new int[100];
         Arrays.fill(vividGreen, 0, 30, (255 << 24) | 0x18C93E);
@@ -71,5 +71,20 @@ public final class ControlIconsContrastTest {
         Arrays.fill(twoToneBadge, 80, 100, (255 << 24) | 0x1A1E24);
         assertNull(ControlIcons.targetInkRgb(twoToneBadge, Boolean.FALSE));
         assertNull(ControlIcons.targetInkRgb(twoToneBadge, Boolean.TRUE));
+
+        // Deepal 1.10.7 control icons (FB-261229-5YTV / YMJV: 48x48=2304px, 1764..1844px white disc ~76.5%
+        // with a thin 5.19%..7.92% dark #1F1F1F glyph inside) must NEVER be flattened to a blank solid circle!
+        int[] deepalThinDarkOnWhiteBadge = new int[2304];
+        Arrays.fill(deepalThinDarkOnWhiteBadge, 0, 1672, (255 << 24) | 0xFFFFFF);
+        Arrays.fill(deepalThinDarkOnWhiteBadge, 1672, 1764, (255 << 24) | 0x1F1F1F);
+        assertNull(ControlIcons.targetInkRgb(deepalThinDarkOnWhiteBadge, Boolean.FALSE));
+        assertNull(ControlIcons.targetInkRgb(deepalThinDarkOnWhiteBadge, Boolean.TRUE));
+
+        // Symmetric filled dark badge (~76% canvas) with thin 5.2% white inner glyph also stays untouched
+        int[] thinWhiteOnDarkBadge = new int[2304];
+        Arrays.fill(thinWhiteOnDarkBadge, 0, 1672, (255 << 24) | 0x1E2228);
+        Arrays.fill(thinWhiteOnDarkBadge, 1672, 1764, (255 << 24) | 0xF5F7FA);
+        assertNull(ControlIcons.targetInkRgb(thinWhiteOnDarkBadge, Boolean.FALSE));
+        assertNull(ControlIcons.targetInkRgb(thinWhiteOnDarkBadge, Boolean.TRUE));
     }
 }

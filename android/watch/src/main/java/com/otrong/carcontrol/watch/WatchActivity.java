@@ -94,6 +94,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private WatchShortcuts.ParsedRequest pendingShortcutRequest;
     private long pendingShortcutDeadlineMs;
     private boolean twoPageMode = true;
+    private String screenFormFactor = "round";
     private String localTextScale = WatchProtocol.SCALE_AUTO;
     private Object backInvokedCallback;
     private boolean backCallbackRegistered;
@@ -322,6 +323,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         localTextScale = WatchProtocol.normalizeLocalTextScale(prefs.getString(TEXT_SCALE_KEY, WatchProtocol.SCALE_AUTO));
         boolean roundScreen = getResources().getConfiguration().isScreenRound();
         DisplayMetrics dm = getResources().getDisplayMetrics();
+        screenFormFactor = WatchProtocol.resolveScreenFormFactor(roundScreen, dm.widthPixels, dm.heightPixels);
         int controlColumns = WatchProtocol.controlColumns(roundScreen, dm.widthPixels, dm.heightPixels);
         boolean narrowScreen = !roundScreen && dm.heightPixels >= dm.widthPixels * 1.8f;
         int diameterPx = Math.min(dm.widthPixels, dm.heightPixels);
@@ -938,7 +940,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     ? WatchProtocol.buildVehicleSwitchRequest(id, type, token)
                     : "hello".equals(type)
                     ? WatchProtocol.buildHelloRequest(id, BuildConfig.VERSION_NAME,
-                            BuildConfig.VERSION_CODE, WatchSelfInstaller.canInstallPackages(this))
+                            BuildConfig.VERSION_CODE, WatchSelfInstaller.canInstallPackages(this),
+                            screenFormFactor)
                     : WatchProtocol.buildRequest(id, type, action, token, direction, BuildConfig.VERSION_NAME);
             if ("hello".equals(type) && selfUpdater != null) {
                 request.getJSONObject("selfUpdate").put("transferMode", selfUpdater.mode().name());

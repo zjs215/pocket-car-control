@@ -12,6 +12,9 @@ final class CompanionBridge {
     static final String TAB_WEARABLE = "wearable";
     static final String TAB_PHONE = "phone";
     static final String EXTRA_WEAR_MODE_HINT = "com.otrong.carcontrol.installer.EXTRA_WEAR_MODE_HINT";
+    static final String EXTRA_DETECTED_PROFILE_KEY = "com.otrong.carcontrol.installer.EXTRA_DETECTED_PROFILE_KEY";
+    static final String EXTRA_DETECTED_BT_ADDRESS = "com.otrong.carcontrol.installer.EXTRA_DETECTED_BT_ADDRESS";
+    static final String EXTRA_DETECTED_BT_NAME = "com.otrong.carcontrol.installer.EXTRA_DETECTED_BT_NAME";
     static final String HINT_VELA = "vela";
     static final String HINT_ANDROID_WATCH = "android_watch";
     static final String HINT_AUTO = "auto";
@@ -45,7 +48,18 @@ final class CompanionBridge {
                          String wearModeHint,
                          boolean fromCompanion,
                          Boolean companionReady,
-                         String companionBrand) {}
+                         String companionBrand,
+                         String detectedProfileKey,
+                         String detectedBtAddress,
+                         String detectedBtName) {
+        LaunchRequest(TargetTab targetTab,
+                      String wearModeHint,
+                      boolean fromCompanion,
+                      Boolean companionReady,
+                      String companionBrand) {
+            this(targetTab, wearModeHint, fromCompanion, companionReady, companionBrand, "", "", "");
+        }
+    }
 
     record PhoneReadiness(ReadinessState state,
                           String installedLabel,
@@ -64,7 +78,12 @@ final class CompanionBridge {
         boolean hasReady = intent.hasExtra(EXTRA_COMPANION_READY);
         boolean ready = hasReady && intent.getBooleanExtra(EXTRA_COMPANION_READY, false);
         String brand = intent.getStringExtra(EXTRA_COMPANION_BRAND);
-        return parseLaunchRequest(tab, hint, fromCompanion, hasReady, ready, brand);
+        String detectedProfile = intent.getStringExtra(EXTRA_DETECTED_PROFILE_KEY);
+        String detectedAddress = intent.getStringExtra(EXTRA_DETECTED_BT_ADDRESS);
+        String detectedName = intent.getStringExtra(EXTRA_DETECTED_BT_NAME);
+        return parseLaunchRequest(
+                tab, hint, fromCompanion, hasReady, ready, brand,
+                detectedProfile, detectedAddress, detectedName);
     }
 
     static LaunchRequest parseLaunchRequest(String tabExtra,
@@ -73,6 +92,20 @@ final class CompanionBridge {
                                             boolean hasCompanionReady,
                                             boolean companionReady,
                                             String companionBrand) {
+        return parseLaunchRequest(
+                tabExtra, wearModeHint, fromCompanion, hasCompanionReady, companionReady, companionBrand,
+                "", "", "");
+    }
+
+    static LaunchRequest parseLaunchRequest(String tabExtra,
+                                            String wearModeHint,
+                                            boolean fromCompanion,
+                                            boolean hasCompanionReady,
+                                            boolean companionReady,
+                                            String companionBrand,
+                                            String detectedProfileKey,
+                                            String detectedBtAddress,
+                                            String detectedBtName) {
         TargetTab tab = TargetTab.DEFAULT;
         if (TAB_WEARABLE.equalsIgnoreCase(tabExtra == null ? "" : tabExtra.trim())) {
             tab = TargetTab.WEARABLE;
@@ -84,7 +117,10 @@ final class CompanionBridge {
         String hint = wearModeHint == null ? "" : wearModeHint.trim();
         Boolean ready = hasCompanionReady ? Boolean.valueOf(companionReady) : null;
         String brand = companionBrand == null ? "" : companionBrand.trim();
-        return new LaunchRequest(tab, hint, fromCompanion, ready, brand);
+        String profileKey = detectedProfileKey == null ? "" : detectedProfileKey.trim();
+        String btAddress = WearableLog.address(detectedBtAddress);
+        String btName = detectedBtName == null ? "" : detectedBtName.trim();
+        return new LaunchRequest(tab, hint, fromCompanion, ready, brand, profileKey, btAddress, btName);
     }
 
     static void consumeLaunchExtras(Intent intent) {
@@ -92,6 +128,24 @@ final class CompanionBridge {
         intent.removeExtra(EXTRA_TARGET_TAB);
         intent.removeExtra(EXTRA_WEAR_MODE_HINT);
         intent.removeExtra(EXTRA_FROM_COMPANION);
+        intent.removeExtra(EXTRA_DETECTED_PROFILE_KEY);
+        intent.removeExtra(EXTRA_DETECTED_BT_ADDRESS);
+        intent.removeExtra(EXTRA_DETECTED_BT_NAME);
+    }
+
+    static WearableProfile resolveProfileForLaunch(LaunchRequest req,
+                                                   WearableProfile currentProfile,
+                                                   WearableProfile rememberedRpkProfile) {
+        if (req != null && !req.detectedProfileKey().isEmpty()) {
+            WearableProfile explicit = WearableProfile.known(req.detectedProfileKey());
+            if (explicit != null) {
+                return explicit;
+            }
+        }
+        return resolveProfileForHint(
+                req == null ? "" : req.wearModeHint(),
+                currentProfile,
+                rememberedRpkProfile);
     }
 
     static WearableProfile resolveProfileForHint(String wearModeHint,

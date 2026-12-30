@@ -45,6 +45,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private final WidgetIcons icons = new WidgetIcons(BRAND);
     private boolean requireOfficial;
     private boolean parkingSmoke;
+    private String ledgerSmoke;
     private Bundle themeSmoke;
     private boolean cacheSmoke;
     private boolean tileIconsSmoke;
@@ -52,6 +53,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private boolean liveSmoke;
     private boolean keyPanelSmoke;
     private boolean pocketDetectorSmoke;
+    private String jumpSmoke;
     private boolean widgetClickSmoke;
     private boolean wakeSmoke;
     private boolean wakeCallbacks;
@@ -61,6 +63,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        jumpSmoke = arguments == null ? null : arguments.getString("jumpSmoke");
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
         cacheSmoke = arguments != null && "true".equals(arguments.getString("wearCache"));
         tileIconsSmoke = arguments != null && "true".equals(arguments.getString("tileIcons"));
@@ -76,18 +79,41 @@ public final class LynkCardInstrumentation extends Instrumentation {
         brandPackPath = arguments == null ? null : arguments.getString("brandPackPath");
         if (arguments != null && arguments.containsKey("theme")) themeSmoke = arguments;
         parkingSmoke = arguments != null && "true".equals(arguments.getString("parking"));
+        ledgerSmoke = arguments == null ? null : arguments.getString("ledger");
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
+        if (jumpSmoke != null) {
+            try {
+                result.putString("stream", "\n" + JumpDisplaySmoke.exercise(this, jumpSmoke) + "\n");
+                finish(Activity.RESULT_OK, result);
+            } catch (Throwable failure) {
+                result.putString("stream", "\nFAIL jump smoke " + failure + "\n");
+                finish(Activity.RESULT_CANCELED, result);
+            }
+            return;
+        }
+        if ("true".equals(ledgerSmoke) || "benchmark".equals(ledgerSmoke)) {
+            try {
+                String measurements = LedgerSummarySmoke.run(getTargetContext(), "benchmark".equals(ledgerSmoke));
+                result.putString("stream", "\nPASS ledger home and monthly summaries\n" + measurements);
+                finish(Activity.RESULT_OK, result);
+            } catch (Throwable failure) {
+                result.putString("stream", "\nFAIL ledger " + failure + "\n");
+                finish(Activity.RESULT_CANCELED, result);
+            }
+            return;
+        }
         if (parkingSmoke) {
             try {
                 ParkingSmoke.run(getTargetContext());
-                result.putString("stream", "\nPASS offline parking OCR and camera cleanup\n");
+                ParkingCheckoutSmoke.run(getTargetContext());
+                result.putString("stream", "\nPASS offline parking OCR and camera cleanup, parking checkout\n");
                 finish(Activity.RESULT_OK, result);
             } catch (Throwable failure) {
-                result.putString("stream", "\nFAIL parking OCR " + failure + "\n");
+                result.putString("stream", "\nFAIL parking " + failure + "\n");
                 finish(Activity.RESULT_CANCELED, result);
             }
             return;

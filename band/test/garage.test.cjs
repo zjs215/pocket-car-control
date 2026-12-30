@@ -1980,7 +1980,8 @@ test('Geely has its own vehicle cache and presents its official confirmation', (
   link.reply({ brand: 'GEELY', vehicle: { fuelPercent: 52, updatedAt: 1700000000000 },
     mapped: ['find', 'lynk_window'], available: ['find', 'lynk_window'], phoneConfirmation: true })
   assert.equal(link.page.brand, 'GEELY')
-  assert.equal(link.page.total, '—')
+  assert.equal(link.page.total, '52')
+  assert.equal(link.page.totalUnit, '%')
   assert.equal(link.page.carImageHash, '')
   assert.deepEqual(Array.from(link.page.mapped), ['find'])
   assert.match(link.page.controlNotice, /吉利汽车/)

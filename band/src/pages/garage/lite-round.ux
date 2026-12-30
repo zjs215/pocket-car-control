@@ -11,17 +11,17 @@
             <text class="round-ring-badge" style="color: {{ outerRing.badgeColor }}">{{ outerRing.badgeText }}</text>
           </div>
         </stack>
-        <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') + (outerRing.enabled ? ' round-dial-ring-inset' : '') }}" @click="onBackdropAbsorb">
-        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
+        <div class="{{ 'round-dial' + (hasRealCarImage ? ' round-dial-with-car' : ' round-dial-no-car') + (outerRing.enabled ? ' round-dial-ring-inset' : '') }}" @click="onBackdropAbsorb">
+        <text class="{{ 'round-name' + (hasRealCarImage ? ' round-name-with-car' : ' round-name-no-car') + dialRoundNameScale }}" if="{{ !!vehicleTitleDisplay }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-        <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
-          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+        <div class="{{ 'round-summary' + (hasRealCarImage ? ' round-summary-with-car' : ' round-summary-no-car') }}">
+          <text class="{{ 'round-total' + (hasRealCarImage ? ' round-total-with-car' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
           <div class="round-motion-group" if="{{ hasDisplayMotion }}">
             <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
             <text class="round-motion">{{ motion }}</text>
           </div>
         </div>
-        <div class="{{ 'round-energy' + (hasRealCarImage ? '' : ' round-energy-no-car') }}" if="{{ rangeBreakdown.length }}">
+        <div class="{{ 'round-energy' + (hasRealCarImage ? ' round-energy-with-car' : ' round-energy-no-car') }}" if="{{ rangeBreakdown.length }}">
           <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
             <div class="round-energy-reading">
               <image class="round-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -32,16 +32,16 @@
             </div>
           </div>
         </div>
-        <div class="{{ 'round-meta' + (hasRealCarImage ? '' : ' round-meta-no-car') }}">
+        <div class="{{ 'round-meta' + (hasRealCarImage ? ' round-meta-with-car' : ' round-meta-no-car') }}">
           <div class="round-refresh" @click="refresh">
             <image class="round-icon" src="/common/images/refresh.png"></image>
             <text class="round-meta-text">{{ refreshText }}</text>
           </div>
           <text class="round-meta-text round-mode" @click="refresh">{{ modeLabel }}</text>
         </div>
-        <div class="{{ 'round-grid' + (hasRealCarImage ? '' : ' round-grid-no-car') }}" if="{{ !isOrbitalRoundDock }}">
-          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-            <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+        <div class="{{ 'round-grid' + (hasRealCarImage ? ' round-grid-with-car' : ' round-grid-no-car') }}" if="{{ !isOrbitalRoundDock }}">
+          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? ' round-row-with-car' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+            <div class="{{ 'round-tile' + (hasRealCarImage ? ' round-tile-with-car' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
               <text class="{{ 'watch-cell-label round-tile-label' + dialRoundTileScale + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
               <text class="watch-cell-hint round-tile-hint" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
@@ -76,21 +76,21 @@
       </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (outerRing.enabled ? ' watch-mileage-ring-clear watch-mileage-ring-inset' : ' watch-mileage-page-classic') }}" @click="onBackdropAbsorb">
-          <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
+          <div class="{{ 'watch-home-top' + (hasRealCarImage ? ' watch-home-top-with-car' : ' watch-home-top-no-car') }}">
             <div class="watch-connection-row watch-connection-row-circle">
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
-            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-              <text class="{{ watchHomeUi.model + dialWatchModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
+            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? ' watch-hero-header-with-car' : ' watch-hero-header-no-car') }}">
+              <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ !!vehicleTitleDisplay }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
                 <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car') + dialWatchHeroScale }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
-              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
+              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? ' watch-energy-summary-with-car' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -102,9 +102,9 @@
                 </div>
               </div>
             </div>
-            <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+            <image class="{{ watchHomeUi.car + (outerRing.enabled ? (rangeBreakdown.length ? ' watch-car-ring' : ' watch-car-ring-nobars') : (!rangeBreakdown.length ? ' watch-car-circle-nobars' : '')) }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
-          <div class="watch-home-footer">
+          <div class="{{ 'watch-home-footer' + (outerRing.enabled ? ' watch-home-footer-ring' : '') }}">
             <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
@@ -254,14 +254,19 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 }
 
   .watch-mileage-page {
-  padding: 15px 14px 8px;
+  padding: 14px 14px 8px;
   justify-content: space-between;
 }
 
   .watch-home-top {
   width: 100%;
+  padding-top: 0px;
   flex-direction: column;
   align-items: center;
+}
+
+  .watch-home-top-with-car {
+  padding-top: 0px;
 }
 
   .watch-home-top-no-car {
@@ -273,7 +278,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 }
 
   .watch-mileage-page-large {
-  padding: 17px 14px 8px;
+  padding: 16px 14px 8px;
 }
 
   .watch-hero-unit, .watch-hero-unit-ghost {
@@ -287,8 +292,8 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 
   .watch-energy-summary {
   width: 100%;
-  height: 36px;
-  margin-top: 3px;
+  height: 35px;
+  margin-top: 2px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -303,6 +308,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .watch-connection-row {
   width: 100%;
   height: 22px;
+  margin-bottom: 0px;
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
@@ -459,14 +465,19 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 
   .watch-home-footer {
   width: 100%;
+  padding-bottom: 0px;
   flex-direction: column;
   align-items: center;
+}
+
+  .watch-home-footer-ring {
+  padding-bottom: 2px;
 }
 
   .watch-motion-group {
   width: 176px;
   height: 22px;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -482,7 +493,30 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .watch-car-circle {
   width: 248px;
   height: 94px;
-  margin-top: 4px;
+  margin-top: 2px;
+}
+
+  .watch-car-circle-nobars {
+  width: 256px;
+  height: 98px;
+  margin-top: 10px;
+}
+
+  .watch-car-ring {
+  width: 236px;
+  height: 88px;
+  margin-top: 1px;
+}
+
+  .watch-car-ring-nobars {
+  width: 248px;
+  height: 96px;
+  margin-top: 10px;
+}
+
+  .watch-hero-header-with-car {
+  margin-top: 0px;
+  justify-content: flex-start;
 }
 
   .watch-hero-header-no-car {
@@ -492,6 +526,10 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 
   .watch-hero-no-car {
   font-size: 58px;
+}
+
+  .watch-energy-summary-with-car {
+  margin-top: 2px;
 }
 
   .watch-energy-summary-no-car {
@@ -517,6 +555,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   width: 100%;
   height: 100%;
   padding-top: 30px;
+  padding-bottom: 0px;
   flex-direction: column;
   align-items: center;
 }
@@ -711,6 +750,47 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   margin-top: 22px;
   font-size: 13px;
   lines: 2;
+}
+
+  .round-dial-with-car {
+  padding-top: 30px;
+}
+
+  .round-name-with-car {
+  height: 21px;
+  font-size: 15px;
+}
+
+  .round-summary-with-car {
+  height: 25px;
+  margin-top: 2px;
+}
+
+  .round-total-with-car {
+  font-size: 20px;
+}
+
+  .round-energy-with-car {
+  height: 23px;
+  margin-top: 1px;
+}
+
+  .round-meta-with-car {
+  height: 26px;
+  margin-top: 2px;
+  margin-bottom: 3px;
+}
+
+  .round-grid-with-car {
+  height: 92px;
+}
+
+  .round-row-with-car {
+  height: 44px;
+}
+
+  .round-tile-with-car {
+  height: 44px;
 }
 
   .round-dial-no-car {
@@ -936,7 +1016,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
     background-color: rgba(0, 0, 0, 0);
   }
   .watch-mileage-ring-inset {
-    padding: 16px 20px 18px;
+    padding: 15px 20px 16px;
   }
   .round-orbital-dock {
     width: 280px;

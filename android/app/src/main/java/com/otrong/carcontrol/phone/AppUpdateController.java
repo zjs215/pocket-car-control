@@ -3,6 +3,8 @@ package com.otrong.carcontrol.phone;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -10,11 +12,11 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.ViewGroup;
@@ -38,9 +40,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Coordinates automatic (throttled) and manual update checks for the phone companion
  * and paired wearable channel, combined phone + wearable update prompts, in-app download
  * and installation of {@code 车控安装助手}, deep-link handoff to its Wearable tab,
- * and fallback browser links.
+ * and Quark Netdisk / official website fallback links on download or install timeout.
  */
 final class AppUpdateController {
+    static final long INSTALLER_SYSTEM_INSTALL_TIMEOUT_MS = 45_000L;
+
     interface Host {
         boolean isScreenReady();
         boolean isOtherDialogShowing();
@@ -62,6 +66,7 @@ final class AppUpdateController {
     private final SharedPreferences prefs;
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable installerSystemInstallWatchdog = this::onInstallerSystemInstallTimeout;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "app-updater");
         thread.setDaemon(true);
@@ -76,6 +81,7 @@ final class AppUpdateController {
     private boolean pendingIsInstallerApk;
     private AppUpdater.ReleaseInfo pendingInstallRelease;
     private boolean awaitingInstallerReturn;
+    private long awaitingInstallerStartedElapsedMs;
     private AtomicBoolean activeCancel;
 
     AppUpdateController(Activity activity, ThemeDialogs dialogs, SharedPreferences prefs, Host host) {
@@ -128,11 +134,15 @@ final class AppUpdateController {
             Toast.makeText(activity, "正在下载安装包，请稍候", Toast.LENGTH_SHORT).show();
             return;
         }
+        WearAutoModeResolver.Peer detectedPeer = activity.getApplication() instanceof GarageApp gApp
+                ? gApp.detectedInstallerPeer()
+                : null;
         Intent launch = WearInstallerLink.buildInstallerLaunchIntent(
                 activity.getPackageManager(),
                 host.wearDeviceMode(),
                 host.isCompanionVehicleReady(),
-                host.companionBrandName());
+                host.companionBrandName(),
+                detectedPeer);
         if (launch != null) {
             try {
                 activity.startActivity(launch);
@@ -143,21 +153,32 @@ final class AppUpdateController {
         }
         showActiveDialog(dialogs.builder()
                 .setTitle("一键下载「车控安装助手」")
-                .setMessage("车控安装助手可从小米运动健康日志自动识别穿戴型号，一键将「腕上车控」刷入手环或手表（支持手环 8 Pro–11 系列、REDMI Watch 5 / 6、小米 Watch S3–S5 / 5 / 6）。\n\n是否立即在应用内下载并校验安装？")
+                .setMessage("车控安装助手可从小米运动健康日志自动识别穿戴型号，一键将「腕上车控」刷入手环或手表（支持手环 8 Pro–11 系列、REDMI Watch 5 / 6、小米 Watch S3–S5 / 5 / 6 及主流 Wear OS / 华为 WATCH 3·4）。\n\n是否立即在应用内下载并校验安装？（如在线下载较慢，也可直接跳转夸克网盘获取）")
                 .setPositiveButton("立即下载安装", (d, w) -> fetchAndInstallInstallerApk())
-                .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
+                .setNeutralButton("夸克网盘下载", (d, w) -> openQuarkShare())
                 .setNegativeButton("取消", null));
     }
 
     void continuePendingInstall() {
         if (awaitingInstallerReturn) {
-            if (WearInstallerLink.isInstallerInstalled(activity.getPackageManager())) {
-                awaitingInstallerReturn = false;
+            boolean installedNow = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+            if (installedNow) {
+                clearAwaitingInstallerWatchdog();
                 showActiveDialog(dialogs.builder()
                         .setTitle("车控安装助手已就绪")
                         .setMessage("安装助手已安装完成，现在即可打开穿戴安装向导为手环或手表刷入「腕上车控」。")
                         .setPositiveButton("打开穿戴安装向导", (d, w) -> openOrDownloadInstaller())
                         .setNegativeButton("稍后", null));
+                return;
+            }
+            if (AppUpdater.hasSystemInstallTimedOut(
+                    awaitingInstallerReturn,
+                    false,
+                    awaitingInstallerStartedElapsedMs,
+                    SystemClock.elapsedRealtime(),
+                    INSTALLER_SYSTEM_INSTALL_TIMEOUT_MS)) {
+                clearAwaitingInstallerWatchdog();
+                showInstallerSystemInstallTimeoutDialog();
                 return;
             }
         }
@@ -180,10 +201,44 @@ final class AppUpdateController {
     }
 
     void onDestroy() {
+        main.removeCallbacks(installerSystemInstallWatchdog);
         if (activeCancel != null) activeCancel.set(true);
         dismissActiveDialog();
         dismissProgressDialog();
         executor.shutdownNow();
+    }
+
+    private void clearAwaitingInstallerWatchdog() {
+        main.removeCallbacks(installerSystemInstallWatchdog);
+        awaitingInstallerReturn = false;
+        awaitingInstallerStartedElapsedMs = 0L;
+    }
+
+    private void onInstallerSystemInstallTimeout() {
+        if (activity.isFinishing() || activity.isDestroyed() || !awaitingInstallerReturn) return;
+        if (WearInstallerLink.isInstallerInstalled(activity.getPackageManager())) {
+            if (host.isScreenReady()) {
+                continuePendingInstall();
+            } else {
+                main.removeCallbacks(installerSystemInstallWatchdog);
+            }
+            return;
+        }
+        if (!host.isScreenReady()) {
+            // User is still inside system PackageInstaller UI; continuePendingInstall() will prompt Quark on return.
+            return;
+        }
+        clearAwaitingInstallerWatchdog();
+        showInstallerSystemInstallTimeoutDialog();
+    }
+
+    private void showInstallerSystemInstallTimeoutDialog() {
+        showActiveDialog(dialogs.builder()
+                .setTitle("安装助手安装超时")
+                .setMessage(AppUpdater.formatInstallerSystemInstallTimeoutMessage())
+                .setPositiveButton("跳转夸克网盘", (d, w) -> openQuarkShare())
+                .setNeutralButton("重试下载安装", (d, w) -> fetchAndInstallInstallerApk())
+                .setNegativeButton("关闭", null));
     }
 
     private void startCheck(boolean manual) {
@@ -321,10 +376,10 @@ final class AppUpdateController {
                 builder.setPositiveButton(host.directUpgradeAndroidWatchLabel(),
                         (d, w) -> host.triggerDirectUpgradeAndroidWatch());
                 builder.setNegativeButton("关闭", null);
-                builder.setNeutralButton(hasInstaller ? "打开安装助手" : "前往官网",
+                builder.setNeutralButton(hasInstaller ? "打开安装助手" : "夸克网盘下载",
                         (d, w) -> {
                             if (hasInstaller) openOrDownloadInstaller();
-                            else openUrl(AppUpdater.wearDownloadUrl(false));
+                            else openQuarkShare();
                         });
             } else {
                 if (wearHasUpdate) {
@@ -336,7 +391,11 @@ final class AppUpdateController {
                     builder.setNegativeButton(hasInstaller ? "打开安装助手" : "安装穿戴端",
                             (d, w) -> openOrDownloadInstaller());
                 }
-                builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
+                builder.setNeutralButton(AppUpdater.isTimeoutError(result.error()) ? "夸克网盘下载" : "前往官网",
+                        (d, w) -> {
+                            if (AppUpdater.isTimeoutError(result.error())) openQuarkShare();
+                            else openUrl(AppUpdater.wearDownloadUrl(false));
+                        });
             }
         }
         showActiveDialog(builder);
@@ -408,10 +467,10 @@ final class AppUpdateController {
                             if (directWatch) host.triggerDirectUpgradeAndroidWatch();
                             else triggerWearUpdateAction(release, blueOsMode);
                         })
-                .setNeutralButton((directWatch && hasInstaller) ? "打开安装助手" : "前往官网",
+                .setNeutralButton((directWatch && hasInstaller) ? "打开安装助手" : "夸克网盘下载",
                         (d, w) -> {
                             if (directWatch && hasInstaller) openOrDownloadInstaller();
-                            else openUrl(AppUpdater.wearDownloadUrl(blueOsMode));
+                            else openQuarkShare();
                         })
                 .setNegativeButton(liveConnected ? "跳过此版本" : "已安装 / 暂不提醒", (d, w) ->
                         AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_WEAR_VERSION, release.version()));
@@ -446,19 +505,23 @@ final class AppUpdateController {
         executor.execute(() -> {
             AppUpdater.ReleaseInfo release = null;
             String error = null;
+            boolean timedOut = false;
             try {
                 release = AppUpdater.fetchLatestInstaller();
             } catch (IOException failed) {
                 error = failed.getMessage() == null ? "未能获取安装助手版本信息" : failed.getMessage();
+                timedOut = AppUpdater.isTimeoutException(failed) || AppUpdater.isTimeoutError(error);
             }
             final AppUpdater.ReleaseInfo resolved = release;
             final String finalError = error;
+            final boolean finalTimedOut = timedOut;
             main.post(() -> {
                 checking = false;
                 dismissActiveDialog();
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (resolved == null) {
-                    showFailureDialog(finalError == null ? "未能获取安装助手下载信息" : finalError);
+                    String msg = finalError == null ? "未能获取安装助手下载信息" : finalError;
+                    showFailureDialog(msg, true, finalTimedOut || AppUpdater.isTimeoutError(msg));
                     return;
                 }
                 beginApkInstallFlow(resolved, true);
@@ -545,6 +608,7 @@ final class AppUpdateController {
 
         executor.execute(() -> {
             String error = null;
+            boolean timedOut = false;
             try {
                 AppUpdater.downloadAndVerifyPhoneApk(release, apkFile, (percent, downloaded, total) ->
                         main.post(() -> {
@@ -574,9 +638,11 @@ final class AppUpdateController {
                 }
             } catch (IOException failed) {
                 error = failed.getMessage() == null ? "下载或校验失败" : failed.getMessage();
+                timedOut = AppUpdater.isTimeoutException(failed) || AppUpdater.isTimeoutError(error);
             }
 
             final String finalError = error;
+            final boolean finalTimedOut = timedOut;
             main.post(() -> {
                 downloading = false;
                 activeCancel = null;
@@ -584,32 +650,40 @@ final class AppUpdateController {
                 if (cancelled.get() || activity.isFinishing() || activity.isDestroyed()) return;
                 if (finalError != null) {
                     if (apkFile.exists()) apkFile.delete();
-                    showFailureDialog(finalError);
+                    showFailureDialog(finalError, installerApk, finalTimedOut || AppUpdater.isTimeoutError(finalError));
                     return;
                 }
-                if (installerApk) awaitingInstallerReturn = true;
-                launchSystemInstaller(assetName);
+                launchSystemInstaller(assetName, installerApk);
             });
         });
     }
 
-    private void launchSystemInstaller(String assetName) {
+    private void launchSystemInstaller(String assetName, boolean installerApk) {
         Intent install = new Intent(Intent.ACTION_VIEW)
                 .setDataAndType(UpdateApkProvider.apkUri(assetName), "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
+            if (installerApk) {
+                awaitingInstallerReturn = true;
+                awaitingInstallerStartedElapsedMs = SystemClock.elapsedRealtime();
+                main.removeCallbacks(installerSystemInstallWatchdog);
+                main.postDelayed(installerSystemInstallWatchdog, INSTALLER_SYSTEM_INSTALL_TIMEOUT_MS);
+            }
             activity.startActivity(install);
         } catch (ActivityNotFoundException | SecurityException failed) {
-            awaitingInstallerReturn = false;
-            showFailureDialog("未能拉起系统安装器，请前往官网手动下载安装。");
+            if (installerApk) {
+                clearAwaitingInstallerWatchdog();
+            }
+            showFailureDialog("未能拉起系统安装器，可前往夸克网盘保存安装包后手动点击安装。", installerApk, false);
         }
     }
 
-    private void showFailureDialog(String reason) {
+    private void showFailureDialog(String reason, boolean installerApk, boolean timedOut) {
         showActiveDialog(dialogs.builder()
-                .setTitle("下载或校验未完成")
-                .setMessage(reason)
-                .setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
+                .setTitle(AppUpdater.formatDownloadFailureTitle(installerApk, timedOut))
+                .setMessage(AppUpdater.formatDownloadFailureMessage(reason, installerApk, timedOut))
+                .setPositiveButton("跳转夸克网盘", (d, w) -> openQuarkShare())
+                .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
                 .setNegativeButton("关闭", null));
     }
 
@@ -624,6 +698,19 @@ final class AppUpdateController {
             pendingInstallRelease = null;
             pendingIsInstallerApk = false;
             Toast.makeText(activity, "请在系统设置中手动允许安装未知应用", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void openQuarkShare() {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BrandCatalog.QUARK_SHARE_URL)));
+        } catch (ActivityNotFoundException unavailable) {
+            ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", BrandCatalog.QUARK_SHARE_URL));
+            }
+            Toast.makeText(activity, "未找到可用浏览器，已复制夸克网盘链接：" + BrandCatalog.QUARK_SHARE_URL,
+                    Toast.LENGTH_LONG).show();
         }
     }
 

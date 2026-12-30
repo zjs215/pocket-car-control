@@ -464,7 +464,7 @@ export function resolveCircularOuterRingSpec(isRound, dialConfig, viewState, cac
         fuelEst = typeof it.text === 'string' && it.text.length > 0 && it.text.indexOf('%') < 0
       }
     }
-    if (evPct === null && viewState && viewState.heroUnit === '%' && /^\d+$/.test(String(viewState.heroValue || ''))) {
+    if (evPct === null && fuelPct === null && viewState && viewState.heroUnit === '%' && /^\d+$/.test(String(viewState.heroValue || ''))) {
       evPct = clampPct(Number(viewState.heroValue))
     }
     if (evPct !== null || fuelPct !== null) {

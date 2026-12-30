@@ -478,13 +478,36 @@ final class WatchProtocol {
                 && WATCH_UPDATE_OFFER_TYPE.equals(message.optString("type"));
     }
 
+    static String resolveScreenFormFactor(boolean roundScreen, int widthPx, int heightPx) {
+        if (roundScreen) {
+            return "round";
+        }
+        if (widthPx > 0 && heightPx >= widthPx * 1.8f) {
+            return "capsule";
+        }
+        return "square";
+    }
+
     static JSONObject buildHelloRequest(String id, String watchVersion, int watchCode, boolean canInstallPackages)
+            throws JSONException {
+        return buildHelloRequest(id, watchVersion, watchCode, canInstallPackages, "");
+    }
+
+    static JSONObject buildHelloRequest(String id, String watchVersion, int watchCode,
+                                        boolean canInstallPackages, String screenFormFactor)
             throws JSONException {
         JSONObject req = buildRequest(id, "hello", null, null, null, watchVersion);
         if (watchCode > 0) {
             req.put("bandCode", watchCode);
         }
         req.put("platform", PLATFORM_ANDROID_WATCH);
+        if (screenFormFactor != null) {
+            String cleanScreen = screenFormFactor.trim();
+            if ("round".equals(cleanScreen) || "square".equals(cleanScreen)
+                    || "rect".equals(cleanScreen) || "capsule".equals(cleanScreen)) {
+                req.put("screen", cleanScreen);
+            }
+        }
         req.put("selfUpdate", new JSONObject()
                 .put("v", 1)
                 .put("canInstall", canInstallPackages));
@@ -975,6 +998,9 @@ final class WatchProtocol {
         int fuelPercent = validPercent(vehicle, "fuelPercent");
         if (electricPercent < 0 && !"—".equals(fuelKm)) return fuelKm + " km";
         if (electricPercent >= 0 && fuelPercent < 0 && "—".equals(fuelKm)) return electricPercent + "%";
+        if (fuelPercent >= 0 && electricPercent < 0 && "—".equals(electricKm) && "—".equals(fuelKm)) {
+            return fuelPercent + "%";
+        }
         return "— km";
     }
 

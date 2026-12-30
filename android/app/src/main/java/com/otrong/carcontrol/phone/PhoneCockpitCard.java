@@ -75,7 +75,7 @@ final class PhoneCockpitCard extends LinearLayout {
     static final long REFRESH_UNCHANGED_HOLD_MS = 2_400L;
     static final String AUTO_PUSH_NO_REFRESH_HINT = "该品牌官方卡片自动推送更新（可左滑查看官方原卡）";
     static final String SAME_TIME_HINT = "官方卡片已回传，车况时间未变，状态待确认";
-    static final String NO_REPLY_HINT = "暂未收到官方卡片回传";
+    static final String NO_REPLY_HINT = "暂未收到官方卡片回传（官方App后台可能已休眠）";
     static final String REFRESH_PENDING_CONFIRM_HINT = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
     static final String REFRESH_UNCHANGED_TIMEOUT_HINT = "官方卡片暂未返回新数据（可左滑查看官方卡片状态）";
     private static final Pattern LYNK_PLACEHOLDER_PATTERN = Pattern.compile("^功能[1-4]$");
@@ -189,9 +189,20 @@ final class PhoneCockpitCard extends LinearLayout {
         }
     }
 
-    record EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel, boolean hasPercent) {
+    record EnergyBarModel(
+            String kindLabel,
+            String valueLabel,
+            int percent,
+            boolean fuel,
+            boolean hasPercent,
+            int trackPercent,
+            boolean hasTrack) {
+        EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel, boolean hasPercent) {
+            this(kindLabel, valueLabel, percent, fuel, hasPercent, percent, hasPercent);
+        }
+
         EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel) {
-            this(kindLabel, valueLabel, percent, fuel, true);
+            this(kindLabel, valueLabel, percent, fuel, true, percent, true);
         }
     }
 
@@ -980,8 +991,20 @@ final class PhoneCockpitCard extends LinearLayout {
                 value = twoWheel ? (status.electricPercent() + "% · 续航 —") : (status.electricPercent() + "%");
             }
             boolean hasElectricPercent = status.electricPercent() != null;
-            int pct = hasElectricPercent ? clampPercent(status.electricPercent()) : 0;
-            bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false, hasElectricPercent));
+            int exactElectricPct = hasElectricPercent ? clampPercent(status.electricPercent()) : 0;
+            int estimatedElectricPct = (!twoWheel && !hasElectricPercent && status.electricKm() != null)
+                    ? WearDialConfig.estimateElectricGaugePercent(status.electricKm(), false)
+                    : -1;
+            boolean hasElectricTrack = hasElectricPercent || estimatedElectricPct >= 0;
+            int electricTrackPct = hasElectricPercent ? exactElectricPct : Math.max(0, estimatedElectricPct);
+            bars.add(new EnergyBarModel(
+                    twoWheel ? "电量与续航" : "纯电",
+                    value,
+                    exactElectricPct,
+                    false,
+                    hasElectricPercent,
+                    electricTrackPct,
+                    hasElectricTrack));
         }
         if (!twoWheel && (status.fuelKm() != null || status.fuelPercent() != null)) {
             String value;
@@ -993,8 +1016,20 @@ final class PhoneCockpitCard extends LinearLayout {
                 value = status.fuelPercent() + "%";
             }
             boolean hasFuelPercent = status.fuelPercent() != null;
-            int pct = hasFuelPercent ? clampPercent(status.fuelPercent()) : 0;
-            bars.add(new EnergyBarModel("燃油", value, pct, true, hasFuelPercent));
+            int exactFuelPct = hasFuelPercent ? clampPercent(status.fuelPercent()) : 0;
+            int estimatedFuelPct = (!hasFuelPercent && status.fuelKm() != null)
+                    ? WearDialConfig.estimateFuelGaugePercent(status.fuelKm())
+                    : -1;
+            boolean hasFuelTrack = hasFuelPercent || estimatedFuelPct >= 0;
+            int fuelTrackPct = hasFuelPercent ? exactFuelPct : Math.max(0, estimatedFuelPct);
+            bars.add(new EnergyBarModel(
+                    "燃油",
+                    value,
+                    exactFuelPct,
+                    true,
+                    hasFuelPercent,
+                    fuelTrackPct,
+                    hasFuelTrack));
         }
         return List.copyOf(bars);
     }
@@ -2936,8 +2971,8 @@ final class PhoneCockpitCard extends LinearLayout {
             header.addView(valView, new LayoutParams(-2, -2));
             col.addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-            if (bar.hasPercent()) {
-                EnergyTrackView track = new EnergyTrackView(getContext(), bar.percent(), bar.fuel(), day);
+            if (bar.hasTrack()) {
+                EnergyTrackView track = new EnergyTrackView(getContext(), bar.trackPercent(), bar.fuel(), day);
                 LayoutParams trackLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(6));
                 trackLp.topMargin = ui.dp(6);
                 col.addView(track, trackLp);

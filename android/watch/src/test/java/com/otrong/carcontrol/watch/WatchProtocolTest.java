@@ -154,6 +154,15 @@ public final class WatchProtocolTest {
         assertEquals("0.1.23", hello.getString("bandApp"));
         assertEquals("0.1.14", hello.getString("minPhoneApp"));
 
+        assertEquals("round", WatchProtocol.resolveScreenFormFactor(true, 466, 466));
+        assertEquals("square", WatchProtocol.resolveScreenFormFactor(false, 378, 476));
+        assertEquals("square", WatchProtocol.resolveScreenFormFactor(false, 372, 430));
+        assertEquals("capsule", WatchProtocol.resolveScreenFormFactor(false, 212, 520));
+        JSONObject roundHello = WatchProtocol.buildHelloRequest("h_round", "1.1.4", 180, true, "round");
+        assertEquals("round", roundHello.getString("screen"));
+        JSONObject squareHello = WatchProtocol.buildHelloRequest("h_sq", "1.1.4", 180, false, "square");
+        assertEquals("square", squareHello.getString("screen"));
+
         JSONObject prepare = WatchProtocol.buildRequest("abc_2", "prepare", "climate", null, "open", "0.1.23");
         assertEquals("prepare", prepare.getString("type"));
         assertEquals("climate", prepare.getString("action"));
@@ -287,6 +296,9 @@ public final class WatchProtocolTest {
         assertEquals("540 km", WatchProtocol.heroDisplay(new JSONObject().put("fuelKm", 540)));
 
         assertEquals("84% · 电 84%", WatchProtocol.singleScreenRangeSummary(ev));
+        JSONObject gwmPureFuelPctOnly = new JSONObject().put("fuelPercent", 50);
+        assertEquals("50%", WatchProtocol.heroDisplay(gwmPureFuelPctOnly));
+        assertEquals("50% · 油 50%", WatchProtocol.singleScreenRangeSummary(gwmPureFuelPctOnly));
     }
 
     @Test public void adaptsRoundWatchHomeMetricsByDialSizeAndPreservesRectDefault() {

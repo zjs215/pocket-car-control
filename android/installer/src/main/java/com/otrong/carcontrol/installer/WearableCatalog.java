@@ -17,7 +17,8 @@ import java.util.List;
 
 /**
  * Wearable device catalog grouped by package type and install method (A/B/C/D) with MIUIX
- * zero-inner-border tonal cells, quick-resume banner, and 4-quadrant ecosystem filter pills.
+ * zero-inner-border tonal cells, quick-resume banner, system Bluetooth auto-detection / wrong-door
+ * ecosystem triage cards, and 4-quadrant ecosystem filter pills.
  */
 final class WearableCatalog {
     enum EcosystemFilter {
@@ -48,23 +49,35 @@ final class WearableCatalog {
         void onPickPairedBluetooth();
         void onSearchNearbyBluetooth();
         void onSelectCatalogProfile(WearableProfile profile);
+        default void onRequestAutoDetectPermission() {}
+        default void onSelectAutoDetectedCandidate(InstallerAutoDetector.MatchedCandidate candidate) {
+            if (candidate != null) {
+                onSelectCatalogProfile(candidate.profile());
+            }
+        }
+        default void onAutoDetectTriagePrimaryAction(InstallerAutoDetector.TriageNotice notice) {}
+        default boolean isPhoneCompanionInstalled() { return false; }
     }
 
     static final class Views {
         private final Host host;
         private final Activity activity;
+        private final InstallerUiKit ui;
         private final LinearLayout resumeCard;
         private final TextView resumeTitle;
         private final TextView resumeDetail;
+        private final LinearLayout autoDetectContainer;
         private ResumeCandidate latestResume;
 
-        private Views(Activity activity, Host host, LinearLayout resumeCard,
-                      TextView resumeTitle, TextView resumeDetail) {
+        private Views(Activity activity, InstallerUiKit ui, Host host, LinearLayout resumeCard,
+                      TextView resumeTitle, TextView resumeDetail, LinearLayout autoDetectContainer) {
             this.activity = activity;
+            this.ui = ui;
             this.host = host;
             this.resumeCard = resumeCard;
             this.resumeTitle = resumeTitle;
             this.resumeDetail = resumeDetail;
+            this.autoDetectContainer = autoDetectContainer;
         }
 
         void refreshResumeCard() {
@@ -88,6 +101,84 @@ final class WearableCatalog {
             });
             resumeDetail.setText(detail.isEmpty() ? pkgBadge : pkgBadge + "  ·  " + detail);
             resumeCard.setVisibility(View.VISIBLE);
+        }
+
+        void updateAutoDetectResolution(InstallerAutoDetector.Resolution resolution) {
+            if (autoDetectContainer == null) return;
+            autoDetectContainer.removeAllViews();
+            if (resolution == null || resolution.kind() == InstallerAutoDetector.ResolutionKind.NONE) {
+                autoDetectContainer.setVisibility(View.GONE);
+                return;
+            }
+            if (resolution.kind() == InstallerAutoDetector.ResolutionKind.NEEDS_PERMISSION) {
+                LinearLayout permCard = ui.tonalBanner(InstallerUiKit.PillTone.ACCENT, false);
+                ui.add(permCard, ui.accentText("✦ 一键自动识别已连接的穿戴设备", 14.5f, true), 0);
+                ui.add(permCard, ui.mutedText(
+                        "授予「附近设备」蓝牙权限后，自动匹配已配对的手环或手表型号与蓝牙地址，免去手动翻找。",
+                        12.8f), 4);
+                ui.add(permCard, ui.tonalButton(
+                        "授权并自动识别 ›",
+                        true,
+                        host::onRequestAutoDetectPermission), 8);
+                ui.add(autoDetectContainer, permCard, 0);
+                autoDetectContainer.setVisibility(View.VISIBLE);
+                return;
+            }
+            List<InstallerAutoDetector.MatchedCandidate> candidates = resolution.candidates();
+            if (!candidates.isEmpty()) {
+                String headerText = candidates.size() >= 2
+                        ? ("✦ 检测到 " + candidates.size() + " 台已配对穿戴设备（点选直达）")
+                        : "✦ 已检测到系统蓝牙穿戴设备（点选直达）";
+                TextView header = ui.accentText(headerText, 12.8f, true);
+                ui.add(autoDetectContainer, header, 0);
+                for (int i = 0; i < candidates.size(); i++) {
+                    InstallerAutoDetector.MatchedCandidate candidate = candidates.get(i);
+                    WearableProfile profile = candidate.profile();
+                    String profileLabel = activity.getString(profile.label);
+                    String title = candidate.displayLabel(profileLabel);
+                    String subtitle = candidate.catalogSubtitle(profileLabel);
+                    InstallTarget effective = host.effectiveTarget(profile);
+                    String badge = switch (effective) {
+                        case WATCH -> activity.getString(R.string.watch_apk);
+                        case BAND_LITE -> activity.getString(R.string.lite_rpk);
+                        default -> activity.getString(R.string.full_rpk);
+                    };
+                    InstallerUiKit.PillTone tone = profile.unverified
+                            ? InstallerUiKit.PillTone.WARNING
+                            : (profile.isAndroidWatchApk()
+                            ? InstallerUiKit.PillTone.ACCENT
+                            : InstallerUiKit.PillTone.SUCCESS);
+                    ui.add(autoDetectContainer,
+                            ui.navCell(title, subtitle, badge, tone,
+                                    () -> host.onSelectAutoDetectedCandidate(candidate)),
+                            i == 0 ? 6 : 8);
+                }
+                autoDetectContainer.setVisibility(View.VISIBLE);
+                return;
+            }
+            InstallerAutoDetector.TriageNotice notice = resolution.triageNotice();
+            if (resolution.kind() == InstallerAutoDetector.ResolutionKind.TRIAGE_ONLY && notice != null) {
+                boolean unsupported = notice.kind() == InstallerAutoDetector.TriageKind.UNSUPPORTED_CLOSED_RTOS;
+                InstallerUiKit.PillTone bannerTone = unsupported
+                        ? InstallerUiKit.PillTone.WARNING
+                        : InstallerUiKit.PillTone.ACCENT;
+                LinearLayout triageCard = ui.tonalBanner(bannerTone, false);
+                TextView headline = unsupported
+                        ? ui.inkText(notice.headline(), 14.2f, true)
+                        : ui.accentText("✦ " + notice.headline(), 14.2f, true);
+                ui.add(triageCard, headline, 0);
+                ui.add(triageCard, ui.mutedText(notice.body(), 12.8f), 4);
+                if (!notice.actionLabel().isEmpty()) {
+                    ui.add(triageCard, ui.tonalButton(
+                            notice.actionLabel() + " ›",
+                            !unsupported,
+                            () -> host.onAutoDetectTriagePrimaryAction(notice)), 8);
+                }
+                ui.add(autoDetectContainer, triageCard, 0);
+                autoDetectContainer.setVisibility(View.VISIBLE);
+                return;
+            }
+            autoDetectContainer.setVisibility(View.GONE);
         }
     }
 
@@ -244,6 +335,11 @@ final class WearableCatalog {
         resumeCard.setVisibility(View.GONE);
         ui.add(container, resumeCard, 12);
 
+        // 1b. System Bluetooth auto-detected candidates / 1-tap permission CTA / BlueOS & Zepp triage card
+        LinearLayout autoDetectContainer = ui.column();
+        autoDetectContainer.setVisibility(View.GONE);
+        ui.add(container, autoDetectContainer, 12);
+
         // 2. Recommended one-tap log auto-claim + Bluetooth shortcuts
         Button logClaimButton = ui.primaryButton(R.string.band_claim_from_log, host::onClaimFromLog);
         ui.add(container, logClaimButton, 12);
@@ -363,7 +459,7 @@ final class WearableCatalog {
             }
         });
 
-        Views views = new Views(activity, host, resumeCard, resumeTitle, resumeDetail);
+        Views views = new Views(activity, ui, host, resumeCard, resumeTitle, resumeDetail, autoDetectContainer);
         resumeCard.setOnClickListener(v -> {
             if (views.latestResume != null) {
                 host.onResumeCurrentOrSaved(
@@ -427,6 +523,20 @@ final class WearableCatalog {
                     true,
                     () -> host.onSelectCatalogProfile(matched));
             ui.add(hintBox, pick, 0);
+            hintBox.setVisibility(View.VISIBLE);
+            return;
+        }
+        InstallerAutoDetector.TriageNotice ecoNotice =
+                InstallerAutoDetector.describeEcosystemLookupHint(trimmed, host.isPhoneCompanionInstalled());
+        if (ecoNotice != null) {
+            ui.add(hintBox, ui.accentText(ecoNotice.headline(), 13.5f, true), 0);
+            ui.add(hintBox, ui.mutedText(ecoNotice.body(), 12.8f), 4);
+            if (!ecoNotice.actionLabel().isEmpty()) {
+                ui.add(hintBox, ui.tonalButton(
+                        ecoNotice.actionLabel() + " ›",
+                        true,
+                        () -> host.onAutoDetectTriagePrimaryAction(ecoNotice)), 8);
+            }
             hintBox.setVisibility(View.VISIBLE);
             return;
         }

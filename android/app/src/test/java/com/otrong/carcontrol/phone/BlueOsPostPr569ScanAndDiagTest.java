@@ -197,4 +197,122 @@ public final class BlueOsPostPr569ScanAndDiagTest {
         assertEquals(WearConnectionDiagnostics.Verdict.WAITING_NON_VELA_CHANNEL, okDiag.verdict());
         assertFalse(okDiag.warning());
     }
+
+    @Test
+    public void blueOsDiagSkipsBatteryUnrestrictedFalsePositiveOnOwnVivoOriginOsUnlessForceStopped() {
+        WearConnectionDiagnostics.ObservedWearablePeer gt2 =
+                new WearConnectionDiagnostics.ObservedWearablePeer(
+                        "vivo WATCH GT2 FBB",
+                        "8F:BB",
+                        true,
+                        true,
+                        false,
+                        "DUAL",
+                        WearConnectionDiagnostics.PeerFamily.BLUEOS_WATCH);
+        WearConnectionDiagnostics.CompanionAppSnapshot vivoDefaultOnOriginOs =
+                new WearConnectionDiagnostics.CompanionAppSnapshot(
+                        "com.vivo.health",
+                        "vivo 运动健康",
+                        true,
+                        "7.1.4.63",
+                        7010463L,
+                        false,
+                        true,
+                        false);
+
+        // 1. FB-261229-6QZY / 7A9T: on vivo/iQOO OriginOS own-brand phone, built-in vivo Health reports
+        //    isIgnoringBatteryOptimizations=false without force-stop and offers no "无限制" toggle.
+        WearConnectionDiagnostics.RuntimeSnapshot originOsNormalSnap =
+                new WearConnectionDiagnostics.RuntimeSnapshot(
+                        true,
+                        true,
+                        Collections.singletonList(gt2),
+                        WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.mi.health", "小米运动健康"),
+                        vivoDefaultOnOriginOs,
+                        WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.huami.watch.hmwatchmanager", "Zepp"),
+                        Collections.<String>emptyList(),
+                        false,
+                        "",
+                        "",
+                        VendorKeepAlive.RomFamily.VIVO_ORIGINOS);
+        WearConnectionDiagnostics.Diagnosis originOsNormalDiag = WearConnectionDiagnostics.evaluate(
+                WearDeviceMode.BLUEOS,
+                true,
+                XiaomiNodeDiscovery.Result.INACTIVE,
+                "等待蓝河手表打开腕上车控（打开表端后自动连接）",
+                false,
+                false,
+                originOsNormalSnap);
+        assertEquals(WearConnectionDiagnostics.Verdict.WAITING_NON_VELA_CHANNEL, originOsNormalDiag.verdict());
+        assertFalse(originOsNormalDiag.warning());
+        assertFalse(originOsNormalDiag.hasModalGuidance());
+        assertEquals("", originOsNormalDiag.quickActionPackage());
+
+        // 2. If vivo Health is explicitly force-stopped on OriginOS, still warn using OriginOS battery path
+        //    without calling OriginOS an "异厂系统" or asking for "省电无限制".
+        WearConnectionDiagnostics.CompanionAppSnapshot vivoStoppedOnOriginOs =
+                new WearConnectionDiagnostics.CompanionAppSnapshot(
+                        "com.vivo.health",
+                        "vivo 运动健康",
+                        true,
+                        "7.1.4.63",
+                        7010463L,
+                        false,
+                        true,
+                        true);
+        WearConnectionDiagnostics.RuntimeSnapshot originOsStoppedSnap =
+                new WearConnectionDiagnostics.RuntimeSnapshot(
+                        true,
+                        true,
+                        Collections.singletonList(gt2),
+                        WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.mi.health", "小米运动健康"),
+                        vivoStoppedOnOriginOs,
+                        WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.huami.watch.hmwatchmanager", "Zepp"),
+                        Collections.<String>emptyList(),
+                        false,
+                        "",
+                        "",
+                        VendorKeepAlive.RomFamily.VIVO_ORIGINOS);
+        WearConnectionDiagnostics.Diagnosis originOsStoppedDiag = WearConnectionDiagnostics.evaluate(
+                WearDeviceMode.BLUEOS,
+                true,
+                XiaomiNodeDiscovery.Result.INACTIVE,
+                "等待蓝河手表打开腕上车控",
+                false,
+                false,
+                originOsStoppedSnap);
+        assertEquals(WearConnectionDiagnostics.Verdict.BLUEOS_VIVO_HEALTH_RESTRICTED_OR_STOPPED,
+                originOsStoppedDiag.verdict());
+        assertTrue(originOsStoppedDiag.warning());
+        assertTrue(originOsStoppedDiag.detail().contains("后台耗电管理"));
+        assertFalse(originOsStoppedDiag.detail().contains("异厂系统"));
+        assertEquals("打开「vivo 运动健康」应用设置", originOsStoppedDiag.quickActionButtonLabel());
+
+        // 3. Third-party ROM (e.g. Xiaomi HyperOS) keeps flagging restricted vivo Health as before.
+        WearConnectionDiagnostics.RuntimeSnapshot thirdPartySnap =
+                new WearConnectionDiagnostics.RuntimeSnapshot(
+                        true,
+                        true,
+                        Collections.singletonList(gt2),
+                        WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.mi.health", "小米运动健康"),
+                        vivoDefaultOnOriginOs,
+                        WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.huami.watch.hmwatchmanager", "Zepp"),
+                        Collections.<String>emptyList(),
+                        false,
+                        "",
+                        "",
+                        VendorKeepAlive.RomFamily.XIAOMI_HYPEROS);
+        WearConnectionDiagnostics.Diagnosis thirdPartyDiag = WearConnectionDiagnostics.evaluate(
+                WearDeviceMode.BLUEOS,
+                true,
+                XiaomiNodeDiscovery.Result.INACTIVE,
+                "等待蓝河手表打开腕上车控",
+                false,
+                false,
+                thirdPartySnap);
+        assertEquals(WearConnectionDiagnostics.Verdict.BLUEOS_VIVO_HEALTH_RESTRICTED_OR_STOPPED,
+                thirdPartyDiag.verdict());
+        assertTrue(thirdPartyDiag.detail().contains("异厂系统"));
+        assertEquals("设置「vivo 运动健康」省电无限制", thirdPartyDiag.quickActionButtonLabel());
+    }
 }

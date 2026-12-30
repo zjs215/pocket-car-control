@@ -279,9 +279,14 @@ test('Lite syncs and persists screen-off exit duration and switch', () => {
   assert.equal(exits, 1)
 })
 
-test('Lite reports lite=true in hello, ignores phone themes, and never requests theme assets', () => {
+test('Lite reports lite=true and resolved screen form-factor in hello, ignores phone themes, and never requests theme assets', () => {
   const link = startLite()
   assert.equal(link.sent[0].data.type, 'hello')
+  assert.equal(link.sent[0].data.screen, 'rect')
+  const roundLite = startLiteRound()
+  assert.equal(roundLite.sent[0].data.screen, 'round')
+  const capLite = startLite({ deviceInfo: { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' } })
+  assert.equal(capLite.sent[0].data.screen, 'capsule')
   assert.equal(link.sent[0].data.lite, true)
   const token = '00000000-0000-0000-0000-000000000001'
   const theme = { themeId: 'classic', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080,
@@ -294,7 +299,7 @@ test('Lite reports lite=true in hello, ignores phone themes, and never requests 
   assert.equal(link.page.themeStage, '')
 })
 
-test('Lite keeps rectangular two-page sync while narrow capsule bands stay vertical scroll', () => {
+test('Lite syncs phone bandDisplay across both rectangular and narrow capsule bands without local settings UI', () => {
   const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480 } })
   assert.equal(rect.page.layoutProfile, 'rect')
   assert.equal(rect.page.canChangeDisplay, false)
@@ -310,14 +315,15 @@ test('Lite keeps rectangular two-page sync while narrow capsule bands stay verti
     const capsule = startLite({ deviceInfo })
     assert.equal(capsule.page.layoutProfile, 'capsule')
     assert.equal(capsule.page.canChangeDisplay, false)
-    assert.equal(capsule.page.canSyncBandDisplay(), false)
+    assert.equal(capsule.page.canSyncBandDisplay(), true)
+    assert.equal(capsule.page.useTwoPageShell, false)
   }
 
   const square = startLite({ deviceInfo: { screenWidth: 390, screenHeight: 390, screenShape: 'rect' } })
   assert.equal(square.page.layoutProfile, 'rect')
 })
 
-test('Lite opens rectangular dual-page and capsule single-column vertical cards with all four mapped controls', () => {
+test('Lite defaults capsule to single-column vertical cards and enters two-page shell when phone bandDisplay.twoPage is enabled', () => {
   const mapped = ['lock', 'climate', 'find', 'trunk']
 
   const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' } })
@@ -339,21 +345,51 @@ test('Lite opens rectangular dual-page and capsule single-column vertical cards 
   rect.page.setWatchPage(0)
   assert.equal(rect.page.watchPage, 0)
 
-  const capsule = startLite({ deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'rect' } })
-  capsule.hello({ bandDisplay: { twoPage: true, revision: 3 } })
-  capsule.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
+  // 1. Default / single-page mode on Xiaomi Smart Band 9 / 9 NFC (192x490): vertical scroll with 4 .tile-capsule cards
+  const capsuleSingle = startLite({ deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'rect' } })
+  capsuleSingle.hello({ bandDisplay: { twoPage: false, revision: 1 } })
+  capsuleSingle.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
     vehicle: { totalKm: 320 } })
-  assert.equal(capsule.page.layoutProfile, 'capsule')
-  assert.equal(capsule.page.useTwoPageShell, false)
-  assert.equal(capsule.page.canSyncBandDisplay(), false)
-  const capsuleScreen = walkVisible([capsule.page.template(capsule.page)])
-  assert.equal(capsuleScreen.some(node => node.id === 'watchSwiper'), false)
-  assert.ok(walk([capsule.page.template(capsule.page)]).some(node => node.id === 'watchSwiper'))
-  const capsuleTiles = capsuleScreen.filter(node => node.classes.includes('tile-capsule'))
+  assert.equal(capsuleSingle.page.layoutProfile, 'capsule')
+  assert.equal(capsuleSingle.page.canSyncBandDisplay(), true)
+  assert.equal(capsuleSingle.page.useTwoPageShell, false)
+  const capsuleSingleVisible = walkVisible([capsuleSingle.page.template(capsuleSingle.page)])
+  assert.equal(capsuleSingleVisible.some(node => node.id === 'watchSwiper'), false)
+  assert.ok(walk([capsuleSingle.page.template(capsuleSingle.page)]).some(node => node.id === 'watchSwiper'))
+  const capsuleTiles = capsuleSingleVisible.filter(node => node.classes.includes('tile-capsule'))
   assert.equal(capsuleTiles.length, 4)
   assert.equal(capsuleTiles.map(node =>
     walk(node.children).find(child => child.classes.includes('tile-label-capsule')).text).join('|'),
   '解锁|开空调|寻车|后备箱')
+
+  // 2. Two-page mode on Xiaomi Smart Band 9 / 9 NFC (192x490): watchSwiper visible, centered header, 4 vertical .watch-cell-capsule pills
+  const capsuleDual = startLite({ deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' } })
+  capsuleDual.hello({ bandDisplay: { twoPage: true, revision: 3 } })
+  capsuleDual.reply({ mapped, available: mapped, vehicleName: 'MG 07',
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 174, electricPercent: 41 } })
+  assert.equal(capsuleDual.page.layoutProfile, 'capsule')
+  assert.equal(capsuleDual.page.useTwoPageShell, true)
+  assert.deepEqual(JSON.parse(capsuleDual.stored.get('rect-two-page')), { twoPage: true, revision: 3, pending: false })
+  const capsuleDualVisible = walkVisible([capsuleDual.page.template(capsuleDual.page)])
+  assert.ok(capsuleDualVisible.some(node => node.id === 'watchSwiper'))
+  assert.ok(capsuleDualVisible.some(node => node.classes.includes('watch-connection-row-sb-center')))
+  assert.ok(capsuleDualVisible.some(node => node.text === 'MG 07' && node.classes.includes('watch-model-capsule')))
+  const capsuleCells = capsuleDualVisible.filter(node => node.classes.includes('watch-cell-capsule'))
+  assert.equal(capsuleCells.length, 4)
+  assert.equal(capsuleCells.map(node =>
+    walk(node.children).find(child => child.classes.includes('watch-cell-label-capsule')).text).join('|'),
+  '解锁|开空调|寻车|后备箱')
+
+  // 3. Offline cold reload preserves two-page capsule mode from persisted storage, and live config push toggles back cleanly
+  const capsuleOffline = startLite({
+    deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' },
+    stored: Object.fromEntries(capsuleDual.stored)
+  })
+  assert.equal(capsuleOffline.page.useTwoPageShell, true)
+  capsuleDual.receive({ v: 1, id: 'cfg_cap_off', type: 'config', bandDisplay: { twoPage: false, revision: 4 } })
+  assert.equal(capsuleDual.page.useTwoPageShell, false)
+  assert.deepEqual(JSON.parse(capsuleDual.stored.get('rect-two-page')), { twoPage: false, revision: 4, pending: false })
 })
 
 test('Lite syncs car image and control icons without requesting themes', () => {
@@ -1122,6 +1158,53 @@ test('garage templates label cruising range as 总续航 instead of 总里程', 
   }
 })
 
+test('GWM pure-fuel 4x2 without range km (FB-261229-Y625/PY3Z) falls back to fuelPercent hero across Lite 9 Pro and Standard instead of — km', () => {
+  const liteBand9Pro = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' }
+  })
+  liteBand9Pro.hello({ brand: 'GWM', brandName: '长城汽车' })
+  liteBand9Pro.reply({
+    brand: 'GWM',
+    brandName: '长城汽车',
+    vehicleName: '哈弗大狗',
+    dial: { rev: 1, rectStyle: 'crown_arc' },
+    vehicle: {
+      fuelPercent: 50,
+      motion: '已锁车',
+      updatedLabel: '19:22',
+      updatedAt: 1800000050000
+    }
+  })
+  assert.equal(liteBand9Pro.page.total, '50')
+  assert.equal(liteBand9Pro.page.totalUnit, '%')
+  assert.equal(liteBand9Pro.page.isPureFuelPercentHero, true)
+  const scrollNodes = walkVisible([liteBand9Pro.page.template(liteBand9Pro.page)])
+  assert.ok(scrollNodes.some(n => typeof n.text === 'string' && n.text.includes('当前油量:')))
+  assert.ok(scrollNodes.some(n => n.text === '50'))
+  assert.equal(scrollNodes.some(n => typeof n.text === 'string' && n.text.includes('总续航:')), false)
+
+  // Switching Band 9 Pro to two-page crown_arc keeps hero 50% and maps perimeter arc to fuel channel (never ev!)
+  liteBand9Pro.page.refresh()
+  liteBand9Pro.reply({
+    brand: 'GWM',
+    brandName: '长城汽车',
+    vehicleName: '哈弗大狗',
+    bandDisplay: { twoPage: true, revision: 2 },
+    dial: { rev: 2, rectStyle: 'crown_arc' },
+    vehicle: {
+      fuelPercent: 50,
+      motion: '已锁车',
+      updatedLabel: '19:22',
+      updatedAt: 1800000051000
+    }
+  })
+  assert.equal(liteBand9Pro.page.useTwoPageShell, true)
+  assert.equal(liteBand9Pro.page.total, '50')
+  assert.equal(liteBand9Pro.page.totalUnit, '%')
+  assert.equal(liteBand9Pro.page.squareBandDial.channel, 'fuel')
+  assert.equal(liteBand9Pro.page.squareBandDial.primaryPct, 50)
+})
+
 test('GWM PHEV falls back to electricKm + fuelKm when totalKm is omitted due to odometer label', () => {
   const link = startLite()
   link.hello({ brand: 'GWM', brandName: '长城汽车' })
@@ -1556,10 +1639,60 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
         }
       }
     }
-    return { ruleCount: rules.length, allClasses, bySingleClass }
+    function resolveCascade(classListText) {
+      const active = new Set(String(classListText || '').trim().split(/\s+/).filter(Boolean))
+      const merged = {}
+      for (const rule of rules) {
+        const selectorList = Array.isArray(rule[0]) ? rule[0] : []
+        const props = rule[1] || {}
+        let matched = false
+        for (const chain of selectorList) {
+          if (Array.isArray(chain) && chain.length === 2 && chain[0] === 0 && active.has(chain[1])) {
+            matched = true
+            break
+          }
+        }
+        if (matched) Object.assign(merged, props)
+      }
+      return merged
+    }
+    return { ruleCount: rules.length, allClasses, bySingleClass, resolveCascade }
+  }
+
+  function assertCapsuleCascadeInvariants(styles, label) {
+    const cell4 = styles.resolveCascade('watch-cell watch-cell-single watch-cell-capsule watch-cell-ready')
+    assert.equal(cell4.flexDirection, 'column', label + ' .watch-cell-capsule must override .watch-cell-single flexDirection')
+    assert.equal(cell4.width, '272px', label + ' .watch-cell-capsule width')
+    assert.equal(cell4.height, '118px', label + ' .watch-cell-capsule 4-slot height')
+
+    const cell5 = styles.resolveCascade('watch-cell watch-cell-single watch-cell-capsule watch-cell-capsule-five watch-cell-ready')
+    assert.equal(cell5.height, '94px', label + ' .watch-cell-capsule-five 5-slot height')
+
+    const orb = styles.resolveCascade('watch-orb watch-orb-single watch-orb-capsule watch-orb-ready')
+    assert.equal(orb.width, '44px', label + ' .watch-orb-capsule width')
+    assert.equal(orb.height, '44px', label + ' .watch-orb-capsule height')
+    assert.equal(orb.marginRight, '0px', label + ' .watch-orb-capsule marginRight')
+
+    const cellLabel = styles.resolveCascade('watch-cell-label watch-cell-label-single watch-cell-label-capsule')
+    assert.equal(cellLabel.fontSize, '26px', label + ' .watch-cell-label-capsule fontSize')
+    assert.equal(cellLabel.width, '244px', label + ' .watch-cell-label-capsule width')
+
+    const connCenter = styles.resolveCascade('watch-connection-row watch-connection-row-sb-center')
+    assert.equal(connCenter.justifyContent, 'center', label + ' .watch-connection-row-sb-center must center connection pill')
+
+    const mileagePerim = styles.resolveCascade('watch-mileage-page watch-mileage-page-tall watch-mileage-page-capsule watch-mileage-sb-clear watch-mileage-sb-crown')
+    assert.equal(mileagePerim.paddingTop, '28px', label + ' .watch-mileage-page-capsule dome top padding')
+    assert.equal(mileagePerim.paddingLeft, '22px', label + ' .watch-mileage-page-capsule horizontal padding')
+    assert.equal(mileagePerim.paddingBottom, '26px', label + ' .watch-mileage-page-capsule dome bottom padding')
+
+    const carCrop = styles.resolveCascade('watch-car watch-car-tall watch-car-capsule watch-car-headlight')
+    assert.equal(carCrop.width, '272px', label + ' .watch-car-capsule must clamp headlight crop width inside capsule rails')
+    assert.equal(carCrop.height, '164px', label + ' .watch-car-headlight height preserved on capsule')
+    assert.equal(carCrop.marginTop, '28px', label + ' .watch-car-capsule marginTop')
   }
 
   const rectStyles = loadCompiledStyleMap(compiledGarage)
+  assertCapsuleCascadeInvariants(rectStyles, 'Lite')
   for (const requiredClass of [
     'page', 'scroll-page', 'home-screen', 'range', 'range-header', 'model',
     'distance', 'total-label', 'unit', 'range-breakdown', 'vehicle-meta',
@@ -1599,5 +1732,6 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
     assert.equal(fullStyles.allClasses.has('page'), true)
     assert.equal(fullStyles.allClasses.has('home-screen'), true)
     assert.equal(fullStyles.allClasses.has('watch-shell'), true)
+    assertCapsuleCascadeInvariants(fullStyles, 'Full')
   }
 })

@@ -45,7 +45,7 @@ public final class WatchIconContrastTest {
     }
 
     @Test
-    public void skipsTintForVividSemanticColorsAndTwoToneBadges() {
+    public void skipsTintForVividSemanticColorsAndThinGlyphFilledBadges() {
         int[] vividGreen = new int[64];
         Arrays.fill(vividGreen, 0, 20, (255 << 24) | 0x18C93E);
         WatchIconContrast.Profile vivid = WatchIconContrast.analyzePixels(vividGreen);
@@ -60,5 +60,14 @@ public final class WatchIconContrastTest {
         assertFalse(badge.isMonochromeAdaptable());
         assertNull(badge.targetInkArgb(false, 0xFF152C3C));
         assertNull(badge.targetInkArgb(true, 0xFF152C3C));
+
+        // Deepal 1.10.7 thin dark glyph (5.2%) inside filled white circular badge (~76.5% canvas)
+        int[] deepalBadge = new int[2304];
+        Arrays.fill(deepalBadge, 0, 1672, (255 << 24) | 0xFFFFFF);
+        Arrays.fill(deepalBadge, 1672, 1764, (255 << 24) | 0x1F1F1F);
+        WatchIconContrast.Profile deepalProfile = WatchIconContrast.analyzePixels(deepalBadge);
+        assertFalse(deepalProfile.isMonochromeAdaptable());
+        assertNull(deepalProfile.targetInkArgb(false, 0xFF152C3C));
+        assertNull(deepalProfile.targetInkArgb(true, 0xFF152C3C));
     }
 }

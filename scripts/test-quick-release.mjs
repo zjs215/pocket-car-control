@@ -17,6 +17,7 @@ import {
   updateGradleVersionText,
   applyVersionBump,
   readChannelVersionFromDir,
+  readChannelVersionFromGit,
   verifyChecksumsFile,
   buildQuickReleasePlan,
   isVersionMetadataOnlyChange,
@@ -261,10 +262,14 @@ test('CLI plan dry-run works on real repository without modifying files', () => 
     cwd: REPO_ROOT,
     encoding: 'utf8',
   }).trim();
-  const phoneTags = tagsRaw ? tagsRaw.split(/\r?\n/).map((t) => t.trim()).filter(Boolean) : [];
-  assert.ok(phoneTags.length > 0, 'Expected at least one retained phone-v* tag in repository');
+  const phoneTags = tagsRaw
+    ? tagsRaw.split(/\r?\n/).map((t) => t.trim()).filter((t) => /^phone-v\d+\.\d+\.\d+$/.test(t))
+    : [];
+  assert.ok(phoneTags.length > 0, 'Expected at least one retained formal phone-v* tag in repository');
   const sourceTag = phoneTags[0];
-  const expectedVersion = sourceTag.slice('phone-v'.length);
+  const sourceInfo = readChannelVersionFromGit(REPO_ROOT, sourceTag, 'phone');
+  assert.ok(sourceInfo && sourceInfo.version, `Expected readable phone version at ${sourceTag}`);
+  const expectedVersion = sourceInfo.version;
 
   const out = execFileSync(
     process.execPath,

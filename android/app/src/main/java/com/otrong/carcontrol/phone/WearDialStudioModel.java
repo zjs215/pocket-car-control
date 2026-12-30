@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -114,42 +116,59 @@ final class WearDialStudioModel {
             return List.of(ROUND, SQUARE, RECT, CAPSULE);
         }
 
+        static PreviewFrame fromScreenFormFactor(WearDeviceClassifier.ScreenFormFactor form) {
+            if (form == null) return null;
+            return switch (form) {
+                case ROUND -> ROUND;
+                case SQUARE -> SQUARE;
+                case RECT -> RECT;
+                case CAPSULE -> CAPSULE;
+                case UNKNOWN -> null;
+            };
+        }
+
         static PreviewFrame resolveWearableBezel(WearDeviceMode mode, List<String> connectedDevices) {
+            return resolveWearableBezel(mode, connectedDevices, "", "");
+        }
+
+        static PreviewFrame resolveWearableBezel(
+                WearDeviceMode mode,
+                List<String> connectedDevices,
+                String reportedScreenForm,
+                String fallbackDeviceHint) {
+            // Tier 1: Explicit hello.screen wire token reported by wrist app (online or persisted)
+            PreviewFrame fromWire = fromScreenFormFactor(
+                    WearDeviceClassifier.ScreenFormFactor.fromWireToken(reportedScreenForm));
+            if (fromWire != null) {
+                return fromWire;
+            }
+            // Tier 2: Connected device labels classified via shared hardware fingerprint engine
             if (connectedDevices != null) {
                 for (String raw : connectedDevices) {
                     if (raw == null || raw.isBlank()) continue;
                     String lower = raw.toLowerCase(Locale.ROOT);
-                    if (lower.contains("胶囊")) {
-                        return CAPSULE;
-                    }
-                    if (lower.contains("窄矩")) {
-                        return RECT;
-                    }
-                    if (lower.contains("手环") || lower.contains("band")) {
-                        return lower.contains("pro") ? RECT : CAPSULE;
-                    }
-                    boolean huaweiDevice = mode == WearDeviceMode.HUAWEI
-                            || lower.contains("huawei")
-                            || lower.contains("华为");
-                    if (huaweiDevice) {
+                    if (mode == WearDeviceMode.HUAWEI || lower.contains("huawei") || lower.contains("华为")) {
                         if (lower.contains("fit") || lower.contains("watch d") || lower.contains("方表")) {
                             return SQUARE;
                         }
-                        return ROUND;
+                        if (!lower.contains("手环") && !lower.contains("band")) return ROUND;
                     }
-                    if (lower.contains("方表")
-                            || lower.contains("bip")
-                            || lower.contains("active 2 square")
-                            || lower.contains("watch square")
-                            || lower.contains("watch gt")
-                            || lower.contains("redmi watch")) {
-                        return SQUARE;
-                    }
-                    if (lower.contains("圆表") || lower.contains("watch")) {
-                        return ROUND;
+                    PreviewFrame matched = fromScreenFormFactor(
+                            WearDeviceClassifier.resolveScreenFormFactorFromLabel(raw));
+                    if (matched != null) {
+                        return matched;
                     }
                 }
             }
+            // Tier 3: Auto-detected / paired / pending-install device hint (supports offline customization)
+            if (fallbackDeviceHint != null && !fallbackDeviceHint.isBlank()) {
+                PreviewFrame fromFallback = fromScreenFormFactor(
+                        WearDeviceClassifier.resolveScreenFormFactorFromLabel(fallbackDeviceHint));
+                if (fromFallback != null) {
+                    return fromFallback;
+                }
+            }
+            // Tier 4: Mode default
             return defaultFor(EntrySource.WEARABLE, mode);
         }
 

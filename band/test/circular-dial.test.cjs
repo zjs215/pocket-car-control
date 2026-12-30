@@ -410,3 +410,204 @@ test('Vela circular outer-ring stays permanently at index 0 via show (never dyna
   assert.equal(singleLink.sent.at(-1).data.type, 'prepare')
   assert.equal(singleLink.sent.at(-1).data.action, 'lock')
 })
+
+test('Vela RPK two-page car image resets no-car marginTop to 0px in bytecode and clears footer motion/chevron across 336x336 round & square watches', () => {
+  const compiledLiteRect = readFileSync(path.join(__dirname, '../build-lite/pages/garage/index.js'), 'utf8')
+    .trim().replace(/^export default /, '')
+
+  function loadStyleMap(bundleSource) {
+    const rt = { aiot: {}, $translateStyle$: v => v, $app_require$: () => ({}) }
+    const exp = {}
+    vm.runInNewContext('(' + bundleSource + ')', rt)(rt, rt, rt, exp, null)
+    const comp = {}
+    exp.entry(comp)
+    const map = new Map()
+    for (const rule of (comp.default && comp.default.style) || []) {
+      const sel = rule && rule[0] && rule[0][0] && rule[0][0][1]
+      if (sel) map.set(sel, { ...(map.get(sel) || {}), ...(rule[1] || {}) })
+    }
+    return map
+  }
+
+  const fullStyles = loadStyleMap(compiledFull)
+  const liteRoundStyles = loadStyleMap(compiledLiteRound)
+  const liteRectStyles = loadStyleMap(compiledLiteRect)
+
+  // 1. Bytecode explicit 0px resets prevent Vela LvGL sticky marginTop (38px / 76px) & paddingTop after BLE car_image sync finishes
+  for (const [label, styles] of [['full', fullStyles], ['lite-round', liteRoundStyles], ['lite-rect', liteRectStyles]]) {
+    assert.equal(styles.get('watch-hero-header').marginTop, '0px', `${label} watch-hero-header must explicitly reset marginTop to 0px`)
+    assert.equal(styles.get('watch-hero-header-with-car').marginTop, '0px', `${label} watch-hero-header-with-car must explicitly reset marginTop to 0px`)
+    assert.equal(styles.get('watch-hero-header-with-car').justifyContent, 'flex-start')
+    assert.ok(styles.get('watch-energy-summary-with-car').marginTop, `${label} watch-energy-summary-with-car must explicitly reset marginTop`)
+  }
+  for (const [label, styles] of [['lite-round', liteRoundStyles], ['lite-rect', liteRectStyles]]) {
+    assert.equal(styles.get('watch-home-top').paddingTop, '0px', `${label} watch-home-top must explicitly reset paddingTop to 0px`)
+    assert.equal(styles.get('watch-home-top-with-car').paddingTop, '0px', `${label} watch-home-top-with-car must explicitly reset paddingTop to 0px`)
+  }
+
+  // 2. Vertical budget check on 336x336 round screens (466x466 standard + 480x480 large + scale L + outerRing)
+  const px = val => parseInt(String(val || '0'), 10)
+  const padTop = val => px(String(val || '0').trim().split(/\s+/)[0])
+  const connH = px(fullStyles.get('watch-connection-row').height)
+  const modelH = px(fullStyles.get('watch-model').height)
+  const energyH = px(fullStyles.get('watch-energy-summary').height) + px(fullStyles.get('watch-energy-summary').marginTop)
+  const footerH = px(fullStyles.get('watch-motion-group').height)
+    + px(fullStyles.get('watch-motion-group').marginBottom)
+    + px(fullStyles.get('watch-next-page').height)
+  const footerTopStandard = 336 - px(fullStyles.get('watch-home-footer').bottom) - footerH
+  const footerTopRing = 336 - px(fullStyles.get('watch-home-footer-ring').bottom) - footerH
+
+  const carCircleBottomLargeL = padTop(fullStyles.get('watch-mileage-page-large').paddingTop || fullStyles.get('watch-mileage-page-large').padding)
+    + connH + modelH + 60 + energyH
+    + px(fullStyles.get('watch-car-circle').marginTop) + px(fullStyles.get('watch-car-circle').height)
+  assert.ok(carCircleBottomLargeL <= footerTopStandard - 15,
+    `Round two-page car bottom (${carCircleBottomLargeL}px) must stay >= 15px above footer motion/chevron (${footerTopStandard}px)`)
+
+  const carRingBottomLargeL = padTop(fullStyles.get('watch-mileage-ring-inset').paddingTop || fullStyles.get('watch-mileage-ring-inset').padding)
+    + connH + modelH + 60 + energyH
+    + px(fullStyles.get('watch-car-ring').marginTop) + px(fullStyles.get('watch-car-ring').height)
+  assert.ok(carRingBottomLargeL <= footerTopRing - 15,
+    `Outer-ring two-page car bottom (${carRingBottomLargeL}px) must stay >= 15px above ring footer (${footerTopRing}px)`)
+
+  // 3. Live BLE car_image transition (Chery Arrizo 8 / 763 km / 85% fuel / 已锁车) flips no-car -> with-car classes cleanly
+  for (const [bundle, isLiteRound] of [[compiledFull, false], [compiledLiteRound, true]]) {
+    const link = bootBundle(bundle, {
+      deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+      stored: { 'circle-two-page': 'on' }
+    })
+    link.hello({
+      brand: 'CHERY',
+      brandName: '奇瑞汽车',
+      bandDisplay: { twoPage: true, revision: 1 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image']
+    })
+    link.reply({
+      brand: 'CHERY',
+      brandName: '奇瑞汽车',
+      vehicleId: 'veh_arrizo8',
+      vehicleName: '艾瑞泽8',
+      carImageHash: 'arrizo8_hash',
+      carImageChunks: 1,
+      vehicle: {
+        totalKm: 763,
+        fuelPercent: 85,
+        motion: '已锁车',
+        updatedLabel: '刚刚',
+        updatedAt: 1800000020000
+      }
+    })
+    const beforeCar = link.renderVisible()
+    assert.equal(link.page.hasRealCarImage, false)
+    assert.ok(beforeCar.some(n => n.classes.includes('watch-hero-header-no-car')))
+    assert.equal(beforeCar.some(n => n.classes.includes('watch-hero-header-with-car')), false)
+
+    const carReq = link.sent.find(m => m.data && m.data.type === 'car_image')
+    assert.ok(carReq, 'expected car_image chunk request')
+    link.receive({
+      v: 1,
+      id: carReq.data.id,
+      type: 'car_image_reply',
+      hash: 'arrizo8_hash',
+      index: 0,
+      total: 1,
+      data: 'YWJj'
+    })
+
+    const afterCar = link.renderVisible()
+    assert.equal(link.page.hasRealCarImage, true)
+    assert.equal(afterCar.some(n => n.classes.includes('watch-hero-header-no-car')), false)
+    assert.ok(afterCar.some(n => n.classes.includes('watch-hero-header-with-car')))
+    assert.ok(afterCar.some(n => n.classes.includes('watch-energy-summary-with-car')))
+    if (isLiteRound) {
+      assert.equal(afterCar.some(n => n.classes.includes('watch-home-top-no-car')), false)
+      assert.ok(afterCar.some(n => n.classes.includes('watch-home-top-with-car')))
+    }
+    const carNode = afterCar.find(n => n.classes.includes('watch-car-circle'))
+    assert.ok(carNode && carNode.src === 'internal://files/car_arrizo8_hash.png')
+  }
+
+  // 4. 1:1 Square Watch (400x400 -> 336x336) with squircle_halo uses compact watch-car-sq-framed instead of 150px tall band car
+  const sqLink = bootBundle(compiledFull, {
+    deviceInfo: { screenWidth: 400, screenHeight: 400, screenShape: 'rect' },
+    stored: { 'circle-two-page': 'on' }
+  })
+  sqLink.hello({ bandDisplay: { twoPage: true, revision: 1 } })
+  sqLink.reply({
+    dial: { rev: 2, sqStyle: 'squircle_halo', ringPct: 80 },
+    vehicle: { totalKm: 520, electricPercent: 80, motion: '已驻车', updatedAt: 1800000025000 }
+  })
+  assert.equal(sqLink.page.layoutProfile, 'square')
+  assert.equal(sqLink.page.squareBandDial.watchCarClass, ' watch-car-sq-framed')
+  assert.ok(px(fullStyles.get('watch-car-sq-framed').height) <= 84)
+
+  // 5. Round dual_split single-screen & two-page (FB-261229-589F):
+  //    (a) single-screen no-car -> with-car resets sticky LvGL padding/margins via explicit -with-car classes;
+  //    (b) hidden/empty vehicleTitleDisplay (dial.title=false) collapses 30px/21px header box so upper half never looks empty;
+  //    (c) Lite Round two-page outerRing applies watch-home-footer-ring (bottom: 14px) matching Standard edition.
+  for (const [label, styles] of [['full', fullStyles], ['lite-round', liteRoundStyles]]) {
+    assert.equal(styles.get('round-dial-with-car').paddingTop, '30px', `${label} round-dial-with-car must reset paddingTop`)
+    assert.equal(styles.get('round-summary-with-car').height, '25px', `${label} round-summary-with-car must reset height`)
+    assert.ok(styles.get('round-meta-with-car').marginBottom, `${label} round-meta-with-car must reset marginBottom`)
+    assert.equal(styles.get('round-tile-with-car').height, '44px', `${label} round-tile-with-car must reset height`)
+    assert.ok(styles.get('watch-home-footer-ring').bottom === '14px' || styles.get('watch-home-footer-ring').paddingBottom === '2px', `${label} watch-home-footer-ring must lift above bottom ring notch`)
+  }
+
+  for (const [bundle] of [[compiledFull], [compiledLiteRound]]) {
+    const dualSingle = bootBundle(bundle, {
+      deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+      stored: { 'circle-two-page': 'off' }
+    })
+    dualSingle.hello({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      bandDisplay: { twoPage: false, revision: 2 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image']
+    })
+    dualSingle.reply({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      vehicleId: 'veh_deepal_589f',
+      vehicleName: '深蓝L07',
+      carImageHash: 'deepal589f_hash',
+      carImageChunks: 1,
+      dial: { rev: 5, title: false, bars: false, ring: 'dual_split', ringCh: 'dual', ringPct: 53, ringSubPct: 28, ringSubEst: true },
+      vehicle: { electricKm: 125, electricPercent: 53, fuelKm: 225, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1800000030000 }
+    })
+    const beforeSingle = dualSingle.renderVisible()
+    assert.ok(beforeSingle.some(n => n.classes.includes('round-dial-no-car')))
+    assert.equal(beforeSingle.some(n => n.classes.includes('round-name')), false, 'hidden title must collapse round-name node')
+
+    const singleCarReq = dualSingle.sent.find(m => m.data && m.data.type === 'car_image')
+    assert.ok(singleCarReq)
+    dualSingle.receive({ v: 1, id: singleCarReq.data.id, type: 'car_image_reply', hash: 'deepal589f_hash', index: 0, total: 1, data: 'YWJj' })
+    const afterSingle = dualSingle.renderVisible()
+    assert.equal(afterSingle.some(n => n.classes.includes('round-dial-no-car')), false)
+    assert.ok(afterSingle.some(n => n.classes.includes('round-dial-with-car')))
+    assert.ok(afterSingle.some(n => n.classes.includes('round-dial-ring-inset')))
+    assert.ok(afterSingle.some(n => n.classes.includes('round-summary-with-car')))
+    assert.ok(afterSingle.some(n => n.classes.includes('round-meta-with-car')))
+
+    // Switch to two-page dual_split with title=false -> watch-model node collapses cleanly & footer uses watch-home-footer-ring
+    const dualTwoPage = bootBundle(bundle, {
+      deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+      stored: { 'circle-two-page': 'on' }
+    })
+    dualTwoPage.hello({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      bandDisplay: { twoPage: true, revision: 3 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image']
+    })
+    dualTwoPage.reply({
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      vehicleId: 'veh_deepal_589f',
+      vehicleName: '深蓝L07',
+      dial: { rev: 6, title: false, bars: false, ring: 'dual_split', ringCh: 'dual', ringPct: 53, ringSubPct: 28, ringSubEst: true },
+      vehicle: { electricKm: 125, electricPercent: 53, fuelKm: 225, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1800000031000 }
+    })
+    const twoPageNodes = dualTwoPage.renderVisible()
+    assert.equal(twoPageNodes.some(n => n.classes.includes('watch-model')), false, 'hidden title must collapse 30px watch-model box')
+    assert.ok(twoPageNodes.some(n => n.classes.includes('watch-home-footer-ring')))
+  }
+})

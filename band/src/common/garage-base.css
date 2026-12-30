@@ -729,6 +729,7 @@
 
 .watch-hero-header {
   width: 288px;
+  margin-top: 0px;
   padding-bottom: 0px;
   flex-shrink: 0;
   flex-direction: column;
@@ -746,7 +747,7 @@
 
 .watch-model {
   width: 100%;
-  height: 32px;
+  height: 30px;
   max-width: 212px;
   padding-left: 8px;
   padding-right: 8px;
@@ -987,7 +988,7 @@
 
 .watch-next-page {
   width: 48px;
-  height: 32px;
+  height: 24px;
   align-items: center;
   justify-content: center;
 }
@@ -1030,8 +1031,34 @@
 }
 
 
+.watch-cell-single {
+  width: 300px;
+  height: 72px;
+  padding: 0 12px;
+  flex-direction: row;
+  justify-content: center;
+  background-color: #19263a;
+}
+
+.watch-orb-single {
+  width: 42px;
+  height: 42px;
+  margin-right: 8px;
+  border-radius: 12px;
+}
+
+.watch-orb-icon-single {
+  width: 33px;
+  height: 33px;
+}
+
 .watch-control-copy-single {
   width: 94px;
+}
+
+.watch-cell-label-single {
+  margin-top: 0px;
+  font-size: 20px;
 }
 
 .watch-pager-tall {
@@ -1095,7 +1122,7 @@
 }
 
 .watch-cell-capsule {
-  width: 298px;
+  width: 272px;
   height: 118px;
   padding: 8px 14px;
   border-radius: 24px;
@@ -1105,24 +1132,24 @@
 }
 
 .watch-cell-capsule-five {
-  height: 96px;
+  height: 94px;
   padding: 4px 14px;
 }
 
 .watch-orb-capsule {
-  width: 46px;
-  height: 46px;
-  margin-right: 0;
+  width: 44px;
+  height: 44px;
+  margin-right: 0px;
   margin-bottom: 4px;
 }
 
 .watch-control-copy-capsule {
-  width: 270px;
+  width: 244px;
   align-items: center;
 }
 
 .watch-cell-label-capsule {
-  width: 270px;
+  width: 244px;
   margin-top: 2px;
   font-size: 26px;
   text-align: center;
@@ -1606,26 +1633,6 @@
   background-color: rgba(0, 0, 0, 0);
 }
 
-.watch-mileage-sb-inset {
-  padding-left: 24px;
-  padding-right: 24px;
-}
-
-.watch-mileage-sb-crown {
-  padding-top: 22px;
-  padding-left: 16px;
-  padding-right: 16px;
-}
-
-.watch-connection-row-sb-center {
-  height: 24px;
-  margin-bottom: 2px;
-  padding-right: 0px;
-  flex-direction: row;
-  justify-content: center;
-  align-items: center;
-}
-
 .sb-watch-underlay {
   width: 100%;
   height: 100%;
@@ -1919,18 +1926,6 @@
 .vehicle-image-aero {
   width: 232px;
   height: 84px;
-  object-fit: contain;
-}
-
-.watch-car-headlight {
-  width: 300px;
-  height: 196px;
-  object-fit: contain;
-}
-
-.watch-car-aero {
-  width: 276px;
-  height: 172px;
   object-fit: contain;
 }
 

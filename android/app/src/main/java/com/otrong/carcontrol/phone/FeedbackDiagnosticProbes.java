@@ -147,6 +147,56 @@ final class FeedbackDiagnosticProbes {
             String receiverPermission
     ) {}
 
+    record ShizukuDiagnosticDigest(
+            String stateLabel,
+            boolean jumpSwitchEnabled,
+            boolean installed,
+            String versionSummary,
+            boolean serviceRunning,
+            int serviceVersion,
+            boolean authorized,
+            String serviceMode,
+            String lastStageSummary
+    ) {
+        ShizukuDiagnosticDigest(
+                String stateLabel,
+                boolean jumpSwitchEnabled,
+                boolean installed,
+                String versionSummary,
+                boolean serviceRunning,
+                int serviceVersion,
+                boolean authorized,
+                String serviceMode) {
+            this(stateLabel, jumpSwitchEnabled, installed, versionSummary,
+                    serviceRunning, serviceVersion, authorized, serviceMode, "");
+        }
+
+        ShizukuDiagnosticDigest {
+            stateLabel = (stateLabel == null || stateLabel.trim().isEmpty()) ? "未采集" : stateLabel.trim();
+            versionSummary = (versionSummary == null || versionSummary.trim().isEmpty()) ? "-" : versionSummary.trim();
+            serviceMode = (serviceMode == null || serviceMode.trim().isEmpty()) ? "-" : serviceMode.trim();
+            lastStageSummary = lastStageSummary == null ? "" : lastStageSummary.trim();
+        }
+
+        static ShizukuDiagnosticDigest fromSnapshot(ShizukuJump.PrereqSnapshot snap) {
+            return fromSnapshot(snap, "");
+        }
+
+        static ShizukuDiagnosticDigest fromSnapshot(ShizukuJump.PrereqSnapshot snap, String lastStageSummary) {
+            if (snap == null) return null;
+            return new ShizukuDiagnosticDigest(
+                    snap.state().shortLabel(),
+                    snap.jumpSwitchEnabled(),
+                    snap.installed(),
+                    snap.formattedPackageVersion(),
+                    snap.serviceRunning(),
+                    snap.serviceVersion(),
+                    snap.authorized(),
+                    snap.formattedServiceMode(),
+                    lastStageSummary);
+        }
+    }
+
     record ActiveConfigDigest(
             String brandId,
             String brandName,
@@ -171,7 +221,8 @@ final class FeedbackDiagnosticProbes {
             int wearDialOrderedSlots,
             int wearDialHiddenSlots,
             String wearDialRingStyle,
-            String installChannel
+            String installChannel,
+            ShizukuDiagnosticDigest shizuku
     ) {
         ActiveConfigDigest(
                 String brandId,
@@ -201,7 +252,40 @@ final class FeedbackDiagnosticProbes {
                     strictRefreshEnabled, switchStateCheckEnabled, highRiskLockscreenMode,
                     miHomeVoiceEnabled, oppoVoiceEnabled, fleetCount, protectionBadge,
                     antiCrossoverVerdict, wearDialCarMode, wearDialOrderedSlots, wearDialHiddenSlots,
-                    WearDialConfig.RingStyle.NONE.id, WearInstallerLink.CHANNEL_STABLE);
+                    WearDialConfig.RingStyle.NONE.id, WearInstallerLink.CHANNEL_STABLE, null);
+        }
+
+        ActiveConfigDigest(
+                String brandId,
+                String brandName,
+                boolean externalPack,
+                int packVersion,
+                String packShaPrefix,
+                boolean readOnly,
+                boolean twoWheel,
+                boolean armed,
+                boolean deferredAuth,
+                boolean packDeclaresForegroundLaunch,
+                boolean userForegroundLaunchEnabled,
+                boolean strictRefreshEnabled,
+                boolean switchStateCheckEnabled,
+                String highRiskLockscreenMode,
+                boolean miHomeVoiceEnabled,
+                boolean oppoVoiceEnabled,
+                int fleetCount,
+                String protectionBadge,
+                String antiCrossoverVerdict,
+                String wearDialCarMode,
+                int wearDialOrderedSlots,
+                int wearDialHiddenSlots,
+                String wearDialRingStyle,
+                String installChannel) {
+            this(brandId, brandName, externalPack, packVersion, packShaPrefix, readOnly, twoWheel,
+                    armed, deferredAuth, packDeclaresForegroundLaunch, userForegroundLaunchEnabled,
+                    strictRefreshEnabled, switchStateCheckEnabled, highRiskLockscreenMode,
+                    miHomeVoiceEnabled, oppoVoiceEnabled, fleetCount, protectionBadge,
+                    antiCrossoverVerdict, wearDialCarMode, wearDialOrderedSlots, wearDialHiddenSlots,
+                    wearDialRingStyle, installChannel, null);
         }
 
         ActiveConfigDigest {
@@ -380,6 +464,12 @@ final class FeedbackDiagnosticProbes {
     }
 
     static String formatKeepAliveSection(HostKeepAliveHealth host, TargetOfficialAppHealth target) {
+        return formatKeepAliveSection(host, target, null);
+    }
+
+    static String formatKeepAliveSection(HostKeepAliveHealth host,
+                                         TargetOfficialAppHealth target,
+                                         JumpPermissionInspector.AuditReport jumpPerms) {
         StringBuilder out = new StringBuilder();
         if (host != null) {
             out.append("宿主ROM: ").append(sanitizeDiagnosticText(host.romDisplay()))
@@ -432,6 +522,9 @@ final class FeedbackDiagnosticProbes {
                 }
                 out.append('\n');
             }
+        }
+        if (jumpPerms != null) {
+            out.append(JumpPermissionInspector.formatDiagnosticLines(jumpPerms));
         }
         return out.toString();
     }
@@ -490,6 +583,25 @@ final class FeedbackDiagnosticProbes {
                 .append(" | 严格刷新=").append(d.strictRefreshEnabled())
                 .append(" | 状态核对=").append(d.switchStateCheckEnabled())
                 .append(" | 锁屏高敏=").append(d.highRiskLockscreenMode()).append('\n');
+        if (d.shizuku() != null) {
+            ShizukuDiagnosticDigest sz = d.shizuku();
+            out.append("Shizuku增强: 三态=").append(sanitizeDiagnosticText(sz.stateLabel()))
+                    .append(" | 增强开关=").append(sz.jumpSwitchEnabled())
+                    .append(" | 允许跳转开关=").append(d.userForegroundLaunchEnabled())
+                    .append("(包声明=").append(d.packDeclaresForegroundLaunch()).append(')')
+                    .append(" | 已安装=").append(sz.installed())
+                    .append(" | 版本=").append(sanitizeDiagnosticText(sz.versionSummary()))
+                    .append(" | 服务运行=").append(sz.serviceRunning());
+            if (sz.serviceRunning() && sz.serviceVersion() > 0) {
+                out.append("(v").append(sz.serviceVersion()).append(')');
+            }
+            out.append(" | 已授权=").append(sz.authorized())
+                    .append(" | 模式=").append(sanitizeDiagnosticText(sz.serviceMode()))
+                    .append('\n');
+            if (!sz.lastStageSummary().isEmpty()) {
+                out.append("Shizuku临时屏阶段: ").append(sanitizeDiagnosticText(sz.lastStageSummary())).append('\n');
+            }
+        }
         out.append("多车与表盘: 车库数=").append(d.fleetCount())
                 .append(" | 防串车=").append(sanitizeDiagnosticText(d.protectionBadge()))
                 .append('/').append(d.antiCrossoverVerdict())
@@ -1488,7 +1600,16 @@ final class FeedbackDiagnosticProbes {
             targetHealth = new TargetOfficialAppHealth(
                     pkg, app.brand.appName, installed, verName, verCode, targetUnrestricted, enabled, stopped);
         }
-        return formatKeepAliveSection(hostHealth, targetHealth);
+        JumpPermissionInspector.AuditReport jumpPerms = null;
+        try {
+            ShizukuJump jump = app.actions == null ? null : app.actions.jump;
+            ShizukuJump.PrereqSnapshot szSnap = jump == null ? null : jump.prereqSnapshot();
+            boolean removalOk = jump != null && jump.isRemovalVerified();
+            BrandConfig activeBrand = app.needsBrandSelection() ? null : app.brand;
+            jumpPerms = JumpPermissionInspector.inspect(app, activeBrand, szSnap, removalOk);
+        } catch (Throwable ignored) {
+        }
+        return formatKeepAliveSection(hostHealth, targetHealth, jumpPerms);
     }
 
     static String collectTargetProviderCatalogSection(Context context, BrandConfig brand) {
@@ -1602,7 +1723,8 @@ final class FeedbackDiagnosticProbes {
         String sha = ext ? b.pack.payloadSha256() : "";
         String shaShort = sha != null && sha.length() > 12 ? sha.substring(0, 12) : (sha == null ? "" : sha);
 
-        boolean packFg = b != null && b.controls != null && b.controls.foregroundLaunch();
+        boolean packFg = b != null && b.controls != null
+                && (b.controls.foregroundLaunch() || b.controls.hasActionLevelForegroundRules());
         boolean userFg = app.actions != null && app.actions.confirmations.foregroundLaunchEnabled();
         boolean strictRefresh = app.actions != null && app.actions.confirmations.strictRefreshEnabled();
         boolean stateCheck = app.actions != null && app.actions.confirmations.switchStateCheckEnabled();
@@ -1640,7 +1762,10 @@ final class FeedbackDiagnosticProbes {
                 dialProfile.slotOrder().size(),
                 dialProfile.hiddenActions().size(),
                 dialProfile.diagnosticGaugeSummary(),
-                WearInstallerLink.queryInstallerDiagnosticChannelSummary(app));
+                WearInstallerLink.queryInstallerDiagnosticChannelSummary(app),
+                ShizukuDiagnosticDigest.fromSnapshot(
+                        app.actions == null || app.actions.jump == null ? null : app.actions.jump.prereqSnapshot(),
+                        app.actions == null || app.actions.jump == null ? "" : app.actions.jump.lastStageSummary()));
         return formatActiveConfigDigestSection(digest);
     }
 

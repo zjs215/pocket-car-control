@@ -3,6 +3,8 @@ package com.otrong.carcontrol.installer;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -103,7 +105,13 @@ public final class InstallerActivity extends Activity {
     private WearableProfile selectedWearable;
     private WearableProfile catalogPreviousWearable;
     private boolean showingCatalog;
+    private boolean userOpenedCatalogManually;
+    private String autoMatchedBannerLabel = "";
     private WearableCatalog.Views catalogViews;
+    private LinearLayout bandAutoMatchBanner;
+    private TextView bandAutoMatchText;
+    private LinearLayout watchAutoMatchBanner;
+    private TextView watchAutoMatchText;
     private InstallTarget pendingLocalPackage;
     private InstallPackages.LocalPackage bandPackage;
     private InstallPackages.LocalPackage watchPackage;
@@ -138,6 +146,8 @@ public final class InstallerActivity extends Activity {
     private InstallerUiKit.HyperProgressBar progress;
     private Button cancel;
     private Button shareDiagnosticsButton;
+    private Button quarkFallbackButton;
+    private InstallerBottomSheet.Handle timeoutQuarkSheetHandle;
     private Button bandVariantSwitchButton;
     private LinearLayout quarkSoftCard;
     private TextView quarkSoftTitle;
@@ -191,6 +201,8 @@ public final class InstallerActivity extends Activity {
             String localTarget = savedState.getString("localPackageTarget");
             if (localTarget != null) pendingLocalPackage = InstallTarget.valueOf(localTarget);
             showingCatalog = savedState.getBoolean("showingCatalog", false);
+            userOpenedCatalogManually = savedState.getBoolean("userOpenedCatalogManually", false);
+            autoMatchedBannerLabel = savedState.getString("autoMatchedBannerLabel", "");
             String savedTab = savedState.getString("workspaceTab");
             if (WorkspaceTab.WEARABLE.name().equals(savedTab)) {
                 activeTab = WorkspaceTab.WEARABLE;
@@ -267,6 +279,8 @@ public final class InstallerActivity extends Activity {
                     @Override public void clearManualAuthKeyInput() { if (authKey != null) authKey.setText(""); }
                     @Override public void claimDeviceFromLog(WearableLog.DeviceRecord record,
                                                              boolean updateAddress, boolean installAfter) {
+                        autoMatchedBannerLabel = "";
+                        userOpenedCatalogManually = false;
                         switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                         bandController.claimLogDevice(record, updateAddress, installAfter);
                     }
@@ -320,6 +334,9 @@ public final class InstallerActivity extends Activity {
             }
             @Override public int accentColor() { return uiKit.palette().accent(); }
             @Override public int secondaryColor() { return uiKit.palette().muted(); }
+            @Override public void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide) {
+                presentTimeoutQuarkGuide(guide, null);
+            }
             @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
         });
 
@@ -346,6 +363,9 @@ public final class InstallerActivity extends Activity {
             @Override public int secondaryColor() { return uiKit.palette().muted(); }
             @Override public void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {
                 showQuarkSoftPrompt(trigger);
+            }
+            @Override public void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide, String statusMessage) {
+                presentTimeoutQuarkGuide(guide, statusMessage);
             }
             @Override public void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {
                 if (bottomNavBar != null) {
@@ -393,17 +413,7 @@ public final class InstallerActivity extends Activity {
                     }
                     @Override public void showWatchSettingsAndNotice() {
                         switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
-                        if (selectedWearable != null && selectedWearable.usesLegacyDirectAdbPort()) {
-                            setStatus(getString(R.string.watch_detected_huawei_notice));
-                        } else if (selectedWearable != null && selectedWearable.isOppoOnePlusWatch()) {
-                            setStatus(getString(R.string.watch_detected_oppo_notice,
-                                    getString(selectedWearable.label)));
-                        } else {
-                            String label = selectedWearable != null
-                                    ? getString(selectedWearable.label)
-                                    : getString(R.string.watch_5);
-                            setStatus(getString(R.string.watch_detected_adb_notice, label));
-                        }
+                        showWatchNoticeForSelectedProfile();
                     }
                     @Override public void showWearableChoices(String mac, boolean installAfter) {
                         InstallerActivity.this.showWearableChoices(mac, installAfter);
@@ -438,6 +448,9 @@ public final class InstallerActivity extends Activity {
                     @Override public int secondaryColor() { return uiKit.palette().muted(); }
                     @Override public void openBandAdvancedTools() {
                         InstallerActivity.this.openBandAdvancedToolsSheet();
+                    }
+                    @Override public void onOperationTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide) {
+                        presentTimeoutQuarkGuide(guide, null);
                     }
                     @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
                 });
@@ -788,6 +801,10 @@ public final class InstallerActivity extends Activity {
         shareDiagnosticsButton.setVisibility(View.GONE);
         uiKit.add(feedback, shareDiagnosticsButton, 8);
 
+        quarkFallbackButton = uiKit.primaryButton(R.string.quark_timeout_dock_action, this::openQuarkDirectFallback);
+        quarkFallbackButton.setVisibility(View.GONE);
+        uiKit.add(feedback, quarkFallbackButton, 8);
+
         bandRecovery = uiKit.column();
         LinearLayout recoveryActions = uiKit.row();
         Button retryBand = uiKit.tonalButton(R.string.band_retry, true, () -> {});
@@ -1011,7 +1028,8 @@ public final class InstallerActivity extends Activity {
         if (runner != null && runner.isBusy()) return;
         boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
         boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
-        if (!hasRecovery && !hasShare && status != null && !TextUtils.isEmpty(status.getText())) {
+        boolean hasQuarkFallback = quarkFallbackButton != null && quarkFallbackButton.getVisibility() == View.VISIBLE;
+        if (!hasRecovery && !hasShare && !hasQuarkFallback && status != null && !TextUtils.isEmpty(status.getText())) {
             setStatus("");
         }
     }
@@ -1090,7 +1108,8 @@ public final class InstallerActivity extends Activity {
                 && status != null && !TextUtils.isEmpty(status.getText());
         boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
         boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
-        int nextVis = (busy || hasStatus || hasRecovery || hasShare) ? View.VISIBLE : View.GONE;
+        boolean hasQuarkFallback = quarkFallbackButton != null && quarkFallbackButton.getVisibility() == View.VISIBLE;
+        int nextVis = (busy || hasStatus || hasRecovery || hasShare || hasQuarkFallback) ? View.VISIBLE : View.GONE;
         if (bottomDockHost.getVisibility() != nextVis) {
             bottomDockHost.setVisibility(nextVis);
             updateScrollViewportPadding();
@@ -1191,21 +1210,52 @@ public final class InstallerActivity extends Activity {
                                                          boolean activeInSession) {
                 showingCatalog = false;
                 catalogPreviousWearable = null;
+                userOpenedCatalogManually = false;
+                autoMatchedBannerLabel = "";
                 changeWearable(profile, profile.target.isRpk() && !endpointDetail.isEmpty() ? endpointDetail : null);
             }
             @Override public void onClaimFromLog() {
                 diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
             }
             @Override public void onPickPairedBluetooth() {
+                autoMatchedBannerLabel = "";
                 withBluetooth(false, () -> bandController.pickBand(false));
             }
             @Override public void onSearchNearbyBluetooth() {
+                autoMatchedBannerLabel = "";
                 withBluetooth(true, () -> bandController.searchBand(false));
             }
             @Override public void onSelectCatalogProfile(WearableProfile profile) {
                 showingCatalog = false;
                 catalogPreviousWearable = null;
+                userOpenedCatalogManually = false;
+                autoMatchedBannerLabel = "";
                 changeWearable(profile, null);
+            }
+            @Override public void onRequestAutoDetectPermission() {
+                withBluetooth(false, InstallerActivity.this::handleInteractiveBluetoothAutoDetect);
+            }
+            @Override public void onSelectAutoDetectedCandidate(InstallerAutoDetector.MatchedCandidate candidate) {
+                if (candidate == null) return;
+                applyDetectedCandidate(
+                        candidate,
+                        InstallerAutoDetector.formatBluetoothAutoMatchBanner(
+                                candidate.displayLabel(getString(candidate.profile().label))),
+                        true,
+                        true);
+            }
+            @Override public void onAutoDetectTriagePrimaryAction(InstallerAutoDetector.TriageNotice notice) {
+                if (notice != null
+                        && isPhoneCompanionInstalled()
+                        && (notice.kind() == InstallerAutoDetector.TriageKind.BLUEOS_NO_INSTALLER_NEEDED
+                        || notice.kind() == InstallerAutoDetector.TriageKind.ZEPP_USE_ZEPP_APP)) {
+                    launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。");
+                    return;
+                }
+                switchWorkspaceTab(WorkspaceTab.PHONE, true);
+            }
+            @Override public boolean isPhoneCompanionInstalled() {
+                return PhoneInstall.installedVersion(InstallerActivity.this) != null;
             }
         });
         return wearBadge;
@@ -1217,6 +1267,13 @@ public final class InstallerActivity extends Activity {
         uiKit.add(bandPanel, bandBadge, 0);
         TextView bandTitle = uiKit.heading(R.string.manual_full, 22f);
         uiKit.add(bandPanel, wearableHeading(bandTitle), 4);
+
+        bandAutoMatchBanner = uiKit.tonalBanner(InstallerUiKit.PillTone.ACCENT, true);
+        bandAutoMatchText = uiKit.accentText("", 12.8f, true);
+        uiKit.add(bandAutoMatchBanner, bandAutoMatchText, 0);
+        bandAutoMatchBanner.setOnClickListener(v -> openDeviceCatalogForSwitch());
+        bandAutoMatchBanner.setVisibility(View.GONE);
+        uiKit.add(bandPanel, bandAutoMatchBanner, 8);
 
         LinearLayout productRow = uiKit.row();
         TextView bandProduct = uiKit.mutedText("", 13.5f);
@@ -1276,7 +1333,10 @@ public final class InstallerActivity extends Activity {
 
         bandActions = uiKit.row();
         uiKit.addEqualButton(bandActions, uiKit.secondaryButton(R.string.band_paired_devices,
-                () -> withBluetooth(false, () -> bandController.pickBand(false))));
+                () -> {
+                    autoMatchedBannerLabel = "";
+                    withBluetooth(false, () -> bandController.pickBand(false));
+                }));
         Button connectBandButton = uiKit.secondaryButton(R.string.band_connect,
                 () -> bandController.toggleConnection());
         uiKit.addEqualButton(bandActions, connectBandButton);
@@ -1339,6 +1399,7 @@ public final class InstallerActivity extends Activity {
         LinearLayout btToolsRow = uiKit.row();
         uiKit.addEqualButton(btToolsRow, uiKit.secondaryButton(R.string.band_nearby, () -> {
             dismissBandAdvancedToolsSheet();
+            autoMatchedBannerLabel = "";
             withBluetooth(true, () -> bandController.searchBand(false));
         }));
         uiKit.addEqualButton(btToolsRow, uiKit.secondaryButton(R.string.band_pair_settings, () -> {
@@ -1431,6 +1492,14 @@ public final class InstallerActivity extends Activity {
         uiKit.add(watchPanel, watchBadge, 0);
         TextView watchTitle = uiKit.heading(R.string.watch_5, 22f);
         uiKit.add(watchPanel, wearableHeading(watchTitle), 4);
+
+        watchAutoMatchBanner = uiKit.tonalBanner(InstallerUiKit.PillTone.ACCENT, true);
+        watchAutoMatchText = uiKit.accentText("", 12.8f, true);
+        uiKit.add(watchAutoMatchBanner, watchAutoMatchText, 0);
+        watchAutoMatchBanner.setOnClickListener(v -> openDeviceCatalogForSwitch());
+        watchAutoMatchBanner.setVisibility(View.GONE);
+        uiKit.add(watchPanel, watchAutoMatchBanner, 8);
+
         uiKit.add(watchPanel, uiKit.mutedText(getString(R.string.watch_product), 13.5f), 4);
 
         LinearLayout watchStatusTile = uiKit.insetTile();
@@ -1602,6 +1671,7 @@ public final class InstallerActivity extends Activity {
         wearEmpty.setVisibility(band || watch ? View.GONE : View.VISIBLE);
         bandPanel.setVisibility(band ? View.VISIBLE : View.GONE);
         watchPanel.setVisibility(watch ? View.VISIBLE : View.GONE);
+        refreshAutoMatchedBanners(band, watch);
         if (catalogViews != null && !band && !watch) {
             catalogViews.refreshResumeCard();
         }
@@ -1627,9 +1697,133 @@ public final class InstallerActivity extends Activity {
         }
     }
 
+    private void refreshAutoMatchedBanners(boolean bandVisible, boolean watchVisible) {
+        boolean hasBanner = autoMatchedBannerLabel != null && !autoMatchedBannerLabel.trim().isEmpty();
+        if (bandAutoMatchBanner != null && bandAutoMatchText != null) {
+            if (bandVisible && hasBanner) {
+                bandAutoMatchText.setText(autoMatchedBannerLabel);
+                bandAutoMatchBanner.setVisibility(View.VISIBLE);
+            } else {
+                bandAutoMatchBanner.setVisibility(View.GONE);
+            }
+        }
+        if (watchAutoMatchBanner != null && watchAutoMatchText != null) {
+            if (watchVisible && hasBanner) {
+                watchAutoMatchText.setText(autoMatchedBannerLabel);
+                watchAutoMatchBanner.setVisibility(View.VISIBLE);
+            } else {
+                watchAutoMatchBanner.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void showWatchNoticeForSelectedProfile() {
+        if (selectedWearable != null && selectedWearable.usesLegacyDirectAdbPort()) {
+            setStatus(getString(R.string.watch_detected_huawei_notice));
+        } else if (selectedWearable != null && selectedWearable.isOppoOnePlusWatch()) {
+            setStatus(getString(R.string.watch_detected_oppo_notice,
+                    getString(selectedWearable.label)));
+        } else {
+            String label = selectedWearable != null
+                    ? getString(selectedWearable.label)
+                    : getString(R.string.watch_5);
+            setStatus(getString(R.string.watch_detected_adb_notice, label));
+        }
+    }
+
+    private void applyDetectedCandidate(InstallerAutoDetector.MatchedCandidate candidate,
+                                        String bannerLabel,
+                                        boolean switchToWearableTab,
+                                        boolean showInteractiveNotice) {
+        if (candidate == null || candidate.profile() == null) return;
+        WearableProfile profile = candidate.profile();
+        String mac = candidate.address();
+        userOpenedCatalogManually = false;
+        showingCatalog = false;
+        catalogPreviousWearable = null;
+        autoMatchedBannerLabel = bannerLabel == null ? "" : bannerLabel;
+
+        SharedPreferences.Editor editor = deviceSettings().edit().putString("wearTarget", profile.name());
+        if (profile.target.isRpk() && !mac.isEmpty()) {
+            editor.putString("bandProfile:" + mac, profile.name());
+            editor.putString("bandAddress:" + profile.name(), mac);
+        }
+        editor.apply();
+
+        boolean changed = selectedWearable != profile;
+        if (changed) {
+            bandController.closeSession();
+        }
+        selectedWearable = profile;
+        if (profile.target.isRpk()) {
+            if (!mac.isEmpty()) {
+                address.setText(mac);
+            } else if (changed) {
+                address.setText(profileAddress(profile));
+            }
+        } else if (profile.isAndroidWatchApk()) {
+            watchController.applySelectedProfile();
+        }
+        if (switchToWearableTab) {
+            switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
+        }
+        refreshWearableSection();
+        if (showInteractiveNotice) {
+            if (profile.isAndroidWatchApk()) {
+                showWatchNoticeForSelectedProfile();
+            } else {
+                setStatus("已选定设备。点「安装或更新」开始。");
+            }
+        }
+    }
+
+    private InstallerAutoDetector.Resolution refreshAutoDetectionCatalogAndMaybePreselect(
+            boolean allowAutoPreselect,
+            boolean switchToWearableOnPreselect) {
+        boolean phoneInstalled = PhoneInstall.installedVersion(this) != null;
+        InstallerAutoDetector.Resolution resolution = InstallerAutoDetector.inspectSystemBluetooth(
+                this, deviceSettings(), phoneInstalled);
+        if (catalogViews != null) {
+            catalogViews.updateAutoDetectResolution(resolution);
+        }
+        if (allowAutoPreselect
+                && resolution.kind() == InstallerAutoDetector.ResolutionKind.SINGLE_MATCH
+                && resolution.primaryMatch() != null) {
+            InstallerAutoDetector.MatchedCandidate matched = resolution.primaryMatch();
+            String banner = InstallerAutoDetector.formatBluetoothAutoMatchBanner(
+                    matched.displayLabel(getString(matched.profile().label)));
+            applyDetectedCandidate(matched, banner, switchToWearableOnPreselect, false);
+        }
+        return resolution;
+    }
+
+    private void handleInteractiveBluetoothAutoDetect() {
+        InstallerAutoDetector.Resolution resolution =
+                refreshAutoDetectionCatalogAndMaybePreselect(true, true);
+        if (resolution.kind() == InstallerAutoDetector.ResolutionKind.SINGLE_MATCH
+                && resolution.primaryMatch() != null) {
+            if (resolution.primaryMatch().profile().isAndroidWatchApk()) {
+                showWatchNoticeForSelectedProfile();
+            } else {
+                setStatus("已自动匹配穿戴设备。点「安装或更新」开始。");
+            }
+        } else if (resolution.kind() == InstallerAutoDetector.ResolutionKind.MULTIPLE_MATCHES) {
+            setStatus("检测到 " + resolution.candidates().size() + " 台已配对穿戴设备，请点选上方卡片继续。");
+        } else if (resolution.kind() == InstallerAutoDetector.ResolutionKind.TRIAGE_ONLY
+                && resolution.triageNotice() != null) {
+            setStatus(resolution.triageNotice().headline());
+        } else if (resolution.permissionState() == InstallerAutoDetector.PermissionState.BLUETOOTH_DISABLED) {
+            setStatus("请先在手机系统设置里开启蓝牙后再试。");
+        } else {
+            setStatus("系统已配对蓝牙中暂未识别到穿戴设备，可从下方列表选择或从运动健康日志认领。");
+        }
+    }
+
     private void openDeviceCatalogForSwitch() {
         catalogPreviousWearable = selectedWearable;
         showingCatalog = true;
+        userOpenedCatalogManually = true;
+        refreshAutoDetectionCatalogAndMaybePreselect(false, false);
         switchWorkspaceTab(WorkspaceTab.WEARABLE, true);
         refreshWearableSection();
         if (wearScroll != null) {
@@ -1658,6 +1852,8 @@ public final class InstallerActivity extends Activity {
                     WearableProfile profile = models.get(index).profile();
                     showingCatalog = false;
                     catalogPreviousWearable = null;
+                    userOpenedCatalogManually = false;
+                    autoMatchedBannerLabel = "";
                     switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                     if (profile.target.isRpk()) {
                         bandController.selectBand(profile, mac, installAfter);
@@ -1672,6 +1868,7 @@ public final class InstallerActivity extends Activity {
     private void changeWearable(WearableProfile profile, String mac) {
         showingCatalog = false;
         catalogPreviousWearable = null;
+        userOpenedCatalogManually = false;
         switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
         boolean changed = selectedWearable != profile;
         if (changed) bandController.closeSession();
@@ -1841,6 +2038,8 @@ public final class InstallerActivity extends Activity {
         diagnosticsController.saveInstanceState(state);
         if (pendingLocalPackage != null) state.putString("localPackageTarget", pendingLocalPackage.name());
         state.putBoolean("showingCatalog", showingCatalog);
+        state.putBoolean("userOpenedCatalogManually", userOpenedCatalogManually);
+        state.putString("autoMatchedBannerLabel", autoMatchedBannerLabel);
         state.putString("workspaceTab", activeTab.name());
         state.putBoolean("userManuallySwitchedTab", userManuallySwitchedTab);
         state.putBoolean("initialAutoTabApplied", initialAutoTabApplied);
@@ -1884,6 +2083,7 @@ public final class InstallerActivity extends Activity {
                 && action != null) {
             action.run();
         } else {
+            refreshAutoDetectionCatalogAndMaybePreselect(false, false);
             setStatus(Build.VERSION.SDK_INT >= 31 ? "请在系统设置中允许「附近设备」权限后重试。"
                     : "此安卓版本需要位置权限才能搜索蓝牙设备。");
         }
@@ -1959,24 +2159,52 @@ public final class InstallerActivity extends Activity {
         if (applyNavigation && !runner.isBusy()) {
             if (req.targetTab() == CompanionBridge.TargetTab.WEARABLE) {
                 initialAutoTabApplied = true;
-                WearableProfile targetProfile = CompanionBridge.resolveProfileForHint(
-                        req.wearModeHint(), selectedWearable, findRememberedRpkProfile());
-                if (targetProfile != null && targetProfile.isAndroidWatchApk()) {
-                    changeWearable(targetProfile, null);
+                WearableProfile explicitDetected = WearableProfile.known(req.detectedProfileKey());
+                if (explicitDetected != null) {
+                    InstallerAutoDetector.MatchedCandidate deepLinked =
+                            new InstallerAutoDetector.MatchedCandidate(
+                                    explicitDetected,
+                                    req.detectedBtAddress(),
+                                    req.detectedBtName(),
+                                    getString(explicitDetected.label),
+                                    true);
+                    String banner = InstallerAutoDetector.formatCompanionDeepLinkBanner(
+                            req.detectedBtName(), getString(explicitDetected.label));
+                    refreshAutoDetectionCatalogAndMaybePreselect(false, false);
+                    applyDetectedCandidate(deepLinked, banner, true, false);
                 } else {
-                    if (targetProfile != selectedWearable) {
-                        bandController.closeSession();
-                        selectedWearable = targetProfile;
-                        showingCatalog = (targetProfile == null);
-                        if (targetProfile != null && targetProfile.target.isRpk()) {
-                            address.setText(profileAddress(targetProfile));
+                    WearableProfile targetProfile = CompanionBridge.resolveProfileForLaunch(
+                            req, selectedWearable, findRememberedRpkProfile());
+                    if (targetProfile != null && targetProfile.isAndroidWatchApk()) {
+                        refreshAutoDetectionCatalogAndMaybePreselect(false, false);
+                        changeWearable(targetProfile, null);
+                    } else if (targetProfile != null) {
+                        refreshAutoDetectionCatalogAndMaybePreselect(false, false);
+                        if (targetProfile != selectedWearable) {
+                            bandController.closeSession();
+                            selectedWearable = targetProfile;
+                            showingCatalog = false;
+                            if (targetProfile.target.isRpk()) {
+                                address.setText(profileAddress(targetProfile));
+                            }
+                        }
+                        switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
+                        refreshWearableSection();
+                    } else {
+                        InstallerAutoDetector.Resolution autoRes =
+                                refreshAutoDetectionCatalogAndMaybePreselect(true, true);
+                        if (autoRes.kind() != InstallerAutoDetector.ResolutionKind.SINGLE_MATCH) {
+                            showingCatalog = true;
+                            switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
+                            refreshWearableSection();
                         }
                     }
-                    switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
-                    refreshWearableSection();
                 }
             } else if (req.targetTab() == CompanionBridge.TargetTab.PHONE) {
                 initialAutoTabApplied = true;
+                refreshAutoDetectionCatalogAndMaybePreselect(
+                        selectedWearable == null && !showingCatalog && !userOpenedCatalogManually,
+                        false);
                 switchWorkspaceTab(WorkspaceTab.PHONE, false);
             } else {
                 AppUpdate.Installed phone = PhoneInstall.installedVersion(this);
@@ -1991,8 +2219,13 @@ public final class InstallerActivity extends Activity {
                 }
                 WorkspaceTab resolved = resolveInitialWorkspaceTab(req.targetTab(), phone != null, hasUpdate);
                 initialAutoTabApplied = true;
+                refreshAutoDetectionCatalogAndMaybePreselect(
+                        selectedWearable == null && !showingCatalog && !userOpenedCatalogManually,
+                        false);
                 switchWorkspaceTab(resolved, false);
             }
+        } else {
+            refreshAutoDetectionCatalogAndMaybePreselect(false, false);
         }
         releaseController.refreshUpdates();
     }
@@ -2172,6 +2405,51 @@ public final class InstallerActivity extends Activity {
         }
     }
 
+    private void openQuarkDirectFallback() {
+        String url = QuarkSoftPrompt.directRescueUrl();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (RuntimeException unavailable) {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", url));
+            }
+            setStatus("未找到可用浏览器，已复制夸克网盘链接：" + url);
+        }
+    }
+
+    private void dismissTimeoutQuarkSheet() {
+        if (timeoutQuarkSheetHandle != null) {
+            timeoutQuarkSheetHandle.dismiss();
+            timeoutQuarkSheetHandle = null;
+        }
+    }
+
+    private void presentTimeoutQuarkGuide(QuarkSoftPrompt.TimeoutGuide guide, String optionalStatusMessage) {
+        if (guide == null) return;
+        if (optionalStatusMessage != null) {
+            setStatus(optionalStatusMessage);
+        }
+        if (quarkFallbackButton != null) {
+            quarkFallbackButton.setVisibility(View.VISIBLE);
+            syncBottomDockVisibility();
+        }
+        if (!visible || isFinishing() || isDestroyed()) return;
+        dismissTimeoutQuarkSheet();
+        InstallerBottomSheet sheet = InstallerBottomSheet.create(this, uiKit.palette())
+                .title(guide.sheetTitle())
+                .message(guide.sheetMessage())
+                .primaryAction(R.string.quark_timeout_sheet_primary, this::openQuarkDirectFallback);
+        if (guide.offerChooseLocalPackage()) {
+            boolean watchApk = guide.scope() == QuarkSoftPrompt.TimeoutScope.WEAR_WATCH_APK;
+            int localRes = watchApk ? R.string.choose_local_watch_apk : R.string.choose_local_rpk;
+            sheet.tonalAction(localRes, () -> chooseLocalPackage(
+                    watchApk ? InstallTarget.WATCH : effectiveTarget(selectedWearable)));
+        }
+        sheet.secondaryAction(R.string.quark_timeout_sheet_later, null);
+        timeoutQuarkSheetHandle = sheet.show();
+    }
+
     private void shareQuarkToFriends() {
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
@@ -2198,8 +2476,12 @@ public final class InstallerActivity extends Activity {
     protected void onStart() {
         super.onStart();
         visible = true;
+        releaseController.reconcilePendingPhoneSessionOnResume();
         releaseController.refreshPhoneVersion();
         releaseController.checkForUpdates();
+        refreshAutoDetectionCatalogAndMaybePreselect(
+                selectedWearable == null && !userOpenedCatalogManually,
+                false);
         if (activeTab == WorkspaceTab.WEARABLE
                 && !showingCatalog
                 && selectedWearable != null
@@ -2214,6 +2496,7 @@ public final class InstallerActivity extends Activity {
     @Override
     protected void onStop() {
         visible = false;
+        dismissTimeoutQuarkSheet();
         dismissBandAdvancedToolsSheet();
         watchController.stopDiscovery();
         bandController.onActivityStopped();
@@ -2269,6 +2552,7 @@ public final class InstallerActivity extends Activity {
         }
         bandRecovery.setVisibility(View.GONE);
         shareDiagnosticsButton.setVisibility(View.GONE);
+        if (quarkFallbackButton != null) quarkFallbackButton.setVisibility(View.GONE);
         if (bandActions != null) bandActions.setVisibility(View.VISIBLE);
         syncBottomDockVisibility();
     }

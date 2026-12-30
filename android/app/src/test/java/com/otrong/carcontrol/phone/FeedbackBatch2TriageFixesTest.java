@@ -252,9 +252,13 @@ public final class FeedbackBatch2TriageFixesTest {
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
                 WidgetIcons.matchXpengWideV2Digest16(kq7nNightClosedPadlockDigest));
 
-        // Pure app-jump shortcuts must never match lock.
-        assertNull(WidgetIcons.matchXpengWideV2Digest16(bleKeyShortcutDigest));
+        // ic_widget_ble_start maps to stateless CarAction.ENGINE ("钥匙启动", FB-261229-JVL7), never LOCK;
+        // pure app-jump shortcuts and remote_start_close must remain unmapped (null).
+        String remoteStartCloseDigest =
+                "00000030003803d806600c3008100bd00a500bd00c30066003c0000000000000:020b122a32120c00";
+        assertEquals(WidgetIcons.XPENG_BLE_START_MATCH, WidgetIcons.matchXpengWideV2Digest16(bleKeyShortcutDigest));
         assertNull(WidgetIcons.matchXpengWideV2Digest16(chargeMapShortcutDigest));
+        assertNull(WidgetIcons.matchXpengWideV2Digest16(remoteStartCloseDigest));
 
         BrandPack xpengPack = loadVerifiedXpengPack();
         BrandConfig xpeng = new BrandConfig(xpengPack);

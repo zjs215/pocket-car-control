@@ -151,6 +151,8 @@ public final class MainActivity extends Activity {
     private LinearLayout parkingCardCopyBox;
     private TextView parkingCard;
     private TextView parkingCardSubtitle;
+    private final Runnable parkingTick = this::updateParkingCard;
+    private Boolean parkingNotificationsBlocked;
     private LinearLayout recentControlsHost;
     private View authStateDot;
     private TextView authStateTitle;
@@ -266,6 +268,7 @@ public final class MainActivity extends Activity {
                     wearableSection.renderThemes(now, homeRoot, homeBackdrop, homeFade, navigationShade,
                             settingsController.phoneThemeSettingView(),
                             isSolidSubpageOpen());
+                    if (resumed) updateParkingCard();
                     syncMiuixHeaderScroll();
                     invalidateGlassChrome();
                 });
@@ -797,11 +800,14 @@ public final class MainActivity extends Activity {
         if (probeSandbox != null) probeSandbox.onHostResumed();
         runtimeLogs.startWifiMonitoring();
         ledger.refresh();
+        parkingNotificationsBlocked = ParkingAlarmRecovery.blockedOnResume(app,
+                parkingNotificationsBlocked == null || parkingNotificationsBlocked);
         updateParkingCard();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
         if (app.xiaomiRearCard() != null) app.xiaomiRearCard().onHostResumed(this::updateScreen);
         if (app.link != null) app.link.onHostUiForeground();
+        if (wearableSection != null) wearableSection.onHostResumed();
         if (vehicleNameText != null) showBrandIcon(vehicleNameText, app.brand, 20);
         if (homeBrand != null) showBrandIcon(homeBrand, app.brand, 22);
         refreshTopHeaderKeepAliveCapsule();
@@ -899,6 +905,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (parkingCard != null) parkingCard.removeCallbacks(parkingTick);
         bluetoothKeySection.stopRehearsal();
         if (app.widgets != null) app.widgets.onHostPaused();
         if (probeSandbox != null) probeSandbox.onHostPaused();
@@ -988,6 +995,7 @@ public final class MainActivity extends Activity {
                 getResources().getDisplayMetrics().density);
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
             onHomeTabVerticalScroll(HomeLayoutMode.Tab.COCKPIT, scroll, sy);
+            if (ledger.floatingButton().getVisibility() != View.GONE) ledger.showHomeFabIfClear();
             syncMiuixHeaderScroll();
             invalidateGlassChrome();
         });
@@ -1182,6 +1190,10 @@ public final class MainActivity extends Activity {
         ledgerButtonBounds.setMarginEnd(horizontal);
         ledgerButtonBounds.bottomMargin = dp(14);
         homeRoot.addView(ledgerButton, ledgerButtonBounds);
+        View.OnLayoutChangeListener syncLedgerPosition = (v, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                syncLedgerFabForDeckPosition();
+        ledger.homePanel().addOnLayoutChangeListener(syncLedgerPosition);
+        ledgerButton.addOnLayoutChangeListener(syncLedgerPosition);
 
         Runnable updateLedgerSpacing = () -> {
             int sideL = horizontal + barInsets[0];
@@ -1681,7 +1693,7 @@ public final class MainActivity extends Activity {
             ledgerButton.setScaleX(1f);
             ledgerButton.setScaleY(1f);
             ledgerButton.setTranslationY(0f);
-            ledgerButton.setVisibility(View.VISIBLE);
+            ledger.showHomeFabIfClear();
             return;
         }
         float hideFraction = miuixNavBar != null ? miuixNavBar.hideFraction() : 0f;
@@ -1692,7 +1704,7 @@ public final class MainActivity extends Activity {
         if (weight <= 0.01f) {
             ledgerButton.setVisibility(View.GONE);
         } else {
-            ledgerButton.setVisibility(View.VISIBLE);
+            ledger.showHomeFabIfClear();
             ledgerButton.setAlpha(weight);
             float scale = 0.82f + 0.18f * weight;
             ledgerButton.setScaleX(scale);
@@ -3075,6 +3087,7 @@ public final class MainActivity extends Activity {
             add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与无感钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（无感钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
                     13, MUTED, false), 2);
         }
+        Switch jumpToggle = null;
         Switch foregroundLaunch = null;
         if (app.brand.controls != null) {
             LinearLayout launchRow = row();
@@ -3093,17 +3106,101 @@ public final class MainActivity extends Activity {
             Button overlayButton = button("去开启悬浮窗 / 后台弹出界面权限",
                     () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
             add(fields, overlayButton, 6);
+            ShizukuJump jump = app.actions.jump;
+            LinearLayout jumpRow = row();
+            String jumpTitle = "Shizuku 增强模式（试用）";
+            jumpRow.addView(text(jumpTitle, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            jumpToggle = addConfirmationSwitch(jumpRow, jumpTitle, jump.enabled(), switchWidth);
+            add(fields, jumpRow, 12);
+            add(fields, text("锁屏息屏时用临时屏幕尝试跳转，适用于已授权动作。直控无需开启。"
+                    + "保留原有确认，官方验证需本人完成。不保存密码。切屏可能使官方 App 重启。"
+                    + "Shizuku 调试权限较大，可随时关闭增强并在 Shizuku 撤销授权。",
+                    13, MUTED, false), 4);
             Switch launchToggleRef = foregroundLaunch;
-            boolean brandRequiresJump = app.brand.controls.foregroundLaunch();
+            Switch jumpToggleRef = jumpToggle;
+            boolean brandRequiresJump = app.brand.controls.foregroundLaunch()
+                    || app.brand.controls.hasActionLevelForegroundRules();
+            TextView jumpStatus = text(
+                    jump.status(launchToggleRef.isChecked(), jumpToggleRef.isChecked(), brandRequiresJump, app.brand.appName),
+                    13, MUTED, false);
+            Runnable refreshJumpStatus = () -> jumpStatus.setText(
+                    jump.status(launchToggleRef.isChecked(), jumpToggleRef.isChecked(), brandRequiresJump, app.brand.appName));
+            jumpStatus.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+                if (focused && jumpStatus.isAttachedToWindow()) refreshJumpStatus.run();
+            });
+            add(fields, jumpStatus, 6);
+            add(fields, button("检查环境（不发送车控）", () -> {
+                if (jump.readiness() != null) {
+                    jump.request(this, this::toast);
+                    refreshJumpStatus.run();
+                    return;
+                }
+                if (!jump.enabled() || !app.actions.confirmations.foregroundLaunchEnabled()) {
+                    toast("Shizuku 已就绪，请勾选「允许跳转官方 App 执行」与「Shizuku 增强模式」并点击保存后再测临时屏幕");
+                    refreshJumpStatus.run();
+                    return;
+                }
+                jumpStatus.setText("正在检查临时屏幕…");
+                jump.check(message -> { refreshJumpStatus.run(); toast(message); });
+            }), 4);
+            String targetOfficialName = (app.brand.appName == null || app.brand.appName.isBlank())
+                    ? "官方车控 App" : app.brand.appName;
+            Button hostJumpPermButton = button("设置「口袋车控」锁屏显示 / 后台弹出权限",
+                    () -> JumpPermissionInspector.openHostJumpPermissionSettings(this, this::toast));
+            add(fields, hostJumpPermButton, 4);
+            Button targetJumpPermButton = !app.brand.packageName.isBlank()
+                    ? button("设置「" + targetOfficialName + "」锁屏显示 / 后台弹出权限",
+                            () -> JumpPermissionInspector.openTargetJumpPermissionSettings(
+                                    this, app.brand.packageName, targetOfficialName, this::toast))
+                    : null;
+            if (targetJumpPermButton != null) {
+                add(fields, targetJumpPermButton, 4);
+            }
+            add(fields, button("查看 Shizuku 安装与使用指南", () -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE))); }
+                catch (RuntimeException unavailable) { toast("请在口袋车控官网查看使用指南"); }
+            }), 4);
             Runnable syncOverlayRow = () -> {
                 boolean relevant = brandRequiresJump || launchToggleRef.isChecked();
+                boolean jumpPermRelevant = relevant || jumpToggleRef.isChecked();
                 boolean grantedNow = ForegroundLaunchPolicy.canDrawOverlays(this);
                 overlayStatus.setText(ForegroundLaunchPolicy.overlayPermissionStatusCopy(grantedNow, app.brand.appName));
                 overlayStatus.setVisibility(relevant ? View.VISIBLE : View.GONE);
                 overlayButton.setVisibility(relevant && !grantedNow ? View.VISIBLE : View.GONE);
+                hostJumpPermButton.setVisibility(jumpPermRelevant ? View.VISIBLE : View.GONE);
+                if (targetJumpPermButton != null) {
+                    targetJumpPermButton.setVisibility(jumpPermRelevant ? View.VISIBLE : View.GONE);
+                }
             };
             syncOverlayRow.run();
-            foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> syncOverlayRow.run());
+            foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                syncOverlayRow.run();
+                refreshJumpStatus.run();
+            });
+            jumpToggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                syncOverlayRow.run();
+                refreshJumpStatus.run();
+                if (ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(
+                        isChecked, launchToggleRef.isChecked())) {
+                    dialogs.builder()
+                            .setTitle(ForegroundLaunchPolicy.jumpForegroundLinkagePromptTitle())
+                            .setMessage(ForegroundLaunchPolicy.jumpForegroundLinkagePromptMessage(
+                                    brandRequiresJump, app.brand.appName, jump.prereqSnapshot()))
+                            .setPositiveButton("同步勾选", (d, w) -> {
+                                launchToggleRef.setChecked(true);
+                                refreshJumpStatus.run();
+                            })
+                            .setNegativeButton("暂不开启", (d, w) -> {
+                                jumpToggleRef.setChecked(false);
+                                refreshJumpStatus.run();
+                            })
+                            .setOnCancelListener(d -> {
+                                jumpToggleRef.setChecked(false);
+                                refreshJumpStatus.run();
+                            })
+                            .show();
+                }
+            });
             Button lockscreenSelfTestBtn = button("锁屏预期、双主体权限与 15 秒接力自测",
                     () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
                             this, app, dialogs, ui,
@@ -3113,6 +3210,7 @@ public final class MainActivity extends Activity {
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
         Switch finalForegroundLaunch = foregroundLaunch;
+        Switch finalJumpToggle = jumpToggle;
         android.app.AlertDialog[] dialogRef = new android.app.AlertDialog[1];
         Button seamlessAll = button("一键设为无感直控（免二次确认 / 免强制刷新）", () -> {
             for (ConfirmationDraft draft : drafts) {
@@ -3130,7 +3228,7 @@ public final class MainActivity extends Activity {
                 finalForegroundLaunch.setChecked(false);
             }
             saveConfirmationSettings(
-                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
+                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch, null);
             updateScreen();
             if (dialogRef[0] != null) dialogRef[0].dismiss();
             toast("已设为无感直控并立即生效");
@@ -3152,7 +3250,7 @@ public final class MainActivity extends Activity {
                 13, MUTED, false), 4);
         dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
-                        drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
+                        drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch, finalJumpToggle)).show();
     }
 
     private String confirmationLabel(CarAction action, BrandAdapter.Control control) {
@@ -3190,7 +3288,7 @@ public final class MainActivity extends Activity {
                                      Switch wearable, Switch voice, Switch automation) {}
 
     private void saveConfirmationSettings(List<ConfirmationDraft> drafts, Switch strictRefresh,
-                                          Switch switchStateCheck, Switch foregroundLaunch) {
+                                          Switch switchStateCheck, Switch foregroundLaunch, Switch jumpToggle) {
         List<ConfirmationCoordinator.Change> changes = new ArrayList<>();
         boolean enabledVoice = false;
         for (ConfirmationDraft draft : drafts) {
@@ -3208,6 +3306,14 @@ public final class MainActivity extends Activity {
         boolean launchChanged = foregroundLaunch != null
                 && app.actions.confirmations.setForegroundLaunchEnabled(foregroundLaunch.isChecked());
         boolean saved = app.actions.confirmations.saveConfirmationSettings(changes);
+        if (saved && jumpToggle != null && app.actions.jump.enabled() != jumpToggle.isChecked()) {
+            app.actions.jump.enable(jumpToggle.isChecked());
+            if (jumpToggle.isChecked()) app.actions.jump.request(this, this::toast);
+        }
+        if (saved && jumpToggle != null && jumpToggle.isChecked()
+                && foregroundLaunch != null && !foregroundLaunch.isChecked()) {
+            toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
+        }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
             List<String> notes = new ArrayList<>();
             if (refreshChanged) notes.add("控车前强制刷新已" + (strictRefresh.isChecked() ? "开启" : "关闭"));
@@ -4322,7 +4428,15 @@ public final class MainActivity extends Activity {
             }
         }
         String primaryTitle = CockpitControlBarPolicy.formatParkingPrimaryTitle(saved, sideBySide);
-        String secondaryHint = CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide);
+        long now = System.currentTimeMillis();
+        String secondaryHint = Boolean.TRUE.equals(parkingNotificationsBlocked)
+                && saved != null && saved.hasReminder() && saved.remindAt() > now
+                ? "停车通知已关闭" : CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide, now);
+        parkingCard.removeCallbacks(parkingTick);
+        if (resumed && visible && saved != null && saved.hasReminder()) {
+            long delay = ParkingTimer.nextChange(saved.remindAt(), now);
+            if (delay > 0) parkingCard.postDelayed(parkingTick, delay);
+        }
         if (!primaryTitle.contentEquals(parkingCard.getText())) {
             parkingCard.setText(primaryTitle);
         }
