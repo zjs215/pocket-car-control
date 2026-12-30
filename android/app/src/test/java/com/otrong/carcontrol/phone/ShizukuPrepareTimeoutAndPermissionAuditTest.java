@@ -125,8 +125,8 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(detailed.contains("bindUserService connected=880ms"));
         assertTrue(detailed.contains("display created=1490ms[+610ms]"));
         assertTrue(detailed.contains("检测到待修复项：长城汽车[电池未设为无限制/系统后台运行权限受限"));
-        assertTrue(detailed.contains("请分别检查「口袋车控」与「长城汽车」的「锁屏显示」和「后台弹出界面」权限"));
-        assertTrue(detailed.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理 → 锁屏显示 / 后台弹出界面"));
+        assertTrue(detailed.contains("请检查「口袋车控」的「锁屏显示」「后台弹出界面」与悬浮窗，以及「长城汽车」的「后台弹出界面」权限"));
+        assertTrue(detailed.contains("车企 App 无「锁屏显示」开关属正常现象"));
 
         String wearCompact = relayStall.formatCompactWearFallbackReceipt(
                 "临时屏幕准备超时", t0 + 6415L, "长城汽车", JumpPermissionInspector.RomProfile.COLOROS);
@@ -318,7 +318,26 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(settingsCopy.contains("③ 授权口袋车控：[已授权]"));
         assertTrue(settingsCopy.contains("④ 开启双开关并保存：[已勾选]"));
         assertTrue(settingsCopy.contains("· 口袋车控：[待修复] 锁屏显示=已拒绝"));
+        assertEquals(Arrays.asList("后台弹出界面=已拒绝", "电池未设为无限制"),
+                target.listIssues(JumpPermissionInspector.RomProfile.COLOROS));
         assertTrue(settingsCopy.contains("· 长城汽车：[待修复] 后台弹出界面=已拒绝、电池未设为无限制"));
+        assertTrue(settingsCopy.contains("无「锁屏显示」开关属正常现象"));
+
+        JumpPermissionInspector.SubjectPermAudit colorOsTargetOk = new JumpPermissionInspector.SubjectPermAudit(
+                "长城汽车", "com.gwm.fusion", false, true, true, false,
+                JumpPermissionInspector.PermStatus.UNREADABLE, "coloros_private",
+                JumpPermissionInspector.PermStatus.UNREADABLE, "coloros_private",
+                JumpPermissionInspector.PermStatus.NOT_DECLARED, false,
+                JumpPermissionInspector.PermStatus.NOT_APPLICABLE,
+                true,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                JumpPermissionInspector.PermStatus.ALLOWED,
+                false, -1, true,
+                Collections.<String>emptyList());
+        assertEquals(Collections.singletonList("后台弹出界面待手动确认开启"),
+                colorOsTargetOk.listIssues(JumpPermissionInspector.RomProfile.COLOROS));
+        assertTrue(colorOsTargetOk.settingsStatusLine(JumpPermissionInspector.RomProfile.COLOROS)
+                .contains("无「锁屏显示」开关属正常现象"));
         assertTrue(settingsCopy.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理"));
         assertTrue(settingsCopy.contains("⑥ 息屏实测："));
 
