@@ -621,6 +621,11 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     VehicleStatus read(Function<String, String> text, Predicate<String> visible, Function<List<String>, Integer> progressPercent,
                        long now, ZoneId zone, boolean clock24) {
+        return read(text, visible, progressPercent, now, zone, clock24, false);
+    }
+
+    VehicleStatus read(Function<String, String> text, Predicate<String> visible, Function<List<String>, Integer> progressPercent,
+                       long now, ZoneId zone, boolean clock24, boolean verifiedControlButtons) {
         String rawVehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
         String vehicle = contentDescriptionFallback ? sanitizeCompositeVehicleName(rawVehicle) : rawVehicle;
         String rawStatus = text.apply(motion);
@@ -834,8 +839,12 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (tradCar) {
             boolean dualRangeVisible = visible.test("layout_distance2");
             if (dualRangeVisible) {
-                var subElectric = units(text.apply("tv_remaining_power"), "km");
-                if (subElectric.kilometers() != null) {
+                String rawSubElectric = text.apply("tv_remaining_power");
+                var subElectric = units(rawSubElectric, "km");
+                if (subElectric.kilometers() != null
+                        || fuelDistance.kilometers() != null
+                        || !rawSubElectric.trim().isEmpty()
+                        || !rawFuel.trim().isEmpty()) {
                     totalDistance = electricDistance;
                     electricDistance = subElectric;
                 }
@@ -894,6 +903,19 @@ record BrandPack(String id, String name, int version, String packageName, String
                                     : "数字钥匙车控")))
                     : detail;
             return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
+        }
+        if (totalDistance.kilometers() == null
+                && electricDistance.kilometers() == null
+                && fuelDistance.kilometers() == null
+                && electricPercent == null
+                && fuelPercent == null
+                && canAcceptBoundNeutralTelemetry(verifiedControlButtons, usedHostTime, firstText(text, times), status, visible)) {
+            long parsedStamp = usedHostTime ? now : WidgetReadings.parseTimestamp(stamp, now, zone);
+            if (parsedStamp == 0L) return VehicleStatus.EMPTY;
+            long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
+            if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
+            if (updated > now) updated = now;
+            return new VehicleStatus(null, null, null, null, null, detail, updated, label);
         }
         var reading = WidgetReadings.parse(totalDistance,
                 new WidgetReadings.Energy(electricDistance, electricPercent),
@@ -979,10 +1001,58 @@ record BrandPack(String id, String name, int version, String packageName, String
         return trimmed.isEmpty() || trimmed.contains("--") || trimmed.equals("—") || trimmed.equals("-");
     }
 
+    boolean supportsFuelOrMultiPowertrainTelemetry() {
+        return !total.isEmpty()
+                || !fuels.isEmpty()
+                || !fuelPercentFields.isEmpty()
+                || !fuelBars.isEmpty()
+                || !deputyFuel.isEmpty()
+                || (owner != null && !owner.fuelUnits().isEmpty());
+    }
+
+    private boolean canAcceptBoundNeutralTelemetry(
+            boolean verifiedControlButtons,
+            boolean usedHostTime,
+            String rawTimeLabel,
+            String status,
+            Predicate<String> visible) {
+        if (!verifiedControlButtons) return false;
+        if (controls == null && ownerButtons == null) return false;
+        if (isTwoWheel() && !isPureFuelTwoWheel()) return false;
+        if (isModelUnavailableStatus(status)) return false;
+        if (owner != null && (!visible.test(owner.panel()) || visible.test(owner.loading()))) {
+            return false;
+        }
+        if (controls != null && !controls.vehicleContainer().isEmpty()
+                && !visible.test(controls.vehicleContainer())) {
+            return false;
+        }
+        if (usedHostTime) {
+            return supportsFuelOrMultiPowertrainTelemetry();
+        }
+        String trimmedTime = rawTimeLabel == null ? "" : rawTimeLabel.trim();
+        if (trimmedTime.isEmpty()
+                || isPlaceholderTelemetryText(trimmedTime)
+                || WidgetReadings.isKnownTemplateTimestampLabel(trimmedTime)
+                || WidgetTree.isTimeLoadingText(trimmedTime)
+                || WidgetTree.isTransientTimeTipText(trimmedTime)) {
+            return false;
+        }
+        return true;
+    }
+
     String diagnoseEmpty(Function<String, String> text, Predicate<String> visible,
                          Function<List<String>, Integer> progressPercent,
                          long now, ZoneId zone, boolean clock24) {
-        if (!VehicleStatus.EMPTY.equals(read(text, visible, progressPercent, now, zone, clock24))) {
+        return diagnoseEmpty(text, visible, progressPercent, now, zone, clock24, false);
+    }
+
+    String diagnoseEmpty(Function<String, String> text, Predicate<String> visible,
+                         Function<List<String>, Integer> progressPercent,
+                         long now, ZoneId zone, boolean clock24,
+                         boolean verifiedControlButtons) {
+        if (!VehicleStatus.EMPTY.equals(
+                read(text, visible, progressPercent, now, zone, clock24, verifiedControlButtons))) {
             return "";
         }
         String rawVehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);

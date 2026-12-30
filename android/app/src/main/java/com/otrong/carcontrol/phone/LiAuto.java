@@ -767,7 +767,13 @@ final class LiAuto {
         if (name == null) return false;
         String trimmed = name.trim();
         return trimmed.equals("无车辆")
+                || trimmed.equals("暂无车辆")
                 || trimmed.equals("选择我的车辆")
+                || trimmed.equals("未选择车辆")
+                || trimmed.equals("未绑定")
+                || trimmed.equals("未绑定车辆")
+                || trimmed.equals("请绑定车辆")
+                || trimmed.equals("点击绑定")
                 || trimmed.equals("未登录")
                 || trimmed.equals("请登录")
                 || trimmed.equals("点击登录");
