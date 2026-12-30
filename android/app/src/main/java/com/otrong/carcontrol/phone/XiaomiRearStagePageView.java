@@ -4,7 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -14,6 +14,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -528,7 +529,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private static final class RearDecoMockupView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Drawable refreshIcon;
+        private final VerticalGradient activeSlotGradient = new VerticalGradient();
+        private final VerticalGradient idleSlotGradient = new VerticalGradient();
+        private int clockMinute = -1;
+        private String clockText;
         private final RectF outerRect = new RectF();
         private final RectF screenRect = new RectF();
         private final RectF clockPillRect = new RectF();
@@ -561,6 +567,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private XiaomiRearScreenModel.BackgroundStyle cachedBackdropStyle;
         private int cachedBackdropSeed;
         private Bitmap cachedBackdropBmp;
+        private BitmapShader cachedBackdropShader;
 
         RearDecoMockupView(
                 Context context,
@@ -568,6 +575,11 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 Runnable onRefreshTapped,
                 Runnable onLensAreaTapped) {
             super(context);
+            Drawable icon = context.getDrawable(R.drawable.ic_rear_refresh);
+            refreshIcon = icon == null ? null : icon.mutate();
+            if (refreshIcon != null) {
+                refreshIcon.setColorFilter(new PorterDuffColorFilter(0xE6FFFFFF, PorterDuff.Mode.SRC_IN));
+            }
             this.onSlotTapped = onSlotTapped == null ? idx -> {} : onSlotTapped;
             this.onRefreshTapped = onRefreshTapped == null ? () -> {} : onRefreshTapped;
             this.onLensAreaTapped = onLensAreaTapped == null ? () -> {} : onLensAreaTapped;
@@ -661,6 +673,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
                     XiaomiRearScreenModel.BG_FRAME_H_PX,
                     bgStyle,
                     seed);
+            cachedBackdropShader = cachedBackdropBmp == null || cachedBackdropBmp.isRecycled() ? null
+                    : new BitmapShader(cachedBackdropBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             cachedBackdropStyle = bgStyle;
             cachedBackdropSeed = seed;
             return cachedBackdropBmp;
@@ -688,14 +702,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
             Bitmap backdrop = ensureBackdropBitmap();
             if (backdrop != null && !backdrop.isRecycled()) {
-                BitmapShader bs = new BitmapShader(backdrop, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                 shaderMatrix.reset();
                 shaderMatrix.setScale(ow / backdrop.getWidth(), oh / backdrop.getHeight());
                 shaderMatrix.postTranslate(outerRect.left, outerRect.top);
-                bs.setLocalMatrix(shaderMatrix);
+                cachedBackdropShader.setLocalMatrix(shaderMatrix);
                 paint.setColor(0xFFFFFFFF);
                 paint.setAlpha(255);
-                paint.setShader(bs);
+                paint.setShader(cachedBackdropShader);
                 canvas.drawRoundRect(outerRect, corner, corner, paint);
                 paint.setShader(null);
             }
@@ -743,10 +756,15 @@ final class XiaomiRearStagePageView extends LinearLayout {
             textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             textPaint.setTextSize(9.2f * d);
             textPaint.setColor(0xD9FFFFFF);
-            String nowText = LocalTime.now().format(CLOCK_FMT);
-            float cwText = textPaint.measureText(nowText);
+            LocalTime now = LocalTime.now();
+            int minute = now.toSecondOfDay() / 60;
+            if (minute != clockMinute) {
+                clockText = now.format(CLOCK_FMT);
+                clockMinute = minute;
+            }
+            float cwText = textPaint.measureText(clockText);
             canvas.drawText(
-                    nowText,
+                    clockText,
                     clockPillRect.centerX() - cwText * 0.5f,
                     clockPillRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
                     textPaint);
@@ -805,15 +823,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
             paint.setColor(0x24FFFFFF);
             canvas.drawCircle(refCx, refCy, refreshR, paint);
 
-            Drawable refDrawable = getContext().getDrawable(R.drawable.ic_rear_refresh);
-            if (refDrawable != null) {
-                Drawable copy = refDrawable.mutate();
-                copy.setColorFilter(new PorterDuffColorFilter(0xE6FFFFFF, PorterDuff.Mode.SRC_IN));
+            if (refreshIcon != null) {
                 int half = Math.round(5.6f * d);
                 int cx = Math.round(refCx);
                 int cy = Math.round(refCy);
-                copy.setBounds(cx - half, cy - half, cx + half, cy + half);
-                copy.draw(canvas);
+                refreshIcon.setBounds(cx - half, cy - half, cx + half, cy + half);
+                refreshIcon.draw(canvas);
             }
 
             // 4. Bottom 4 Borderless, Caption-Free Pure-Icon Capsules
@@ -832,18 +847,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                if (state == XiaomiRearScreenModel.SlotVisualState.ACTIVE) {
-                    paint.setColor(0xFFFFFFFF);
-                    paint.setAlpha(255);
-                    paint.setShader(new LinearGradient(
-                            l, btnTop, l, safeBottom, 0xEC2B86FF, 0xD9105BE0, Shader.TileMode.CLAMP));
-                } else if (state == XiaomiRearScreenModel.SlotVisualState.DISABLED) {
+                if (state == XiaomiRearScreenModel.SlotVisualState.DISABLED) {
                     paint.setColor(0x12FFFFFF);
                 } else {
-                    paint.setColor(0xFFFFFFFF);
-                    paint.setAlpha(255);
-                    paint.setShader(new LinearGradient(
-                            l, btnTop, l, safeBottom, 0x29FFFFFF, 0x1BFFFFFF, Shader.TileMode.CLAMP));
+                    paint.setColor(Color.WHITE);
+                    paint.setShader(state == XiaomiRearScreenModel.SlotVisualState.ACTIVE
+                            ? activeSlotGradient.forSpan(btnTop, safeBottom, 0xEC2B86FF, 0xD9105BE0)
+                            : idleSlotGradient.forSpan(btnTop, safeBottom, 0x29FFFFFF, 0x1BFFFFFF));
                 }
                 canvas.drawRoundRect(slotHitRects[i], btnRadius, btnRadius, paint);
                 paint.setShader(null);
@@ -940,10 +950,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
             canvas.drawCircle(cx - r * 0.12f, cy - r * 0.12f, r * 0.10f, paint);
         }
 
-        private static String ellipsize(String text, Paint paint, float maxWidth) {
+        private static String ellipsize(String text, TextPaint paint, float maxWidth) {
             if (text == null || text.isEmpty() || maxWidth <= 0f) return "";
             if (paint.measureText(text) <= maxWidth) return text;
-            CharSequence clipped = TextUtils.ellipsize(text, new android.text.TextPaint(paint), maxWidth,
+            CharSequence clipped = TextUtils.ellipsize(text, paint, maxWidth,
                     TextUtils.TruncateAt.END);
             return clipped.toString();
         }

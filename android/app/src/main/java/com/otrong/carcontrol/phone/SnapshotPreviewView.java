@@ -69,6 +69,7 @@ final class SnapshotPreviewView extends View {
     private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
     private final Map<String, Bitmap> iconCache = new HashMap<>();
     private final RectF tmpRect = new RectF();
     private final Rect srcIconRect = new Rect();
@@ -180,14 +181,15 @@ final class SnapshotPreviewView extends View {
             } else if (node.progressPercent() != null) {
                 float barH = Math.min(nh, density * 8f);
                 float barTop = tmpRect.centerY() - barH * 0.5f;
-                RectF track = new RectF(tmpRect.left, barTop, tmpRect.right, barTop + barH);
+                tmpRect.top = barTop;
+                tmpRect.bottom = barTop + barH;
                 fillPaint.setColor(dayMode ? 0xFFE1E8F5 : 0xFF25324C);
-                canvas.drawRoundRect(track, barH * 0.5f, barH * 0.5f, fillPaint);
-                float progW = track.width() * (node.progressPercent() / 100f);
+                canvas.drawRoundRect(tmpRect, barH * 0.5f, barH * 0.5f, fillPaint);
+                float progW = tmpRect.width() * (node.progressPercent() / 100f);
                 if (progW > 1f) {
-                    RectF active = new RectF(track.left, barTop, track.left + progW, barTop + barH);
+                    tmpRect.right = tmpRect.left + progW;
                     fillPaint.setColor(passColor(dayMode));
-                    canvas.drawRoundRect(active, barH * 0.5f, barH * 0.5f, fillPaint);
+                    canvas.drawRoundRect(tmpRect, barH * 0.5f, barH * 0.5f, fillPaint);
                 }
                 continue;
             }
@@ -201,9 +203,9 @@ final class SnapshotPreviewView extends View {
                 srcIconRect.set(0, 0, iconBmp.getWidth(), iconBmp.getHeight());
                 dstIconRect.set(cx - iconSide * 0.5f, topY, cx + iconSide * 0.5f, topY + iconSide);
                 canvas.drawBitmap(iconBmp, srcIconRect, dstIconRect, null);
-                RectF textArea = new RectF(tmpRect.left + density * 2f, dstIconRect.bottom,
+                tmpRect.set(tmpRect.left + density * 2f, dstIconRect.bottom,
                         tmpRect.right - density * 2f, tmpRect.bottom);
-                drawCenteredLabel(canvas, textArea, node.labelText(),
+                drawCenteredLabel(canvas, tmpRect, node.labelText(),
                         node.unavailableGate() ? warnColor(dayMode) : palette.ink(),
                         sp(10f), node.clickable());
             } else if (iconBmp != null) {
@@ -237,8 +239,8 @@ final class SnapshotPreviewView extends View {
                 TextUtils.TruncateAt.END);
         String str = clipped.toString();
         float tw = textPaint.measureText(str);
-        Paint.FontMetrics fm = textPaint.getFontMetrics();
-        float baseline = box.centerY() - (fm.ascent + fm.descent) * 0.5f;
+        textPaint.getFontMetrics(fontMetrics);
+        float baseline = box.centerY() - (fontMetrics.ascent + fontMetrics.descent) * 0.5f;
         canvas.drawText(str, box.centerX() - tw * 0.5f, baseline, textPaint);
     }
 

@@ -56,6 +56,14 @@ public final class BackdropBlurView extends View {
         syncRenderEffect();
     }
 
+    View sourceView() {
+        return sourceView;
+    }
+
+    int fallbackBaseColor() {
+        return fallbackBaseColor;
+    }
+
     public void setSourceView(View sourceView) {
         if (this.sourceView == sourceView) return;
         this.sourceView = sourceView;

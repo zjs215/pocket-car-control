@@ -7,15 +7,12 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.RuntimeShader;
-import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -36,10 +33,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
-import com.otrong.carcontrol.handheld.Api33LiquidGlassShaderBridge;
 import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.BottomNavGlass;
 import com.otrong.carcontrol.handheld.BottomNavMotion;
-import com.otrong.carcontrol.handheld.HandheldMotion;
 import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.handheld.StadiumChromeDrawable;
 
@@ -96,8 +92,7 @@ final class MiuixNavigationBar extends FrameLayout {
     private final Consumer<HomeLayoutMode.Tab> onTabScrubSettled;
     private final BackdropBlurView backdropBlurView;
     private final View chromeOverlayView;
-    private final BarTabsAndRestingPillView barContentView;
-    private final LiquidGlassLensView liquidGlassLensView;
+    private final BottomNavGlass navGlass;
     private final LinearLayout tabsRow;
     private final Map<HomeLayoutMode.Tab, LinearLayout> tabContainers =
             new EnumMap<>(HomeLayoutMode.Tab.class);
@@ -108,12 +103,16 @@ final class MiuixNavigationBar extends FrameLayout {
     private final int cellGapPx;
     private final int cellHeightPx;
     private final int outerCapsuleRadiusPx;
-    private final int lensBleedPx;
     private final int iconSizePx;
     private final int labelTopGapPx;
     private final float labelTextSizePx;
     private final int touchSlopPx;
 
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cutoutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final RectF scratchRect = new RectF();
+    private final Path scratchPath = new Path();
     private final float[] lensGeometry = new float[5]; // left, top, right, bottom, radius
     private final Typeface regularLabelTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Typeface boldLabelTypeface = Typeface.create("sans-serif-medium", Typeface.BOLD);
@@ -125,8 +124,6 @@ final class MiuixNavigationBar extends FrameLayout {
     private float tapGlideStretchFactor = 0f;
     private float velocityStretchFactor = 0f;
     private ThemeStyles.Palette activePalette;
-    private View backdropSourceView;
-    private int fallbackBaseColor = MiuixUiPrimitives.NIGHT_GLASS_BG;
 
     // Touch & scrubbing state
     private float downX;
@@ -208,7 +205,6 @@ final class MiuixNavigationBar extends FrameLayout {
         this.cellHeightPx = ui.dp(48);
         // Concentric full-stadium outer bar radius: 24dp inner semicircle + 5dp padding = 29dp
         this.outerCapsuleRadiusPx = ui.dp(29);
-        this.lensBleedPx = ui.dp(14);
         this.iconSizePx = ui.dp(20);
         this.labelTopGapPx = ui.dp(2);
         this.labelTextSizePx = TypedValue.applyDimension(
@@ -243,16 +239,7 @@ final class MiuixNavigationBar extends FrameLayout {
         addView(chromeOverlayView, new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        barContentView = new BarTabsAndRestingPillView(context);
-        barContentView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        addView(barContentView, new LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-        liquidGlassLensView = new LiquidGlassLensView(context);
-        liquidGlassLensView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        liquidGlassLensView.setVisibility(View.INVISIBLE);
-        addView(liquidGlassLensView, new LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));
+        navGlass = new BottomNavGlass(this, backdropBlurView, ui.dp(14), lensGeometry, this::drawTabsContent);
 
         tabsRow = new LinearLayout(context);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -306,7 +293,6 @@ final class MiuixNavigationBar extends FrameLayout {
     }
 
     void setBackdropBlurSource(View sourceView) {
-        this.backdropSourceView = sourceView;
         backdropBlurView.setSourceView(sourceView);
         applyBarChrome(activePalette);
         syncLensVisuals();
@@ -319,11 +305,8 @@ final class MiuixNavigationBar extends FrameLayout {
     }
 
     void setBackdropFallbackColor(int color) {
-        this.fallbackBaseColor = color;
         backdropBlurView.setFallbackBaseColor(color);
-        if (liquidGlassLensView.getVisibility() == View.VISIBLE) {
-            liquidGlassLensView.invalidate();
-        }
+        navGlass.invalidateLens();
     }
 
     void invalidateBackdropBlur() {
@@ -331,9 +314,7 @@ final class MiuixNavigationBar extends FrameLayout {
         if (backdropBlurView.isLiveBlurActive()) {
             backdropBlurView.invalidate();
         }
-        if (liquidGlassLensView.getVisibility() == View.VISIBLE) {
-            liquidGlassLensView.invalidate();
-        }
+        navGlass.invalidateLens();
     }
 
     void setOnHideFractionChangedListener(HideFractionListener listener) {
@@ -528,23 +509,13 @@ final class MiuixNavigationBar extends FrameLayout {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-        int mw = getMeasuredWidth();
-        int mh = getMeasuredHeight();
-        if (mw > 0 && mh > 0) {
-            liquidGlassLensView.measure(
-                    MeasureSpec.makeMeasureSpec(mw + lensBleedPx * 2, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(mh + lensBleedPx * 2, MeasureSpec.EXACTLY));
-        }
+        navGlass.measureLens(getMeasuredWidth(), getMeasuredHeight());
     }
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        int w = right - left;
-        int h = bottom - top;
-        if (w > 0 && h > 0) {
-            liquidGlassLensView.layout(-lensBleedPx, -lensBleedPx, w + lensBleedPx, h + lensBleedPx);
-        }
+        navGlass.layoutLens(right - left, bottom - top);
     }
 
     @Override
@@ -970,7 +941,6 @@ final class MiuixNavigationBar extends FrameLayout {
         boolean glass = ui.isGlassEffectEnabled();
         boolean liveBlur = glass && backdropBlurView.isLiveBlurActive();
         int bg = PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette);
-        this.fallbackBaseColor = bg;
         backdropBlurView.setFallbackBaseColor(bg);
         backdropBlurView.setVisibility(liveBlur ? View.VISIBLE : View.INVISIBLE);
         boolean day = MiuixUiPrimitives.isDayPalette(palette);
@@ -1014,22 +984,7 @@ final class MiuixNavigationBar extends FrameLayout {
                     stretch,
                     isRtl());
         }
-        float overlayAlpha = BottomNavMotion.computeLensOverlayAlpha(lift);
-        boolean lensOverlayActive = overlayAlpha > 0.004f && w > 0 && h > 0;
-        if (lensOverlayActive) {
-            if (liquidGlassLensView.getVisibility() != View.VISIBLE) {
-                liquidGlassLensView.setVisibility(View.VISIBLE);
-            }
-            liquidGlassLensView.setAlpha(overlayAlpha);
-            liquidGlassLensView.syncShaderAndInvalidate(lift);
-        } else {
-            if (liquidGlassLensView.getVisibility() == View.VISIBLE) {
-                liquidGlassLensView.clearShaderEffect();
-                liquidGlassLensView.setAlpha(1f);
-                liquidGlassLensView.setVisibility(View.INVISIBLE);
-            }
-        }
-        barContentView.invalidate();
+        navGlass.sync(lift, MiuixUiPrimitives.isDayPalette(activePalette), ui.isGlassEffectEnabled());
     }
 
     static HomeLayoutMode.Tab resolveTappedTab(
@@ -1043,46 +998,16 @@ final class MiuixNavigationBar extends FrameLayout {
         return HomeLayoutMode.tabAt(idx);
     }
 
-    static int resolveRestingPillFill(ThemeStyles.Palette palette) {
-        return MiuixUiPrimitives.isDayPalette(palette) ? 0x1E256FF0 : 0x33599CFF;
-    }
-
-    static int resolveDropletClarityVeilColor(ThemeStyles.Palette palette, boolean liveBackdropSampled) {
-        boolean day = MiuixUiPrimitives.isDayPalette(palette);
-        if (liveBackdropSampled) {
-            return day ? 0x6CDCE9FF : 0x74182C4F;
-        }
-        return day ? 0xEAE8F1FF : 0xE6192B4D;
-    }
-
-    static int resolveActiveLensVeilColor(
-            ThemeStyles.Palette palette,
-            boolean liveBackdropSampled,
-            float liftProgress) {
-        int resting = resolveRestingPillFill(palette);
-        int lifted = resolveDropletClarityVeilColor(palette, liveBackdropSampled);
-        return HandheldMotion.blendArgb(resting, lifted, Math.max(0f, Math.min(1f, liftProgress)));
-    }
-
-    static int resolveActiveIconCutoutColor(ThemeStyles.Palette palette) {
-        return MiuixUiPrimitives.isDayPalette(palette) ? 0xFFFFFFFF : 0xFF0B1324;
-    }
-
     private void drawTabsContent(
             Canvas canvas,
             int barWidth,
             int barHeight,
             float offsetX,
             float offsetY,
-            boolean activeStyle,
-            Paint iconPaint,
-            Paint cutoutPaint,
-            Paint textPaint,
-            RectF scratchRect,
-            Path scratchPath) {
+            boolean activeStyle) {
         if (barWidth <= 0 || barHeight <= 0) return;
         int ink = PhoneUiKit.foreground(activeStyle ? PhoneUiKit.MINT : PhoneUiKit.MUTED, activePalette);
-        int cutoutColor = resolveActiveIconCutoutColor(activePalette);
+        int cutoutColor = BottomNavGlass.resolveActiveIconCutoutColor(MiuixUiPrimitives.isDayPalette(activePalette));
 
         textPaint.setTextSize(labelTextSizePx);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -1240,256 +1165,6 @@ final class MiuixNavigationBar extends FrameLayout {
                     path.lineTo(w * 0.62f, cy + dialR * 0.92f);
                     canvas.drawPath(path, paint);
                 }
-            }
-        }
-    }
-
-    /**
-     * Renders the resting stadium capsule (using the exact same circular-arc {@code addRoundRect}
-     * geometry as the lifted dragging lens) and clips inactive outline tabs strictly outside the
-     * active capsule/lens contour via {@link Canvas#clipOutPath(Path)}.
-     */
-    private final class BarTabsAndRestingPillView extends View {
-        private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint cutoutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        private final Path clipCapsulePath = new Path();
-        private final RectF scratchRect = new RectF();
-        private final Path scratchPath = new Path();
-
-        BarTabsAndRestingPillView(Context context) {
-            super(context);
-            pillPaint.setStyle(Paint.Style.FILL);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            float left = lensGeometry[0];
-            float top = lensGeometry[1];
-            float right = lensGeometry[2];
-            float bottom = lensGeometry[3];
-            float radius = lensGeometry[4];
-            float lift = effectiveLiftProgress();
-            boolean lensFullyOpaque = liquidGlassLensView.getVisibility() == View.VISIBLE
-                    && !BottomNavMotion.shouldDrawRestingUnderlay(lift);
-
-            clipCapsulePath.reset();
-            clipCapsulePath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW);
-
-            if (!lensFullyOpaque) {
-                pillPaint.setColor(resolveRestingPillFill(activePalette));
-                canvas.drawPath(clipCapsulePath, pillPaint);
-            }
-
-            // 1. Outside the capsule/lens: inactive outline icons & normal muted labels
-            int outerSave = canvas.save();
-            canvas.clipOutPath(clipCapsulePath);
-            drawTabsContent(
-                    canvas, w, h, 0f, 0f, false,
-                    iconPaint, cutoutPaint, textPaint, scratchRect, scratchPath);
-            canvas.restoreToCount(outerSave);
-
-            // 2. When resting or cross-fading (lift < LENS_CROSSFADE_LIFT_SPAN), keep clipped active tabs underneath
-            if (!lensFullyOpaque) {
-                int innerSave = canvas.save();
-                canvas.clipPath(clipCapsulePath);
-                drawTabsContent(
-                        canvas, w, h, 0f, 0f, true,
-                        iconPaint, cutoutPaint, textPaint, scratchRect, scratchPath);
-                canvas.restoreToCount(innerSave);
-            }
-        }
-    }
-
-    /**
-     * Floating Liquid Glass convex water-droplet lens layer extending {@code lensBleedPx} beyond
-     * all four sides of {@link MiuixNavigationBar}.
-     */
-    private final class LiquidGlassLensView extends View {
-        private final Paint veilPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint cutoutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        private final Path fallbackLensPath = new Path();
-        private final RectF scratchRect = new RectF();
-        private final Path scratchPath = new Path();
-        private final int[] myLoc = new int[2];
-        private final int[] srcLoc = new int[2];
-        private final Api33LiquidGlassShaderBridge agslBridge;
-        private boolean capturing;
-        private boolean agslActiveOnNode;
-
-        LiquidGlassLensView(Context context) {
-            super(context);
-            this.agslBridge = Build.VERSION.SDK_INT >= 33
-                    ? Api33LiquidGlassShaderBridge.tryCreate()
-                    : null;
-            veilPaint.setStyle(Paint.Style.FILL);
-            rimPaint.setStyle(Paint.Style.STROKE);
-            shadowPaint.setStyle(Paint.Style.FILL);
-        }
-
-        void syncShaderAndInvalidate(float lift) {
-            int barW = MiuixNavigationBar.this.getWidth();
-            int barH = MiuixNavigationBar.this.getHeight();
-            int myW = getWidth();
-            int myH = getHeight();
-            if (myW <= 0) myW = barW + lensBleedPx * 2;
-            if (myH <= 0) myH = barH + lensBleedPx * 2;
-
-            int tier = BottomNavMotion.resolveLensRenderTier(
-                    Build.VERSION.SDK_INT,
-                    ui.isGlassEffectEnabled(),
-                    backdropSourceView != null,
-                    agslBridge != null);
-
-            if (tier == BottomNavMotion.TIER_AGSL_REFRACTION && agslBridge != null && myW > 0 && myH > 0) {
-                float cx = lensBleedPx + (lensGeometry[0] + lensGeometry[2]) * 0.5f;
-                float cy = lensBleedPx + (lensGeometry[1] + lensGeometry[3]) * 0.5f;
-                float hx = Math.max(1f, (lensGeometry[2] - lensGeometry[0]) * 0.5f);
-                float hy = Math.max(1f, (lensGeometry[3] - lensGeometry[1]) * 0.5f);
-                float r = lensGeometry[4];
-                boolean day = MiuixUiPrimitives.isDayPalette(activePalette);
-                agslActiveOnNode = agslBridge.applyToView(
-                        this, myW, myH, cx, cy, hx, hy, r, lift, day);
-            } else if (agslActiveOnNode) {
-                clearShaderEffect();
-            }
-            invalidate();
-        }
-
-        void clearShaderEffect() {
-            if (agslActiveOnNode && Build.VERSION.SDK_INT >= 33 && agslBridge != null) {
-                agslBridge.clearFromView(this);
-            }
-            agslActiveOnNode = false;
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int barW = MiuixNavigationBar.this.getWidth();
-            int barH = MiuixNavigationBar.this.getHeight();
-            int myW = getWidth();
-            int myH = getHeight();
-            if (barW <= 0 || barH <= 0 || myW <= 0 || myH <= 0) return;
-            if (capturing || BackdropBlurView.isCapturingBackdrop()) return;
-
-            float lift = effectiveLiftProgress();
-            if (lift <= 0.004f) return;
-
-            boolean hw = canvas.isHardwareAccelerated();
-            boolean canSampleBackdrop = hw
-                    && ui.isGlassEffectEnabled()
-                    && backdropSourceView != null
-                    && backdropSourceView.getWidth() > 0
-                    && backdropSourceView.getHeight() > 0;
-
-            if (agslActiveOnNode && hw && canSampleBackdrop) {
-                drawLiveBackdropIntoCanvas(canvas, myW, myH, 1f, 0f, 0f);
-                veilPaint.setColor(resolveActiveLensVeilColor(activePalette, true, lift));
-                canvas.drawRect(0f, 0f, myW, myH, veilPaint);
-                drawTabsContent(
-                        canvas, barW, barH, lensBleedPx, lensBleedPx, true,
-                        iconPaint, cutoutPaint, textPaint, scratchRect, scratchPath);
-                return;
-            }
-
-            float left = lensBleedPx + lensGeometry[0];
-            float top = lensBleedPx + lensGeometry[1];
-            float right = lensBleedPx + lensGeometry[2];
-            float bottom = lensBleedPx + lensGeometry[3];
-            float radius = lensGeometry[4];
-            float cx = (left + right) * 0.5f;
-            float cy = (top + bottom) * 0.5f;
-            boolean day = MiuixUiPrimitives.isDayPalette(activePalette);
-
-            float shadowOffset = Math.max(1f, radius * 0.08f) * lift;
-            int shadowAlpha = Math.round((day ? 28 : 68) * lift);
-            if (shadowAlpha > 0) {
-                shadowPaint.setColor((shadowAlpha << 24) | (day ? 0x0F172A : 0x000510));
-                scratchRect.set(left, top + shadowOffset, right, bottom + shadowOffset);
-                canvas.drawRoundRect(scratchRect, radius, radius, shadowPaint);
-            }
-
-            fallbackLensPath.reset();
-            fallbackLensPath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW);
-
-            int save = canvas.save();
-            canvas.clipPath(fallbackLensPath);
-            if (canSampleBackdrop) {
-                float mag = 1f + 0.045f * lift;
-                drawLiveBackdropIntoCanvas(canvas, myW, myH, mag, cx, cy);
-                veilPaint.setColor(resolveActiveLensVeilColor(activePalette, true, lift));
-            } else {
-                veilPaint.setColor(resolveActiveLensVeilColor(activePalette, false, lift));
-            }
-            canvas.drawRect(left, top, right, bottom, veilPaint);
-            drawTabsContent(
-                    canvas, barW, barH, lensBleedPx, lensBleedPx, true,
-                    iconPaint, cutoutPaint, textPaint, scratchRect, scratchPath);
-            canvas.restoreToCount(save);
-
-            int rimAlphaScale = Math.round(255f * lift);
-            if (rimAlphaScale > 2) {
-                float density = getResources().getDisplayMetrics().density;
-                float strokeW = Math.max(1f, density * 1.05f);
-                rimPaint.setStrokeWidth(strokeW);
-                int topSpec = scaleAlpha(day ? 0xE6FFFFFF : 0x70FFFFFF, rimAlphaScale);
-                int midSpec = scaleAlpha(day ? 0x4294A3B8 : 0x22599CFF, rimAlphaScale);
-                int botSpec = scaleAlpha(day ? 0xB8FFFFFF : 0x4893C5FD, rimAlphaScale);
-                rimPaint.setShader(new LinearGradient(
-                        left, top, right, bottom,
-                        new int[]{topSpec, midSpec, botSpec},
-                        new float[]{0f, 0.52f, 1f},
-                        Shader.TileMode.CLAMP));
-                float halfS = strokeW * 0.5f;
-                scratchRect.set(left + halfS, top + halfS, right - halfS, bottom - halfS);
-                canvas.drawRoundRect(scratchRect,
-                        Math.max(0f, radius - halfS), Math.max(0f, radius - halfS), rimPaint);
-                rimPaint.setShader(null);
-            }
-        }
-
-        private static int scaleAlpha(int color, int scale255) {
-            int a = (((color >>> 24) & 0xFF) * Math.max(0, Math.min(255, scale255))) / 255;
-            return (color & 0x00FFFFFF) | (a << 24);
-        }
-
-        private void drawLiveBackdropIntoCanvas(
-                Canvas canvas,
-                int w,
-                int h,
-                float magnification,
-                float pivotX,
-                float pivotY) {
-            View src = backdropSourceView;
-            if (src == null) return;
-            capturing = true;
-            int save = canvas.save();
-            try {
-                canvas.clipRect(0, 0, w, h);
-                if (((fallbackBaseColor >>> 24) & 0xFF) > 0) {
-                    canvas.drawColor(fallbackBaseColor);
-                }
-                if (magnification > 1.001f) {
-                    canvas.scale(magnification, magnification, pivotX, pivotY);
-                }
-                getLocationInWindow(myLoc);
-                src.getLocationInWindow(srcLoc);
-                canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
-                src.draw(canvas);
-            } catch (Throwable ignored) {
-                // Graceful fallback to translucent droplet veil
-            } finally {
-                canvas.restoreToCount(save);
-                capturing = false;
             }
         }
     }

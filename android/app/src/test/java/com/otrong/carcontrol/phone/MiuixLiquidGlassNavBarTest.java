@@ -1,8 +1,8 @@
 package com.otrong.carcontrol.phone;
 
 import com.otrong.carcontrol.handheld.Api33LiquidGlassShaderBridge;
+import com.otrong.carcontrol.handheld.BottomNavGlass;
 import com.otrong.carcontrol.handheld.BottomNavMotion;
-import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import org.junit.Test;
 
@@ -192,14 +192,14 @@ public final class MiuixLiquidGlassNavBarTest {
         assertFalse(BottomNavMotion.shouldDrawRestingUnderlay(1f));
 
         // Lifted droplet veil retains a subtle cool ice-blue tint (B > G >= R) in both Day and Night palettes
-        int dayDroplet = MiuixNavigationBar.resolveDropletClarityVeilColor(ThemeStyles.DAY, true);
+        int dayDroplet = BottomNavGlass.resolveDropletClarityVeilColor(true, true);
         int dayR = (dayDroplet >>> 16) & 0xFF;
         int dayG = (dayDroplet >>> 8) & 0xFF;
         int dayB = dayDroplet & 0xFF;
         assertTrue("Day droplet veil should retain ice-blue hue instead of neutral white",
                 dayB > dayG && dayG >= dayR && dayB > dayR + 20);
 
-        int nightDroplet = MiuixNavigationBar.resolveDropletClarityVeilColor(ThemeStyles.NIGHT, true);
+        int nightDroplet = BottomNavGlass.resolveDropletClarityVeilColor(false, true);
         int nightR = (nightDroplet >>> 16) & 0xFF;
         int nightG = (nightDroplet >>> 8) & 0xFF;
         int nightB = nightDroplet & 0xFF;
@@ -233,10 +233,10 @@ public final class MiuixLiquidGlassNavBarTest {
         assertTrue(agsl.contains("content.eval(uvG)"));
         assertTrue(agsl.contains("content.eval(uvB)"));
 
-        assertEquals(MiuixNavigationBar.resolveRestingPillFill(ThemeStyles.DAY),
-                MiuixNavigationBar.resolveActiveLensVeilColor(ThemeStyles.DAY, true, 0f));
-        assertEquals(MiuixNavigationBar.resolveDropletClarityVeilColor(ThemeStyles.DAY, true),
-                MiuixNavigationBar.resolveActiveLensVeilColor(ThemeStyles.DAY, true, 1f));
+        assertEquals(BottomNavGlass.resolveRestingPillFill(true),
+                BottomNavGlass.resolveActiveLensVeilColor(true, true, 0f));
+        assertEquals(BottomNavGlass.resolveDropletClarityVeilColor(true, true),
+                BottomNavGlass.resolveActiveLensVeilColor(true, true, 1f));
 
         Path mainPath = resolveProjectFile(
                 "android/app/src/main/java/com/otrong/carcontrol/phone/MainActivity.java",
