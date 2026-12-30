@@ -44,10 +44,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Day/Night-adaptive MIUIX creator channels & video tutorial hub for Pocket Car Control.
+ * Day/Night-adaptive MIUIX creator channels, video tutorial & open-source support hub for Pocket Car Control.
  * Supports four-platform switching (WeChat Official Account, Bilibili, Xiaohongshu, Douyin),
  * high-contrast light-paper QR rendering in dark mode, one-tap native app deep-linking with
- * browser fallback, account ID copying, and self-labeled QR card saving to the system gallery.
+ * browser fallback, account ID copying, self-labeled QR card saving to the system gallery, and
+ * an inline optional support/donation card aligned with the official website layout.
  */
 final class SocialFollowHub {
     static final String CREATOR_NAME = "其乐无穷啊";
@@ -55,6 +56,9 @@ final class SocialFollowHub {
 
     static final String SETTINGS_ROW_TITLE = "关注作者与视频教程";
     static final String SETTINGS_ROW_SUBTITLE = "公众号 · B站教程 · 小红书 · 抖音";
+
+    static final String COMBINED_SETTINGS_ROW_TITLE = "关注作者与支持开发";
+    static final String COMBINED_SETTINGS_ROW_SUBTITLE = "公众号 · B站教程 · 小红书 · 抖音 · 支持与捐助";
 
     static final String ONBOARDING_VIDEO_LINK_TEXT = "卡在安装或保活步骤？看 B 站 / 抖音真机实操视频 →";
     static final String DIAL_SHOWCASE_LINK_TEXT = "表盘搭配灵感 · 去小红书 @其乐无穷啊 看车主真机晒单 →";
@@ -376,8 +380,15 @@ final class SocialFollowHub {
         cardLp.topMargin = Math.round(10 * density);
         root.addView(card, cardLp);
 
+        // 4. Inline open-source support / donation card (consolidated from Settings -> About)
+        LinearLayout supportCard = buildSupportDonationCard(
+                activity, dialogs, palette, density, innerFill, innerStroke, innerStrokePx);
+        LinearLayout.LayoutParams supportLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        supportLp.topMargin = Math.round(10 * density);
+        root.addView(supportCard, supportLp);
+
         int chipRadiusPx = Math.round(12 * density);
-        float strokePx = Math.max(1f, density);
         Runnable refreshUi = () -> {
             Channel selected = activeChannel[0];
             for (int i = 0; i < channels.length; i++) {
@@ -425,13 +436,96 @@ final class SocialFollowHub {
         refreshUi.run();
 
         AlertDialog dialog = dialogs.builder()
-                .setTitle(SETTINGS_ROW_TITLE)
+                .setTitle(COMBINED_SETTINGS_ROW_TITLE)
                 .setView(scroll)
                 .setNegativeButton("关闭", null)
                 .setNeutralButton("打开聚合网页", (d, w) ->
                         LegalDocuments.openUrl(activity, activeChannel[0].followPageUrl()))
                 .show();
         ThemeDialogs.bindRotaryScroll(dialog, scroll);
+    }
+
+    private static LinearLayout buildSupportDonationCard(Activity activity,
+                                                         ThemeDialogs dialogs,
+                                                         ThemeStyles.Palette palette,
+                                                         float density,
+                                                         int innerFill,
+                                                         int innerStroke,
+                                                         float innerStrokePx) {
+        LinearLayout box = new LinearLayout(dialogs.context());
+        box.setOrientation(LinearLayout.VERTICAL);
+        int padH = Math.round(14 * density);
+        int padV = Math.round(12 * density);
+        box.setPadding(padH, padV, padH, padV);
+        box.setBackground(new SquircleDrawable(
+                innerFill, innerStroke, Math.round(16 * density), innerStrokePx));
+
+        LinearLayout topRow = new LinearLayout(dialogs.context());
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout titleCol = new LinearLayout(dialogs.context());
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(dialogs.context());
+        titleView.setText(AppNotices.SUPPORT_ROW_TITLE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        titleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleView.setTextColor(palette.ink());
+        titleCol.addView(titleView);
+
+        TextView subView = new TextView(dialogs.context());
+        subView.setText(AppNotices.SUPPORT_ROW_SUBTITLE + " · 基础功能永久免费");
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subView.setTextColor(palette.muted());
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = Math.round(2 * density);
+        titleCol.addView(subView, subLp);
+
+        topRow.addView(titleCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button supportBtn = new Button(dialogs.context());
+        supportBtn.setText(AppNotices.SUPPORT_DIALOG_CONFIRM);
+        supportBtn.setAllCaps(false);
+        supportBtn.setSingleLine(true);
+        supportBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        supportBtn.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        supportBtn.setTextColor(palette.accent());
+        supportBtn.setMinHeight(Math.round(34 * density));
+        supportBtn.setMinimumHeight(Math.round(34 * density));
+        supportBtn.setMinWidth(0);
+        supportBtn.setMinimumWidth(0);
+        int btnPadH = Math.round(11 * density);
+        int btnPadV = Math.round(4 * density);
+        supportBtn.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
+        supportBtn.setStateListAnimator(null);
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        int pillFill = day ? 0x16256FF0 : 0x26599CFF;
+        supportBtn.setBackground(new SquircleDrawable(
+                pillFill, 0, Math.round(11 * density), 0f));
+        HandheldMotion.attachSpringPress(supportBtn);
+        supportBtn.setOnClickListener(v -> openSupportPage(activity));
+
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.setMarginStart(Math.round(8 * density));
+        topRow.addView(supportBtn, btnLp);
+
+        box.addView(topRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.setOnClickListener(v -> openSupportPage(activity));
+        return box;
+    }
+
+    static void openSupportPage(Activity activity) {
+        if (activity == null) return;
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(AppNotices.SUPPORT_URL)));
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(activity, AppNotices.SUPPORT_OPEN_FAILED_TOAST, Toast.LENGTH_LONG).show();
+        }
     }
 
     private static Button makeSecondaryButton(ThemeDialogs dialogs,

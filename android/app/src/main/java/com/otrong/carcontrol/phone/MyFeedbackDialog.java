@@ -12,7 +12,6 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -27,60 +26,26 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Native dark/light adaptive MIUIX dialog for "我的反馈" (My Feedback): displays locally stored
- * zero-account feedback submissions, real-time processing status pills, developer reply callouts,
- * cross-device recovery by {@code FB-YYMMDD-XXXX#<userToken>}, and 1-tap follow-up submission.
+ * Native dark/light adaptive MIUIX pane & dialog entry for "我的反馈" (My Feedback): displays locally
+ * stored zero-account feedback submissions, real-time processing status pills, developer reply
+ * callouts, cross-device recovery by {@code FB-YYMMDD-XXXX#<userToken>}, and 1-tap follow-up
+ * switching inside the unified two-tab Feedback & Tickets drawer.
  */
 final class MyFeedbackDialog {
     private MyFeedbackDialog() {}
 
-    static void attachHeaderEntryCard(Activity activity,
-                                      GarageApp app,
-                                      ThemeDialogs dialogs,
-                                      FeedbackDialog.Host host,
-                                      LinearLayout parentBody,
-                                      Supplier<AlertDialog> parentDialogRef) {
-        ThemeStyles.Palette palette = dialogs.palette();
-        List<FeedbackHistoryStore.Entry> entries = FeedbackHistoryStore.load(activity);
-        int unread = FeedbackHistoryStore.countUnread(entries);
+    interface FollowUpHandler {
+        void onSwitchToSubmit(FeedbackUploader.Category category, String prefillSummary);
+    }
 
-        LinearLayout bar = makeCard(activity, palette, unread > 0);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9));
+    interface SyncButtonBridge {
+        void updatePositiveButton(boolean enabled, String label);
+    }
 
-        LinearLayout textCol = new LinearLayout(activity);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-
-        String titleText = unread > 0
-                ? ("我的反馈 · " + unread + " 条新回复或进度更新")
-                : (entries.isEmpty() ? "我的反馈" : ("我的反馈 (" + entries.size() + ")"));
-        textCol.addView(makeText(activity, titleText, 13f,
-                unread > 0 ? palette.accent() : palette.ink(), true));
-
-        String subText = entries.isEmpty()
-                ? "查看历史处理进度与开发者回复，支持凭码找回"
-                : ("最新单号 " + entries.get(0).feedbackId() + " · 状态：" + entries.get(0).status());
-        addWithTopMargin(textCol, makeText(activity, subText, 11.5f, palette.muted(), false),
-                dp(activity, 2));
-
-        bar.addView(textCol, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView actionLabel = makeText(activity, "查看 →", 12.5f, palette.accent(), true);
-        actionLabel.setPadding(dp(activity, 8), dp(activity, 4), 0, dp(activity, 4));
-        bar.addView(actionLabel);
-
-        HandheldMotion.attachSpringPress(bar);
-        bar.setOnClickListener(v -> {
-            AlertDialog current = parentDialogRef == null ? null : parentDialogRef.get();
-            if (current != null && current.isShowing()) {
-                current.dismiss();
-            }
-            show(activity, app, dialogs, host, null);
-        });
-
-        addWithTopMargin(parentBody, bar, dp(activity, 10));
+    interface EmbeddedController {
+        void onActivated();
+        void triggerSync();
+        boolean isSyncing();
     }
 
     static void show(Activity activity,
@@ -88,29 +53,20 @@ final class MyFeedbackDialog {
                      ThemeDialogs dialogs,
                      FeedbackDialog.Host host,
                      Runnable onHistoryChanged) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        FeedbackDialog.showHub(
+                activity, app, dialogs, host, FeedbackDialog.HubTab.MY_FEEDBACK, onHistoryChanged);
+    }
 
+    static EmbeddedController mountEmbeddedPane(Activity activity,
+                                                ThemeDialogs dialogs,
+                                                LinearLayout root,
+                                                Supplier<AlertDialog> dialogRef,
+                                                Runnable onHistoryChanged,
+                                                SyncButtonBridge buttonBridge,
+                                                FollowUpHandler followUpHandler) {
         ThemeStyles.Palette palette = dialogs.palette();
-        ScrollView scroll = new ScrollView(dialogs.context());
-        LinearLayout root = new LinearLayout(dialogs.context());
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), dp(activity, 8));
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        AlertDialog dialog = dialogs.builder()
-                .setTitle("我的反馈")
-                .setView(scroll)
-                .setNegativeButton("关闭", null)
-                .setNeutralButton("提交新反馈", (d, w) -> FeedbackDialog.show(
-                        activity, app, dialogs, host, "",
-                        FeedbackUploader.Category.CONTROL, "", "", true))
-                .setPositiveButton("刷新进度", null)
-                .show();
-        ThemeDialogs.bindRotaryScroll(dialog, scroll);
-
-        Button refreshBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         final boolean[] syncing = new boolean[]{false};
+        final boolean[] autoSyncedOnce = new boolean[]{false};
         final Set<String> sessionHighlightedIds = new HashSet<>();
 
         Runnable notifyChanged = () -> {
@@ -162,9 +118,9 @@ final class MyFeedbackDialog {
 
                 Button newBtn = makeFilledButton(activity, "去提交新反馈", palette);
                 newBtn.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    FeedbackDialog.show(activity, app, dialogs, host, "",
-                            FeedbackUploader.Category.CONTROL, "", "", true);
+                    if (followUpHandler != null) {
+                        followUpHandler.onSwitchToSubmit(FeedbackUploader.Category.CONTROL, "");
+                    }
                 });
                 addWithTopMargin(emptyCard, newBtn, dp(activity, 10));
                 addWithTopMargin(root, emptyCard, dp(activity, 8));
@@ -264,10 +220,10 @@ final class MyFeedbackDialog {
                 TextView followUpBtn = makeActionLink(activity, "补充反馈", palette.accent());
                 followUpBtn.setPadding(0, dp(activity, 6), dp(activity, 14), dp(activity, 2));
                 followUpBtn.setOnClickListener(v -> {
-                    dialog.dismiss();
                     String prefill = "【关联单号 " + entry.feedbackId() + "】 ";
-                    FeedbackDialog.show(activity, app, dialogs, host, "",
-                            entry.category(), prefill, "", true);
+                    if (followUpHandler != null) {
+                        followUpHandler.onSwitchToSubmit(entry.category(), prefill);
+                    }
                 });
                 actions.addView(followUpBtn);
 
@@ -305,9 +261,8 @@ final class MyFeedbackDialog {
                 return;
             }
             syncing[0] = true;
-            if (refreshBtn != null) {
-                refreshBtn.setEnabled(false);
-                refreshBtn.setText("正在同步…");
+            if (buttonBridge != null) {
+                buttonBridge.updatePositiveButton(false, "正在同步…");
             }
             renderRef[0].run();
 
@@ -315,10 +270,13 @@ final class MyFeedbackDialog {
                 FeedbackUploader.StatusQueryResult res = FeedbackUploader.fetchStatuses(current);
                 activity.runOnUiThread(() -> {
                     syncing[0] = false;
-                    if (activity.isFinishing() || activity.isDestroyed() || !dialog.isShowing()) return;
-                    if (refreshBtn != null) {
-                        refreshBtn.setEnabled(true);
-                        refreshBtn.setText("刷新进度");
+                    AlertDialog dialog = dialogRef == null ? null : dialogRef.get();
+                    if (activity.isFinishing() || activity.isDestroyed()
+                            || (dialog != null && !dialog.isShowing())) {
+                        return;
+                    }
+                    if (buttonBridge != null) {
+                        buttonBridge.updatePositiveButton(true, "刷新进度");
                     }
                     if (res.success()) {
                         FeedbackHistoryStore.MergeOutcome merged = FeedbackHistoryStore.applyRemoteStatuses(
@@ -327,13 +285,17 @@ final class MyFeedbackDialog {
                             if (e.unread()) sessionHighlightedIds.add(e.feedbackId());
                         }
                         notifyChanged.run();
-                        renderRef[0].run();
+                        if (root.getVisibility() == View.VISIBLE) {
+                            renderRef[0].run();
+                        }
                         String msg = merged.changedCount() > 0
                                 ? ("已更新 " + merged.changedCount() + " 条反馈状态或回复")
                                 : "已是最新进度";
                         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show();
                     } else {
-                        renderRef[0].run();
+                        if (root.getVisibility() == View.VISIBLE) {
+                            renderRef[0].run();
+                        }
                         Toast.makeText(activity, res.message(), Toast.LENGTH_SHORT).show();
                     }
                 });
@@ -342,14 +304,28 @@ final class MyFeedbackDialog {
             worker.start();
         };
 
-        renderRef[0].run();
-        if (refreshBtn != null) {
-            refreshBtn.setOnClickListener(v -> triggerSync.run());
-        }
+        return new EmbeddedController() {
+            @Override
+            public void onActivated() {
+                renderRef[0].run();
+                if (!autoSyncedOnce[0]) {
+                    autoSyncedOnce[0] = true;
+                    if (FeedbackHistoryStore.hasRemoteQueryableEntries(FeedbackHistoryStore.load(activity))) {
+                        triggerSync.run();
+                    }
+                }
+            }
 
-        if (FeedbackHistoryStore.hasRemoteQueryableEntries(FeedbackHistoryStore.load(activity))) {
-            triggerSync.run();
-        }
+            @Override
+            public void triggerSync() {
+                triggerSync.run();
+            }
+
+            @Override
+            public boolean isSyncing() {
+                return syncing[0];
+            }
+        };
     }
 
     private static void showRecoverDialog(Activity activity,
@@ -413,7 +389,7 @@ final class MyFeedbackDialog {
                             confirmBtn.setText("验证并找回");
                             codeInput.setEnabled(true);
                             Toast.makeText(activity,
-                                    "单号不存在或查询码不匹配，请确认找回码是否正确",
+                                     "单号不存在或查询码不匹配，请确认找回码是否正确",
                                     Toast.LENGTH_LONG).show();
                             return;
                         }
