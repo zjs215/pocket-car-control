@@ -2,8 +2,8 @@
   "package": "com.otrong.carcontrol.vivo",
   "name": "腕上车控",
   "icon": "/common/icon.png",
-  "versionName": "1.1.6",
-  "versionCode": 28,
+  "versionName": "1.1.7",
+  "versionCode": 29,
   "deviceTypeList": [
     "watch",
     "watch-round",
