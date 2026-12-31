@@ -60,29 +60,6 @@ final class ShizukuVolumeKeySettingsDialog {
         root.setPadding(padH, dp(activity, 6), padH, dp(activity, 16));
 
         final Runnable[] refreshUiRef = new Runnable[1];
-        final Shizuku.OnRequestPermissionResultListener permListener =
-                new Shizuku.OnRequestPermissionResultListener() {
-                    @Override
-                    public void onRequestPermissionResult(int requestCode, final int grantResult) {
-                        if (requestCode != SHIZUKU_PERM_REQ_CODE) return;
-                        activity.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (activity.isFinishing() || activity.isDestroyed()) return;
-                                if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                                    ShizukuVolumeKeyController.setEnabled(app, true);
-                                    if (onChanged != null) onChanged.run();
-                                    Toast.makeText(activity, "已授权 Shizuku 并启用熄屏音量键盲操", Toast.LENGTH_SHORT).show();
-                                } else {
-                                    Toast.makeText(activity, "未授予 Shizuku 权限，暂无法开启熄屏盲操", Toast.LENGTH_SHORT).show();
-                                }
-                                if (refreshUiRef[0] != null) refreshUiRef[0].run();
-                            }
-                        });
-                    }
-                };
-        registerPermListenerSafe(permListener);
-
         populateInteractiveBody(activity, app, dialogs, root, true, onChanged, openShizukuSettings,
                 new Runnable() {
                     @Override
@@ -100,13 +77,11 @@ final class ShizukuVolumeKeySettingsDialog {
                 ? ShizukuVolumeKeyController.SETTINGS_ROW_TITLE
                 : (ShizukuVolumeKeyController.SETTINGS_ROW_TITLE + " · " + vehicle.trim());
 
-        AlertDialog dialog = dialogs.builder()
+        return dialogs.builder()
                 .setTitle(title)
                 .setView(scroll)
                 .setPositiveButton("完成", null)
                 .show();
-        dialog.setOnDismissListener(d -> unregisterPermListenerSafe(permListener));
-        return dialog;
     }
 
     /**
@@ -303,6 +278,40 @@ final class ShizukuVolumeKeySettingsDialog {
         if (refreshOut != null && refreshOut.length > 0) {
             refreshOut[0] = renderState;
         }
+
+        final Shizuku.OnRequestPermissionResultListener permListener =
+                new Shizuku.OnRequestPermissionResultListener() {
+                    @Override
+                    public void onRequestPermissionResult(int requestCode, final int grantResult) {
+                        if (requestCode != SHIZUKU_PERM_REQ_CODE) return;
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (activity.isFinishing() || activity.isDestroyed()) return;
+                                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                                    ShizukuVolumeKeyController.setEnabled(app, true);
+                                    if (onChanged != null) onChanged.run();
+                                    Toast.makeText(activity, "已授权 Shizuku 并启用熄屏音量键盲操", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    Toast.makeText(activity, "未授予 Shizuku 权限，暂无法开启熄屏盲操", Toast.LENGTH_SHORT).show();
+                                }
+                                renderState.run();
+                            }
+                        });
+                    }
+                };
+        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                registerPermListenerSafe(permListener);
+                renderState.run();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                unregisterPermListenerSafe(permListener);
+            }
+        });
 
         readinessActionBtn.setOnClickListener(new View.OnClickListener() {
             @Override
