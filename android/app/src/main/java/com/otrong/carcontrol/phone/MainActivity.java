@@ -2855,18 +2855,7 @@ public final class MainActivity extends Activity {
         boolean isLynk = app.brand == BrandConfig.LYNKCO;
         long lynkVerified = isLynk
                 ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
-        int matchedDisplaySlots = 0;
-        for (String slot : displaySlots) {
-            boolean matched = false;
-            for (var entry : controls.entrySet()) {
-                var target = entry.getValue().target();
-                if (target != null && slot.equals(target.slot())) {
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched) matchedDisplaySlots++;
-        }
+        int matchedDisplaySlots = countMatchedDisplaySlots(displaySlots, controls);
         String resolvedMappingText = "";
         List<String> recognized = new ArrayList<>();
         if (strictRefreshStale) {
@@ -2891,19 +2880,8 @@ public final class MainActivity extends Activity {
             }
             if (app.brand.recognizedIconsOnly()) {
                 for (String slot : displaySlots) {
-                    String label = "待识别";
-                    for (var entry : controls.entrySet()) {
-                        var target = entry.getValue().target();
-                        if (target != null && slot.equals(target.slot())) {
-                            String slotLabel = entry.getValue().slotLabel();
-                            String actionLabel = !slotLabel.isEmpty()
-                                    ? PhoneCockpitCard.expandPhoneControlSlotLabel(slotLabel, target)
-                                    : app.brand.defaultActionLabel(entry.getKey());
-                            label = actionLabel + (entry.getValue().ready() ? "" : "（待确认）");
-                            break;
-                        }
-                    }
-                    recognized.add((recognized.size() + 1) + " " + label);
+                    recognized.add((recognized.size() + 1) + " "
+                            + formatRecognizedSlotSummaryLabel(app.brand, slot, controls));
                 }
             }
             lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
@@ -4795,4 +4773,47 @@ public final class MainActivity extends Activity {
     }
     private Switch styledSwitch(String description) { return ui.styledSwitch(description); }
     private GradientDrawable rounded(int color, int radius) { return ui.rounded(color, radius); }
+
+    static int countMatchedDisplaySlots(
+            List<String> displaySlots,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        if (displaySlots == null || controls == null) return 0;
+        int matchedDisplaySlots = 0;
+        for (String slot : displaySlots) {
+            if (slot == null || slot.isEmpty()) continue;
+            for (BrandAdapter.Control control : controls.values()) {
+                if (control != null && slot.equals(control.effectiveSlot())) {
+                    matchedDisplaySlots++;
+                    break;
+                }
+            }
+        }
+        return matchedDisplaySlots;
+    }
+
+    static String formatRecognizedSlotSummaryLabel(
+            BrandConfig brand,
+            String slot,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        if (brand == null || slot == null || slot.isEmpty() || controls == null) {
+            return "待识别";
+        }
+        for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
+            BrandAdapter.Control control = entry.getValue();
+            if (control == null) continue;
+            String controlSlot = control.effectiveSlot();
+            if (!controlSlot.isEmpty() && slot.equals(controlSlot)) {
+                BrandAdapter.Target target = control.target();
+                String slotLabel = control.slotLabel();
+                String actionLabel = !slotLabel.isEmpty()
+                        ? (target != null ? PhoneCockpitCard.expandPhoneControlSlotLabel(slotLabel, target) : slotLabel)
+                        : brand.defaultActionLabel(entry.getKey());
+                String suffix = control.ready()
+                        ? ""
+                        : ("loading".equals(control.slotState()) ? "（同步中）" : "（待确认）");
+                return actionLabel + suffix;
+            }
+        }
+        return "待识别";
+    }
 }

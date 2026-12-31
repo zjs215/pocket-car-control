@@ -477,8 +477,19 @@ final class WidgetTree {
         if (root == null || model == null) return null;
         if (!model.isCollectionItem()) {
             View slot = named(root, model.container());
-            if (slot == null && ("CHANGAN".equals(config.id) || "FORTHING".equals(config.id)) && !model.icon().isEmpty()) {
-                slot = named(root, model.icon());
+            if (slot == null && ("CHANGAN".equals(config.id) || "FORTHING".equals(config.id))) {
+                if (!model.icon().isEmpty()) {
+                    slot = named(root, model.icon());
+                }
+                if (slot == null && model.progress() != null && !model.progress().isEmpty()) {
+                    View progress = named(root, model.progress());
+                    if (progress != null) {
+                        slot = (progress.getParent() instanceof ViewGroup parent
+                                && parent.getId() == View.NO_ID
+                                && parent.getVisibility() == View.VISIBLE)
+                                ? parent : progress;
+                    }
+                }
             }
             return slot == null ? null : new ResolvedSlot(model, slot, slot, null);
         }
@@ -635,6 +646,55 @@ final class WidgetTree {
         BrandConfig.Slot model = config.slot(slotName);
         ResolvedSlot resolved = resolveSlot(root, model);
         return resolved != null && slotLoading(resolved.slotRoot(), model);
+    }
+
+    WidgetIcons.Match identifyLoadingSlotMatch(View root, String slotName, String providerVersion, WidgetIcons icons) {
+        if (root == null || slotName == null || slotName.isEmpty()
+                || providerVersion == null || icons == null
+                || confirmationVisible(root) || showsGuest(root)) {
+            return null;
+        }
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        if (resolved == null || !slotLoading(resolved.slotRoot(), model)) {
+            return null;
+        }
+        View slot = resolved.slotRoot();
+        View activeIcon = model.activeIcon().isEmpty() ? null : named(slot, model.activeIcon());
+        View inactiveIcon = resolveSlotIcon(slot, model);
+        if (activeIcon == null && inactiveIcon == null && !model.icon().isEmpty()) {
+            inactiveIcon = only(all(slot, view -> model.icon().equals(resource(view)) && view instanceof ImageView));
+        }
+        if (activeIcon != null && inactiveIcon != null) return null;
+        boolean activeSlotView = activeIcon != null;
+        View icon = activeSlotView ? activeIcon : inactiveIcon;
+        String slotLabelText = "";
+        if (!model.labelView().isEmpty()) {
+            View labelNode = named(slot, model.labelView());
+            if (labelNode == null) {
+                labelNode = only(all(slot, view -> model.labelView().equals(resource(view))));
+            }
+            slotLabelText = text(labelNode);
+            if (isSlotActionLoadingText(slotLabelText)) {
+                slotLabelText = "";
+            }
+        }
+        WidgetIcons.Match labelMatch = (config.controls != null && config.controls.isIconButtons() && !slotLabelText.isEmpty())
+                ? config.controls.matchTextLabel(slotLabelText) : null;
+        ImageView image = (icon instanceof ImageView img && img.getDrawable() != null) ? img : null;
+        if (image == null && labelMatch == null) return null;
+        try {
+            boolean needsIconLookup = labelMatch == null
+                    || (labelMatch.direction() == null
+                            && labelMatch.lockState().isEmpty()
+                            && labelMatch.variantLabel().isEmpty());
+            WidgetIcons.Match iconMatch = (needsIconLookup && image != null)
+                    ? icons.identify(image, providerVersion, activeSlotView)
+                    : null;
+            return mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+        } catch (RuntimeException unsupportedDrawable) {
+            return null;
+        }
     }
 
     boolean slotVisible(View root, String slotName) {
