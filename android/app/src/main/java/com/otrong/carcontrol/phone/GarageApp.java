@@ -1879,21 +1879,52 @@ public final class GarageApp extends Application {
         return false;
     }
 
-    List<VehicleProfile> backgroundMiHomeOnlineVehicles() {
-        if (vehicleProfiles == null) return List.of();
+    record BackgroundMiHomeSnapshot(
+            List<VehicleProfile> online,
+            List<VehicleProfile> voiceOnUnarmed,
+            List<VehicleProfile> voiceOffEligible) {
+        static final BackgroundMiHomeSnapshot EMPTY =
+                new BackgroundMiHomeSnapshot(List.of(), List.of(), List.of());
+    }
+
+    BackgroundMiHomeSnapshot backgroundMiHomeFleetSnapshot() {
+        if (vehicleProfiles == null) return BackgroundMiHomeSnapshot.EMPTY;
         var fleet = currentFleet();
-        if (fleet.vehicles.size() < 2) return List.of();
+        if (fleet.vehicles.size() < 2) return BackgroundMiHomeSnapshot.EMPTY;
         String activeId = fleet.activeId();
-        List<VehicleProfile> out = new ArrayList<>();
+        List<VehicleProfile> online = new ArrayList<>();
+        List<VehicleProfile> voiceOnUnarmed = new ArrayList<>();
+        List<VehicleProfile> voiceOffEligible = new ArrayList<>();
         for (VehicleProfile v : fleet.vehicles) {
             if (v.vehicleId().equals(activeId)) continue;
-            if (!v.hasBoundWidget() || !v.armed()) continue;
             BrandConfig vBrand = findBrandConfigById(v.brandId());
-            if (vehicleProfiles.isVehicleVoiceEnabled(v.vehicleId(), vBrand, ModuleRegistry.Voice.MI_HOME)) {
-                out.add(v);
+            if (vBrand == null || vBrand.readOnly() || !MiHomeVoice.supported(vBrand.namespace)) {
+                continue;
+            }
+            boolean voiceOn = vehicleProfiles.isVehicleVoiceEnabled(
+                    v.vehicleId(), vBrand, ModuleRegistry.Voice.MI_HOME);
+            if (voiceOn) {
+                boolean officialOk = !vBrand.external()
+                        || (vBrand.pack != null && vBrand.pack.matchesInstalled(getPackageManager()));
+                boolean armedReady = v.hasBoundWidget()
+                        && v.canRestoreArmedState(vBrand, v.appWidgetId(), "", officialOk);
+                if (armedReady) {
+                    online.add(v);
+                } else {
+                    voiceOnUnarmed.add(v);
+                }
+            } else {
+                voiceOffEligible.add(v);
             }
         }
-        return List.copyOf(out);
+        return new BackgroundMiHomeSnapshot(
+                List.copyOf(online),
+                List.copyOf(voiceOnUnarmed),
+                List.copyOf(voiceOffEligible));
+    }
+
+    List<VehicleProfile> backgroundMiHomeOnlineVehicles() {
+        return backgroundMiHomeFleetSnapshot().online();
     }
 
     static boolean shouldNeedNotificationListener(boolean voiceEnabled, boolean oppoEnabled,

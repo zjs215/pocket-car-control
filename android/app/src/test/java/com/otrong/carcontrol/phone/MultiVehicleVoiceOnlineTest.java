@@ -382,6 +382,101 @@ public final class MultiVehicleVoiceOnlineTest {
                 VoiceSectionController.formatBackgroundOnlineBadge(Arrays.asList(p1, p2)));
     }
 
+    @Test
+    public void multiVehicleStatusTailAndSetupGuidanceClarifyCrossBrandDualOnlineAndCustomCommandEntry() {
+        long now = 900_000L;
+        List<VehicleProfile> empty = Collections.<VehicleProfile>emptyList();
+        VehicleProfile bydReady = new VehicleProfile(
+                "veh_byd", "BYD", VehicleType.CAR, "比亚迪", 101, true, "", -1, "",
+                VehicleIdentityAnchor.EMPTY, false, now, now);
+        VehicleProfile xpengReady = new VehicleProfile(
+                "veh_xpeng", "XPENG", VehicleType.CAR, "小鹏汽车", 202, true, "", -1, "",
+                VehicleIdentityAnchor.EMPTY, false, now, now);
+        VehicleProfile bydUnbound = new VehicleProfile(
+                "veh_byd_u", "BYD", VehicleType.CAR, "比亚迪",
+                AppWidgetManager.INVALID_APPWIDGET_ID, false, "", -1, "",
+                VehicleIdentityAnchor.EMPTY, false, now, now);
+        VehicleProfile bydBoundUnarmed = new VehicleProfile(
+                "veh_byd_d", "BYD", VehicleType.CAR, "比亚迪", 101, false, "", -1, "",
+                VehicleIdentityAnchor.EMPTY, false, now, now);
+
+        // 1. Single-car garage -> zero extra multi-car noise
+        assertEquals("", VoiceSectionController.formatMultiVehicleStatusTail(
+                true, true, empty, empty, empty));
+        assertEquals("", VoiceSectionController.formatMultiVehicleStatusTail(
+                false, true, empty, empty, empty));
+
+        // 2. Dual-car garage where active car has voice ON and sibling (BYD) has voice OFF
+        assertEquals("切至「比亚迪」开启可双车免切直控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        true, true, empty, empty, Collections.singletonList(bydReady)));
+        assertEquals("其他座驾开启后可多车免切直控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        true, true, empty, empty, Arrays.asList(bydReady, xpengReady)));
+
+        // 3. Switched to inactive car while sibling (XPENG) is already online in background
+        assertEquals("另「小鹏汽车」后台同时在线 · 开启本车可双车同时直控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        false, true, Collections.singletonList(xpengReady), empty, empty));
+        assertEquals("另「小鹏汽车」后台同时在线 · 开启本车可多车同时直控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        false, true, Collections.singletonList(xpengReady), empty,
+                        Collections.singletonList(bydReady)));
+
+        // 4. Both cars voice-enabled & armed -> concise simultaneous online badge
+        assertEquals("另「小鹏汽车」后台同时在线",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        true, true, Collections.singletonList(xpengReady), empty, empty));
+
+        // 5. Dual-car garage with neither enabled yet -> proactive simultaneous online hint
+        assertEquals("多车分别开启可免切车同时直控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        false, true, empty, empty, Collections.singletonList(bydReady)));
+        assertEquals("",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        false, false, empty, empty, Collections.singletonList(bydReady)));
+
+        // 6. Background car has voice switch ON, but widget unbound or control disarmed
+        assertEquals("「比亚迪」语音待绑卡授权",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        true, true, empty, Collections.singletonList(bydUnbound), empty));
+        assertEquals("「比亚迪」语音待开允许车控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        true, true, empty, Collections.singletonList(bydBoundUnarmed), empty));
+        assertEquals("另 2 辆后台车语音待开允许车控",
+                VoiceSectionController.formatMultiVehicleStatusTail(
+                        true, true, empty, Arrays.asList(bydUnbound, bydBoundUnarmed), empty));
+
+        // 7. Setup dialog subtitles & guidance copy explicitly cover cross-brand & per-command overrides
+        String copySub = VoiceSectionController.copyCommandsSetupSubtitle();
+        assertTrue(copySub.contains("自定义通知名称"));
+
+        String defaultIsoSub = VoiceSectionController.customIsolationSetupSubtitle(
+                MiHomeCustomCommands.Rules.DEFAULT);
+        assertTrue(defaultIsoSub.contains("异品牌双车免改直控"));
+        assertTrue(defaultIsoSub.contains("车名前缀"));
+
+        MiHomeCustomCommands.Rules customPrefixRules =
+                MiHomeCustomCommands.Rules.DEFAULT.withPrefix("比亚迪");
+        assertEquals("当前已启用 · 专属前缀「比亚迪」",
+                VoiceSectionController.customIsolationSetupSubtitle(customPrefixRules));
+
+        String defaultCopyHint = VoiceSectionController.formatCopyPageCustomHint(
+                "BYD_V2", MiHomeCustomCommands.Rules.DEFAULT);
+        assertTrue(defaultCopyHint.contains("BYD_V2"));
+        assertTrue(defaultCopyHint.contains("异品牌座驾分别开启米家语音"));
+        assertTrue(defaultCopyHint.contains("单独自定义通知名称"));
+
+        String customCopyHint = VoiceSectionController.formatCopyPageCustomHint(
+                "BYD_V2", customPrefixRules);
+        assertTrue(customCopyHint.contains("专属前缀「比亚迪」"));
+        assertTrue(customCopyHint.contains("不再响应默认 BYD_V2 指令"));
+
+        String prefixIntro = VoiceSectionController.formatCustomPrefixDialogIntro();
+        assertTrue(prefixIntro.contains("异品牌多车默认指令天然不冲突"));
+        assertTrue(prefixIntro.contains("前缀:指令"));
+    }
+
     private static JSONObject syntheticExternalRules(int version) throws Exception {
         return new JSONObject()
                 .put("schema", 2)
