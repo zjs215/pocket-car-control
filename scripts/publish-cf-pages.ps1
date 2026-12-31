@@ -642,7 +642,7 @@ if (![string]::IsNullOrWhiteSpace($resolvedOcrDir) -and (Test-Path -LiteralPath 
             throw "OCR pack $($ocrSrcFile.FullName) exceeds Cloudflare Pages size limit ($($ocrSrcFile.Length) > $MaxAssetBytes)."
         }
         if ([int64]$ocrSrcFile.Length -ne $ocrExpectedSize) {
-            throw "OCR pack size mismatch for $ocrPackName: expected $ocrExpectedSize, got $($ocrSrcFile.Length)."
+            throw "OCR pack size mismatch for ${ocrPackName}: expected $ocrExpectedSize, got $($ocrSrcFile.Length)."
         }
         $ocrMagic = New-Object byte[] 4
         $ocrStream = [IO.File]::OpenRead($ocrSrcFile.FullName)
@@ -656,7 +656,7 @@ if (![string]::IsNullOrWhiteSpace($resolvedOcrDir) -and (Test-Path -LiteralPath 
         }
         $ocrActualSha = (Get-FileHash -LiteralPath $ocrSrcFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($ocrActualSha -ne $ocrExpectedSha) {
-            throw "OCR pack SHA-256 mismatch for $ocrPackName: expected $ocrExpectedSha, got $ocrActualSha."
+            throw "OCR pack SHA-256 mismatch for ${ocrPackName}: expected $ocrExpectedSha, got $ocrActualSha."
         }
 
         $ocrVerDir = Join-Path $ocrOutRoot "v$ocrVersion"
