@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.AppOpsManager;
 import android.app.PendingIntent;
@@ -18,6 +19,7 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -30,6 +32,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -73,8 +76,9 @@ import rikka.shizuku.SystemServiceHelper;
  * Therefore this controller pre-parks our translucent {@link XiaomiRearHostActivity} onto
  * {@code rearDisplayId} via Shizuku {@code UID 2000} while unlocked (keeping it sleeping with zero
  * redraws during {@code STATE_OFF / DOZE}) and brings the already-parked {@code taskId} to the top
- * of Display 1 via {@code IActivityTaskManager} / {@code IActivityManager} whenever the locked rear
- * screen lights up, delivering instant lockscreen response with zero notification banner popups.
+ * of Display 1 via {@code IActivityTaskManager} / {@code IActivityManager} / {@link IRearHostShell}
+ * whenever the locked rear screen lights up or when an outside touch promotes
+ * {@code com.xiaomi.subscreencenter} above the minimized bottom swipe-up capsule.
  */
 @SuppressLint({"PrivateApi", "DiscouragedPrivateApi", "ClickableViewAccessibility"})
 final class XiaomiRearOverlayController {
@@ -84,8 +88,11 @@ final class XiaomiRearOverlayController {
     private static final int MIUI_OP_AUTO_START = 10008;
     private static final long HOST_LAUNCH_WATCHDOG_MS = 2_600L;
     private static final long SHELL_IDLE_UNBIND_MS = 25_000L;
-    private static final long WAKE_REASSERT_FIRST_MS = 160L;
-    private static final long WAKE_REASSERT_SECOND_MS = 420L;
+    private static final long WAKE_REASSERT_FIRST_MS = 180L;
+    private static final long WAKE_REASSERT_SECOND_MS = 480L;
+    private static final long WAKE_REASSERT_THIRD_MS = 960L;
+    private static final long COVERED_RESURFACE_DELAY_MS = 260L;
+    private static final long COVERED_RESURFACE_VERIFY_MS = 680L;
 
     private record FramePayload(
             String title,
@@ -107,6 +114,7 @@ final class XiaomiRearOverlayController {
     private final IntConsumer onSlotTapped;
     private final Runnable onRefreshTapped;
     private final Runnable onFallbackRequired;
+    private final Runnable onUnexpectedHostDetached;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService shellExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -122,6 +130,7 @@ final class XiaomiRearOverlayController {
     private int attachedDisplayId = -1;
     private boolean collapsedToCapsule;
     private boolean displayListenerRegistered;
+    private boolean intentionalDetachInProgress;
 
     private String activeNonce = "";
     private int pendingTargetDisplayId = -1;
@@ -129,6 +138,8 @@ final class XiaomiRearOverlayController {
     private boolean launchAttemptedWhileLocked;
     private boolean directHostFailedForCurrentWake;
     private boolean lockedColdStartDeferredUntilUnlock;
+    private int coveredResurfaceCountThisWake;
+    private long lastCoveredResurfaceElapsedMs = -1L;
     private XiaomiRearEnhancementPolicy.WakePresentation currentWakePresentation =
             XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED;
     private FramePayload latestFrame;
@@ -142,8 +153,11 @@ final class XiaomiRearOverlayController {
         }
     };
 
-    private final Runnable wakeReassertFirstRunnable = this::reassertParkedHostIfAwake;
-    private final Runnable wakeReassertSecondRunnable = this::reassertParkedHostIfAwake;
+    private final Runnable wakeReassertFirstRunnable = this::reassertParkedHostIfNotResumed;
+    private final Runnable wakeReassertSecondRunnable = this::reassertParkedHostIfNotResumed;
+    private final Runnable wakeReassertThirdRunnable = this::reassertParkedHostIfNotResumed;
+    private final Runnable coveredResurfaceRunnable = this::resurfaceCoveredParkedHostIfNeeded;
+    private final Runnable coveredResurfaceVerifyRunnable = this::reassertParkedHostIfNotResumed;
     private final Runnable idleUnbindShellRunnable = this::releaseShellLeaseAsync;
 
     private final DisplayManager.DisplayListener activeDisplayWatcher = new DisplayManager.DisplayListener() {
@@ -173,7 +187,7 @@ final class XiaomiRearOverlayController {
             Context appContext,
             IntConsumer onSlotTapped,
             Runnable onRefreshTapped) {
-        this(appContext, onSlotTapped, onRefreshTapped, null);
+        this(appContext, onSlotTapped, onRefreshTapped, null, null);
     }
 
     XiaomiRearOverlayController(
@@ -181,10 +195,20 @@ final class XiaomiRearOverlayController {
             IntConsumer onSlotTapped,
             Runnable onRefreshTapped,
             Runnable onFallbackRequired) {
+        this(appContext, onSlotTapped, onRefreshTapped, onFallbackRequired, null);
+    }
+
+    XiaomiRearOverlayController(
+            Context appContext,
+            IntConsumer onSlotTapped,
+            Runnable onRefreshTapped,
+            Runnable onFallbackRequired,
+            Runnable onUnexpectedHostDetached) {
         this.appContext = appContext.getApplicationContext();
         this.onSlotTapped = onSlotTapped == null ? idx -> {} : onSlotTapped;
         this.onRefreshTapped = onRefreshTapped == null ? () -> {} : onRefreshTapped;
         this.onFallbackRequired = onFallbackRequired == null ? () -> {} : onFallbackRequired;
+        this.onUnexpectedHostDetached = onUnexpectedHostDetached == null ? () -> {} : onUnexpectedHostDetached;
     }
 
     static boolean canDrawRearOverlay(Context context) {
@@ -298,12 +322,26 @@ final class XiaomiRearOverlayController {
      * Fast in-process (&lt; 2ms) lockscreen top-z restoration for an already-parked rear host task
      * so {@link XiaomiRearHostActivity} rises cleanly above {@code com.xiaomi.subscreencenter} when
      * the locked rear display wakes up.
+     *
+     * <p>Note: {@code moveRootTaskToDisplay} is an AOSP Z-order no-op when {@code taskId} is already
+     * on {@code targetDisplayId}, so this method returns {@code true} only when an actual focus or
+     * {@code moveTaskToFront} call succeeds (using valid system package names {@code android} /
+     * {@code com.android.shell} for Root UID 0 as well as ADB Shell UID 2000).
      */
     static boolean restoreTaskToFrontOnDisplayViaShizukuBinder(int taskId, int targetDisplayId) {
         if (taskId <= 0 || targetDisplayId <= Display.DEFAULT_DISPLAY) return false;
-        boolean any = moveTaskToDisplayViaShizukuBinder(taskId, targetDisplayId);
+        moveTaskToDisplayViaShizukuBinder(taskId, targetDisplayId);
+        boolean zOrderAsserted = false;
         try {
-            if (!isShizukuReadyForRearHost()) return any;
+            if (!isShizukuReadyForRearHost()) return false;
+            int shizukuUid = Shizuku.getUid();
+            String[] candidatePkgs =
+                    XiaomiRearHostShellService.candidateCallingPackagesForPrivilegedUid(shizukuUid);
+            Bundle opts = ActivityOptions.makeBasic()
+                    .setLaunchDisplayId(targetDisplayId)
+                    .toBundle();
+            Class<?> appThreadCls = Class.forName("android.app.IApplicationThread");
+
             IBinder atmRaw = SystemServiceHelper.getSystemService("activity_task");
             if (atmRaw != null) {
                 Class<?> atmStub = Class.forName("android.app.IActivityTaskManager$Stub");
@@ -313,8 +351,11 @@ final class XiaomiRearOverlayController {
                     try {
                         Method setFocus = atm.getClass().getMethod("setFocusedRootTask", int.class);
                         setFocus.invoke(atm, taskId);
-                        any = true;
+                        zOrderAsserted = true;
                     } catch (Throwable ignoredFocus) {
+                    }
+                    if (tryInvokeMoveTaskToFrontBinder(atm, appThreadCls, candidatePkgs, taskId, opts)) {
+                        zOrderAsserted = true;
                     }
                 }
             }
@@ -323,26 +364,47 @@ final class XiaomiRearOverlayController {
                 Class<?> amStub = Class.forName("android.app.IActivityManager$Stub");
                 Object am = amStub.getMethod("asInterface", IBinder.class)
                         .invoke(null, new ShizukuBinderWrapper(amRaw));
-                if (am != null) {
-                    Class<?> appThreadCls = Class.forName("android.app.IApplicationThread");
-                    Method moveFront = am.getClass().getMethod(
-                            "moveTaskToFront",
-                            appThreadCls,
-                            String.class,
-                            int.class,
-                            int.class,
-                            Bundle.class);
-                    String shellPkg = Shizuku.getUid() == 0 ? "root" : "com.android.shell";
-                    Bundle opts = ActivityOptions.makeBasic()
-                            .setLaunchDisplayId(targetDisplayId)
-                            .toBundle();
-                    moveFront.invoke(am, null, shellPkg, taskId, 0, opts);
-                    any = true;
+                if (am != null
+                        && tryInvokeMoveTaskToFrontBinder(am, appThreadCls, candidatePkgs, taskId, opts)) {
+                    zOrderAsserted = true;
                 }
             }
         } catch (Throwable ignored) {
         }
-        return any;
+        return zOrderAsserted;
+    }
+
+    private static boolean tryInvokeMoveTaskToFrontBinder(
+            Object managerProxy,
+            Class<?> appThreadCls,
+            String[] candidatePkgs,
+            int taskId,
+            Bundle opts) {
+        try {
+            Method moveFront = managerProxy.getClass().getMethod(
+                    "moveTaskToFront",
+                    appThreadCls,
+                    String.class,
+                    int.class,
+                    int.class,
+                    Bundle.class);
+            for (String pkg : candidatePkgs) {
+                try {
+                    moveFront.invoke(
+                            managerProxy,
+                            null,
+                            pkg,
+                            taskId,
+                            ActivityManager.MOVE_TASK_NO_USER_ACTION,
+                            opts);
+                    return true;
+                } catch (Throwable ignoredPkg) {
+                }
+            }
+        } catch (NoSuchMethodException ignoredNoMethod) {
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     boolean isAttached() {
@@ -377,6 +439,12 @@ final class XiaomiRearOverlayController {
         lockedColdStartDeferredUntilUnlock = false;
     }
 
+    XiaomiRearEnhancementPolicy.WakePresentation currentWakePresentation() {
+        return currentWakePresentation == null
+                ? XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED
+                : currentWakePresentation;
+    }
+
     boolean resolveInitialCollapsedState() {
         return currentWakePresentation != null && currentWakePresentation.startsCollapsed();
     }
@@ -392,6 +460,8 @@ final class XiaomiRearOverlayController {
 
     void onRearDisplayTurnedOff() {
         cancelWakeReasserts();
+        coveredResurfaceCountThisWake = 0;
+        lastCoveredResurfaceElapsedMs = -1L;
         directHostFailedForCurrentWake = false;
         if (isHostActivityAlive()) {
             activeHostActivity.enterRearSleepState();
@@ -403,11 +473,11 @@ final class XiaomiRearOverlayController {
     }
 
     boolean validateHostLaunch(String nonce, int targetDisplayId) {
-        return nonce != null
-                && !nonce.isEmpty()
-                && nonce.equals(activeNonce)
-                && targetDisplayId > Display.DEFAULT_DISPLAY
-                && targetDisplayId == pendingTargetDisplayId;
+        if (nonce == null || nonce.isEmpty() || !nonce.equals(activeNonce)
+                || targetDisplayId <= Display.DEFAULT_DISPLAY) {
+            return false;
+        }
+        return targetDisplayId == pendingTargetDisplayId || targetDisplayId == attachedDisplayId;
     }
 
     RearDirectOverlayView createHostOverlayView(
@@ -462,6 +532,7 @@ final class XiaomiRearOverlayController {
         activeHostTaskId = taskId;
         attachedView = view;
         attachedDisplayId = rearDisplayId;
+        pendingTargetDisplayId = rearDisplayId;
         FramePayload snap = latestFrame;
         if (snap != null && view != null) {
             view.bindFrame(
@@ -475,38 +546,136 @@ final class XiaomiRearOverlayController {
     void onParkedHostRearDisplayWoke(XiaomiRearHostActivity activity, int taskId, int rearDisplayId) {
         if (activity != activeHostActivity || rearDisplayId <= Display.DEFAULT_DISPLAY) return;
         activeHostTaskId = taskId;
-        restoreParkedHostTaskToRearFront(taskId, rearDisplayId, true);
+        coveredResurfaceCountThisWake = 0;
+        lastCoveredResurfaceElapsedMs = -1L;
+        restoreParkedHostTaskToRearFront(taskId, rearDisplayId, true, false);
     }
 
-    private void reassertParkedHostIfAwake() {
+    void reassertActiveHostOnTopNow(XiaomiRearHostActivity activity, int taskId, int rearDisplayId) {
+        if (activity != activeHostActivity || rearDisplayId <= Display.DEFAULT_DISPLAY) return;
+        activeHostTaskId = taskId;
+        restoreParkedHostTaskToRearFront(taskId, rearDisplayId, false, true);
+    }
+
+    void onParkedHostCoveredWhileRearAwake(XiaomiRearHostActivity activity, int taskId, int rearDisplayId) {
+        if (activity != activeHostActivity || rearDisplayId <= Display.DEFAULT_DISPLAY) return;
+        activeHostTaskId = taskId;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long sinceLast = lastCoveredResurfaceElapsedMs < 0L
+                ? -1L : (nowElapsed - lastCoveredResurfaceElapsedMs);
+        if (!XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true,
+                isRearDisplayCurrentlyInteractive(rearDisplayId),
+                false,
+                activity.isHostTopResumed(),
+                coveredResurfaceCountThisWake,
+                sinceLast)) {
+            return;
+        }
+        mainHandler.removeCallbacks(coveredResurfaceRunnable);
+        mainHandler.postDelayed(coveredResurfaceRunnable, COVERED_RESURFACE_DELAY_MS);
+    }
+
+    private void resurfaceCoveredParkedHostIfNeeded() {
+        if (!isHostActivityAlive() || attachedDisplayId <= Display.DEFAULT_DISPLAY) {
+            return;
+        }
+        if (!isRearDisplayCurrentlyInteractive(attachedDisplayId)) {
+            return;
+        }
+        if (activeHostActivity.isHostTopResumed()) {
+            return;
+        }
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long sinceLast = lastCoveredResurfaceElapsedMs < 0L
+                ? -1L : (nowElapsed - lastCoveredResurfaceElapsedMs);
+        if (!XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true,
+                true,
+                false,
+                false,
+                coveredResurfaceCountThisWake,
+                sinceLast)) {
+            return;
+        }
+        coveredResurfaceCountThisWake++;
+        lastCoveredResurfaceElapsedMs = nowElapsed;
+        int taskId = activeHostTaskId > 0 ? activeHostTaskId : activeHostActivity.getTaskId();
+        activeHostTaskId = taskId;
+        restoreParkedHostTaskToRearFront(taskId, attachedDisplayId, false, true);
+        mainHandler.removeCallbacks(coveredResurfaceVerifyRunnable);
+        mainHandler.postDelayed(coveredResurfaceVerifyRunnable, COVERED_RESURFACE_VERIFY_MS);
+    }
+
+    private boolean isRearDisplayCurrentlyInteractive(int displayId) {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false;
+        DisplayManager dm = appContext.getSystemService(DisplayManager.class);
+        Display d = dm == null ? null : dm.getDisplay(displayId);
+        return d != null && XiaomiRearScreenModel.isRearDisplayStateInteractive(d.getState());
+    }
+
+    private void reassertParkedHostIfNotResumed() {
         if (!isHostActivityAlive()
                 || activeHostTaskId <= 0
                 || attachedDisplayId <= Display.DEFAULT_DISPLAY) {
             return;
         }
-        DisplayManager dm = appContext.getSystemService(DisplayManager.class);
-        Display d = dm == null ? null : dm.getDisplay(attachedDisplayId);
-        if (d == null || !XiaomiRearScreenModel.isRearDisplayStateInteractive(d.getState())) {
+        if (!isRearDisplayCurrentlyInteractive(attachedDisplayId)) {
             return;
         }
-        restoreParkedHostTaskToRearFront(activeHostTaskId, attachedDisplayId, false);
+        if (activeHostActivity.isHostTopResumed()) {
+            return;
+        }
+        restoreParkedHostTaskToRearFront(activeHostTaskId, attachedDisplayId, false, true);
     }
 
     private void cancelWakeReasserts() {
         mainHandler.removeCallbacks(wakeReassertFirstRunnable);
         mainHandler.removeCallbacks(wakeReassertSecondRunnable);
+        mainHandler.removeCallbacks(wakeReassertThirdRunnable);
+        mainHandler.removeCallbacks(coveredResurfaceRunnable);
+        mainHandler.removeCallbacks(coveredResurfaceVerifyRunnable);
     }
 
-    private void restoreParkedHostTaskToRearFront(int taskId, int rearDisplayId, boolean scheduleFollowUps) {
+    private PendingIntent buildActiveHostReorderPendingIntent(int rearDisplayId) {
+        if (activeNonce == null || activeNonce.isEmpty() || rearDisplayId <= Display.DEFAULT_DISPLAY) {
+            return null;
+        }
+        Intent reorderIntent = new Intent(appContext, XiaomiRearHostActivity.class)
+                .putExtra(XiaomiRearHostActivity.EXTRA_NONCE, activeNonce)
+                .putExtra(XiaomiRearHostActivity.EXTRA_TARGET_DISPLAY_ID, rearDisplayId)
+                .setData(Uri.fromParts("pcc-rear-host", activeNonce, "reorder"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        return PendingIntent.getActivity(
+                appContext,
+                1,
+                reorderIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void restoreParkedHostTaskToRearFront(
+            int taskId,
+            int rearDisplayId,
+            boolean scheduleFollowUps,
+            boolean escalateToShellReorder) {
         if (taskId <= 0 || rearDisplayId <= Display.DEFAULT_DISPLAY) return;
+        if (isHostActivityAlive()) {
+            activeHostActivity.prepareForTopZAssertion();
+        }
         boolean restoredInProc = restoreTaskToFrontOnDisplayViaShizukuBinder(taskId, rearDisplayId);
-        if (!restoredInProc) {
+        if (!restoredInProc || escalateToShellReorder) {
+            final PendingIntent reorderPi = buildActiveHostReorderPendingIntent(rearDisplayId);
             scheduleShellIdleRelease();
             shellExecutor.execute(() -> {
                 try {
                     IRearHostShell api = obtainRearHostShell();
                     if (api != null) {
-                        api.restoreTaskOnDisplay(taskId, rearDisplayId);
+                        if (!api.bringExistingHostToFront(reorderPi, taskId, rearDisplayId)) {
+                            api.restoreTaskOnDisplay(taskId, rearDisplayId);
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -516,6 +685,7 @@ final class XiaomiRearOverlayController {
             cancelWakeReasserts();
             mainHandler.postDelayed(wakeReassertFirstRunnable, WAKE_REASSERT_FIRST_MS);
             mainHandler.postDelayed(wakeReassertSecondRunnable, WAKE_REASSERT_SECOND_MS);
+            mainHandler.postDelayed(wakeReassertThirdRunnable, WAKE_REASSERT_THIRD_MS);
         }
     }
 
@@ -527,6 +697,9 @@ final class XiaomiRearOverlayController {
             if (attachedWindowManager == null) {
                 attachedView = null;
                 attachedDisplayId = -1;
+            }
+            if (!intentionalDetachInProgress) {
+                mainHandler.postDelayed(onUnexpectedHostDetached, 900L);
             }
         }
     }
@@ -607,14 +780,16 @@ final class XiaomiRearOverlayController {
         if (isHostActivityAlive()
                 && attachedDisplayId == rearDisplay.getDisplayId()
                 && attachedView != null) {
+            activeHostActivity.syncWakePresentationPreference(this.currentWakePresentation);
             if (!liveRearAwake) {
-                activeHostActivity.syncWakePresentationPreference(this.currentWakePresentation);
                 activeHostActivity.enterRearSleepState();
             } else {
                 activeHostActivity.wakeFromRearSleepState();
                 int taskId = activeHostTaskId > 0 ? activeHostTaskId : activeHostActivity.getTaskId();
                 activeHostTaskId = taskId;
-                restoreParkedHostTaskToRearFront(taskId, rearDisplay.getDisplayId(), true);
+                if (!activeHostActivity.isHostTopResumed()) {
+                    restoreParkedHostTaskToRearFront(taskId, rearDisplay.getDisplayId(), true, false);
+                }
             }
             attachedView.bindFrame(
                     title, heroLine, subtitleLine, subtitleColor, carThumb,
@@ -852,49 +1027,61 @@ final class XiaomiRearOverlayController {
     }
 
     void detachWindow() {
-        mainHandler.removeCallbacks(launchWatchdogRunnable);
-        cancelWakeReasserts();
-        launchInFlight = false;
-        activeNonce = "";
-        pendingTargetDisplayId = -1;
-        if (displayListenerRegistered) {
-            displayListenerRegistered = false;
-            try {
-                DisplayManager dm = appContext.getSystemService(DisplayManager.class);
-                if (dm != null) dm.unregisterDisplayListener(activeDisplayWatcher);
-            } catch (RuntimeException ignored) {
+        intentionalDetachInProgress = true;
+        try {
+            mainHandler.removeCallbacks(launchWatchdogRunnable);
+            cancelWakeReasserts();
+            launchInFlight = false;
+            activeNonce = "";
+            pendingTargetDisplayId = -1;
+            coveredResurfaceCountThisWake = 0;
+            lastCoveredResurfaceElapsedMs = -1L;
+            if (displayListenerRegistered) {
+                displayListenerRegistered = false;
+                try {
+                    DisplayManager dm = appContext.getSystemService(DisplayManager.class);
+                    if (dm != null) dm.unregisterDisplayListener(activeDisplayWatcher);
+                } catch (RuntimeException ignored) {
+                }
             }
-        }
-        XiaomiRearHostActivity host = activeHostActivity;
-        activeHostActivity = null;
-        activeHostTaskId = -1;
-        if (host != null) {
-            host.finishSilently();
-        }
-        WindowManager wm = attachedWindowManager;
-        RearDirectOverlayView view = attachedView;
-        attachedWindowManager = null;
-        attachedView = null;
-        attachedDisplayId = -1;
-        collapsedToCapsule = false;
-        if (wm != null && view != null) {
-            try {
-                wm.removeViewImmediate(view);
-            } catch (RuntimeException ignored) {
+            XiaomiRearHostActivity host = activeHostActivity;
+            activeHostActivity = null;
+            activeHostTaskId = -1;
+            if (host != null) {
+                host.finishSilently();
             }
+            WindowManager wm = attachedWindowManager;
+            RearDirectOverlayView view = attachedView;
+            attachedWindowManager = null;
+            attachedView = null;
+            attachedDisplayId = -1;
+            collapsedToCapsule = false;
+            if (wm != null && view != null) {
+                try {
+                    wm.removeViewImmediate(view);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        } finally {
+            intentionalDetachInProgress = false;
         }
     }
 
+    /**
+     * Positions the collapsed swipe-up capsule comfortably inside the right 69.7% camera-free
+     * safe zone while lifting it clear of the bottom 0..24px HyperOS system edge-gesture trigger
+     * band so upward swipes reliably reach our view instead of being pilfered by the system.
+     */
     static void configureCollapsedSwipeHandleBounds(WindowManager.LayoutParams lp, int physW, int physH) {
         int cutoutLeft = Math.round(
                 physW * (XiaomiRearScreenModel.CONTENT_CUTOUT_WEIGHT_PERMILLE
                         / (float) XiaomiRearScreenModel.CONTENT_WEIGHT_SUM_PERMILLE));
         int safeZoneW = Math.max(180, physW - cutoutLeft);
-        lp.width = Math.max(200, Math.min(420, Math.round(safeZoneW * 0.58f)));
-        lp.height = Math.max(58, Math.min(92, Math.round(physH * 0.132f)));
+        lp.width = Math.max(232, Math.min(460, Math.round(safeZoneW * 0.66f)));
+        lp.height = Math.max(74, Math.min(110, Math.round(physH * 0.158f)));
         lp.gravity = Gravity.BOTTOM | Gravity.START;
         lp.x = cutoutLeft + Math.max(0, (safeZoneW - lp.width) / 2);
-        lp.y = Math.max(8, Math.round(physH * 0.018f));
+        lp.y = Math.max(26, Math.round(physH * 0.048f));
         lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
@@ -987,6 +1174,13 @@ final class XiaomiRearOverlayController {
         private boolean displaySleeping;
         private float downX;
         private float downY;
+        private float downRawX;
+        private float downRawY;
+        private float lastRawDx;
+        private float lastRawDy;
+        private long downElapsedMs;
+        private boolean downInSlotControls;
+        private boolean gestureConsumedThisStream;
 
         private XiaomiRearScreenModel.BackgroundStyle cachedBackdropStyle;
         private int cachedBackdropSeed;
@@ -1019,6 +1213,7 @@ final class XiaomiRearOverlayController {
 
         void setCollapsed(boolean collapsed) {
             this.collapsed = collapsed;
+            updateSystemGestureExclusions(getWidth(), getHeight());
             if (!displaySleeping) {
                 invalidate();
             }
@@ -1026,6 +1221,33 @@ final class XiaomiRearOverlayController {
 
         void setDisplaySleeping(boolean sleeping) {
             this.displaySleeping = sleeping;
+            updateSystemGestureExclusions(getWidth(), getHeight());
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            updateSystemGestureExclusions(w, h);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            updateSystemGestureExclusions(right - left, bottom - top);
+        }
+
+        private void updateSystemGestureExclusions(int w, int h) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+            if (displaySleeping || w <= 0 || h <= 0) {
+                setSystemGestureExclusionRects(Collections.<Rect>emptyList());
+                return;
+            }
+            if (collapsed) {
+                setSystemGestureExclusionRects(
+                        Collections.singletonList(new Rect(0, 0, w, h)));
+            } else {
+                setSystemGestureExclusionRects(Collections.<Rect>emptyList());
+            }
         }
 
         void bindFrame(
@@ -1063,9 +1285,19 @@ final class XiaomiRearOverlayController {
                     : lensGeo;
             this.ringsSpec = ringsSpec == null ? XiaomiRearScreenModel.LensRingsSpec.OFF : ringsSpec;
             this.collapsed = collapsed;
+            updateSystemGestureExclusions(getWidth(), getHeight());
             if (!displaySleeping) {
                 invalidate();
             }
+        }
+
+        private boolean hitsAnyQuickSlot(float x, float y) {
+            for (RectF r : slotHitRects) {
+                if (!r.isEmpty() && r.contains(x, y)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         @Override
@@ -1074,21 +1306,52 @@ final class XiaomiRearOverlayController {
             if (action == MotionEvent.ACTION_DOWN) {
                 downX = event.getX();
                 downY = event.getY();
+                downRawX = event.getRawX();
+                downRawY = event.getRawY();
+                lastRawDx = 0f;
+                lastRawDy = 0f;
+                downElapsedMs = SystemClock.elapsedRealtime();
+                downInSlotControls = !collapsed && hitsAnyQuickSlot(downX, downY);
+                gestureConsumedThisStream = false;
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                lastRawDx = event.getRawX() - downRawX;
+                lastRawDy = event.getRawY() - downRawY;
+                if (collapsed
+                        && !gestureConsumedThisStream
+                        && XiaomiRearEnhancementPolicy.shouldExpandCollapsedOnMove(
+                                lastRawDx, lastRawDy, touchSlopPx)) {
+                    gestureConsumedThisStream = true;
+                    onSetCollapsed.accept(false);
+                }
                 return true;
             }
             if (action == MotionEvent.ACTION_UP) {
+                if (gestureConsumedThisStream) {
+                    gestureConsumedThisStream = false;
+                    return true;
+                }
                 float x = event.getX();
                 float y = event.getY();
+                float rawDx = event.getRawX() - downRawX;
+                float rawDy = event.getRawY() - downRawY;
                 XiaomiRearEnhancementPolicy.OverlayGesture gesture =
                         XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(
-                                collapsed, x - downX, y - downY, touchSlopPx);
+                                collapsed, rawDx, rawDy, touchSlopPx);
                 if (collapsed) {
                     if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.EXPAND) {
+                        gestureConsumedThisStream = true;
                         onSetCollapsed.accept(false);
                     }
                     return true;
                 }
-                if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.COLLAPSE) {
+                if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.COLLAPSE
+                        && !downInSlotControls) {
+                    gestureConsumedThisStream = true;
                     onSetCollapsed.accept(true);
                     return true;
                 }
@@ -1110,7 +1373,18 @@ final class XiaomiRearOverlayController {
                 }
                 return true;
             }
-            return super.onTouchEvent(event);
+            if (action == MotionEvent.ACTION_CANCEL) {
+                if (collapsed && !gestureConsumedThisStream) {
+                    long dur = SystemClock.elapsedRealtime() - downElapsedMs;
+                    if (XiaomiRearEnhancementPolicy.shouldSalvageCollapsedExpandOnCancel(
+                            lastRawDx, lastRawDy, dur, touchSlopPx)) {
+                        gestureConsumedThisStream = true;
+                        onSetCollapsed.accept(false);
+                    }
+                }
+                return true;
+            }
+            return true;
         }
 
         private Bitmap ensureBackdropBitmap() {
@@ -1322,31 +1596,36 @@ final class XiaomiRearOverlayController {
         }
 
         private void drawCollapsedCapsule(Canvas canvas, float w, float h) {
-            RectF pill = new RectF(1.5f, 1.5f, w - 1.5f, h - 1.5f);
-            paint.setShader(new LinearGradient(0, 0, w, h,
-                    0xEA121F33, 0xEA0A1220, Shader.TileMode.CLAMP));
+            // Leave an invisible outer touch margin around the visible capsule so thumb swipes
+            // enjoy a generous hit target while keeping the visual pill compact and sleek.
+            float vPad = Math.max(4f, h * 0.085f);
+            float hPad = Math.max(4f, w * 0.025f);
+            RectF pill = new RectF(hPad, vPad, w - hPad, h - vPad);
+            float pillH = Math.max(24f, pill.height());
+            paint.setShader(new LinearGradient(pill.left, pill.top, pill.right, pill.bottom,
+                    0xEE121F33, 0xEE0A1220, Shader.TileMode.CLAMP));
             paint.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(pill, h * 0.5f, h * 0.5f, paint);
+            canvas.drawRoundRect(pill, pillH * 0.5f, pillH * 0.5f, paint);
             paint.setShader(null);
 
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1.5f, h * 0.026f));
-            paint.setColor(0x585EEAD4);
-            canvas.drawRoundRect(pill, h * 0.5f, h * 0.5f, paint);
+            paint.setStrokeWidth(Math.max(1.6f, pillH * 0.028f));
+            paint.setColor(0x665EEAD4);
+            canvas.drawRoundRect(pill, pillH * 0.5f, pillH * 0.5f, paint);
 
             // Top micro swipe-up indicator bar
-            float barW = Math.max(24f, w * 0.22f);
-            float barH = Math.max(2.5f, h * 0.055f);
-            float barLeft = (w - barW) * 0.5f;
-            float barTop = Math.max(5f, h * 0.13f);
+            float barW = Math.max(26f, pill.width() * 0.22f);
+            float barH = Math.max(2.6f, pillH * 0.058f);
+            float barLeft = pill.centerX() - barW * 0.5f;
+            float barTop = pill.top + Math.max(5f, pillH * 0.135f);
             RectF grabber = new RectF(barLeft, barTop, barLeft + barW, barTop + barH);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x99FFFFFF);
+            paint.setColor(0xAAFFFFFF);
             canvas.drawRoundRect(grabber, barH * 0.5f, barH * 0.5f, paint);
 
             String summary = XiaomiRearEnhancementPolicy.formatSwipeHandleSummary(title, heroLine);
-            drawCenteredText(canvas, summary, w * 0.5f, h * 0.58f,
-                    w * 0.86f, h * 0.34f, h * 0.23f, 0xFFF0FDFA);
+            drawCenteredText(canvas, summary, pill.centerX(), pill.top + pillH * 0.60f,
+                    pill.width() * 0.88f, pillH * 0.34f, pillH * 0.22f, 0xFFF0FDFA);
         }
 
         private float drawLeftFittedText(

@@ -168,13 +168,28 @@ final class XiaomiRearCardController {
         return directOverlayController;
     }
 
+    private long lastUnexpectedReparkAttemptElapsedMs = -1L;
+
+    private void handleUnexpectedOverlayHostDetached() {
+        if (!isEnabled() || isDeviceCurrentlyLocked()) return;
+        if (!effectiveCarrierMode().usesDirectRearOverlay()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastUnexpectedReparkAttemptElapsedMs > 0L
+                && now - lastUnexpectedReparkAttemptElapsedMs < 5_000L) {
+            return;
+        }
+        lastUnexpectedReparkAttemptElapsedMs = now;
+        syncNow(false);
+    }
+
     private XiaomiRearOverlayController overlayController() {
         if (directOverlayController == null) {
             directOverlayController = new XiaomiRearOverlayController(
                     app,
                     this::triggerRearSlot,
                     this::triggerRearRefresh,
-                    () -> syncNow(true));
+                    () -> syncNow(true),
+                    this::handleUnexpectedOverlayHostDetached);
         }
         return directOverlayController;
     }
@@ -562,6 +577,76 @@ final class XiaomiRearCardController {
         XiaomiRearScreenModel.savePreferredSlots(rearPrefs, currentVehicleScope(), slots);
         doubleTapGate.clear();
         syncNow(true);
+    }
+
+    void applyStudioBatchSettings(
+            boolean enabled,
+            boolean previewPageEnabled,
+            XiaomiRearEnhancementPolicy.CarrierMode carrierMode,
+            XiaomiRearEnhancementPolicy.WakePresentation wakePresentation,
+            XiaomiRearEnhancementPolicy.ConfirmMode confirmMode,
+            boolean allowWhileLocked,
+            XiaomiRearScreenModel.BackgroundStyle backgroundStyle,
+            boolean showButtonBackground,
+            boolean showButtonLabels,
+            boolean quietShadeNotice,
+            XiaomiRearScreenModel.LensRingMode lensRingMode,
+            XiaomiRearScreenModel.LensRingScale lensRingScale,
+            XiaomiRearScreenModel.LensRingOffset lensRingOffset,
+            List<CarAction> preferredSlots) {
+        boolean effectiveEnabled = enabled && isRearScreenSupported();
+        XiaomiRearEnhancementPolicy.CarrierMode safeCarrier = carrierMode == null
+                ? XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD : carrierMode;
+        XiaomiRearEnhancementPolicy.WakePresentation safeWake = wakePresentation == null
+                ? XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED : wakePresentation;
+        XiaomiRearEnhancementPolicy.ConfirmMode safeConfirm = confirmMode == null
+                ? XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP : confirmMode;
+
+        XiaomiRearScreenModel.savePreviewPageEnabled(rearPrefs, previewPageEnabled);
+        XiaomiRearEnhancementPolicy.saveWakePresentation(rearPrefs, safeWake);
+        XiaomiRearEnhancementPolicy.saveCarrierMode(rearPrefs, safeCarrier);
+        XiaomiRearEnhancementPolicy.saveConfirmMode(rearPrefs, safeConfirm);
+        XiaomiRearScreenModel.saveAllowWhileLocked(rearPrefs, allowWhileLocked);
+        XiaomiRearScreenModel.saveBackgroundStyle(rearPrefs, backgroundStyle);
+        XiaomiRearScreenModel.saveShowButtonBackground(rearPrefs, showButtonBackground);
+        XiaomiRearEnhancementPolicy.saveShowButtonLabels(rearPrefs, showButtonLabels);
+        XiaomiRearEnhancementPolicy.saveQuietShadeNotice(rearPrefs, quietShadeNotice);
+        XiaomiRearScreenModel.saveLensRingMode(rearPrefs, lensRingMode);
+        XiaomiRearScreenModel.saveLensRingScale(rearPrefs, lensRingScale);
+        XiaomiRearScreenModel.saveLensRingOffset(rearPrefs, lensRingOffset);
+        XiaomiRearScreenModel.savePreferredSlots(rearPrefs, currentVehicleScope(), preferredSlots);
+        XiaomiRearScreenModel.saveEnabled(rearPrefs, effectiveEnabled);
+
+        userSwipedShadeDismissed = false;
+        doubleTapGate.clear();
+        transientFeedback = "";
+        if (directOverlayController != null) {
+            directOverlayController.resetPlacementFailureState();
+            directOverlayController.setWakePresentation(safeWake);
+        }
+
+        if (effectiveEnabled) {
+            ensureNotificationChannel(app);
+            displayHelper.startListening();
+            registerUnlockReceiverIfNeeded();
+            if (safeCarrier.usesDirectRearOverlay() && XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
+                XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(app);
+                withdrawNotificationOnly();
+            } else {
+                if (directOverlayController != null) {
+                    directOverlayController.detachWindow();
+                }
+                lastPostedKey = null;
+                notificationPosted = false;
+            }
+            syncNow(true);
+        } else {
+            if (previewPageEnabled) {
+                displayHelper.startListening();
+            }
+            withdrawNotification();
+        }
+        app.changed();
     }
 
     void onAppStateChanged() {

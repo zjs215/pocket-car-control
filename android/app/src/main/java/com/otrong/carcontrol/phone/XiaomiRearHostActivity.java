@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +19,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
+import java.util.Collections;
+
 /**
  * Translucent, zero-recents, token-guarded secondary rear-display cockpit host Activity carrying
  * {@code miui.rear.policy = 1} for Xiaomi 17 Pro / 18 Pro ({@link XiaomiRearEnhancementPolicy.CarrierMode#WINDOW_OVERLAY}).
@@ -30,7 +33,8 @@ import android.view.WindowManager;
  *   <li>If started on {@link Display#DEFAULT_DISPLAY} while the front screen is awake, aborts on frame 0;</li>
  *   <li>Parks silently in low-power sleeping mode across rear {@code STATE_OFF / DOZE} (zero timers or redraws,
  *       {@code FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE}) and restores immediately on rear wake;</li>
- *   <li>Supports both full-cockpit wake and app-card-like bottom swipe-up handle wake.</li>
+ *   <li>Supports both full-cockpit wake and app-card-like bottom swipe-up handle wake, automatically
+ *       resurfacing the bottom handle if an outside touch promotes {@code com.xiaomi.subscreencenter}.</li>
  * </ul>
  */
 public final class XiaomiRearHostActivity extends Activity {
@@ -40,6 +44,7 @@ public final class XiaomiRearHostActivity extends Activity {
 
     private static final long MIGRATE_POLL_INTERVAL_MS = 35L;
     private static final long MIGRATE_DEADLINE_MS = 480L;
+    private static final long TRANSIENT_TOP_FOCUS_HOLD_MS = 180L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private DisplayManager displayManager;
@@ -51,13 +56,27 @@ public final class XiaomiRearHostActivity extends Activity {
     private boolean settledOnRearDisplay;
     private boolean collapsedToCapsule;
     private boolean displaySleeping;
+    private boolean hostResumed;
+    private boolean transientFocusAssertionActive;
     private boolean listenerRegistered;
+    private XiaomiRearEnhancementPolicy.WakePresentation lastSyncedWakePresentation;
 
     private final Runnable migrationPollRunnable = new Runnable() {
         @Override
         public void run() {
             if (isFinishing() || isDestroyed()) return;
             verifyOrCompleteRearPlacement();
+        }
+    };
+
+    private final Runnable releaseTransientFocusRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            transientFocusAssertionActive = false;
+            if (settledOnRearDisplay) {
+                applyWindowBoundsForState(collapsedToCapsule, displaySleeping);
+            }
         }
     };
 
@@ -120,6 +139,7 @@ public final class XiaomiRearHostActivity extends Activity {
         }
 
         configureRearWindowChrome();
+        lastSyncedWakePresentation = owner.currentWakePresentation();
         collapsedToCapsule = owner.resolveInitialCollapsedState();
         hostView = owner.createHostOverlayView(this, this::setCollapsedCapsuleState, collapsedToCapsule);
 
@@ -154,6 +174,7 @@ public final class XiaomiRearHostActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        overridePendingTransition(0, 0);
         setIntent(intent);
         if (!bindIntentAndValidate(intent)) {
             finishSilently();
@@ -174,6 +195,66 @@ public final class XiaomiRearHostActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        hostResumed = true;
+        overridePendingTransition(0, 0);
+        updateDecorSystemGestureExclusion();
+    }
+
+    @Override
+    protected void onPause() {
+        hostResumed = false;
+        overridePendingTransition(0, 0);
+        super.onPause();
+        notifyIfCoveredWhileRearAwake();
+    }
+
+    @Override
+    protected void onStop() {
+        hostResumed = false;
+        super.onStop();
+        notifyIfCoveredWhileRearAwake();
+    }
+
+    private void notifyIfCoveredWhileRearAwake() {
+        if (!settledOnRearDisplay || displaySleeping || isFinishing() || isDestroyed()) {
+            return;
+        }
+        Display rear = displayManager == null ? null : displayManager.getDisplay(targetDisplayId);
+        if (rear != null
+                && XiaomiRearScreenModel.isRearDisplayStateInteractive(rear.getState())
+                && owner != null) {
+            owner.onParkedHostCoveredWhileRearAwake(this, getTaskId(), targetDisplayId);
+        }
+    }
+
+    boolean isHostTopResumed() {
+        return settledOnRearDisplay
+                && !displaySleeping
+                && hostResumed
+                && !isFinishing()
+                && !isDestroyed();
+    }
+
+    /**
+     * Temporarily clears {@code FLAG_NOT_FOCUSABLE} on the rear host window (when the primary front
+     * screen is off) so Android's {@code Task.canBeFocused()} allows {@code setFocusedRootTask} and
+     * {@code moveTaskToFront} to elevate even the minimized bottom swipe-up handle above
+     * {@code com.xiaomi.subscreencenter}, then automatically restores {@code FLAG_NOT_FOCUSABLE}
+     * after {@link #TRANSIENT_TOP_FOCUS_HOLD_MS}.
+     */
+    void prepareForTopZAssertion() {
+        if (!settledOnRearDisplay || displaySleeping || isFinishing() || isDestroyed()) {
+            return;
+        }
+        mainHandler.removeCallbacks(releaseTransientFocusRunnable);
+        transientFocusAssertionActive = true;
+        applyWindowBoundsForState(collapsedToCapsule, false);
+        mainHandler.postDelayed(releaseTransientFocusRunnable, TRANSIENT_TOP_FOCUS_HOLD_MS);
+    }
+
+    @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (!settledOnRearDisplay) {
@@ -182,6 +263,7 @@ public final class XiaomiRearHostActivity extends Activity {
             finishSilently();
         } else {
             applyWindowBoundsForState(collapsedToCapsule, displaySleeping);
+            updateDecorSystemGestureExclusion();
         }
     }
 
@@ -227,9 +309,11 @@ public final class XiaomiRearHostActivity extends Activity {
         settledOnRearDisplay = true;
         displaySleeping = !rearAwake;
         if (owner != null && displaySleeping) {
+            lastSyncedWakePresentation = owner.currentWakePresentation();
             collapsedToCapsule = owner.resolveInitialCollapsedState();
         }
         applyWindowBoundsForState(collapsedToCapsule, displaySleeping);
+        updateDecorSystemGestureExclusion();
         if (hostView != null) {
             hostView.setCollapsed(collapsedToCapsule);
             hostView.setDisplaySleeping(displaySleeping);
@@ -245,8 +329,11 @@ public final class XiaomiRearHostActivity extends Activity {
 
     void enterRearSleepState() {
         if (!settledOnRearDisplay) return;
+        mainHandler.removeCallbacks(releaseTransientFocusRunnable);
+        transientFocusAssertionActive = false;
         displaySleeping = true;
         if (owner != null) {
+            lastSyncedWakePresentation = owner.currentWakePresentation();
             collapsedToCapsule = owner.resolveInitialCollapsedState();
         }
         if (hostView != null) {
@@ -264,8 +351,9 @@ public final class XiaomiRearHostActivity extends Activity {
                 hostView.setDisplaySleeping(false);
             }
         }
-        applyWindowBoundsForState(collapsedToCapsule, false);
+        prepareForTopZAssertion();
         applySystemBarsImmersive();
+        updateDecorSystemGestureExclusion();
         if (hostView != null) {
             hostView.setAlpha(1f);
             hostView.invalidate();
@@ -274,20 +362,30 @@ public final class XiaomiRearHostActivity extends Activity {
 
     void syncWakePresentationPreference(XiaomiRearEnhancementPolicy.WakePresentation wakeMode) {
         if (!settledOnRearDisplay || hostView == null || wakeMode == null) return;
-        if (displaySleeping) {
+        boolean preferenceChanged = wakeMode != lastSyncedWakePresentation;
+        lastSyncedWakePresentation = wakeMode;
+        if (displaySleeping || preferenceChanged) {
             setCollapsedCapsuleState(wakeMode.startsCollapsed());
         }
     }
 
     private void setCollapsedCapsuleState(boolean targetCollapsed) {
         if (!settledOnRearDisplay || hostView == null) return;
-        if (collapsedToCapsule == targetCollapsed) {
-            applyWindowBoundsForState(collapsedToCapsule, displaySleeping);
-            return;
-        }
+        boolean expandingNow = collapsedToCapsule && !targetCollapsed;
         collapsedToCapsule = targetCollapsed;
         hostView.setCollapsed(collapsedToCapsule);
+        if (expandingNow && !displaySleeping) {
+            prepareForTopZAssertion();
+            applySystemBarsImmersive();
+            updateDecorSystemGestureExclusion();
+            if (owner != null) {
+                owner.reassertActiveHostOnTopNow(this, getTaskId(), targetDisplayId);
+            }
+            return;
+        }
         applyWindowBoundsForState(collapsedToCapsule, displaySleeping);
+        applySystemBarsImmersive();
+        updateDecorSystemGestureExclusion();
     }
 
     @SuppressWarnings("deprecation")
@@ -321,12 +419,19 @@ public final class XiaomiRearHostActivity extends Activity {
                 : XiaomiRearScreenModel.XIAOMI_18_PRO_HEIGHT_PX;
 
         WindowManager.LayoutParams lp = w.getAttributes();
+        boolean frontInteractive = isPrimaryDisplayInteractive();
         if (collapsed) {
             XiaomiRearOverlayController.configureCollapsedSwipeHandleBounds(lp, physW, physH);
             if (sleeping) {
-                lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             } else {
                 lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                if (transientFocusAssertionActive && !frontInteractive) {
+                    lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                } else {
+                    lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                }
             }
         } else {
             lp.width = WindowManager.LayoutParams.MATCH_PARENT;
@@ -341,7 +446,7 @@ public final class XiaomiRearHostActivity extends Activity {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             } else {
                 lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                if (isPrimaryDisplayInteractive()) {
+                if (frontInteractive) {
                     lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
                 } else {
                     lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
@@ -356,6 +461,24 @@ public final class XiaomiRearHostActivity extends Activity {
         w.setAttributes(lp);
     }
 
+    private void updateDecorSystemGestureExclusion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        Window w = getWindow();
+        if (w == null) return;
+        View decor = w.peekDecorView();
+        if (decor == null) return;
+        int dw = decor.getWidth();
+        int dh = decor.getHeight();
+        if (collapsedToCapsule && !displaySleeping) {
+            int safeW = dw > 0 ? dw : 500;
+            int safeH = dh > 0 ? dh : 120;
+            decor.setSystemGestureExclusionRects(
+                    Collections.singletonList(new Rect(0, 0, safeW, safeH)));
+        } else {
+            decor.setSystemGestureExclusionRects(Collections.<Rect>emptyList());
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private void applySystemBarsImmersive() {
         Window w = getWindow();
@@ -365,8 +488,10 @@ public final class XiaomiRearHostActivity extends Activity {
             WindowInsetsController controller = w.getInsetsController();
             if (controller != null) {
                 controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (!collapsedToCapsule) {
+                    controller.setSystemBarsBehavior(
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
             }
         } else {
             View decor = w.getDecorView();
@@ -421,6 +546,8 @@ public final class XiaomiRearHostActivity extends Activity {
 
     void finishSilently() {
         mainHandler.removeCallbacks(migrationPollRunnable);
+        mainHandler.removeCallbacks(releaseTransientFocusRunnable);
+        transientFocusAssertionActive = false;
         unregisterWatcherIfNeeded();
         try {
             if (!isFinishing()) {
@@ -438,7 +565,9 @@ public final class XiaomiRearHostActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        hostResumed = false;
         mainHandler.removeCallbacks(migrationPollRunnable);
+        mainHandler.removeCallbacks(releaseTransientFocusRunnable);
         unregisterWatcherIfNeeded();
         if (owner != null) {
             owner.onHostDetached(this);

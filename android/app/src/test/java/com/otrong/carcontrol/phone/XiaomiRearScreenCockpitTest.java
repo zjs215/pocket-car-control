@@ -973,8 +973,11 @@ public final class XiaomiRearScreenCockpitTest {
 
         File studioFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
         String studioSrc = new String(Files.readAllBytes(studioFile.toPath()), StandardCharsets.UTF_8);
-        assertTrue("Studio rear-screen tab must wire rearButtonBgSwitch and save setShowButtonBackground",
-                studioSrc.contains("rearCtrl.setShowButtonBackground(draftRearShowButtonBg)"));
+        assertTrue("Studio rear-screen tab must wire rearButtonBgSwitch and save draftRearShowButtonBg atomically",
+                studioSrc.contains("rearCtrl.setShowButtonBackground(draftRearShowButtonBg)")
+                        || (studioSrc.contains("rearCtrl.applyStudioBatchSettings(")
+                        && studioSrc.contains("draftRearShowButtonBg")
+                        && ctrlSrc.contains("XiaomiRearScreenModel.saveShowButtonBackground(rearPrefs, showButtonBackground)")));
     }
 
     @Test

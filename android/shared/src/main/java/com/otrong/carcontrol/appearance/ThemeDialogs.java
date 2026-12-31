@@ -50,6 +50,7 @@ import java.util.List;
 
 public final class ThemeDialogs {
     public static final String DRAG_HANDLE_TAG = "miuix_sheet_drag_handle";
+    public static final String TITLE_TEXT_TAG = "miuix_sheet_title_text";
 
     private static final ThemeStyles.Palette CLASSIC = new ThemeStyles.Palette(
             0xff10161b, 0xff1c2930, 0xff2c3d46, 0xff203d38,
@@ -149,6 +150,19 @@ public final class ThemeDialogs {
 
     public static boolean shouldStyleActionButton(int visibility, CharSequence label) {
         return visibility == View.VISIBLE || (label != null && label.length() > 0);
+    }
+
+    public static void updateDialogTitle(AlertDialog dialog, CharSequence title) {
+        if (dialog == null) return;
+        dialog.setTitle(title);
+        Window w = dialog.getWindow();
+        if (w == null) return;
+        View decor = w.peekDecorView();
+        if (decor == null) return;
+        View tagged = decor.findViewWithTag(TITLE_TEXT_TAG);
+        if (tagged instanceof TextView) {
+            ((TextView) tagged).setText(title);
+        }
     }
 
     public static boolean hasVisibleTitle(CharSequence title) {
@@ -401,6 +415,7 @@ public final class ThemeDialogs {
         container.addView(handle, handleLp);
 
         TextView heading = new TextView(context);
+        heading.setTag(TITLE_TEXT_TAG);
         heading.setText(title);
         heading.setTextColor(colors.ink());
         heading.setTextSize(19.5f);
@@ -427,6 +442,7 @@ public final class ThemeDialogs {
 
     TextView heading(Context context, CharSequence title) {
         TextView heading = new TextView(context);
+        heading.setTag(TITLE_TEXT_TAG);
         heading.setText(title);
         heading.setTextColor(palette().ink());
         heading.setTextSize(22);

@@ -310,7 +310,7 @@
             android:turnScreenOn="true" />
         <activity
             android:name=".XiaomiRearHostActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|colorMode|fontScale|layoutDirection|locale|touchscreen|mcc|mnc|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
