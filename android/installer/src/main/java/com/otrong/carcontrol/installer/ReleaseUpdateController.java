@@ -58,7 +58,8 @@ final class ReleaseUpdateController {
     }
 
     private record PreparedPhone(int id, String source, String releaseTag,
-                                 boolean preview, boolean selfUpdate, int expectedVersionCode) {}
+                                 boolean preview, boolean selfUpdate, int expectedVersionCode,
+                                 boolean silentlyInstalled, String shizukuFallbackNote) {}
 
     private final Activity activity;
     private final Handler main;
@@ -171,7 +172,9 @@ final class ReleaseUpdateController {
     void installPhone(int permissionRequestCode) {
         if (runner.isBusy() || host.packages() == null || phoneSession >= 0) return;
         host.focusPhoneFeedback();
-        if (!activity.getPackageManager().canRequestPackageInstalls()) {
+        boolean shizukuReadyAtStart = InstallerShizukuBridge.isShizukuReady();
+        if (!shizukuReadyAtStart && !activity.getPackageManager().canRequestPackageInstalls()) {
+            InstallerShizukuBridge.requestPermissionIfNeeded();
             openInstallPermission(permissionRequestCode);
             return;
         }
@@ -184,6 +187,33 @@ final class ReleaseUpdateController {
                         + "）。本次安装包 v" + selected.version() + " 的构建号为 #" + selected.versionCode()
                         + "，Android 会阻止低构建号覆盖。");
             }
+            String shizukuFallbackNote = "";
+            if (InstallerShizukuBridge.isShizukuReady()) {
+                operation.report("正在通过 Shizuku 静默安装口袋车控", -1);
+                InstallerShizukuBridge.SilentInstallResult silent =
+                        InstallerShizukuBridge.trySilentInstallApk(
+                                activity,
+                                InstallTarget.PHONE.packageName,
+                                selected.versionCode(),
+                                selected.bytes());
+                if (silent.succeeded()) {
+                    return new PreparedPhone(
+                            -2,
+                            selected.label() + " · Shizuku 静默秒装",
+                            selected.releaseTag(),
+                            selected.preview(),
+                            false,
+                            selected.versionCode(),
+                            true,
+                            "");
+                }
+                shizukuFallbackNote = silent.fallbackNotice();
+                if (!activity.getPackageManager().canRequestPackageInstalls()) {
+                    throw new InstallFailure(shizukuFallbackNote.isEmpty()
+                            ? "Shizuku 静默安装未放行，请先允许安装助手安装未知应用后重试。"
+                            : shizukuFallbackNote);
+                }
+            }
             operation.report("正在提交给安卓安装程序", -1);
             return new PreparedPhone(
                     PhoneInstall.prepare(activity, selected.bytes()),
@@ -191,8 +221,14 @@ final class ReleaseUpdateController {
                     selected.releaseTag(),
                     selected.preview(),
                     false,
-                    selected.versionCode());
-        }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()),
+                    selected.versionCode(),
+                    false,
+                    shizukuFallbackNote);
+        }, this::submitPhone, prepared -> {
+            if (!prepared.silentlyInstalled() && prepared.id() >= 0) {
+                PhoneInstall.abandon(activity, prepared.id());
+            }
+        },
                 failure -> handleReleaseOperationFailure(
                         QuarkSoftPrompt.TimeoutScope.PHONE_APP, failure, "未能准备口袋车控安装。请重试。"),
                 lastStage -> handleReleaseOperationTimeout(
@@ -219,7 +255,9 @@ final class ReleaseUpdateController {
                     asset.tag(),
                     asset.isPreview(),
                     true,
-                    asset.versionCode());
+                    asset.versionCode(),
+                    false,
+                    "");
         }, this::submitPhone, prepared -> PhoneInstall.abandon(activity, prepared.id()),
                 failure -> handleReleaseOperationFailure(
                         QuarkSoftPrompt.TimeoutScope.INSTALLER_SELF, failure, "安装助手更新失败。请检查网络或重试。"),
@@ -263,6 +301,19 @@ final class ReleaseUpdateController {
 
     private void submitPhone(PreparedPhone prepared) {
         host.focusPhoneFeedback();
+        if (prepared.silentlyInstalled()) {
+            clearPendingPhoneSessionState();
+            refreshPhoneVersion();
+            if (prepared.selfUpdate()) {
+                host.setStatus(prepared.source() + "\n车控安装助手已更新。");
+            } else {
+                finalizeSuccessfulPhoneCompanionInstall(
+                        prepared.source(),
+                        prepared.preview(),
+                        prepared.releaseTag() == null ? "" : prepared.releaseTag());
+            }
+            return;
+        }
         if (!host.isVisible()) {
             PhoneInstall.abandon(activity, prepared.id());
             host.setStatus("请回到助手，点「安装或更新」并确认系统提示。");
@@ -277,7 +328,11 @@ final class ReleaseUpdateController {
         refreshPhoneVersion();
         try {
             PhoneInstall.commit(activity, phoneSession);
-            host.setStatus(phoneSource + "\n等待安卓系统确认安装。");
+            String note = prepared.shizukuFallbackNote() == null ? "" : prepared.shizukuFallbackNote().trim();
+            String waitLine = note.isEmpty()
+                    ? (phoneSource + "\n等待安卓系统确认安装。")
+                    : (phoneSource + "\n" + note + "\n等待安卓系统确认安装。");
+            host.setStatus(waitLine);
             schedulePhoneSessionWatchdog();
         } catch (IOException | SecurityException | IllegalStateException failed) {
             main.removeCallbacks(phoneSessionWatchdog);

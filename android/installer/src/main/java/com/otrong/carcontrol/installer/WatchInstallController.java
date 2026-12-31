@@ -124,10 +124,20 @@ final class WatchInstallController {
             if (anyEndpointDiscoveredThisCycle) return;
             if (latestUsbSnapshot.state() != WatchUsbHelper.State.NONE) return;
             if (watchScanStatusView != null) {
-                watchScanStatusView.setText(isLegacyDirectWatch()
+                String baseHint = activity.getString(isLegacyDirectWatch()
                         ? R.string.watch_huawei_ap_isolation_hint
                         : R.string.watch_scan_ap_isolation_hint);
-                watchScanStatusView.setTextColor(host.secondaryColor());
+                boolean szRunning = InstallerShizukuBridge.isShizukuRunning();
+                boolean szReady = szRunning && InstallerShizukuBridge.isShizukuReady();
+                watchScanStatusView.setText(InstallerShizukuBridge.formatWatchHotspotGuidance(
+                        baseHint, szRunning, szReady));
+                if (szRunning) {
+                    watchScanStatusView.setTextColor(host.accentColor());
+                    watchScanStatusView.setOnClickListener(v -> triggerShizukuHotspotForWatch());
+                } else {
+                    clearScanStatusClickAction();
+                    watchScanStatusView.setTextColor(host.secondaryColor());
+                }
             }
         }
     };
@@ -559,6 +569,7 @@ final class WatchInstallController {
         }
         anyEndpointDiscoveredThisCycle = false;
         if (watchScanStatusView != null) {
+            clearScanStatusClickAction();
             watchScanStatusView.setText(legacyOnly ? R.string.watch_huawei_direct_status : R.string.watch_scan_running);
             watchScanStatusView.setTextColor(legacyOnly ? host.accentColor() : host.secondaryColor());
         }
@@ -578,6 +589,7 @@ final class WatchInstallController {
             return;
         }
         if (watchScanStatusView != null) {
+            clearScanStatusClickAction();
             watchScanStatusView.setText(legacyOnly ? R.string.watch_huawei_direct_status : R.string.watch_scan_running);
             watchScanStatusView.setTextColor(legacyOnly ? host.accentColor() : host.secondaryColor());
         }
@@ -589,6 +601,41 @@ final class WatchInstallController {
         main.removeCallbacks(apIsolationGuidanceTimer);
         usbHelper.stop();
         if (watchDiscovery != null) watchDiscovery.stop();
+    }
+
+    private void clearScanStatusClickAction() {
+        if (watchScanStatusView != null) {
+            watchScanStatusView.setOnClickListener(null);
+            watchScanStatusView.setClickable(false);
+        }
+    }
+
+    private void triggerShizukuHotspotForWatch() {
+        if (runner.isBusy()) return;
+        if (!InstallerShizukuBridge.isShizukuReady()) {
+            if (InstallerShizukuBridge.requestPermissionIfNeeded()) {
+                host.setStatus("请在弹出的 Shizuku 授权框点击允许，随后再点一次即可一键开启手机热点。");
+            } else {
+                InstallerShizukuBridge.openSystemHotspotSettings(activity);
+            }
+            return;
+        }
+        runner.runOperation("正在通过 Shizuku 开启手机热点", 12, false,
+                op -> Boolean.valueOf(InstallerShizukuBridge.tryStartWifiHotspotViaShizuku()),
+                started -> {
+                    if (Boolean.TRUE.equals(started)) {
+                        host.setStatus("已开启手机个人热点：请将手表 WLAN 连接至此手机热点并打开无线调试，正在自动重新扫描…");
+                        main.postDelayed(this::rescan, 1500L);
+                    } else {
+                        host.setStatus("当前系统限制后台直开热点，已为你打开系统热点设置；开启后手表连入即可自动发现。");
+                        InstallerShizukuBridge.openSystemHotspotSettings(activity);
+                    }
+                },
+                ignored -> {},
+                err -> {
+                    host.setStatus("已为你打开系统个人热点设置页；开启后将手表连入即可自动发现。");
+                    InstallerShizukuBridge.openSystemHotspotSettings(activity);
+                });
     }
 
     private void scheduleApIsolationGuidanceTimer() {
@@ -603,6 +650,7 @@ final class WatchInstallController {
 
         anyEndpointDiscoveredThisCycle = true;
         main.removeCallbacks(apIsolationGuidanceTimer);
+        clearScanStatusClickAction();
 
         String previousIp = watchIpInput.getText().toString().trim();
         if (!endpoint.ip().equals(previousIp)) {
