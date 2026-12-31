@@ -21,9 +21,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
@@ -42,6 +45,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -96,9 +101,12 @@ final class ZeppLoopbackLink implements WearTransport {
     static final long QUICK_PAIR_WINDOW_MS = 90_000L;
     static final long PENDING_PAIR_TTL_MS = 90_000L;
     static final long SESSION_IDLE_TIMEOUT_MS = 75_000L;
-    private static final long WATCHDOG_PERIOD_MS = 15_000L;
-    private static final long FAST_REBIND_DELAY_MS = 2_000L;
+    static final long WATCHDOG_PERIOD_MS = 15_000L;
+    static final long FAST_REBIND_DELAY_MS = 2_000L;
     private static final long ACCEPT_START_WAIT_MS = 250L;
+    private static final long ACCEPT_EXIT_WAIT_MS = 180L;
+    private static final int REBIND_EADDRINUSE_MAX_ATTEMPTS = 3;
+    private static final long REBIND_EADDRINUSE_RETRY_BASE_MS = 45L;
     private static final int SELF_PROBE_TIMEOUT_MS = 800;
     private static final int MAX_CONSECUTIVE_ACCEPT_ERRORS = 3;
     private static final int MAX_REQUEST_LINE_BYTES = 2048;
@@ -127,6 +135,7 @@ final class ZeppLoopbackLink implements WearTransport {
         final ServerSocket socket;
         final long boundAtMs;
         final CountDownLatch acceptStarted = new CountDownLatch(1);
+        final CountDownLatch acceptFinished = new CountDownLatch(1);
         volatile Thread acceptThread;
         volatile boolean acceptExited;
         volatile String exitReason = "";
@@ -170,6 +179,7 @@ final class ZeppLoopbackLink implements WearTransport {
     private final Object queueLock = new Object();
     private final Object selfCheckLock = new Object();
     private final Deque<String> outboundQueue = new ArrayDeque<>();
+    private final Set<Socket> activeClients = Collections.newSetFromMap(new ConcurrentHashMap<Socket, Boolean>());
 
     private volatile boolean wantListening;
     private volatile boolean running;
@@ -187,6 +197,9 @@ final class ZeppLoopbackLink implements WearTransport {
     private volatile String lastProbeDetail = "待自检";
     private volatile int rebindCount;
     private volatile String lastBindError = "";
+    private int consecutiveSelfCheckFailures;
+    private String lastLoggedRepeatedFailure = "";
+    private int repeatedFailureCount;
 
     private String statusText = "华米通信未启动";
     private boolean sessionConnected;
@@ -250,6 +263,60 @@ final class ZeppLoopbackLink implements WearTransport {
 
     static InetAddress ipv4LoopbackAddress() throws UnknownHostException {
         return InetAddress.getByAddress(LOOPBACK_IPV4_HOST, new byte[]{127, 0, 0, 1});
+    }
+
+    static boolean isIpv4OrMappedLoopback(InetAddress addr) {
+        if (addr == null) return false;
+        if (addr.isLoopbackAddress()) return true;
+        byte[] raw = addr.getAddress();
+        if (raw == null) return false;
+        if (raw.length == 4) {
+            return raw[0] == 127;
+        }
+        if (raw.length == 16) {
+            boolean prefixZeros10 = true;
+            for (int i = 0; i < 10; i++) {
+                if (raw[i] != 0) {
+                    prefixZeros10 = false;
+                    break;
+                }
+            }
+            if (!prefixZeros10) return false;
+            boolean v4Mapped = (raw[10] == (byte) 0xff && raw[11] == (byte) 0xff);
+            boolean v4Compat = (raw[10] == 0 && raw[11] == 0);
+            if ((v4Mapped || v4Compat) && raw[12] == 127) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isOwnedLocalInterfaceAddress(InetAddress addr) {
+        if (addr == null) return false;
+        try {
+            return NetworkInterface.getByInetAddress(addr) != null;
+        } catch (SocketException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    static boolean isAllowedLoopbackPeer(InetAddress remote, InetAddress localSocketAddr, InetAddress serverBindAddr) {
+        if (isIpv4OrMappedLoopback(remote)) {
+            return true;
+        }
+        boolean strictlyBoundToLoopback = isIpv4OrMappedLoopback(localSocketAddr)
+                || isIpv4OrMappedLoopback(serverBindAddr);
+        if (!strictlyBoundToLoopback) {
+            return false;
+        }
+        return remote == null || isOwnedLocalInterfaceAddress(remote);
+    }
+
+    static long computeRebindBackoffMs(int consecutiveFailures) {
+        if (consecutiveFailures <= 1) return FAST_REBIND_DELAY_MS;
+        int shift = Math.min(3, consecutiveFailures - 1);
+        long delay = FAST_REBIND_DELAY_MS << shift;
+        return Math.min(WATCHDOG_PERIOD_MS, delay);
     }
 
     static TokenStore prefsTokenStore(SharedPreferences prefs) {
@@ -446,14 +513,25 @@ final class ZeppLoopbackLink implements WearTransport {
             }
         }
         if (needImmediateRebind) {
-            boolean recovered = rebindListener("开启配对窗口时监听未存活");
-            synchronized (stateLock) {
-                if (recovered && isListening()) {
-                    updateStatusLocked("已开启 90 秒配对窗口，请在手表打开「口袋车控」");
-                    scheduleSelfCheckLocked(0L);
-                } else if (wantListening) {
-                    updateStatusLocked(unavailableStatusLocked());
-                    scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+            synchronized (selfCheckLock) {
+                boolean alreadyRecovered;
+                synchronized (stateLock) {
+                    consecutiveSelfCheckFailures = 0;
+                    alreadyRecovered = isListening();
+                }
+                boolean recovered = alreadyRecovered || rebindListener("开启配对窗口时监听未存活");
+                synchronized (stateLock) {
+                    if (recovered && isListening()) {
+                        consecutiveSelfCheckFailures = 0;
+                        repeatedFailureCount = 0;
+                        lastLoggedRepeatedFailure = "";
+                        updateStatusLocked("已开启 90 秒配对窗口，请在手表打开「口袋车控」");
+                        scheduleSelfCheckLocked(0L);
+                    } else if (wantListening) {
+                        consecutiveSelfCheckFailures++;
+                        updateStatusLocked(unavailableStatusLocked());
+                        scheduleSelfCheckLocked(computeRebindBackoffMs(consecutiveSelfCheckFailures));
+                    }
                 }
             }
         }
@@ -553,21 +631,27 @@ final class ZeppLoopbackLink implements WearTransport {
     @Override
     public void connect() {
         ListenerHandle createdHandle = null;
-        synchronized (stateLock) {
-            wantListening = true;
-            ensureExecutorsLocked();
-            if (isListening()) {
-                scheduleSelfCheckLocked(0L);
-                return;
+        synchronized (selfCheckLock) {
+            synchronized (stateLock) {
+                wantListening = true;
+                consecutiveSelfCheckFailures = 0;
+                repeatedFailureCount = 0;
+                lastLoggedRepeatedFailure = "";
+                ensureExecutorsLocked();
+                if (isListening()) {
+                    scheduleSelfCheckLocked(0L);
+                    return;
+                }
+                createdHandle = tryBindNewListenerLocked(false, "", true);
+                if (createdHandle != null) {
+                    scheduleSelfCheckLocked(150L);
+                } else {
+                    consecutiveSelfCheckFailures = 1;
+                    scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+                }
             }
-            createdHandle = tryBindNewListenerLocked(false, "");
-            if (createdHandle != null) {
-                scheduleSelfCheckLocked(150L);
-            } else {
-                scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
-            }
+            awaitAcceptLoopStart(createdHandle);
         }
-        awaitAcceptLoopStart(createdHandle);
         notifyChanged();
     }
 
@@ -643,10 +727,14 @@ final class ZeppLoopbackLink implements WearTransport {
                 boolean rebound = rebindListener("自检发现监听未存活");
                 if (!rebound) {
                     synchronized (stateLock) {
+                        consecutiveSelfCheckFailures++;
                         lastProbeAtMs = clock.getAsLong();
                         lastProbeOk = false;
                         lastProbeDetail = "FAIL:重绑失败(" + lastBindError + ")";
-                        scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+                        long nextDelay = computeRebindBackoffMs(consecutiveSelfCheckFailures);
+                        if (nextDelay < WATCHDOG_PERIOD_MS) {
+                            scheduleSelfCheckLocked(nextDelay);
+                        }
                     }
                     notifyChanged();
                     return false;
@@ -664,12 +752,19 @@ final class ZeppLoopbackLink implements WearTransport {
                             ? ("重绑恢复OK(" + LOOPBACK_IPV4_HOST + ":" + reboundPort + ")")
                             : ("FAIL:重绑后探测失败(" + verify.detail + ")");
                     if (lastProbeOk) {
+                        consecutiveSelfCheckFailures = 0;
+                        repeatedFailureCount = 0;
+                        lastLoggedRepeatedFailure = "";
                         lastBindError = "";
                         refreshHealthyStatusLocked();
                     } else {
+                        consecutiveSelfCheckFailures++;
                         lastBindError = verify.detail;
                         updateStatusLocked(unavailableStatusLocked());
-                        scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+                        long nextDelay = computeRebindBackoffMs(consecutiveSelfCheckFailures);
+                        if (nextDelay < WATCHDOG_PERIOD_MS) {
+                            scheduleSelfCheckLocked(nextDelay);
+                        }
                     }
                 }
                 if (verify.ok) {
@@ -681,9 +776,18 @@ final class ZeppLoopbackLink implements WearTransport {
             }
 
             ProbeResult probe = probeLoopbackHttpPing(currentPort, SELF_PROBE_TIMEOUT_MS);
+            if (!probe.ok) {
+                ProbeResult retryProbe = probeLoopbackHttpPing(currentPort, SELF_PROBE_TIMEOUT_MS);
+                if (retryProbe.ok) {
+                    probe = retryProbe;
+                }
+            }
             if (probe.ok) {
                 synchronized (stateLock) {
                     if (wantListening && boundPort == currentPort) {
+                        consecutiveSelfCheckFailures = 0;
+                        repeatedFailureCount = 0;
+                        lastLoggedRepeatedFailure = "";
                         lastProbeAtMs = clock.getAsLong();
                         lastProbeOk = true;
                         lastProbeDetail = "OK(" + LOOPBACK_IPV4_HOST + ":" + currentPort + ")";
@@ -692,18 +796,26 @@ final class ZeppLoopbackLink implements WearTransport {
                 return true;
             }
 
+            boolean shouldLogProbeFailure;
             synchronized (stateLock) {
                 if (!wantListening) return false;
+                shouldLogProbeFailure = shouldEmitFailureDiagnosticLocked("probe:" + probe.detail);
             }
-            logDiagnostic("华米本地回环自检失败",
-                    LOOPBACK_IPV4_HOST + ":" + currentPort + " · " + probe.detail + "，正在自动重绑", true);
+            if (shouldLogProbeFailure) {
+                logDiagnostic("华米本地回环自检失败",
+                        LOOPBACK_IPV4_HOST + ":" + currentPort + " · " + probe.detail + "，正在自动重绑", true);
+            }
             boolean rebound = rebindListener("自检探测失败: " + probe.detail);
             if (!rebound) {
                 synchronized (stateLock) {
+                    consecutiveSelfCheckFailures++;
                     lastProbeAtMs = clock.getAsLong();
                     lastProbeOk = false;
                     lastProbeDetail = "FAIL:" + probe.detail + " -> 重绑失败(" + lastBindError + ")";
-                    scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+                    long nextDelay = computeRebindBackoffMs(consecutiveSelfCheckFailures);
+                    if (nextDelay < WATCHDOG_PERIOD_MS) {
+                        scheduleSelfCheckLocked(nextDelay);
+                    }
                 }
                 notifyChanged();
                 return false;
@@ -722,12 +834,19 @@ final class ZeppLoopbackLink implements WearTransport {
                         ? ("重绑恢复OK(" + LOOPBACK_IPV4_HOST + ":" + newPort + ")")
                         : ("FAIL:重绑后仍不可达(" + verify.detail + ")");
                 if (lastProbeOk) {
+                    consecutiveSelfCheckFailures = 0;
+                    repeatedFailureCount = 0;
+                    lastLoggedRepeatedFailure = "";
                     lastBindError = "";
                     refreshHealthyStatusLocked();
                 } else {
+                    consecutiveSelfCheckFailures++;
                     lastBindError = verify.detail;
                     updateStatusLocked(unavailableStatusLocked());
-                    scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+                    long nextDelay = computeRebindBackoffMs(consecutiveSelfCheckFailures);
+                    if (nextDelay < WATCHDOG_PERIOD_MS) {
+                        scheduleSelfCheckLocked(nextDelay);
+                    }
                 }
             }
             if (verify.ok) {
@@ -739,30 +858,87 @@ final class ZeppLoopbackLink implements WearTransport {
         }
     }
 
-    private boolean rebindListener(String triggerReason) {
-        ServerSocket oldSocket;
-        ListenerHandle newHandle;
-        synchronized (stateLock) {
-            if (!wantListening) return false;
-            ensureExecutorsLocked();
-            oldSocket = serverSocket;
-            activeListener = null;
-            serverSocket = null;
-            running = false;
-            boundPort = 0;
+    private boolean shouldEmitFailureDiagnosticLocked(String key) {
+        String safeKey = key == null ? "" : key;
+        if (safeKey.equals(lastLoggedRepeatedFailure)) {
+            repeatedFailureCount++;
+            return repeatedFailureCount <= 2;
         }
-        closeServerQuietly(oldSocket);
-
-        synchronized (stateLock) {
-            if (!wantListening) return false;
-            rebindCount++;
-            newHandle = tryBindNewListenerLocked(true, triggerReason);
-        }
-        awaitAcceptLoopStart(newHandle);
-        return newHandle != null && isListening();
+        lastLoggedRepeatedFailure = safeKey;
+        repeatedFailureCount = 1;
+        return true;
     }
 
-    private ListenerHandle tryBindNewListenerLocked(boolean isRebind, String triggerReason) {
+    private void closeActiveClientsAndWakePolls() {
+        synchronized (queueLock) {
+            queueLock.notifyAll();
+        }
+        List<Socket> snapshot = new ArrayList<Socket>(activeClients);
+        activeClients.clear();
+        for (int i = 0; i < snapshot.size(); i++) {
+            closeQuietly(snapshot.get(i));
+        }
+    }
+
+    private boolean rebindListener(String triggerReason) {
+        synchronized (selfCheckLock) {
+            ListenerHandle oldHandle;
+            ServerSocket oldSocket;
+            synchronized (stateLock) {
+                if (!wantListening) return false;
+                ensureExecutorsLocked();
+                oldHandle = activeListener;
+                oldSocket = serverSocket;
+                activeListener = null;
+                serverSocket = null;
+                running = false;
+                boundPort = 0;
+            }
+            closeServerQuietly(oldSocket);
+            closeActiveClientsAndWakePolls();
+            awaitAcceptLoopExit(oldHandle);
+
+            synchronized (stateLock) {
+                if (!wantListening) return false;
+                rebindCount++;
+            }
+
+            ListenerHandle newHandle = null;
+            for (int attempt = 1; attempt <= REBIND_EADDRINUSE_MAX_ATTEMPTS; attempt++) {
+                boolean finalAttempt = (attempt == REBIND_EADDRINUSE_MAX_ATTEMPTS);
+                boolean retryableAddrInUse = false;
+                synchronized (stateLock) {
+                    if (!wantListening) return false;
+                    newHandle = tryBindNewListenerLocked(true, triggerReason, finalAttempt);
+                    if (newHandle == null && !finalAttempt && isAddrInUseError(lastBindError)) {
+                        retryableAddrInUse = true;
+                    }
+                }
+                if (newHandle != null || !retryableAddrInUse) {
+                    break;
+                }
+                closeActiveClientsAndWakePolls();
+                try {
+                    Thread.sleep(REBIND_EADDRINUSE_RETRY_BASE_MS * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            awaitAcceptLoopStart(newHandle);
+            return newHandle != null && isListening();
+        }
+    }
+
+    private static boolean isAddrInUseError(String errText) {
+        if (errText == null || errText.isEmpty()) return false;
+        String lower = errText.toLowerCase(Locale.ROOT);
+        return lower.contains("bindexception")
+                || lower.contains("eaddrinuse")
+                || lower.contains("address already in use");
+    }
+
+    private ListenerHandle tryBindNewListenerLocked(boolean isRebind, String triggerReason, boolean emitFailureLog) {
         ServerSocket server = null;
         try {
             InetAddress bindAddr = ipv4LoopbackAddress();
@@ -782,7 +958,9 @@ final class ZeppLoopbackLink implements WearTransport {
                 serverSocket = null;
                 lastBindError = mismatch;
                 updateStatusLocked(unavailableStatusLocked());
-                logDiagnostic("华米本地回环绑定校验失败", mismatch, true);
+                if (emitFailureLog && shouldEmitFailureDiagnosticLocked("bind:" + mismatch)) {
+                    logDiagnostic("华米本地回环绑定校验失败", mismatch, true);
+                }
                 return null;
             }
             ListenerHandle handle = new ListenerHandle(++listenerGeneration, server, clock.getAsLong());
@@ -805,10 +983,12 @@ final class ZeppLoopbackLink implements WearTransport {
                     + (bindFailed.getMessage() == null ? "" : (": " + bindFailed.getMessage()));
             lastBindError = errMsg;
             updateStatusLocked(unavailableStatusLocked());
-            String title = isRebind ? "华米本地回环自动重绑失败" : "华米本地回环启动失败";
-            String detail = LOOPBACK_IPV4_HOST + ":" + configuredPort + " · " + errMsg
-                    + (triggerReason == null || triggerReason.isEmpty() ? "" : (" [" + triggerReason + "]"));
-            logDiagnostic(title, detail, true);
+            if (emitFailureLog && shouldEmitFailureDiagnosticLocked("bind:" + errMsg)) {
+                String title = isRebind ? "华米本地回环自动重绑失败" : "华米本地回环启动失败";
+                String detail = LOOPBACK_IPV4_HOST + ":" + configuredPort + " · " + errMsg
+                        + (triggerReason == null || triggerReason.isEmpty() ? "" : (" [" + triggerReason + "]"));
+                logDiagnostic(title, detail, true);
+            }
             return null;
         }
     }
@@ -822,11 +1002,21 @@ final class ZeppLoopbackLink implements WearTransport {
         }
     }
 
+    private static void awaitAcceptLoopExit(ListenerHandle handle) {
+        if (handle == null) return;
+        if (Thread.currentThread() == handle.acceptThread) return;
+        try {
+            handle.acceptFinished.await(ACCEPT_EXIT_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static ProbeResult probeLoopbackHttpPing(int port, int timeoutMs) {
         if (port <= 0) {
             return new ProbeResult(false, "invalid_port_" + port);
         }
-        try (Socket probe = new Socket()) {
+        try (Socket probe = new Socket(Proxy.NO_PROXY)) {
             probe.setReuseAddress(true);
             probe.setSoTimeout(timeoutMs);
             probe.connect(new InetSocketAddress(ipv4LoopbackAddress(), port), timeoutMs);
@@ -899,6 +1089,7 @@ final class ZeppLoopbackLink implements WearTransport {
         }
         cancelPairNotification();
         closeServerQuietly(socketToClose);
+        closeActiveClientsAndWakePolls();
         if (watchdogToStop != null) watchdogToStop.shutdownNow();
         if (poolToStop != null) poolToStop.shutdownNow();
         if (!nodeToDisconnect.isEmpty()) {
@@ -913,7 +1104,10 @@ final class ZeppLoopbackLink implements WearTransport {
         synchronized (stateLock) {
             if (!wantListening) return "华米通信未启动";
             if (!isListening()) {
-                scheduleSelfCheckLocked(FAST_REBIND_DELAY_MS);
+                long delay = computeRebindBackoffMs(consecutiveSelfCheckFailures);
+                if (delay < WATCHDOG_PERIOD_MS) {
+                    scheduleSelfCheckLocked(delay);
+                }
                 return unavailableStatusLocked();
             }
             return statusText;
@@ -946,9 +1140,11 @@ final class ZeppLoopbackLink implements WearTransport {
                         exitDetail = "工作线程池已停止";
                         break;
                     }
+                    activeClients.add(client);
                     try {
-                        pool.execute(() -> handleClient(client));
+                        pool.execute(() -> handleClient(handle, client));
                     } catch (RejectedExecutionException rejected) {
+                        activeClients.remove(client);
                         closeQuietly(client);
                         exitDetail = "工作线程池拒绝执行: " + rejected.getMessage();
                         break;
@@ -985,6 +1181,7 @@ final class ZeppLoopbackLink implements WearTransport {
             handle.acceptExited = true;
             handle.exitReason = exitDetail;
             closeServerQuietly(server);
+            handle.acceptFinished.countDown();
             onAcceptLoopExited(handle, exitDetail);
         }
     }
@@ -1015,10 +1212,15 @@ final class ZeppLoopbackLink implements WearTransport {
         }
     }
 
-    private void handleClient(Socket client) {
+    private void handleClient(ListenerHandle handle, Socket client) {
         try (Socket sock = client) {
-            InetAddress remote = sock.getInetAddress();
-            if (remote == null || !remote.isLoopbackAddress()) {
+            try {
+                sock.setReuseAddress(true);
+            } catch (SocketException ignored) {
+            }
+            InetAddress serverBindAddr = (handle == null || handle.socket == null)
+                    ? null : handle.socket.getInetAddress();
+            if (!isAllowedLoopbackPeer(sock.getInetAddress(), sock.getLocalAddress(), serverBindAddr)) {
                 return;
             }
             sock.setSoTimeout(SOCKET_TIMEOUT_MS);
@@ -1075,6 +1277,8 @@ final class ZeppLoopbackLink implements WearTransport {
             if (wantListening) {
                 Log.w(TAG, "Loopback client error: " + unexpected.getMessage());
             }
+        } finally {
+            activeClients.remove(client);
         }
     }
 
@@ -1263,9 +1467,10 @@ final class ZeppLoopbackLink implements WearTransport {
 
     private List<String> awaitOutboundMessages(int maxWaitMs, boolean coalesceAfterFirst) {
         List<String> drained = new ArrayList<>(4);
+        ListenerHandle expectedHandle = activeListener;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(maxWaitMs);
         synchronized (queueLock) {
-            while (outboundQueue.isEmpty() && isListening()) {
+            while (outboundQueue.isEmpty() && isListening() && activeListener == expectedHandle) {
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                 if (remainingMs <= 0) break;
                 try {
