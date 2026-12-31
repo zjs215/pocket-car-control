@@ -793,6 +793,136 @@ final class WatchProtocol {
     private static final Pattern NON_ALERT_CHARGING_DONE = Pattern.compile(
             "未充电|未插枪|已充满|充电完成|充电结束|补能完成");
 
+    private static final Pattern CHARGING_FORCE_ACTIVE = Pattern.compile(
+            "正在充电|充电中|快充中|慢充中|超充中|充电剩余");
+    private static final Pattern CHARGING_ACTIVE = Pattern.compile(
+            "正在充电|充电中|^充电$|充电\\s*·|充电剩余|(?:预计|剩余|还需|约|[0-9]).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪");
+    private static final Pattern WARNING_MOTION_SEGMENT = Pattern.compile(
+            "未驻车|未停车|未关|未闭|未锁|异常|故障|告警|警告|(?:车门|车窗|天窗|后备箱).*(?:开启|打开|已开)");
+    private static final Pattern BENIGN_CHARGING_SEGMENT = Pattern.compile(
+            "^(?:已驻车|驻车|已停车|停车|停止行驶|停驶|已锁车|已上锁|已闭锁|已锁|车门已锁|车门已关闭|车窗已关|站岗中|守卫模式|哨兵模式|车辆守卫|已设防|正在充电|充电中|充电|正在补能|补能中|已插枪|快充中|快充|慢充中|慢充|超充中|超充|超级充电|CLTC|WLTC|NEDC)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ETA_DAY_CLOCK = Pattern.compile(
+            "(?:预计)?\\s*((?:明日|明天|次日|今晚|今日)\\s*\\d{1,2}(?::\\d{2}|点|时)?)\\s*充满");
+    private static final Pattern ETA_CLOCK = Pattern.compile(
+            "(?:预计)?\\s*(\\d{1,2}:\\d{2})\\s*充满");
+    private static final Pattern ETA_DECIMAL_HOURS = Pattern.compile(
+            "(?:预计剩余|充电剩余|剩余时间|预计还需|还需|预计|剩余|约|需)\\s*(\\d+\\.\\d+)\\s*(?:小时|时)(?:后)?(?:充满|完成|结束)?");
+    private static final Pattern ETA_HOURS_MINUTES = Pattern.compile(
+            "(?:预计剩余|充电剩余|剩余时间|预计还需|还需|预计|剩余|约|需)?\\s*0*(\\d+)\\s*(?:小时|时|h|H)\\s*(?:0*(\\d+)\\s*(?:分钟|分|min|m|M)?)?(?:后)?(?:充满|完成|结束)?");
+    private static final Pattern ETA_MINUTES_ONLY = Pattern.compile(
+            "(?:(?:预计剩余|充电剩余|剩余时间|预计还需|还需|预计|剩余|约|需)\\s*0*(\\d+)\\s*(?:分钟|分|min)(?:后)?(?:充满|完成|结束)?|0*(\\d+)\\s*(?:分钟|分|min)(?:后)?(?:充满|完成))");
+    private static final Pattern POWER_KW_SEGMENT = Pattern.compile(
+            "^(\\d+(?:\\.\\d+)?)\\s*kW$", Pattern.CASE_INSENSITIVE);
+
+    private static String extractCompactChargingEta(String text) {
+        if (text == null || text.isEmpty()) return "";
+        java.util.regex.Matcher dayClock = ETA_DAY_CLOCK.matcher(text);
+        if (dayClock.find()) {
+            return dayClock.group(1).replaceAll("\\s+", "") + "充满";
+        }
+        java.util.regex.Matcher clock = ETA_CLOCK.matcher(text);
+        if (clock.find()) {
+            return clock.group(1) + "充满";
+        }
+        java.util.regex.Matcher decH = ETA_DECIMAL_HOURS.matcher(text);
+        if (decH.find()) {
+            return "剩" + decH.group(1) + "小时";
+        }
+        java.util.regex.Matcher hm = ETA_HOURS_MINUTES.matcher(text);
+        if (hm.find()) {
+            int h = Integer.parseInt(hm.group(1));
+            String mGroup = hm.group(2);
+            boolean hasMin = mGroup != null && !mGroup.isEmpty();
+            int m = hasMin ? Integer.parseInt(mGroup) : 0;
+            if (h > 0 && m > 0) return "剩" + h + "小时" + m + "分";
+            if (h > 0) return "剩" + h + "小时";
+            if (hasMin && m > 0) return "剩" + m + "分";
+            return "即将充满";
+        }
+        java.util.regex.Matcher mOnly = ETA_MINUTES_ONLY.matcher(text);
+        if (mOnly.find()) {
+            String rawM = mOnly.group(1) != null ? mOnly.group(1) : mOnly.group(2);
+            int mins = Integer.parseInt(rawM);
+            return mins > 0 ? ("剩" + mins + "分") : "即将充满";
+        }
+        return "";
+    }
+
+    static String compactChargingMotion(String motion) {
+        String value = motion == null ? "" : motion.trim();
+        if (value.isEmpty() || value.codePointCount(0, value.length()) <= 8) return value;
+        String activeCheck = CHARGING_FORCE_ACTIVE.matcher(value).find()
+                ? value
+                : NON_ALERT_CHARGING_DONE.matcher(value).replaceAll("");
+        if (!CHARGING_ACTIVE.matcher(activeCheck).find()) return value;
+
+        String[] rawParts = value.split("\\s*(?:[·|｜/]|，|,)\\s*");
+        java.util.List<String> warnings = new java.util.ArrayList<String>();
+        String speedTag = "";
+        String eta = "";
+        java.util.List<String> extras = new java.util.ArrayList<String>();
+
+        for (int i = 0; i < rawParts.length; i++) {
+            String part = rawParts[i] == null ? "" : rawParts[i].trim();
+            if (part.isEmpty()) continue;
+            if (part.contains("超充") || part.contains("超级充电")) speedTag = "超充";
+            else if (speedTag.isEmpty() && part.contains("快充")) speedTag = "快充";
+            else if (speedTag.isEmpty() && part.contains("慢充")) speedTag = "慢充";
+
+            if (WARNING_MOTION_SEGMENT.matcher(part).find()) {
+                if (!warnings.contains(part)) warnings.add(part);
+                continue;
+            }
+            String parsedEta = extractCompactChargingEta(part);
+            if (!parsedEta.isEmpty()) {
+                if (eta.isEmpty()) eta = parsedEta;
+                continue;
+            }
+            if (BENIGN_CHARGING_SEGMENT.matcher(part).matches()) continue;
+            java.util.regex.Matcher kw = POWER_KW_SEGMENT.matcher(part);
+            if (kw.matches()) {
+                extras.add(kw.group(1) + "kW");
+                continue;
+            }
+            String cleanedPart = part
+                    .replace("正在充电", "充电")
+                    .replace("充电中", "充电")
+                    .replace("预计剩余", "剩")
+                    .replace("充电剩余", "剩")
+                    .replace("剩余时间", "剩")
+                    .replace("分钟", "分")
+                    .replace("后充满", "充满")
+                    .trim();
+            if (!cleanedPart.isEmpty() && !"充电".equals(cleanedPart)) extras.add(cleanedPart);
+        }
+
+        if (eta.isEmpty()) eta = extractCompactChargingEta(value);
+        if (!eta.isEmpty()) {
+            if (!warnings.isEmpty()) {
+                String tail = "即将充满".equals(eta)
+                        ? eta
+                        : ((speedTag.isEmpty() ? "充" : speedTag) + (eta.startsWith("剩") ? eta.substring(1) : eta));
+                return warnings.get(0) + " · " + tail;
+            }
+            String head = !speedTag.isEmpty()
+                    ? speedTag
+                    : (!extras.isEmpty() && extras.get(0).toLowerCase(java.util.Locale.ROOT).endsWith("kw")
+                        ? ("充" + extras.get(0))
+                        : "充电");
+            return head + " · " + eta;
+        }
+
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (!warnings.isEmpty()) out.add(warnings.get(0));
+        out.add(!speedTag.isEmpty() ? speedTag : "充电中");
+        for (int j = 0; j < extras.size() && out.size() < 3; j++) {
+            if (!out.contains(extras.get(j))) out.add(extras.get(j));
+        }
+        String joined = String.join(" · ", out);
+        return joined.codePointCount(0, joined.length()) < value.codePointCount(0, value.length()) ? joined : value;
+    }
+
     static boolean isAlertMotion(String motion) {
         if (motion == null) return false;
         String cleaned = NON_ALERT_CHARGING_DONE.matcher(motion.trim()).replaceAll("");

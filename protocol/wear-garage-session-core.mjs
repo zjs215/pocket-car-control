@@ -95,6 +95,115 @@ const SWITCH_LABELS = {
 const BUILTIN_REQUIRED_STATUS = ['GALAXY', 'GEELY']
 const UNLOCKED_MOTION = /车锁未关|未上锁|未锁车|未闭锁|车门未锁/
 const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告/
+const CHARGING_INACTIVE_MOTION_RE = /未充电|未插枪|已充满|充电完成|充电结束|补能完成/g
+const CHARGING_FORCE_ACTIVE_MOTION_RE = /正在充电|充电中|快充中|慢充中|超充中|充电剩余/
+const CHARGING_ACTIVE_MOTION_RE = /正在充电|充电中|^充电$|充电\s*·|充电剩余|(?:预计|剩余|还需|约|\d).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪/
+const WARNING_SEGMENT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|异常|故障|告警|警告|(?:车门|车窗|天窗|后备箱).*(?:开启|打开|已开)/
+const BENIGN_CHARGING_SEGMENT_RE = /^(?:已驻车|驻车|已停车|停车|停止行驶|停驶|已锁车|已上锁|已闭锁|已锁|车门已锁|车门已关闭|车窗已关|站岗中|守卫模式|哨兵模式|车辆守卫|已设防|正在充电|充电中|充电|正在补能|补能中|已插枪|快充中|快充|慢充中|慢充|超充中|超充|超级充电|CLTC|WLTC|NEDC)$/i
+
+function wearMotionCharCount(value) {
+  return typeof value === 'string' ? Array.from(value).length : 0
+}
+
+function extractCompactChargingEta(text) {
+  if (!text) return ''
+  const dayClock = /(?:预计)?\s*((?:明日|明天|次日|今晚|今日)\s*\d{1,2}(?::\d{2}|点|时)?)\s*充满/.exec(text)
+  if (dayClock) {
+    return dayClock[1].replace(/\s+/g, '') + '充满'
+  }
+  const clock = /(?:预计)?\s*(\d{1,2}:\d{2})\s*充满/.exec(text)
+  if (clock) {
+    return clock[1] + '充满'
+  }
+  const decH = /(?:预计剩余|充电剩余|剩余时间|预计还需|还需|预计|剩余|约|需)\s*(\d+\.\d+)\s*(?:小时|时)(?:后)?(?:充满|完成|结束)?/.exec(text)
+  if (decH) {
+    return '剩' + decH[1] + '小时'
+  }
+  const hm = /(?:预计剩余|充电剩余|剩余时间|预计还需|还需|预计|剩余|约|需)?\s*0*(\d+)\s*(?:小时|时|h|H)\s*(?:0*(\d+)\s*(?:分钟|分|min|m|M)?)?(?:后)?(?:充满|完成|结束)?/.exec(text)
+  if (hm) {
+    const h = Number(hm[1])
+    const hasMin = hm[2] !== undefined && hm[2] !== ''
+    const m = hasMin ? Number(hm[2]) : 0
+    if (h > 0 && m > 0) return '剩' + h + '小时' + m + '分'
+    if (h > 0) return '剩' + h + '小时'
+    if (hasMin && m > 0) return '剩' + m + '分'
+    return '即将充满'
+  }
+  const mOnly = /(?:(?:预计剩余|充电剩余|剩余时间|预计还需|还需|预计|剩余|约|需)\s*0*(\d+)\s*(?:分钟|分|min)(?:后)?(?:充满|完成|结束)?|0*(\d+)\s*(?:分钟|分|min)(?:后)?(?:充满|完成))/.exec(text)
+  if (mOnly) {
+    const mins = Number(mOnly[1] !== undefined ? mOnly[1] : mOnly[2])
+    return mins > 0 ? ('剩' + mins + '分') : '即将充满'
+  }
+  return ''
+}
+
+export function compactWearChargingMotion(motion) {
+  const value = typeof motion === 'string' ? motion.trim() : ''
+  if (!value || wearMotionCharCount(value) <= 8) return value
+  const activeCheck = CHARGING_FORCE_ACTIVE_MOTION_RE.test(value)
+    ? value
+    : value.replace(CHARGING_INACTIVE_MOTION_RE, '')
+  if (!CHARGING_ACTIVE_MOTION_RE.test(activeCheck)) return value
+
+  const rawParts = value.split(/\s*(?:[·|｜/]|，|,)\s*/)
+  const warnings = []
+  let speedTag = ''
+  let eta = ''
+  const extras = []
+
+  for (let i = 0; i < rawParts.length; i++) {
+    const part = rawParts[i] ? rawParts[i].trim() : ''
+    if (!part) continue
+    if (/超充|超级充电/.test(part)) speedTag = '超充'
+    else if (!speedTag && /快充/.test(part)) speedTag = '快充'
+    else if (!speedTag && /慢充/.test(part)) speedTag = '慢充'
+
+    if (WARNING_SEGMENT_MOTION_RE.test(part)) {
+      if (warnings.indexOf(part) === -1) warnings.push(part)
+      continue
+    }
+    const parsedEta = extractCompactChargingEta(part)
+    if (parsedEta) {
+      if (!eta) eta = parsedEta
+      continue
+    }
+    if (BENIGN_CHARGING_SEGMENT_RE.test(part)) continue
+    const kwMatch = /^(\d+(?:\.\d+)?\s*kW)$/i.exec(part)
+    if (kwMatch) {
+      extras.push(kwMatch[1].replace(/\s+/g, ''))
+      continue
+    }
+    const cleanedPart = part
+      .replace(/正在充电|充电中/g, '充电')
+      .replace(/预计剩余|充电剩余|剩余时间/g, '剩')
+      .replace(/分钟/g, '分')
+      .replace(/后充满/g, '充满')
+      .trim()
+    if (cleanedPart && cleanedPart !== '充电') extras.push(cleanedPart)
+  }
+
+  if (!eta) eta = extractCompactChargingEta(value)
+
+  if (eta) {
+    if (warnings.length > 0) {
+      const chargeTail = eta === '即将充满'
+        ? eta
+        : ((speedTag || '充') + eta.replace(/^剩/, ''))
+      return warnings[0] + ' · ' + chargeTail
+    }
+    const head = speedTag || (extras.length > 0 && /^\d+(?:\.\d+)?kW$/i.test(extras[0]) ? ('充' + extras[0]) : '充电')
+    return head + ' · ' + eta
+  }
+
+  const out = []
+  if (warnings.length > 0) out.push(warnings[0])
+  out.push(speedTag || '充电中')
+  for (let j = 0; j < extras.length && out.length < 3; j++) {
+    if (out.indexOf(extras[j]) === -1) out.push(extras[j])
+  }
+  const joined = out.join(' · ')
+  return wearMotionCharCount(joined) < wearMotionCharCount(value) ? joined : value
+}
 
 export function isValidVehicleId(value) {
   return typeof value === 'string' && VEHICLE_ID_RE.test(value)
@@ -374,11 +483,17 @@ export function formatVehicleDisplay(rawVehicle, brand, dial, vehicleType) {
     ? data.updatedLabel.trim()
     : '等待车况'
 
+  const motionDisplay = compactWearChargingMotion(motion)
+  const motionChars = wearMotionCharCount(motionDisplay)
+
   return {
     heroValue: heroValue,
     heroUnit: heroValue === '—' ? '' : heroUnit,
     energyItems: energyItems,
     motion: motion,
+    motionDisplay: motionDisplay,
+    motionLong: motionChars > 6,
+    motionWrap: motionChars > 14,
     updatedLabel: updatedLabel,
     hasReading: (typeof data.updatedAt === 'number' && data.updatedAt > 0) || heroValue !== '—' || energyItems.length > 0
   }
@@ -452,6 +567,9 @@ export function createWearGarageSession(options) {
   if (typeof view.vehiclePickerOpen !== 'boolean') view.vehiclePickerOpen = false
   if (typeof view.pickerFocusId !== 'string') view.pickerFocusId = ''
   if (typeof view.switchingVehicleId !== 'string') view.switchingVehicleId = ''
+  if (typeof view.motionDisplay !== 'string') view.motionDisplay = compactWearChargingMotion(view.motion || '')
+  if (typeof view.motionLong !== 'boolean') view.motionLong = wearMotionCharCount(view.motionDisplay) > 6
+  if (typeof view.motionWrap !== 'boolean') view.motionWrap = wearMotionCharCount(view.motionDisplay) > 14
 
   let seq = 1
   let visible = false
@@ -685,6 +803,9 @@ export function createWearGarageSession(options) {
     view.heroUnit = formatted.heroUnit
     view.energyItems = formatted.energyItems
     view.motion = formatted.motion
+    view.motionDisplay = formatted.motionDisplay
+    view.motionLong = formatted.motionLong
+    view.motionWrap = formatted.motionWrap
     view.updatedText = '缓存 · ' + formatted.updatedLabel
     view.isCached = true
     if (onStateCarImageHint) {
@@ -1120,6 +1241,9 @@ export function createWearGarageSession(options) {
       view.heroUnit = formatted.heroUnit
       view.energyItems = formatted.energyItems
       view.motion = formatted.motion
+      view.motionDisplay = formatted.motionDisplay
+      view.motionLong = formatted.motionLong
+      view.motionWrap = formatted.motionWrap
       view.isCached = !!msg.vehicleCached
       view.updatedText = (view.isCached ? '缓存 · ' : '') + formatted.updatedLabel
       const next = !vehicleGuard && msg.mode !== 'demo' ? parkingCard(msg.vehicle, msg.vehicleId) : null
@@ -1369,6 +1493,9 @@ export function createWearGarageSession(options) {
         view.heroUnit = 'km'
         view.energyItems = []
         view.motion = ''
+        view.motionDisplay = ''
+        view.motionLong = false
+        view.motionWrap = false
         view.isCached = false
         view.updatedText = '同步中'
         if (onStateCarImageHint) {

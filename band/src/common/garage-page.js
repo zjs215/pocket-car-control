@@ -9,7 +9,7 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses, wireScreenFormFactor } from './layout.js'
 import manifest from '../manifest.json'
-import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
+import { compactWearChargingMotion, vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
 import { buildVelaSquareHudSlots, createDisabledSquareBandSpec, resolveVelaSquareBandSpec } from './square-band-dial.js'
 
@@ -583,6 +583,15 @@ export function createGaragePage(options = {}) {
     },
     hasDisplayMotion() {
       return !!(this.motion && this.motion !== '等待车况')
+    },
+    motionDisplay() {
+      return this.hasDisplayMotion ? compactWearChargingMotion(this.motion) : ''
+    },
+    isLongMotion() {
+      return Array.from(this.motionDisplay).length > 6
+    },
+    isWrapMotion() {
+      return Array.from(this.motionDisplay).length > 13
     },
     isReadOnlyNotice() {
       return this.controlNotice === '当前品牌仅支持读取车况' || this.emptyLabel === '当前品牌仅支持读取车况'

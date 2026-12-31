@@ -723,8 +723,9 @@ Page({
         afterHeroX += unitW + px(12)
       }
 
-      const motionTag = (v.motion && v.motion.trim())
-        ? v.motion.trim()
+      const rawDispMotion = (v.motionDisplay && v.motionDisplay.trim()) ? v.motionDisplay.trim() : (v.motion ? v.motion.trim() : '')
+      const motionTag = rawDispMotion
+        ? rawDispMotion
         : ((v.parkingSpot && !v.isCached) ? ('P ' + v.parkingSpot) : '')
       const availMotionW = refreshX - afterHeroX - px(8)
       if (motionTag && availMotionW >= px(58)) {
@@ -868,15 +869,16 @@ Page({
       let footerText = footer.text
       let footerColor = footer.highlight ? p.accent : p.muted
 
+      const roundMotionTag = (v.motionDisplay && v.motionDisplay.trim()) ? v.motionDisplay.trim() : (v.motion ? v.motion.trim() : '')
       if (!footer.highlight && energySummary) {
-        if (isRound && v.motion) {
-          footerText = v.motion + ' · ' + energySummary
+        if (isRound && roundMotionTag) {
+          footerText = roundMotionTag + ' · ' + energySummary
         } else {
           footerText = energySummary + (v.isCached ? ' · 离线' : '')
         }
         footerColor = p.subInk || p.ink
-      } else if (!footer.highlight && isRound && v.motion) {
-        footerText = v.motion + ' · ' + footer.text
+      } else if (!footer.highlight && isRound && roundMotionTag) {
+        footerText = roundMotionTag + ' · ' + footer.text
       }
 
       const footerWidget = this.track(createWidget(widget.TEXT, {

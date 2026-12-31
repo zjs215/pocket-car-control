@@ -5,7 +5,7 @@
     </div>
 
     <div
-      class="{{themeDay ? 'bezel-bg-layer shell-photo-day' : (themeArt ? 'bezel-bg-layer shell-photo-night' : 'bezel-bg-layer shell-classic')}}"
+      class="{{themeDay ? (useTwoPage ? 'bezel-bg-layer tp-shell-day' : 'bezel-bg-layer shell-photo-day') : (themeArt ? 'bezel-bg-layer shell-photo-night' : 'bezel-bg-layer shell-classic')}}"
       show="{{((outerRingEnabled && (!useTwoPage || watchPage === 0)) || (squareHaloEnabled && useTwoPage && watchPage === 0)) && !vehiclePickerOpen && !settingsOpen}}"
     ></div>
 
@@ -63,27 +63,27 @@
       </div>
       <div class="sq-perim-hbars-col">
         <div class="sq-perim-hbar-row">
-          <div class="{{'sq-perim-htrack sq-perim-hbar-start ' + squarePerim.halfBarWidthClass + (themeDay ? ' track-day' : '')}}">
+          <div class="{{'sq-perim-htrack sq-perim-hbar-start ' + squarePerim.halfBarWidthClass + (themeDay ? ' sq-perim-track-day' : '')}}">
             <div class="{{'sq-perim-hfill ' + squarePerim.leftFillClass}}" style="width: {{squarePerim.topLeftPct}}%;"></div>
           </div>
-          <div class="{{'sq-perim-htrack ' + squarePerim.topRightDirClass + ' ' + squarePerim.halfBarWidthClass + (themeDay ? ' track-day' : '')}}">
+          <div class="{{'sq-perim-htrack ' + squarePerim.topRightDirClass + ' ' + squarePerim.halfBarWidthClass + (themeDay ? ' sq-perim-track-day' : '')}}">
             <div class="{{'sq-perim-hfill ' + squarePerim.rightFillClass}}" style="width: {{squarePerim.topRightPct}}%;"></div>
           </div>
         </div>
         <div class="sq-perim-hbar-row">
-          <div class="{{'sq-perim-htrack sq-perim-hbar-end ' + squarePerim.halfBarWidthClass + (themeDay ? ' track-day' : '')}}">
+          <div class="{{'sq-perim-htrack sq-perim-hbar-end ' + squarePerim.halfBarWidthClass + (themeDay ? ' sq-perim-track-day' : '')}}">
             <div class="{{'sq-perim-hfill ' + squarePerim.leftFillClass}}" style="width: {{squarePerim.bottomLeftPct}}%;"></div>
           </div>
-          <div class="{{'sq-perim-htrack ' + squarePerim.bottomRightDirClass + ' ' + squarePerim.halfBarWidthClass + (themeDay ? ' track-day' : '')}}">
+          <div class="{{'sq-perim-htrack ' + squarePerim.bottomRightDirClass + ' ' + squarePerim.halfBarWidthClass + (themeDay ? ' sq-perim-track-day' : '')}}">
             <div class="{{'sq-perim-hfill ' + squarePerim.rightFillClass}}" style="width: {{squarePerim.bottomRightPct}}%;"></div>
           </div>
         </div>
       </div>
       <div class="sq-perim-vbars-row">
-        <div class="{{'sq-perim-vtrack sq-perim-vbar-up' + (themeDay ? ' track-day' : '')}}">
+        <div class="{{'sq-perim-vtrack sq-perim-vbar-up' + (themeDay ? ' sq-perim-track-day' : '')}}">
           <div class="{{'sq-perim-vfill ' + squarePerim.leftFillClass}}" style="height: {{squarePerim.leftEdgePct}}%;"></div>
         </div>
-        <div class="{{'sq-perim-vtrack ' + squarePerim.rightEdgeDirClass + (themeDay ? ' track-day' : '')}}">
+        <div class="{{'sq-perim-vtrack ' + squarePerim.rightEdgeDirClass + (themeDay ? ' sq-perim-track-day' : '')}}">
           <div class="{{'sq-perim-vfill ' + squarePerim.rightFillClass}}" style="height: {{squarePerim.rightEdgePct}}%;"></div>
         </div>
       </div>
@@ -95,33 +95,33 @@
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && !isRound}}"
       ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
-      <div class="square-header">
-        <div class="square-identity">
-          <text class="{{(themeDay ? 'square-model ink-day' : 'square-model') + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
-          <div class="square-refresh" onclick="onTapRefresh">
+      <div class="{{motionLong ? 'square-header square-header-long' : 'square-header'}}">
+        <div class="{{motionLong ? 'square-identity square-identity-compact' : 'square-identity'}}">
+          <text class="{{(themeDay ? 'square-model ink-day' : 'square-model') + (motionLong ? ' square-model-compact' : '') + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
+          <div class="{{motionLong ? 'square-refresh square-refresh-compact' : 'square-refresh'}}" onclick="onTapRefresh">
             <image class="square-sm-icon" src="{{themeIconDir + 'refresh.png'}}"></image>
-            <text class="{{themeDay ? 'square-refresh-text muted-day' : 'square-refresh-text'}}">{{refreshing ? '正在同步车况…' : updatedText}}</text>
+            <text class="{{(themeDay ? 'square-refresh-text muted-day' : 'square-refresh-text') + (motionLong ? ' square-refresh-text-compact' : '')}}">{{refreshing ? '正在同步车况…' : updatedText}}</text>
           </div>
         </div>
-        <div class="square-header-tools">
-          <div class="{{themeDay ? 'square-settings-btn surface-day' : 'square-settings-btn'}}" if="{{showSettings || (!connectionOnline && slotRows.length === 0)}}" onclick="onOpenSettings">
+        <div class="{{motionLong ? 'square-header-tools square-header-tools-wide' : 'square-header-tools'}}">
+          <div class="{{(themeDay ? 'square-settings-btn surface-day' : 'square-settings-btn') + (motionLong ? ' square-settings-btn-compact' : '')}}" if="{{showSettings || (!connectionOnline && slotRows.length === 0)}}" onclick="onOpenSettings">
             <image class="square-gear-icon" src="{{themeIconDir + 'settings.png'}}"></image>
           </div>
-          <div class="square-states">
+          <div class="{{motionLong ? 'square-states square-states-wide' : 'square-states'}}">
             <div class="square-state-row" onclick="onTapRefresh">
-              <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
+              <div class="{{connectionOnline ? (themeDay ? 'status-dot dot-online-day' : 'status-dot dot-online') : (themeDay ? 'status-dot dot-offline-day' : 'status-dot')}}"></div>
               <text class="{{themeDay ? 'square-state-text ink-day' : 'square-state-text'}}">{{connectionText}}</text>
             </div>
-            <div class="square-state-row" if="{{motion}}">
+            <div class="{{motionLong ? 'square-state-row square-state-row-long' : 'square-state-row'}}" if="{{motionDisplay}}">
               <div class="status-dot" style="background-color: {{motionDotColor}};"></div>
-              <text class="{{themeDay ? 'square-motion-text muted-day' : 'square-motion-text'}}">{{motion}}</text>
+              <text class="{{(themeDay ? 'square-motion-text muted-day' : 'square-motion-text') + (motionLong ? ' square-motion-text-long' : '')}}">{{motionDisplay}}</text>
             </div>
           </div>
         </div>
       </div>
 
       <div class="sq-rail-strip" show="{{useTwoPage && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
-        <div class="{{squareDualRail ? 'sq-rail-half' : (themeDay ? 'sq-rail-full track-day' : 'sq-rail-full')}}">
+        <div class="{{squareDualRail ? (themeDay ? 'sq-rail-half track-day' : 'sq-rail-half') : (themeDay ? 'sq-rail-full track-day' : 'sq-rail-full')}}">
           <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
         </div>
         <div class="{{themeDay ? 'sq-rail-half track-day' : 'sq-rail-half'}}" if="{{squareDualRail}}">
@@ -134,7 +134,7 @@
         <image class="square-car" src="{{carImage}}"></image>
       </div>
 
-      <div class="square-summary" if="{{!needsSetupCard}}">
+      <div class="{{motionLong ? 'square-summary square-summary-compact' : 'square-summary'}}" if="{{!needsSetupCard}}">
         <div class="square-total">
           <text class="{{(heroCompact ? 'square-range-compact' : 'square-range') + (textScale === 'S' ? (heroCompact ? ' scale-sq-range-compact-s' : ' scale-sq-range-s') : (textScale === 'L' ? (heroCompact ? ' scale-sq-range-compact-l' : ' scale-sq-range-l') : '')) + (themeDay ? ' ink-day' : '')}}">{{heroValue}}</text>
           <text class="{{themeDay ? 'square-unit muted-day' : 'square-unit'}}" if="{{heroUnit}}">{{heroUnit}}</text>
@@ -217,11 +217,11 @@
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
       <image class="round-car" if="{{showCarImage && roundCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
 
-      <div class="round-summary" if="{{!needsSetupCard}}">
-        <text class="{{'round-total' + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
-        <div class="round-motion-group" if="{{motion}}">
+      <div class="{{motionLong ? 'round-summary round-summary-wide' : 'round-summary'}}" if="{{!needsSetupCard}}">
+        <text class="{{'round-total' + (motionLong ? ' round-total-compact' : '') + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
+        <div class="{{motionLong ? 'round-motion-group round-motion-group-compact' : 'round-motion-group'}}" if="{{motionDisplay}}">
           <div class="status-dot" style="background-color: {{photoMotionDotColor}};"></div>
-          <text class="round-motion">{{motion}}</text>
+          <text class="{{motionLong ? 'round-motion round-motion-long' : 'round-motion'}}">{{motionDisplay}}</text>
         </div>
       </div>
 
@@ -317,29 +317,29 @@
 
     <!-- 3. Two-Page Vertical Swiper Shell ("双屏显示") -->
     <div
-      class="{{((outerRingEnabled || squareHaloEnabled) && watchPage === 0) ? ('twopage-shell' + squareHaloClass) : (themeDay ? 'twopage-shell shell-photo-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic'))}}"
+      class="{{((outerRingEnabled || squareHaloEnabled) && watchPage === 0) ? ('twopage-shell' + squareHaloClass) : (themeDay ? 'twopage-shell tp-shell-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic'))}}"
       if="{{!vehiclePickerOpen && !settingsOpen && useTwoPage}}"
       ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
       <swiper
-        class="watch-swiper"
+        class="{{themeDay ? 'watch-swiper watch-swiper-day' : 'watch-swiper'}}"
         vertical="true"
         indicator="true"
         enableswipe="{{!confirmVisible && !vehiclePickerOpen}}"
         index="{{watchPage}}"
         onchange="onWatchPageChange"
       >
-        <div class="{{isRound ? (outerRingEnabled ? 'tp-home tp-home-round tp-home-round-ring' : 'tp-home tp-home-round') : 'tp-home'}}" onclick="onBackdropAbsorb">
+        <div class="{{isRound ? (outerRingEnabled ? 'tp-home tp-home-round tp-home-round-ring' : 'tp-home tp-home-round') : (squareHaloEnabled ? 'tp-home tp-home-halo' : 'tp-home')}}" onclick="onBackdropAbsorb">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
-            <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
-            <div class="tp-conn-pill" onclick="onTapRefresh">
-              <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
-              <text class="tp-conn-text">{{connectionText}}</text>
+            <text class="{{'tp-model-left' + (squareHaloEnabled ? ' tp-model-left-halo' : '') + (themeDay ? ' ink-day' : '') + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
+            <div class="{{themeDay ? 'tp-conn-pill tp-conn-pill-day' : 'tp-conn-pill'}}" onclick="onTapRefresh">
+              <div class="{{connectionOnline ? (themeDay ? 'status-dot dot-online-day' : 'status-dot dot-online') : (themeDay ? 'status-dot dot-offline-day' : 'status-dot')}}"></div>
+              <text class="{{themeDay ? 'tp-conn-text ink-day' : 'tp-conn-text'}}">{{connectionText}}</text>
             </div>
           </div>
 
           <div class="sq-rail-strip" show="{{!isRound && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
-            <div class="{{squareDualRail ? 'sq-rail-half' : (themeDay ? 'sq-rail-full track-day' : 'sq-rail-full')}}">
+            <div class="{{squareDualRail ? (themeDay ? 'sq-rail-half track-day' : 'sq-rail-half') : (themeDay ? 'sq-rail-full track-day' : 'sq-rail-full')}}">
               <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
             </div>
             <div class="{{themeDay ? 'sq-rail-half track-day' : 'sq-rail-half'}}" if="{{squareDualRail}}">
@@ -349,20 +349,20 @@
           </div>
 
           <div class="tp-hero-header">
-            <text class="{{'tp-model-center' + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{showTitle && isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
+            <text class="{{'tp-model-center' + (themeDay ? ' ink-day' : '') + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{showTitle && isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-num-row">
-              <text class="{{'tp-hero-num' + (textScale === 'S' ? ' scale-tp-hero-s' : (textScale === 'L' ? ' scale-tp-hero-l' : ''))}}">{{heroValue}}</text>
-              <text class="tp-hero-unit" if="{{heroUnit}}">{{heroUnit}}</text>
+              <text class="{{'tp-hero-num' + (themeDay ? ' ink-day' : '') + (textScale === 'S' ? ' scale-tp-hero-s' : (textScale === 'L' ? ' scale-tp-hero-l' : ''))}}">{{heroValue}}</text>
+              <text class="{{themeDay ? 'tp-hero-unit muted-day' : 'tp-hero-unit'}}" if="{{heroUnit}}">{{heroUnit}}</text>
             </div>
             <div class="tp-energy-row" if="{{energyItems.length > 0}}">
               <div class="tp-energy-item" for="{{item in energyItems}}">
                 <div class="round-energy-reading">
-                  <image class="square-sm-icon" src="{{'/common/images/energy-' + item.id + '.png'}}"></image>
-                  <text class="{{'square-energy-val' + (textScale === 'S' ? ' scale-sq-energy-s' : (textScale === 'L' ? ' scale-sq-energy-l' : ''))}}">{{item.compactValue}}</text>
+                  <image class="square-sm-icon" src="{{themeIconDir + 'energy-' + item.id + '.png'}}"></image>
+                  <text class="{{'square-energy-val' + (themeDay ? ' ink-day' : '') + (textScale === 'S' ? ' scale-sq-energy-s' : (textScale === 'L' ? ' scale-sq-energy-l' : ''))}}">{{item.compactValue}}</text>
                 </div>
-                <div class="tp-track" if="{{item.hasBar}}">
+                <div class="{{themeDay ? 'tp-track track-day' : 'tp-track'}}" if="{{item.hasBar}}">
                   <div
-                    class="{{item.id === 'electric' ? 'square-fill fill-elec' : 'square-fill fill-fuel'}}"
+                    class="{{item.id === 'electric' ? (themeDay ? 'square-fill fill-elec-day' : 'square-fill fill-elec') : (themeDay ? 'square-fill fill-fuel-day' : 'square-fill fill-fuel')}}"
                     style="width: {{item.percent}}%;"
                   ></div>
                 </div>
@@ -373,12 +373,12 @@
           <image class="{{isRound ? 'tp-car tp-car-round' : 'tp-car'}}" if="{{showCarImage && carImage}}" src="{{carImage}}" onclick="onTapRefresh"></image>
 
           <div class="tp-footer">
-            <div class="round-motion-group" if="{{motion}}">
-              <div class="status-dot" style="background-color: {{photoMotionDotColor}};"></div>
-              <text class="tp-motion-text">{{motion}}</text>
+            <div class="{{themeDay ? 'tp-motion-pill tp-motion-pill-day' : 'tp-motion-pill'}}" if="{{motionDisplay}}">
+              <div class="status-dot" style="background-color: {{themeDay ? motionDotColor : photoMotionDotColor}};"></div>
+              <text class="{{(themeDay ? 'tp-motion-text tp-motion-text-day ink-day' : 'tp-motion-text') + (motionWrap ? ' tp-motion-text-wrap' : (motionLong ? ' tp-motion-text-long' : ''))}}">{{motionDisplay}}</text>
             </div>
             <div class="tp-next-btn" onclick="onNextWatchPage">
-              <image class="tp-chevron" src="/common/images/chevron-down.png"></image>
+              <image class="tp-chevron" src="{{themeIconDir + 'chevron-down.png'}}"></image>
             </div>
           </div>
         </div>
@@ -688,6 +688,9 @@ export default {
     heroUnit: '',
     heroCompact: false,
     motion: '',
+    motionDisplay: '',
+    motionLong: false,
+    motionWrap: false,
     motionDotColor: '#8999a6',
     photoMotionDotColor: '#8999a6',
     energyItems: [],
@@ -801,6 +804,9 @@ export default {
         if (page.heroUnit !== state.heroUnit) page.heroUnit = state.heroUnit
         if (page.heroCompact !== state.heroCompact) page.heroCompact = state.heroCompact
         if (page.motion !== state.motion) page.motion = state.motion
+        if (page.motionDisplay !== state.motionDisplay) page.motionDisplay = state.motionDisplay
+        if (page.motionLong !== state.motionLong) page.motionLong = state.motionLong
+        if (page.motionWrap !== state.motionWrap) page.motionWrap = state.motionWrap
         if (page.motionDotColor !== state.motionDotColor) page.motionDotColor = state.motionDotColor
         if (page.photoMotionDotColor !== state.photoMotionDotColor) page.photoMotionDotColor = state.photoMotionDotColor
         syncArray('energyItems', state.energyItems)
@@ -1080,7 +1086,11 @@ export default {
 }
 
 .shell-photo-day {
-  background-color: rgba(8, 20, 34, 0.18);
+  background-color: rgba(8, 20, 34, 0.34);
+}
+
+.tp-shell-day {
+  background-color: rgba(231, 244, 247, 0.85);
 }
 
 .ink-day {
@@ -1144,6 +1154,14 @@ export default {
 
 .dot-online {
   background-color: #62cba0;
+}
+
+.dot-online-day {
+  background-color: #0d8a6a;
+}
+
+.dot-offline-day {
+  background-color: #b46218;
 }
 
 /* 1. Square / Rectangular Single-Screen Shell (466px designWidth, full 100% height) */
@@ -1255,6 +1273,52 @@ export default {
   text-align: right;
   lines: 1;
   text-overflow: ellipsis;
+}
+
+.square-header-long {
+  height: 96px;
+}
+
+.square-identity-compact {
+  width: 228px;
+}
+
+.square-model-compact {
+  width: 224px;
+}
+
+.square-refresh-compact {
+  width: 224px;
+}
+
+.square-refresh-text-compact {
+  width: 194px;
+}
+
+.square-header-tools-wide {
+  width: 188px;
+}
+
+.square-settings-btn-compact {
+  height: 38px;
+}
+
+.square-states-wide {
+  width: 188px;
+}
+
+.square-state-row-long {
+  height: 36px;
+}
+
+.square-motion-text-long {
+  width: 172px;
+  font-size: 15px;
+  lines: 2;
+}
+
+.square-summary-compact {
+  height: 132px;
 }
 
 .square-hero {
@@ -1707,6 +1771,25 @@ export default {
   text-overflow: ellipsis;
 }
 
+.round-summary-wide {
+  width: 368px;
+  height: 48px;
+}
+
+.round-total-compact {
+  font-size: 28px;
+}
+
+.round-motion-group-compact {
+  margin-left: 8px;
+}
+
+.round-motion-long {
+  width: 182px;
+  font-size: 15px;
+  lines: 2;
+}
+
 .round-energy {
   width: 340px;
   height: 34px;
@@ -1923,6 +2006,11 @@ export default {
   indicator-right: 8px;
 }
 
+.watch-swiper-day {
+  indicator-color: rgba(21, 44, 60, 0.28);
+  indicator-selected-color: #0d8a6a;
+}
+
 .tp-home {
   width: 100%;
   height: 100%;
@@ -1930,6 +2018,10 @@ export default {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
+}
+
+.tp-home-halo {
+  padding: 26px 32px 20px;
 }
 
 .tp-home-round {
@@ -1961,15 +2053,29 @@ export default {
   text-overflow: ellipsis;
 }
 
+.tp-model-left-halo {
+  width: 248px;
+}
+
 .tp-conn-pill {
-  height: 32px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  border-width: 1px;
+  border-color: #2b4254;
+  background-color: rgba(17, 31, 44, 0.76);
   flex-direction: row;
   align-items: center;
 }
 
+.tp-conn-pill-day {
+  border-color: #aac4cd;
+  background-color: rgba(242, 249, 250, 0.94);
+}
+
 .tp-conn-text {
   color: #e6f0f8;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: bold;
   lines: 1;
 }
@@ -2055,10 +2161,41 @@ export default {
   align-items: center;
 }
 
+.tp-motion-pill {
+  padding: 4px 14px;
+  border-radius: 16px;
+  border-width: 1px;
+  border-color: #293f50;
+  background-color: rgba(17, 31, 44, 0.72);
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.tp-motion-pill-day {
+  border-color: #aac4cd;
+  background-color: rgba(242, 249, 250, 0.94);
+}
+
 .tp-motion-text {
   color: #dbe8f3;
   font-size: 19px;
   lines: 1;
+  text-overflow: ellipsis;
+}
+
+.tp-motion-text-day {
+  font-weight: bold;
+}
+
+.tp-motion-text-long {
+  font-size: 17px;
+}
+
+.tp-motion-text-wrap {
+  width: 268px;
+  font-size: 15px;
+  lines: 2;
 }
 
 .tp-next-btn {
@@ -2860,6 +2997,10 @@ export default {
 
 .sq-perim-vfill {
   width: 12px;
+}
+
+.sq-perim-track-day {
+  background-color: #b8cadc;
 }
 
 
