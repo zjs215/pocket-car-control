@@ -37,6 +37,7 @@ final class XiaomiRearScreenModel {
     static final String KEY_PREVIEW_PAGE = "rear.stage.previewEnabled";
     static final String KEY_PREVIEW_PAGE_MIGRATED_V2 = "rear.stage.previewMigratedV2";
     static final String KEY_CLEAN_PAYLOAD_MIGRATED_V3 = "rear.card.cleanPayloadMigratedV3";
+    static final String KEY_CLEAN_PAYLOAD_MIGRATED_V4 = "rear.card.cleanPayloadMigratedV4";
     static final String KEY_DOUBLE_TAP = "rear.card.doubleTapConfirm";
     static final String KEY_ALLOW_LOCKED = "rear.card.allowWhileLocked";
     static final String KEY_BG_STYLE = "rear.card.bgStyle";
@@ -1337,13 +1338,42 @@ final class XiaomiRearScreenModel {
         }
     }
 
+    /**
+     * Resolves the authoritative physical pixel dimensions of Xiaomi's secondary rear display,
+     * strictly prioritizing hardware {@code Display.Mode} physical pixels over deprecated
+     * {@code Display.getRealMetrics} (which on HyperOS Application contexts can leak the primary
+     * 1220x2656 front-display metrics and blow up RemoteViews fonts/buttons by 2.05x).
+     */
+    static int[] resolveAuthoritativeRearDisplayDimensionsPx(
+            int modeWidthPx,
+            int modeHeightPx,
+            int fallbackMetricsWidthPx,
+            int fallbackMetricsHeightPx) {
+        int modeMax = Math.max(modeWidthPx, modeHeightPx);
+        int modeMin = Math.min(modeWidthPx, modeHeightPx);
+        if (modeWidthPx > 0 && modeHeightPx > 0 && modeMax <= 1440 && modeMin <= 900) {
+            return new int[]{modeMax, modeMin};
+        }
+        int fbMax = Math.max(fallbackMetricsWidthPx, fallbackMetricsHeightPx);
+        int fbMin = Math.min(fallbackMetricsWidthPx, fallbackMetricsHeightPx);
+        if (fallbackMetricsWidthPx > 0 && fallbackMetricsHeightPx > 0 && fbMax <= 1440 && fbMin <= 900) {
+            return new int[]{fbMax, fbMin};
+        }
+        return new int[]{DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX};
+    }
+
     static RearPhysicalLayoutSpec resolveRearPhysicalLayout(int rawDisplayWidthPx, int rawDisplayHeightPx) {
-        boolean valid = rawDisplayWidthPx > 0 && rawDisplayHeightPx > 0;
-        int w = valid
-                ? clampInt(Math.max(rawDisplayWidthPx, rawDisplayHeightPx), 480, 2560)
+        int rawMax = Math.max(rawDisplayWidthPx, rawDisplayHeightPx);
+        int rawMin = Math.min(rawDisplayWidthPx, rawDisplayHeightPx);
+        boolean validCompact = rawDisplayWidthPx > 0
+                && rawDisplayHeightPx > 0
+                && rawMax <= 1440
+                && rawMin <= 900;
+        int w = validCompact
+                ? clampInt(rawMax, 480, 1120)
                 : DEFAULT_REAR_WIDTH_PX;
-        int h = valid
-                ? clampInt(Math.min(rawDisplayWidthPx, rawDisplayHeightPx), 300, 1600)
+        int h = validCompact
+                ? clampInt(rawMin, 300, 720)
                 : DEFAULT_REAR_HEIGHT_PX;
         if (w < h) {
             int tmp = w;
@@ -1734,22 +1764,50 @@ final class XiaomiRearScreenModel {
                     urgentInteractiveState);
         }
 
+        boolean hasSameVisualContent(CardSnapshotKey other) {
+            if (other == null) return false;
+            return hasSameSubstantiveTelemetry(other)
+                    && Objects.equals(subtitleLine, other.subtitleLine);
+        }
+
+        boolean hasSameSubstantiveTelemetry(CardSnapshotKey other) {
+            if (other == null) return false;
+            return Objects.equals(vehicleScope, other.vehicleScope)
+                    && Objects.equals(title, other.title)
+                    && Objects.equals(heroLine, other.heroLine)
+                    && Objects.equals(slotsSignature, other.slotsSignature)
+                    && Objects.equals(carBitmapKey, other.carBitmapKey)
+                    && bgStyle == other.bgStyle
+                    && Objects.equals(lensRingsKey, other.lensRingsKey);
+        }
+
         static boolean shouldRepost(
                 CardSnapshotKey previous,
                 CardSnapshotKey next,
                 boolean rearDisplayActive) {
+            return shouldRepost(previous, next, rearDisplayActive, false);
+        }
+
+        static boolean shouldRepost(
+                CardSnapshotKey previous,
+                CardSnapshotKey next,
+                boolean rearDisplayActive,
+                boolean deviceLocked) {
             if (next == null) return false;
             if (previous == null) return true;
-            if (previous.equals(next)) return false;
-            if (rearDisplayActive || next.urgentInteractiveState() || previous.urgentInteractiveState()) {
+            if (previous.hasSameVisualContent(next)) return false;
+            if (next.urgentInteractiveState() || previous.urgentInteractiveState()) {
                 return true;
             }
-            return !Objects.equals(previous.vehicleScope, next.vehicleScope)
-                    || !Objects.equals(previous.title, next.title)
-                    || !Objects.equals(previous.heroLine, next.heroLine)
-                    || !Objects.equals(previous.slotsSignature, next.slotsSignature)
-                    || !Objects.equals(previous.carBitmapKey, next.carBitmapKey)
-                    || !Objects.equals(previous.lensRingsKey, next.lensRingsKey);
+            if (!previous.hasSameSubstantiveTelemetry(next)) {
+                return true;
+            }
+            if (deviceLocked) {
+                // Suppress passive timestamp-only notification updates while Keyguard is locked so
+                // HyperOS subscreencenter does not pop up its 20s full-screen app-icon toast banner.
+                return false;
+            }
+            return rearDisplayActive;
         }
     }
 }

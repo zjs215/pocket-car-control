@@ -72,6 +72,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final Switch buttonLabelSwitch;
     private final Button carrierModeButton;
     private final Button confirmModeButton;
+    private final Button wakePresentationButton;
     private final Button bgStyleButton;
     private final Button lensRingButton;
     private final List<Button> slotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
@@ -235,6 +236,26 @@ final class XiaomiRearStagePageView extends LinearLayout {
         LayoutParams modeRowLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         modeRowLp.topMargin = ui.dp(8);
         addView(modePillsRow, modeRowLp);
+
+        wakePresentationButton = ui.button("点亮呼出 · 点亮直显", () -> {
+            if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
+            XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+            XiaomiRearEnhancementPolicy.WakePresentation next =
+                    ctrl.currentEnhancementOptions().wakePresentation().next();
+            ctrl.setWakePresentation(next);
+            this.onConfigMutated.run();
+            this.toast.accept(next.subtitle);
+        });
+        wakePresentationButton.setTextSize(11.3f);
+        wakePresentationButton.setSingleLine(true);
+        wakePresentationButton.setEllipsize(TextUtils.TruncateAt.END);
+        wakePresentationButton.setMinHeight(ui.dp(32));
+        wakePresentationButton.setMinimumHeight(ui.dp(32));
+        wakePresentationButton.setPadding(ui.dp(10), ui.dp(2), ui.dp(10), ui.dp(2));
+        wakePresentationButton.setVisibility(View.GONE);
+        LayoutParams wakeBtnLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(32));
+        wakeBtnLp.topMargin = ui.dp(6);
+        addView(wakePresentationButton, wakeBtnLp);
 
         // 4A. Lockscreen Direct Rear Control Switch Row (surfaced directly on Stage Page 3)
         LinearLayout lockDirectRow = ui.row();
@@ -472,11 +493,20 @@ final class XiaomiRearStagePageView extends LinearLayout {
         XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
         if (!ctrl.isEnabled()) {
             ctrl.setEnabled(true);
+        } else if (ctrl.effectiveCarrierMode().usesDirectRearOverlay()) {
+            if (ctrl.peekOverlayController() != null) {
+                ctrl.peekOverlayController().resetPlacementFailureState();
+            }
+            ctrl.syncNow(true);
         } else {
             ctrl.forceRepostNow();
         }
         onConfigMutated.run();
-        toast.accept("已重新推送背屏车控卡，请按电源键锁屏后反扣手机查看");
+        if (ctrl.effectiveCarrierMode().usesDirectRearOverlay()) {
+            toast.accept("已刷新并预驻留副屏直显宿主，按电源键锁屏后点亮背屏即可使用");
+        } else {
+            toast.accept("已重新推送背屏车控卡，请按电源键锁屏后反扣手机查看");
+        }
     }
 
     private void openTroubleshootingGuide() {
@@ -574,6 +604,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
         masterSubtitleView.setText(enhOpts.carrierMode().subtitle);
         carrierModeButton.setText("模式 · " + enhOpts.carrierMode().label);
         confirmModeButton.setText("防误触 · " + enhOpts.confirmMode().label);
+        boolean showWakeBtn = enhOpts.carrierMode().usesDirectRearOverlay();
+        wakePresentationButton.setVisibility(showWakeBtn ? View.VISIBLE : View.GONE);
+        wakePresentationButton.setText(
+                enhOpts.wakePresentation() == XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE
+                        ? "点亮呼出 · 底部上滑（类应用卡，不挡时钟与原生卡片）"
+                        : "点亮呼出 · 点亮直显（点亮直接展开车控，可下滑收起）");
         doubleTapLabelView.setText(
                 enhOpts.confirmMode() == XiaomiRearEnhancementPolicy.ConfirmMode.HIGH_RISK_ONLY
                         ? "双击防误触（当前：仅高风险动作双击）"
@@ -627,9 +663,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 envSummaryView.setText("自动回退保底中（原生卡片）：" + env.summaryLine());
             } else {
                 issueBannerView.setVisibility(View.GONE);
+                boolean hostParked = ctrl.peekOverlayController() != null
+                        && ctrl.peekOverlayController().isHostParkedOnRearDisplay();
                 String autoText = env.autostartAllowed() == null
                         ? "" : (" · 自启动 " + (env.autostartAllowed() ? "✓" : "待开启"));
-                envSummaryView.setText("无通知直显体检：Shizuku 副屏宿主 ✓ · 主屏无常驻通知 ✓"
+                envSummaryView.setText("无通知直显体检："
+                        + (hostParked ? "副屏栈已预驻留 ✓" : "Shizuku 副屏宿主 ✓")
+                        + " · 呼出 " + enhOpts.wakePresentation().label
                         + autoText
                         + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制"));
             }
