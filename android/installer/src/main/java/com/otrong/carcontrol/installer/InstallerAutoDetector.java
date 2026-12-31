@@ -52,6 +52,7 @@ final class InstallerAutoDetector {
     enum TriageKind {
         BLUEOS_NO_INSTALLER_NEEDED,
         ZEPP_USE_ZEPP_APP,
+        HUAWEI_LITE_USE_HEALTH_HAP,
         UNSUPPORTED_CLOSED_RTOS
     }
 
@@ -326,6 +327,14 @@ final class InstallerAutoDetector {
                         2));
                 continue;
             }
+            if (eco == WearDeviceClassifier.Ecosystem.HUAWEI_LITE) {
+                triageCandidates.add(new TriageCandidate(
+                        TriageKind.HUAWEI_LITE_USE_HEALTH_HAP,
+                        peer,
+                        cls,
+                        2));
+                continue;
+            }
             if (eco.isUnsupportedWearable()) {
                 triageCandidates.add(new TriageCandidate(
                         TriageKind.UNSUPPORTED_CLOSED_RTOS,
@@ -436,6 +445,11 @@ final class InstallerAutoDetector {
                     cls.canonicalLabel().isEmpty() ? trimmed : cls.canonicalLabel(),
                     phoneCompanionInstalled);
         }
+        if (eco == WearDeviceClassifier.Ecosystem.HUAWEI_LITE) {
+            return buildHuaweiLiteTriageNotice(
+                    cls.canonicalLabel().isEmpty() ? trimmed : cls.canonicalLabel(),
+                    phoneCompanionInstalled);
+        }
         if (eco.isUnsupportedWearable()) {
             return buildUnsupportedTriageNotice(trimmed, cls.canonicalLabel(), phoneCompanionInstalled);
         }
@@ -498,6 +512,9 @@ final class InstallerAutoDetector {
         if (candidate.kind == TriageKind.ZEPP_USE_ZEPP_APP) {
             return buildZeppTriageNotice(display, phoneCompanionInstalled);
         }
+        if (candidate.kind == TriageKind.HUAWEI_LITE_USE_HEALTH_HAP) {
+            return buildHuaweiLiteTriageNotice(display, phoneCompanionInstalled);
+        }
         return buildUnsupportedTriageNotice(
                 candidate.peer.name(),
                 display,
@@ -523,6 +540,17 @@ final class InstallerAutoDetector {
                 deviceName,
                 "检测到华米手表：" + deviceName,
                 "Amazfit / Zepp OS 手表无需通过本助手蓝牙刷包。请在手机「Zepp」App 应用商店搜索安装「口袋车控」，再打开手机端「口袋车控」连接即可。",
+                action);
+    }
+
+    private static TriageNotice buildHuaweiLiteTriageNotice(String deviceName,
+                                                            boolean phoneCompanionInstalled) {
+        String action = phoneCompanionInstalled ? "打开口袋车控" : "前往安装口袋车控";
+        return new TriageNotice(
+                TriageKind.HUAWEI_LITE_USE_HEALTH_HAP,
+                deviceName,
+                "检测到华为运动手表：" + deviceName,
+                "华为 WATCH GT 3–7 / FIT 2–4 / Ultimate（轻鸿蒙）无需通过本助手蓝牙或 ADB 刷包。请通过华为「运动健康 / 应用调测助手」安装表端 .hap，再打开手机端「口袋车控」连接即可。",
                 action);
     }
 

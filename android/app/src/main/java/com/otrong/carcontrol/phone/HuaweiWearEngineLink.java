@@ -35,7 +35,7 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
- * Phone-side {@link WearTransport} bridging Huawei Lite Wearable watches (WATCH GT 3–6 / Pro,
+ * Phone-side {@link WearTransport} bridging Huawei Lite Wearable watches (WATCH GT 3–7 / Pro,
  * WATCH FIT 2–4, WATCH Ultimate) via Huawei Wear Engine P2P + {@link HuaweiFrameCodec} 1 KB
  * chunking and a single-threaded serial {@code MESSAGE_TYPE_FILE} media queue for real vehicle
  * images and online theme wallpapers.

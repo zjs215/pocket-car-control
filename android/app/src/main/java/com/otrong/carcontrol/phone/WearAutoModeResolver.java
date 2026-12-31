@@ -178,12 +178,15 @@ final class WearAutoModeResolver {
         final String boundBlueOsName;
         final boolean hasZeppTarget;
         final String boundZeppName;
+        final String boundHuaweiName;
         final boolean legacyWatchOnlyDetected;
         final List<Peer> bluetoothPeers;
         final boolean miHealthInstalled;
         final boolean vivoHealthInstalled;
         final boolean hostIsVivoOriginOs;
         final boolean zeppAppInstalled;
+        final boolean huaweiHealthInstalled;
+        final boolean hostIsHuaweiOrHonorRom;
         final String dismissedSuggestionKey;
 
         Input(SelectionPolicy policy,
@@ -208,6 +211,40 @@ final class WearAutoModeResolver {
               boolean hostIsVivoOriginOs,
               boolean zeppAppInstalled,
               String dismissedSuggestionKey) {
+            this(policy, manualMode, previousAutoTarget, confirmedLiveTransports,
+                    xmsNodeVisible, zeppPendingPair, zeppQuickPairArmed,
+                    lastHelloTransport, lastHelloAgeMs, freshPendingInstallTransport, freshPendingInstallDevice,
+                    hasBlueOsTarget, boundBlueOsName, hasZeppTarget, boundZeppName, "",
+                    legacyWatchOnlyDetected, bluetoothPeers,
+                    miHealthInstalled, vivoHealthInstalled, hostIsVivoOriginOs, zeppAppInstalled,
+                    false, false, dismissedSuggestionKey);
+        }
+
+        Input(SelectionPolicy policy,
+              WearDeviceMode manualMode,
+              WearDeviceMode previousAutoTarget,
+              Set<ModuleRegistry.Wear> confirmedLiveTransports,
+              boolean xmsNodeVisible,
+              boolean zeppPendingPair,
+              boolean zeppQuickPairArmed,
+              ModuleRegistry.Wear lastHelloTransport,
+              long lastHelloAgeMs,
+              ModuleRegistry.Wear freshPendingInstallTransport,
+              String freshPendingInstallDevice,
+              boolean hasBlueOsTarget,
+              String boundBlueOsName,
+              boolean hasZeppTarget,
+              String boundZeppName,
+              String boundHuaweiName,
+              boolean legacyWatchOnlyDetected,
+              List<Peer> bluetoothPeers,
+              boolean miHealthInstalled,
+              boolean vivoHealthInstalled,
+              boolean hostIsVivoOriginOs,
+              boolean zeppAppInstalled,
+              boolean huaweiHealthInstalled,
+              boolean hostIsHuaweiOrHonorRom,
+              String dismissedSuggestionKey) {
             this.policy = policy == null ? SelectionPolicy.AUTO_DETECT : policy;
             this.manualMode = manualMode == null ? WearDeviceMode.AUTO : manualMode;
             this.previousAutoTarget = previousAutoTarget;
@@ -225,6 +262,7 @@ final class WearAutoModeResolver {
             this.boundBlueOsName = boundBlueOsName == null ? "" : boundBlueOsName.trim();
             this.hasZeppTarget = hasZeppTarget;
             this.boundZeppName = boundZeppName == null ? "" : boundZeppName.trim();
+            this.boundHuaweiName = boundHuaweiName == null ? "" : boundHuaweiName.trim();
             this.legacyWatchOnlyDetected = legacyWatchOnlyDetected;
             this.bluetoothPeers = bluetoothPeers == null
                     ? Collections.<Peer>emptyList()
@@ -233,6 +271,8 @@ final class WearAutoModeResolver {
             this.vivoHealthInstalled = vivoHealthInstalled;
             this.hostIsVivoOriginOs = hostIsVivoOriginOs;
             this.zeppAppInstalled = zeppAppInstalled;
+            this.huaweiHealthInstalled = huaweiHealthInstalled;
+            this.hostIsHuaweiOrHonorRom = hostIsHuaweiOrHonorRom;
             this.dismissedSuggestionKey = dismissedSuggestionKey == null ? "" : dismissedSuggestionKey.trim();
         }
     }
@@ -424,6 +464,8 @@ final class WearAutoModeResolver {
                 return WearDeviceMode.BLUEOS;
             case HUAMI_ZEPP:
                 return WearDeviceMode.ZEPP_OS;
+            case HUAWEI_LITE:
+                return WearDeviceMode.HUAWEI;
             default:
                 return null;
         }
@@ -644,9 +686,11 @@ final class WearAutoModeResolver {
         // L4: Companion health app ecosystem & pure-BLE hidden Mi Band 9/10/11 fallback
         //     Exclude VIVO_ORIGINOS preinstalled com.vivo.health alone to avoid false positives.
         boolean effectiveVivoCompanion = input.vivoHealthInstalled && !input.hostIsVivoOriginOs;
+        boolean effectiveHuaweiCompanion = input.huaweiHealthInstalled && !input.hostIsHuaweiOrHonorRom;
         int companionCount = (input.miHealthInstalled ? 1 : 0)
                 + (effectiveVivoCompanion ? 1 : 0)
-                + (input.zeppAppInstalled ? 1 : 0);
+                + (input.zeppAppInstalled ? 1 : 0)
+                + (effectiveHuaweiCompanion ? 1 : 0);
         if (companionCount == 1 && unsupportedOnly == null) {
             if (input.miHealthInstalled) {
                 return new Resolution(
@@ -669,6 +713,20 @@ final class WearAutoModeResolver {
                         ConfidenceLevel.L4_COMPANION_ECOSYSTEM,
                         "Zepp",
                         "已检测 Zepp 伴生环境，自动匹配华米手表通道",
+                        null,
+                        Collections.<WearDeviceMode>emptyList(),
+                        Collections.<WearDeviceMode, String>emptyMap(),
+                        null,
+                        null,
+                        null);
+            }
+            if (effectiveHuaweiCompanion) {
+                return new Resolution(
+                        SelectionPolicy.AUTO_DETECT,
+                        WearDeviceMode.HUAWEI,
+                        ConfidenceLevel.L4_COMPANION_ECOSYSTEM,
+                        "华为运动健康",
+                        "已检测华为运动健康环境，自动匹配华为运动手表通道",
                         null,
                         Collections.<WearDeviceMode>emptyList(),
                         Collections.<WearDeviceMode, String>emptyMap(),
@@ -751,6 +809,9 @@ final class WearAutoModeResolver {
             if (input.confirmedLiveTransports.contains(ModuleRegistry.Wear.ZEPP_LOOPBACK)) {
                 return WearDeviceMode.ZEPP_OS;
             }
+            if (input.confirmedLiveTransports.contains(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE)) {
+                return WearDeviceMode.HUAWEI;
+            }
             if (input.confirmedLiveTransports.contains(ModuleRegistry.Wear.VELA)) {
                 return WearDeviceMode.XIAOMI_VELA;
             }
@@ -826,7 +887,8 @@ final class WearAutoModeResolver {
                     WearDeviceMode.ANDROID_WATCH,
                     WearDeviceMode.XIAOMI_VELA,
                     WearDeviceMode.BLUEOS,
-                    WearDeviceMode.ZEPP_OS
+                    WearDeviceMode.ZEPP_OS,
+                    WearDeviceMode.HUAWEI
             };
             for (WearDeviceMode p : priority) {
                 if (candidatesByMode.containsKey(p)) {
@@ -908,6 +970,7 @@ final class WearAutoModeResolver {
     private static String boundNameForMode(Input input, WearDeviceMode mode) {
         if (mode == WearDeviceMode.BLUEOS) return input.boundBlueOsName;
         if (mode == WearDeviceMode.ZEPP_OS) return input.boundZeppName;
+        if (mode == WearDeviceMode.HUAWEI) return input.boundHuaweiName;
         return "";
     }
 

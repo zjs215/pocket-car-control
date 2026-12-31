@@ -78,7 +78,7 @@ final class HuaweiWearEnvironment {
     }
 
     static final String HUAWEI_WATCH_INSTALL_GUIDE =
-            "适用机型：华为 WATCH GT 3 / 4 / 5 / 6 / Pro、WATCH FIT 2 / 3 / 4、WATCH Ultimate（轻鸿蒙 Lite Wearable）。\n"
+            "适用机型：华为 WATCH GT 3 / 4 / 5 / 6 / 7 / Pro、WATCH FIT 2 / 3 / 4、WATCH Ultimate（轻鸿蒙 Lite Wearable）。\n"
                     + "（注：华为 WATCH 3 / 4 数字系列标准模式请切换至「安卓手表 APK」模式，用安装助手无线直装。）\n\n"
                     + "1. 手机端环境准备（非华为安卓手机必看）：\n"
                     + "   • 安装官方最新版「华为运动健康」与「HMS Core」，登录华为账号并保持手表蓝牙已连接；\n"

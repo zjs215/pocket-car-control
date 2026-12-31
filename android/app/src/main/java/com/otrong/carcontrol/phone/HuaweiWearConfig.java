@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 
 /**
  * Canonical public identifiers, package constants, and certificate SHA-256 fingerprint helpers
- * for Huawei Wear Engine (Lite Wearable {@code .hap} on WATCH GT 3–6 / FIT 2–4 / Ultimate).
+ * for Huawei Wear Engine (Lite Wearable {@code .hap} on WATCH GT 3–7 / FIT 2–4 / Ultimate).
  *
  * <p>No private keys or secrets live here: all values are public package identifiers or X.509
  * public-certificate SHA-256 digests verified by Huawei Health during P2P handshakes.

@@ -168,6 +168,7 @@ final class WearLink {
         String blueName = prefs.getString(BlueOsWatchLink.PREF_NAME, "").trim();
         boolean zeppBound = hasZeppTarget();
         String zeppName = prefs.getString(ZeppLoopbackLink.PREF_DEVICE_NAME, "").trim();
+        String huaweiName = prefs.getString(HuaweiWearConfig.PREF_LAST_DEVICE_NAME, "").trim();
 
         WearAutoModeResolver.Input input = new WearAutoModeResolver.Input(
                 policy,
@@ -185,12 +186,15 @@ final class WearLink {
                 blueName,
                 zeppBound,
                 zeppName,
+                huaweiName,
                 prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false),
                 lastEnvironmentProbe.peers(),
                 lastEnvironmentProbe.miHealthInstalled(),
                 lastEnvironmentProbe.vivoHealthInstalled(),
                 lastEnvironmentProbe.hostIsVivoOriginOs(),
                 lastEnvironmentProbe.zeppAppInstalled(),
+                lastEnvironmentProbe.huaweiHealthInstalled(),
+                lastEnvironmentProbe.hostIsHuaweiOrHonorRom(),
                 prefs.getString(WearAutoModeResolver.PREF_DISMISSED_SWITCH_SUGGESTION, ""));
 
         WearAutoModeResolver.Resolution next = WearAutoModeResolver.evaluate(input);

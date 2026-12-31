@@ -1,5 +1,5 @@
 // Pure Node.js (zero external npm dependencies) bundle splitter and stager for
-// HarmonyOS Lite Wearable (`huawei/watch-lite`, WATCH GT 3–6 / FIT / Ultimate).
+// HarmonyOS Lite Wearable (`huawei/watch-lite`, WATCH GT 3–7 / FIT / Ultimate).
 //
 // Why this exists:
 // On physical WATCH GT6 firmware (`openharmony/bundlemanager_bundle_framework_lite`
@@ -539,16 +539,64 @@ export function splitWearSessionCore(wscSource, gcSource) {
 
     if (item.kind === 'return') {
       const retSource = rewriteExprTokens(item.tokens)
-      // Prune unused properties from `return { prop: ..., ... }`
-      const prunedRet = retSource
-        .split('\n')
-        .filter((line) => {
-          const m = /^\s*([A-Za-z0-9_$]+)\s*:/.exec(line)
-          return !m || usedSessionMethods.has(m[1])
-        })
-        .join('\n')
-        .replace(/,(\s*\})/g, '$1')
-      rewrittenStmts.push(prunedRet.trim() + ';')
+      const retToks = tokenizeJs(retSource)
+      let openBrace = -1
+      let closeBrace = -1
+      let depth = 0
+      for (let ti = 0; ti < retToks.length; ti++) {
+        const tk = retToks[ti]
+        if (tk.type === 'punct' && tk.value === '{') {
+          if (depth === 0) openBrace = ti
+          depth++
+        } else if (tk.type === 'punct' && tk.value === '}') {
+          depth--
+          if (depth === 0 && openBrace >= 0) {
+            closeBrace = ti
+            break
+          }
+        }
+      }
+      if (openBrace >= 0 && closeBrace > openBrace) {
+        const props = []
+        let propStart = nextSigIndex(retToks, openBrace + 1)
+        let db = 0, dp = 0, dk = 0
+        for (let ti = propStart; ti <= closeBrace; ti++) {
+          const tk = retToks[ti]
+          const isEnd = ti === closeBrace
+          const isComma = !isEnd && db === 0 && dp === 0 && dk === 0 && tk.type === 'punct' && tk.value === ','
+          if (isEnd || isComma) {
+            const slice = retToks.slice(propStart, ti)
+            const kIdx = nextSigIndex(slice, 0)
+            const cIdx = kIdx < slice.length ? nextSigIndex(slice, kIdx + 1) : -1
+            if (kIdx < slice.length) {
+              const keyTok = slice[kIdx]
+              const colonTok = cIdx >= 0 && cIdx < slice.length ? slice[cIdx] : null
+              const propName = (keyTok.type === 'ident' && colonTok && colonTok.type === 'punct' && colonTok.value === ':')
+                ? keyTok.value
+                : null
+              if (!propName || usedSessionMethods.has(propName)) {
+                props.push(slice.map((t) => t.value).join('').trim())
+              }
+            }
+            propStart = nextSigIndex(retToks, ti + 1)
+            ti = propStart - 1
+            continue
+          }
+          if (tk.type === 'punct') {
+            if (tk.value === '{') db++
+            else if (tk.value === '}') db--
+            else if (tk.value === '(') dp++
+            else if (tk.value === ')') dp--
+            else if (tk.value === '[') dk++
+            else if (tk.value === ']') dk--
+          }
+        }
+        const prefix = retToks.slice(0, openBrace + 1).map((t) => t.value).join('')
+        const suffix = retToks.slice(closeBrace).map((t) => t.value).join('').trim().replace(/;\s*$/, '')
+        rewrittenStmts.push(`${prefix}\n  ${props.join(',\n  ')}\n${suffix};`)
+      } else {
+        rewrittenStmts.push(retSource.trim() + ';')
+      }
       continue
     }
 

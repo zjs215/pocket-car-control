@@ -1,7 +1,7 @@
 # 华为轻鸿蒙运动手表端（`huawei/watch-lite`）构建与联调指南
 
 ## 1. 适用机型与架构边界
-- **适用穿戴设备（轻鸿蒙 Lite Wearable · `.hap`）**：华为 `WATCH GT 3 / 4 / 5 / 6 / Pro`、`WATCH FIT 2 / 3 / 4`、`WATCH Ultimate`。
+- **适用穿戴设备（轻鸿蒙 Lite Wearable · `.hap`）**：华为 `WATCH GT 3 / 4 / 5 / 6 / 7 / Pro`、`WATCH FIT 2 / 3 / 4`、`WATCH Ultimate`。
 - **华为数字系列区分**：`WATCH 3 / 4` 标准模式（HarmonyOS 2–4 完整 Android 兼容运行时）请继续使用手机端「安卓手表 APK」模式，通过车控安装助手无线直装 `android/watch`。
 - 手机端是 Android APK，包名为 `com.otrong.carcontrol.phone`。表端是独立的轻量穿戴 HAP，包名为 `com.otrong.carcontrol.huawei`。两端在 Wear Engine 中分别配置对端包名和证书 SHA-256 指纹。
 

@@ -109,8 +109,14 @@ public final class WearConnectionDiagnosticsTest {
                 WearConnectionDiagnostics.classifyPeerFamily("SM-R930", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.OTHER_ANDROID_WATCH,
                 WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH 4 Pro", 0, 0));
-        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_OTHER_RTOS,
+        assertEquals(WearConnectionDiagnostics.PeerFamily.HUAWEI_LITE_WATCH,
                 WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH GT 4-8AB", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.HUAWEI_LITE_WATCH,
+                WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH GT 7-E64", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.HUAWEI_LITE_WATCH,
+                WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH FIT 3-A12", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_OTHER_RTOS,
+                WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH GT 2-8AB", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_OTHER_RTOS,
                 WearConnectionDiagnostics.classifyPeerFamily("OPPO Watch Free", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_OTHER_RTOS,

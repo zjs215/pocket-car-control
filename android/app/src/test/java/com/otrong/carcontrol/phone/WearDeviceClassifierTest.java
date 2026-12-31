@@ -91,8 +91,28 @@ public final class WearDeviceClassifierTest {
                 WearDeviceClassifier.classify("iQOO WATCH GT").screenFormFactor());
         assertEquals(ScreenFormFactor.ROUND,
                 WearDeviceClassifier.classify("HUAWEI WATCH GT 4-8AB").screenFormFactor());
-        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+        assertEquals(Ecosystem.HUAWEI_LITE,
                 WearDeviceClassifier.classify("HUAWEI WATCH GT 4-8AB").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 7-E64").ecosystem());
+        assertEquals(ScreenFormFactor.ROUND,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 7-E64").screenFormFactor());
+        assertTrue(WearDeviceClassifier.classify("HUAWEI WATCH GT 7-E64").isSupportedWearable());
+        assertFalse(WearDeviceClassifier.classify("HUAWEI WATCH GT 7-E64").ecosystem().isInstallerSupported());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 6 Pro-3F2").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT Runner").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("WATCH GT Cyber").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("HUAWEI WATCH Ultimate-9C0").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("HUAWEI WATCH FIT 3-A12").ecosystem());
+        assertEquals(ScreenFormFactor.SQUARE,
+                WearDeviceClassifier.classify("HUAWEI WATCH FIT 3-A12").screenFormFactor());
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("华为 WATCH FIT 4 Pro").ecosystem());
 
         // Amazfit Bip / GTS / Active (1st gen) / Active 2 Square are square; GTR / T-Rex / Active 2 (round) are round
         assertEquals(ScreenFormFactor.SQUARE,
@@ -125,6 +145,24 @@ public final class WearDeviceClassifierTest {
                 WearDeviceClassifier.classify("OWW265").ecosystem());
         assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
                 WearDeviceClassifier.classify("HUAWEI WATCH 5").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT-1A2").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 2-8AB").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 2 Pro").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 2e").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH FIT-123").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH FIT mini").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI Band 9-1A2").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH D2").ecosystem());
+        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
+                WearDeviceClassifier.classify("HUAWEI WATCH Buds").ecosystem());
 
         assertEquals(Ecosystem.NON_WEARABLE,
                 WearDeviceClassifier.classify("AirPods Pro").ecosystem());

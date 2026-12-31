@@ -1252,7 +1252,8 @@ public final class InstallerActivity extends Activity {
                 if (notice != null
                         && isPhoneCompanionInstalled()
                         && (notice.kind() == InstallerAutoDetector.TriageKind.BLUEOS_NO_INSTALLER_NEEDED
-                        || notice.kind() == InstallerAutoDetector.TriageKind.ZEPP_USE_ZEPP_APP)) {
+                        || notice.kind() == InstallerAutoDetector.TriageKind.ZEPP_USE_ZEPP_APP
+                        || notice.kind() == InstallerAutoDetector.TriageKind.HUAWEI_LITE_USE_HEALTH_HAP)) {
                     launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。");
                     return;
                 }
