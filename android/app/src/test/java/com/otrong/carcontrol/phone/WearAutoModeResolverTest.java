@@ -48,7 +48,7 @@ public final class WearAutoModeResolverTest {
         assertEquals(channel, WearAutoModeResolver.transportForConcreteMode(modes[index]));
         assertEquals(modes[index], WearAutoModeResolver.modeForTransport(channel));
         assertEquals(channel, WearConnectionReview.Signal.waiting(modes[index],
-                XiaomiNodeDiscovery.Result.INACTIVE, Set.of(), "").channel());
+                XiaomiNodeDiscovery.Result.INACTIVE, Collections.<String>emptySet(), "").channel());
     }
 
     @Test
