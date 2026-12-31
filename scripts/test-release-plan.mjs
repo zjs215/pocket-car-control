@@ -991,3 +991,97 @@ test('build.yml is the sole workflow emitting required check-run context name "b
     `Only build.yml#build may emit required status check context 'build'; found: ${buildContextEmitters.join(', ')}`,
   );
 });
+
+test('verifyManifestIsolationAndFreshness ignores prose mentions in release body while catching real structural tag/asset leaks (Run 52925815309)', () => {
+  // Exact Run 52925815309 live updates/latest.json scenario: v1.0.8 companion release body mentions 'vivo' in prose.
+  const liveUpdatesCatalog = JSON.stringify({
+    releases: [
+      {
+        tag_name: 'phone-v1.1.7',
+        name: 'phone-v1.1.7',
+        draft: false,
+        prerelease: false,
+        body: '- 新增新大洲本田两轮品牌适配包（sundirohonda.brandpack 在线同步），合并 v1.1.7-rc.2 以来修复。',
+        assets: [
+          {
+            name: 'pocket-car-control.apk',
+            browser_download_url: 'https://car.otrong.com/phone-v1.1.7/pocket-car-control.apk',
+          },
+        ],
+      },
+      {
+        tag_name: 'wear-v1.1.7',
+        name: 'wear-v1.1.7',
+        draft: false,
+        prerelease: false,
+        body: '- 修复小米手环 8 Pro Lite 版冷启动灰屏。',
+        assets: [
+          {
+            name: 'wrist-car-control-lite.rpk',
+            browser_download_url: 'https://car.otrong.com/wear-v1.1.7/wrist-car-control-lite.rpk',
+          },
+        ],
+      },
+      {
+        tag_name: 'v1.0.8',
+        name: 'v1.0.8',
+        draft: false,
+        prerelease: false,
+        body: '受影响用户升级至 1.0.8 即可恢复；完整版、圆表 Lite 与 vivo 不受此回归影响（zepp-v1.0.0 / .zab 独立发布）。',
+        assets: [
+          {
+            name: 'pocket-car-control.apk',
+            browser_download_url: 'https://car.otrong.com/v1.0.8/pocket-car-control.apk',
+          },
+        ],
+      },
+    ],
+  });
+
+  const cleanRes = verifyManifestIsolationAndFreshness({
+    name: 'updates latest.json',
+    rawText: liveUpdatesCatalog,
+    forbidLeak: true,
+    targetVersion: '1.1.7',
+  });
+  assert.equal(cleanRes.ok, true, `Expected no leak on prose body, got: ${cleanRes.errors.join('; ')}`);
+  assert.match(cleanRes.note, /零 vivo.*泄漏；含目标版本 1\.1\.7/);
+
+  // Stale tag must NOT pass merely because prose body mentions 1.1.7.
+  const staleTagWithBodyMention = JSON.stringify({
+    tag_name: 'phone-v1.1.6',
+    name: 'phone-v1.1.6',
+    prerelease: false,
+    body: '下一版 1.1.7 预告',
+    assets: [{ name: 'pocket-car-control.apk' }],
+  });
+  const staleRes = verifyManifestIsolationAndFreshness({
+    name: 'main latest.json',
+    rawText: staleTagWithBodyMention,
+    forbidLeak: true,
+    targetVersion: '1.1.7',
+  });
+  assert.equal(staleRes.ok, false);
+  assert.match(staleRes.errors[0], /版本不新鲜/);
+
+  // Real structural vivo tag or URL leak in updates/latest.json MUST still be caught!
+  const realVivoTagLeak = JSON.stringify({
+    releases: [
+      {
+        tag_name: 'vivo-v1.1.7',
+        name: 'vivo-v1.1.7',
+        prerelease: false,
+        body: 'clean body',
+        assets: [{ name: 'wrist-car-control.rpk' }],
+      },
+    ],
+  });
+  const leakRes = verifyManifestIsolationAndFreshness({
+    name: 'updates latest.json',
+    rawText: realVivoTagLeak,
+    forbidLeak: true,
+    targetVersion: '1.1.7',
+  });
+  assert.equal(leakRes.ok, false);
+  assert.match(leakRes.errors[0], /vivo/);
+});

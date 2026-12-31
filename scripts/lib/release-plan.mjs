@@ -1061,14 +1061,21 @@ export function verifyManifestIsolationAndFreshness({
   }
 
   let note = 'OK';
-  const raw = String(rawText ?? '');
+  // Strip human prose release-note bodies (`body`) before scanning structural
+  // fields (tags, release titles, asset filenames, download URLs, flags) so
+  // historical notes like v1.0.8 ("完整版、圆表 Lite 与 vivo 不受此回归影响") never
+  // trigger false-positive channel-leak alerts while real tag/asset leaks fail.
+  const PROSE_NOTE_KEYS = new Set(['body']);
+  const structuralRaw = parsed !== null && typeof parsed === 'object'
+    ? JSON.stringify(parsed, (key, value) => (PROSE_NOTE_KEYS.has(key) ? undefined : value))
+    : String(rawText ?? '');
   if (forbidLeak) {
-    const lower = raw.toLowerCase();
+    const lower = structuralRaw.toLowerCase();
     const leaks = [];
     if (lower.includes('vivo')) leaks.push('vivo');
     if (lower.includes('.brandpack')) leaks.push('.brandpack');
     if (lower.includes('.zab') || lower.includes('zepp-v')) leaks.push('zepp');
-    if (/-rc\.\d+/i.test(raw)) leaks.push('-rc.');
+    if (/-rc\.\d+/i.test(structuralRaw)) leaks.push('-rc.');
     const hasPrereleaseFlag = parsed?.prerelease === true
       || (Array.isArray(parsed?.releases) && parsed.releases.some((r) => r?.prerelease === true));
     if (hasPrereleaseFlag) leaks.push('prerelease');
@@ -1094,7 +1101,7 @@ export function verifyManifestIsolationAndFreshness({
   }
 
   if ((name === 'main latest.json' || name === 'updates latest.json') && targetVersion) {
-    if (!raw.includes(targetVersion)) {
+    if (!structuralRaw.includes(targetVersion)) {
       errors.push(`${name} 版本不新鲜：未包含目标版本 ${targetVersion}`);
       note = `版本不新鲜（目标 ${targetVersion}）`;
     } else {
