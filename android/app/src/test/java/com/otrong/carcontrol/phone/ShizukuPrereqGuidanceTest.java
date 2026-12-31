@@ -196,8 +196,8 @@ public final class ShizukuPrereqGuidanceTest {
         // Verify ShizukuJump.enable(true) never calls setForegroundLaunchEnabled silently in source
         String shizukuSrc = readPhoneSource("ShizukuJump.java");
         assertFalse(shizukuSrc.contains("setForegroundLaunchEnabled("));
-        String mainSrc = readPhoneSource("MainActivity.java");
-        assertTrue(mainSrc.contains("ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable("));
+        String tripSettingsSrc = readPhoneSource("TripSettings.java");
+        assertTrue(tripSettingsSrc.contains("ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable("));
 
         // When both switches are ON and screen is locked, fallback note includes exact Shizuku 3-state
         String fallbackNote = ForegroundLaunchPolicy.lockedFallbackNoteWithShizukuHint(

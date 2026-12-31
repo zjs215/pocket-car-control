@@ -21,6 +21,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntConsumer;
@@ -342,13 +345,13 @@ final class InstallerBottomSheet {
         row.setPadding(dp(14), dp(11), dp(14), dp(11));
 
         int fill = item.highlighted() ? palette.primaryTile() : palette.tile();
-        Drawable surface = new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(15), 0f);
-        Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+        Drawable surface = new SquircleDrawable(fill, 0, dp(15), 0f);
+        Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
         row.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(palette)), surface, mask));
         row.setClickable(true);
         row.setFocusable(true);
-        InstallerMiuixPrimitives.attachSpringPress(row);
+        HandheldMotion.attachSpringPress(row);
         row.setOnClickListener(v -> onClick.run());
 
         LinearLayout copy = new LinearLayout(activity);
@@ -379,7 +382,7 @@ final class InstallerBottomSheet {
             badgeView.setTextColor(palette.accent());
             badgeView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             badgeView.setPadding(dp(8), dp(3), dp(8), dp(3));
-            badgeView.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+            badgeView.setBackground(new SquircleDrawable(
                     palette.primaryTile(), 0, dp(99), 0f));
             LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -413,8 +416,8 @@ final class InstallerBottomSheet {
                 : (spec.accentTonal() ? palette.primaryTile() : palette.tile());
         int disabledFill = palette.disabledButtonFill();
         ColorStateList fills = new ColorStateList(states, new int[]{disabledFill, enabledFill});
-        Drawable bg = new InstallerMiuixPrimitives.SquircleDrawable(fills, 0, dp(15), 0f);
-        Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+        Drawable bg = new SquircleDrawable(fills, 0, dp(15), 0f);
+        Drawable mask = new SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
         int ripple = spec.primary() ? 0x33FFFFFF : InstallerMiuixPrimitives.rippleColor(palette);
         btn.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), bg, mask));
 
@@ -424,7 +427,7 @@ final class InstallerBottomSheet {
         btn.setTypeface(spec.primary() || spec.accentTonal()
                 ? Typeface.DEFAULT_BOLD
                 : Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        InstallerMiuixPrimitives.attachSpringPress(btn);
+        HandheldMotion.attachSpringPress(btn);
         btn.setOnClickListener(v -> {
             if (spec.dismissOnClick() && ref[0] != null && ref[0].isShowing()) {
                 ref[0].dismiss();
@@ -446,7 +449,7 @@ final class InstallerBottomSheet {
                 ? Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f)
                 : 0f;
         int strokeColor = palette.glassEnabled() ? (palette.day() ? 0x70FFFFFF : 0x1EFFFFFF) : 0;
-        window.setBackgroundDrawable(new InstallerMiuixPrimitives.SquircleDrawable(
+        window.setBackgroundDrawable(new SquircleDrawable(
                 sheetFill, strokeColor, dp(28), strokePx));
         window.setDimAmount(crossBlur ? 0.36f : 0.48f);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);

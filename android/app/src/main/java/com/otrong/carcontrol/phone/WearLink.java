@@ -11,6 +11,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 
+import org.json.JSONException;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -22,7 +24,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 final class WearLink {
     static final String PREF_DEVICE_MODE = "wearDeviceMode";
@@ -1123,40 +1124,47 @@ final class WearLink {
                 hasBlueOsTarget());
     }
 
-    static boolean supportsConfigBroadcast(ModuleRegistry.Wear transport) {
-        return transport == ModuleRegistry.Wear.VELA
-                || transport == ModuleRegistry.Wear.SPP
-                || transport == ModuleRegistry.Wear.BLUEOS_BLE
-                || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK
-                || transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
-    }
-
-    void broadcastConfig(String payload) {
-        broadcastConfig(ignored -> payload);
-    }
-
-    void broadcastConfig(Function<ModuleRegistry.Wear, String> payloadByTransport) {
-        if (payloadByTransport == null) return;
-        Map<ModuleRegistry.Wear, String> cache = new EnumMap<>(ModuleRegistry.Wear.class);
-        broadcastConfigBySession(session -> cache.computeIfAbsent(session.transport(), payloadByTransport));
-    }
-
-    void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession) {
-        broadcastConfigBySession(payloadBySession, null);
-    }
-
-    void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession,
-                                  Consumer<WearTransport.Session> onDelivered) {
-        if (payloadBySession == null) return;
-        for (WearTransport.Session session : List.copyOf(confirmedAt.keySet())) {
-            if (!supportsConfigBroadcast(session.transport())) continue;
-            String payload = payloadBySession.apply(session);
-            if (payload != null && !payload.isEmpty()) {
-                send(session, payload,
-                        onDelivered == null ? null : () -> onDelivered.accept(session),
-                        ignored -> {});
-            }
+    boolean isBlueOsCarFetchSupported() {
+        WearDeviceMode mode = deviceMode();
+        if (mode == WearDeviceMode.BLUEOS && sessionRegistry.hasLiveBlueOsCarFetchSession()) {
+            return true;
         }
+        return WearVersionTracker.isBlueOsCarFetchSupported(
+                WearVersionTracker.prefsStore(prefs),
+                mode,
+                hasBlueOsTarget());
+    }
+
+    void broadcastToWatchSpp(String frame) {
+        for (WearTransport.Session session : List.copyOf(confirmedAt.keySet())) {
+            if (session.transport() == ModuleRegistry.Wear.SPP) send(session, frame, ignored -> {});
+        }
+    }
+
+    void broadcastConfig(WearConfig config, Consumer<WearTransport.Session> onDelivered) throws JSONException {
+        Map<WearConfig.Target, BandMessage.EncodedFrame> frames = new EnumMap<>(WearConfig.Target.class);
+        for (WearTransport.Session session : List.copyOf(confirmedAt.keySet())) {
+            WearConfig.Target target = WearConfig.Target.forSession(session, sessionRegistry);
+            BandMessage.EncodedFrame frame = frames.get(target);
+            if (frame == null) {
+                frame = config.encode(target);
+                frames.put(target, frame);
+            }
+            sendFrame(session, frame, onDelivered == null ? null : () -> onDelivered.accept(session), ignored -> {});
+        }
+    }
+
+    void sendFrame(WearTransport.Session session, BandMessage.EncodedFrame frame,
+                   Runnable onComplete, Consumer<String> onFailure) {
+        if (session.transport() != ModuleRegistry.Wear.BLUEOS_BLE || frame.includedTheme() == null) {
+            send(session, frame.text(), onComplete, onFailure);
+            return;
+        }
+        // send() suppresses completions from a superseded connection.
+        send(session, frame.text(), () -> {
+            sessionRegistry.recordBlueOsTheme(session, frame.includedTheme());
+            if (onComplete != null) onComplete.run();
+        }, onFailure);
     }
 
     void send(WearTransport.Session session, String text, Consumer<String> onFailure) {

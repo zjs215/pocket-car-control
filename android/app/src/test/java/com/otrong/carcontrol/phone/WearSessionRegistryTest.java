@@ -143,9 +143,13 @@ public class WearSessionRegistryTest {
         registry.recordBlueOsTheme(blueSession, skyDay);
         assertNull(registry.filterUnchangedBlueOsStateTheme(blueSession, new JSONObject(skyDay.toString())));
 
-        // Variant or theme change is delivered once and then deduplicated again
+        // Merely building a reply must not suppress retries after a failed or trimmed send.
         JSONObject skyNight = new JSONObject(skyDay.toString()).put("variant", "night");
         assertNotNull(registry.filterUnchangedBlueOsStateTheme(blueSession, skyNight));
+        assertNotNull(registry.filterUnchangedBlueOsStateTheme(blueSession, new JSONObject(skyNight.toString())));
+        assertNull(registry.filterUnchangedBlueOsStateTheme(blueSession, skyDay));
+
+        registry.recordBlueOsTheme(blueSession, skyNight);
         assertNull(registry.filterUnchangedBlueOsStateTheme(blueSession, new JSONObject(skyNight.toString())));
 
         // Fresh hello or disconnect clears session cache so reconnecting watch always receives initial theme

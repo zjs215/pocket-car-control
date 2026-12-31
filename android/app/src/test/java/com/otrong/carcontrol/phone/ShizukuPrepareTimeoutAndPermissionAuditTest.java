@@ -341,10 +341,10 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(settingsCopy.contains("设置 → 应用 → 应用管理 → 对应应用 → 权限管理"));
         assertTrue(settingsCopy.contains("⑥ 息屏实测："));
 
-        // Verify MainActivity wires both host & target permission jump buttons
-        String mainSrc = readPhoneSource("MainActivity.java");
-        assertTrue(mainSrc.contains("JumpPermissionInspector.openHostJumpPermissionSettings("));
-        assertTrue(mainSrc.contains("JumpPermissionInspector.openTargetJumpPermissionSettings("));
+        // Verify unified TripSettings wires both host & target permission jump buttons
+        String tripSettingsSrc = readPhoneSource("TripSettings.java");
+        assertTrue(tripSettingsSrc.contains("JumpPermissionInspector.openHostJumpPermissionSettings("));
+        assertTrue(tripSettingsSrc.contains("JumpPermissionInspector.openTargetJumpPermissionSettings("));
     }
 
     @Test

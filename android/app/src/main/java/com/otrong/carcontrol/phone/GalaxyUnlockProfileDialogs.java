@@ -37,7 +37,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
-import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
+import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +50,7 @@ import java.util.function.Consumer;
 
 final class GalaxyUnlockProfileDialogs {
     static final int LOCATION_REQUEST = 77;
+    static final String PREFERENCES_DIALOG_TITLE = "测距、防误触与反馈";
     private static final String[] DAYS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
     private final Activity activity;
@@ -103,7 +106,6 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     AlertDialog show() {
-        GarageApp app = (GarageApp) activity.getApplication();
         LinearLayout content = column();
         LinearLayout fallback = surface();
         LinearLayout fallbackRow = row();
@@ -158,32 +160,105 @@ final class GalaxyUnlockProfileDialogs {
         String utilityText = generic ? genericUtilityLabel : (galaxy ? "通知授权" : "打开领克 App");
         add(key, button(utilityText, keyUtility), 6);
         if (galaxy) {
-            add(key, summary("开启官方 App 蓝牙钥匙常驻通知与通知使用权后，靠近优先走本地蓝牙秒解。"), 3);
+            add(key, summary("开启官方 App 常驻钥匙通知与通知使用权后，靠近优先走本地蓝牙秒解。"), 3);
         }
         add(content, key, 18);
-
-        LinearLayout keyWake = surface();
-        if (!generic) {
-            Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
-            wake.setEnabled(reviewVehicle != null);
-            wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
-        } else {
-            addGenericProbeSensitivitySettings(keyWake, app);
-        }
-        Switch charging = addActionToggle(keyWake, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
-        charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
-        addNetworkSuppressionSection(keyWake, app);
-        addWashSettings(keyWake, app);
-        if (galaxy) {
-            Switch quickRelock = addActionToggle(keyWake, "短离车快速回解", app.quickRelockEnabled());
-            quickRelock.setOnCheckedChangeListener((view, enabled) -> app.setQuickRelockEnabled(enabled));
-            add(keyWake, summary("确认车辆已上锁，短暂拉远再靠近时生效。"), 3);
-        }
-        add(content, keyWake, 8);
 
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
         return list;
     }
+
+    AlertDialog showPreferences(Runnable openShizukuSettings) {
+        GarageApp app = (GarageApp) activity.getApplication();
+        LinearLayout content = column();
+
+        // Group 1: Ranging & Response Cadence
+        add(content, heading("测距与响应档位"), 0);
+        LinearLayout rangingCard = surface();
+        Switch priorityToggle = addActionToggle(rangingCard, "锁屏靠近优先", app.lockedApproachPriority());
+        add(rangingCard, label("锁屏返车过渡区每 0.5–1 秒测距，检出靠近趋势时短时提速至 0.25 秒（全局生效；关闭则采用均衡省电测距）。"), 2);
+        priorityToggle.setOnCheckedChangeListener((view, enabled) -> {
+            app.setLockedApproachPriority(enabled);
+            onChanged.run();
+        });
+
+        if (!generic) {
+            Switch wake = addActionToggle(rangingCard, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
+            wake.setEnabled(reviewVehicle != null);
+            wake.setOnCheckedChangeListener((view, enabled) -> {
+                setOfficialWakeEnabled.accept(enabled);
+                onChanged.run();
+            });
+        } else {
+            add(rangingCard, group(), 6);
+            addGenericProbeSensitivitySettings(rangingCard, app);
+        }
+
+        if (app.trip != null && app.trip.current()) {
+            boolean accelReady = app.trip.hasSystemAcceleration();
+            Switch prepareToggle = addActionToggle(rangingCard, "靠近提前准备",
+                    accelReady && app.trip.enabled(TripPolicy.Feature.PREPARE));
+            prepareToggle.setEnabled(accelReady);
+            add(rangingCard, label(accelReady
+                    ? "识别持续靠近或收到手表准备请求时提前预热移动数据网络，不执行解锁。"
+                    : "需先在「Shizuku 增强」启用弱网路由模式或控车短时省电豁免。"), 2);
+            prepareToggle.setOnCheckedChangeListener((view, enabled) -> {
+                app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.PREPARE.name()), enabled).apply();
+                if (!enabled) app.trip.stopResources();
+                app.trip.reload();
+                onChanged.run();
+            });
+            if (!accelReady && openShizukuSettings != null) {
+                Button jumpShizukuBtn = button("前往「Shizuku 增强」开启弱网加速", null);
+                add(rangingCard, jumpShizukuBtn, 6);
+                jumpShizukuBtn.setOnClickListener(v -> openShizukuSettings.run());
+            }
+        }
+        add(content, rangingCard, 8);
+
+        // Group 2: Anti-Mistrigger & Dwell Protection
+        add(content, heading("防误触与驻留保护"), 18);
+        LinearLayout guardCard = surface();
+        addNetworkSuppressionSection(guardCard, app);
+        Switch charging = addActionToggle(guardCard, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
+        charging.setOnCheckedChangeListener((view, enabled) -> {
+            app.setPauseKeyWhileCharging(enabled);
+            onChanged.run();
+        });
+        addWashSettings(guardCard, app);
+        if (galaxy) {
+            Switch quickRelock = addActionToggle(guardCard, "短离车快速回解", app.quickRelockEnabled());
+            quickRelock.setOnCheckedChangeListener((view, enabled) -> {
+                app.setQuickRelockEnabled(enabled);
+                onChanged.run();
+            });
+            add(guardCard, summary("确认车辆已上锁，短暂拉远再靠近时生效。"), 3);
+        }
+        add(content, guardCard, 8);
+
+        // Group 3: Unlock Confirmation Feedback
+        if (app.trip != null && app.trip.current()) {
+            add(content, heading("控锁回执反馈"), 18);
+            LinearLayout feedbackCard = surface();
+            Switch vibrateToggle = addActionToggle(feedbackCard, "解锁回读后轻震",
+                    app.trip.enabled(TripPolicy.Feature.VIBRATE));
+            add(feedbackCard, label("仅在官方卡片回读确认达到解锁状态时短震一次（75 毫秒），无需开启 Shizuku。"), 2);
+            vibrateToggle.setOnCheckedChangeListener((view, enabled) -> {
+                app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.VIBRATE.name()), enabled).apply();
+                app.trip.reload();
+                onChanged.run();
+            });
+            add(content, feedbackCard, 8);
+        }
+
+        ScrollView scroll = scroll(content);
+        AlertDialog dialog = planDialog(PREFERENCES_DIALOG_TITLE + " · " + app.vehicleName())
+                .setView(scroll)
+                .setPositiveButton("完成", null)
+                .show();
+        return dialog;
+    }
+
     private void addGenericProbeSensitivitySettings(LinearLayout parent, GarageApp app) {
         GenericKeyProbePolicy.Sensitivity[] modes = GenericKeyProbePolicy.Sensitivity.values();
         String[] options = {
@@ -467,12 +542,12 @@ final class GalaxyUnlockProfileDialogs {
         float density = activity.getResources().getDisplayMetrics().density;
         enabled.setSwitchMinWidth(dp(46));
         enabled.setThumbTextPadding(0);
-        enabled.setThumbDrawable(MiuixUiPrimitives.createSuperSwitchThumb(density));
+        enabled.setThumbDrawable(SuperSwitchDrawables.thumb(density));
         enabled.setThumbTintList(null);
         int unchecked = dialogs.isDay()
                 ? MiuixUiPrimitives.LIGHT_SWITCH_OFF
                 : MiuixUiPrimitives.DARK_SWITCH_OFF;
-        enabled.setTrackDrawable(MiuixUiPrimitives.createSuperSwitchTrack(
+        enabled.setTrackDrawable(SuperSwitchDrawables.track(
                 dialogs.palette().accent(), unchecked, density));
         enabled.setTrackTintList(null);
         enabled.setChecked(checked);
@@ -922,13 +997,13 @@ final class GalaxyUnlockProfileDialogs {
                 int fill = dialogs.isDay() ? 0xfffff7e8 : 0x2ef5a623;
                 int stroke = dialogs.isDay() ? 0xffe6a23c : 0x99f5a623;
                 int ink = dialogs.isDay() ? 0xff8a4b08 : 0xffffd591;
-                safetyBanner.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                safetyBanner.setBackground(new SquircleDrawable(
                         fill, stroke, dp(12), Math.max(1f, dp(1))));
                 safetyText.setTextColor(ink);
                 safetyText.setText(earlyWarn);
                 safetyBanner.setVisibility(View.VISIBLE);
             } else if (!farNotice.isEmpty()) {
-                safetyBanner.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                safetyBanner.setBackground(new SquircleDrawable(
                         dialogs.palette().primary(), dialogs.palette().border(), dp(12), Math.max(1f, dp(1))));
                 safetyText.setTextColor(dialogs.palette().muted());
                 safetyText.setText(farNotice);
@@ -1033,7 +1108,7 @@ final class GalaxyUnlockProfileDialogs {
                 : MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, selected);
         float strokePx = stroke == 0 ? 0f : (selected ? Math.max(1.5f, dp(2)) : Math.max(1f, dp(1) * 0.65f));
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(13), strokePx));
+        btn.setBackground(new SquircleDrawable(fill, stroke, dp(13), strokePx));
         btn.setTextColor(selected ? dialogs.palette().accent() : dialogs.palette().ink());
         btn.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
@@ -1356,7 +1431,7 @@ final class GalaxyUnlockProfileDialogs {
         int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-        panel.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(16), strokePx));
+        panel.setBackground(new SquircleDrawable(fill, stroke, dp(16), strokePx));
         panel.setPadding(dp(13), dp(11), dp(13), dp(11));
         return panel;
     }
@@ -1364,9 +1439,9 @@ final class GalaxyUnlockProfileDialogs {
     private void clickable(View view, Runnable action) {
         int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x26000000;
         view.setForeground(new RippleDrawable(ColorStateList.valueOf(ripple), null,
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f)));
+                new SquircleDrawable(Color.WHITE, 0, dp(15), 0f)));
         view.setFocusable(true);
-        MiuixUiPrimitives.attachSpringPress(view);
+        HandheldMotion.attachSpringPress(view);
         view.setOnClickListener(ignored -> action.run());
     }
 

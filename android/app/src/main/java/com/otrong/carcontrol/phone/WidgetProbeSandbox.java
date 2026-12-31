@@ -51,6 +51,8 @@ import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -767,7 +769,7 @@ final class WidgetProbeSandbox {
                 float density = activity.getResources().getDisplayMetrics().density;
                 float rowStrokePx = rowStroke == 0 ? 0f
                         : (recommended ? Math.max(1.2f, density * 0.95f) : Math.max(1f, density * 0.65f));
-                row.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                row.setBackground(new SquircleDrawable(
                         rowFill, rowStroke, dp(14), rowStrokePx));
 
                 // Left app icon
@@ -804,7 +806,7 @@ final class WidgetProbeSandbox {
                 pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                 pill.setTextColor(pillColor);
                 pill.setPadding(dp(7), dp(2), dp(7), dp(2));
-                pill.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                pill.setBackground(new SquircleDrawable(
                         (pillColor & 0x00FFFFFF) | (day ? 0x1E000000 : 0x2E000000),
                         0, dp(7), 0f));
                 badgeRow.addView(pill);
@@ -861,7 +863,7 @@ final class WidgetProbeSandbox {
                     thumbIv.setImageDrawable(thumb);
                     thumbIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     thumbIv.setPadding(dp(3), dp(3), dp(3), dp(3));
-                    thumbIv.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    thumbIv.setBackground(new SquircleDrawable(
                             day ? 0xFFF4F7FD : 0xFF131B2D, palette.border(), dp(8), Math.max(1f, density * 0.5f)));
                     thumbIv.setFocusable(false);
                     thumbIv.setOnClickListener(v -> showCandidatePreviewDialog(item, catalog, inFeedbackFlow, choosingItem));
@@ -875,7 +877,7 @@ final class WidgetProbeSandbox {
                     gridBox.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
                     gridBox.setTextColor(palette.ink());
                     gridBox.setGravity(Gravity.CENTER);
-                    gridBox.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    gridBox.setBackground(new SquircleDrawable(
                             day ? 0xFFF4F7FD : 0xFF131B2D, palette.border(), dp(8), Math.max(1f, density * 0.5f)));
                     gridBox.setFocusable(false);
                     gridBox.setOnClickListener(v -> showCandidatePreviewDialog(item, catalog, inFeedbackFlow, choosingItem));
@@ -891,7 +893,7 @@ final class WidgetProbeSandbox {
                 previewChip.setTextColor(palette.accent());
                 previewChip.setGravity(Gravity.CENTER);
                 previewChip.setPadding(dp(10), dp(5), dp(10), dp(5));
-                previewChip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                previewChip.setBackground(new SquircleDrawable(
                         (palette.accent() & 0x00FFFFFF) | (day ? 0x1A000000 : 0x29000000),
                         0, dp(10), 0f));
                 previewChip.setFocusable(false);
@@ -1501,7 +1503,7 @@ final class WidgetProbeSandbox {
         int glassFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
         int glassStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
         float glassStrokePx = glassStroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
-        liveStatusBar.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        liveStatusBar.setBackground(new SquircleDrawable(
                 glassFill, glassStroke, dp(14), glassStrokePx));
         liveStatusBar.setPadding(dp(10), dp(8), dp(10), dp(8));
         body.addView(liveStatusBar);
@@ -1612,7 +1614,7 @@ final class WidgetProbeSandbox {
         jsonPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
         jsonPreview.setTextColor(palette.ink());
         jsonPreview.setTextIsSelectable(true);
-        jsonPreview.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        jsonPreview.setBackground(new SquircleDrawable(
                 glassFill, glassStroke, dp(15), glassStrokePx));
         jsonPreview.setPadding(dp(10), dp(10), dp(10), dp(10));
         jsonPreview.setVisibility(View.GONE);
@@ -1814,10 +1816,10 @@ final class WidgetProbeSandbox {
         btn.setPadding(dp(11), dp(4), dp(11), dp(4));
         btn.setBackground(new RippleDrawable(
                 ColorStateList.valueOf((palette.accent() & 0x00ffffff) | 0x26000000),
-                new MiuixUiPrimitives.SquircleDrawable(
+                new SquircleDrawable(
                         palette.control(), palette.border(), dp(13), Math.max(1f, dp(1))),
-                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(13), 0f)));
-        MiuixUiPrimitives.attachSpringPress(btn);
+                new SquircleDrawable(Color.WHITE, 0, dp(13), 0f)));
+        HandheldMotion.attachSpringPress(btn);
         btn.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

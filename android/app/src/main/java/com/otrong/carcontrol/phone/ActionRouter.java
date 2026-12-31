@@ -406,6 +406,7 @@ final class ActionRouter {
     private LockedActionQueue.CancelOutcome cancelFromWear(
             WearTransport.Session session, String token, boolean forceQueueOutcome) {
         confirmations.cancel(session, token);
+        if (app.trip != null && !hasPendingWidgetObservation()) app.trip.stopResources();
         if (liPending != null && session.equals(liPending.session()) && liPending.token().equals(token)) {
             finishLi(liPending, false);
         }
@@ -660,6 +661,7 @@ final class ActionRouter {
     }
 
     void revoke() {
+        if (app.trip != null) app.trip.stopResources();
         resetLi();
         clearLockedContinuationQueue(false);
         confirmations.clearWearable();
@@ -674,6 +676,7 @@ final class ActionRouter {
     }
 
     void onBrandChanged() {
+        if (app.trip != null) app.trip.reset();
         resetLi();
         for (PendingControl pending : inFlight.snapshot()) {
             main.removeCallbacks(pending.timeout);
@@ -1129,6 +1132,7 @@ final class ActionRouter {
     }
 
     private void maybePrewarmShizukuOnPrepare(CarAction action, ControlDirection direction) {
+        app.trip.prepareWear();
         if (!jump.enabled()) return;
         ForegroundLaunchPolicy.ExecutionDecision decision = ForegroundLaunchPolicy.resolveExecution(
                 app.brand, action, direction, confirmations.foregroundLaunchEnabled());
@@ -1317,6 +1321,85 @@ final class ActionRouter {
             return;
         }
         confirmLi(brand, action, selected, LegacyEntry.PHONE_WIDGET, screenReady, result);
+    }
+
+    private boolean rearTriggerScopeActive;
+    private boolean rearTriggerAllowWhileLocked;
+    private boolean rearTriggerDoubleTapVerified;
+    private CarAction lastRearObservedAction;
+    private String lastRearObservedVehicleId = "";
+    private String lastRearObservedLabel = "";
+    private long lastRearObservedElapsedMs;
+
+    void prewarmJumpForRearTap(CarAction action, ControlDirection direction) {
+        maybePrewarmShizukuOnPrepare(action, direction);
+    }
+
+    void confirmRearCockpitOnPhone(
+            BrandConfig brand,
+            CarAction action,
+            String displayLabel,
+            BrandAdapter.Control selected,
+            boolean allowWhileLocked,
+            boolean doubleTapVerified,
+            BooleanSupplier screenReady,
+            GalaxyWidgets.RefreshResult result) {
+        this.rearTriggerScopeActive = true;
+        this.rearTriggerAllowWhileLocked = allowWhileLocked;
+        this.rearTriggerDoubleTapVerified = doubleTapVerified;
+        this.lastRearObservedAction = action;
+        this.lastRearObservedVehicleId = app.activeVehicleId() == null ? "" : app.activeVehicleId();
+        this.lastRearObservedLabel = (displayLabel == null || displayLabel.trim().isEmpty())
+                ? (action == null ? "车控" : action.label)
+                : displayLabel.trim();
+        this.lastRearObservedElapsedMs = SystemClock.elapsedRealtime();
+        try {
+            confirmPhoneCockpitOnPhone(brand, action, selected, screenReady, result);
+        } finally {
+            this.rearTriggerScopeActive = false;
+            this.rearTriggerAllowWhileLocked = false;
+            this.rearTriggerDoubleTapVerified = false;
+        }
+    }
+
+    private void notifyRearObservationIfTracked(
+            CarAction action,
+            String vehicleId,
+            XiaomiRearEnhancementPolicy.ExecutionStage stage,
+            String detail,
+            boolean terminal) {
+        if (lastRearObservedAction == null || action != lastRearObservedAction) return;
+        String safeVeh = vehicleId == null ? "" : vehicleId;
+        if (!lastRearObservedVehicleId.isEmpty() && !safeVeh.isEmpty()
+                && !lastRearObservedVehicleId.equals(safeVeh)) {
+            return;
+        }
+        long ageMs = SystemClock.elapsedRealtime() - lastRearObservedElapsedMs;
+        if (ageMs < 0L || ageMs > 30_000L) {
+            lastRearObservedAction = null;
+            return;
+        }
+        String label = lastRearObservedLabel;
+        if (terminal) {
+            lastRearObservedAction = null;
+        }
+        XiaomiRearCardController rear = app.xiaomiRearCard();
+        if (rear != null) {
+            rear.onExecutionObservationOutcome(stage, label, detail);
+        }
+    }
+
+    private boolean isPrimaryDisplayOffWithRearInteractive() {
+        android.hardware.display.DisplayManager dm =
+                app.getSystemService(android.hardware.display.DisplayManager.class);
+        android.view.Display def = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        boolean primaryOff = def != null && def.getState() == android.view.Display.STATE_OFF;
+        XiaomiRearCardController rear = app.xiaomiRearCard();
+        boolean rearInteractive = rear != null
+                && rear.isRearScreenSupported()
+                && rear.displayHelper().hasHardwareRearDisplay()
+                && rear.displayHelper().isRearDisplayInteractive();
+        return primaryOff && rearInteractive;
     }
 
     void confirmPhoneCockpitOnPhone(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
@@ -2553,18 +2636,35 @@ final class ActionRouter {
                 foregroundLaunch || perActionOfficialConfirm, foregroundWakeAttempt,
                 preReading.motion(), app.activeVehicleId(), preReading.updatedAt());
         boolean deferUntilUnlocked = execDecision.deferUntilUnlocked();
-        if (ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
+        boolean quiet = TripPolicy.quiet(app.trip.enabled(TripPolicy.Feature.QUIET),
+                authorized.entry() == LegacyEntry.WEAR || authorized.entry() == LegacyEntry.MI_HOME,
+                app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked(),
+                deferUntilUnlocked, perActionOfficialConfirm,
+                jump.enabled() && confirmations.foregroundLaunchEnabled());
+        if (quiet || ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
                 deferUntilUnlocked, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
             boolean twoWheel = app.brand.isTwoWheel();
             LockedActionQueue.RiskTier riskTier =
                     LockedActionQueue.classifyRisk(app.brand, action, target.direction());
             String displayActionLabel = resolvedLockscreenActionLabel(action, target);
-            LockedActionQueue.HighRiskMode highRiskMode = confirmations.highRiskLockscreenMode();
+            LockedActionQueue.HighRiskMode userHighRiskMode = confirmations.highRiskLockscreenMode();
+            boolean shizukuRearReady = jump.enabled()
+                    && confirmations.foregroundLaunchEnabled()
+                    && jump.lockedOff()
+                    && jump.readiness() == null;
+            LockedActionQueue.HighRiskMode highRiskMode =
+                    XiaomiRearEnhancementPolicy.resolveEffectiveJumpHighRiskMode(
+                            userHighRiskMode,
+                            rearTriggerScopeActive,
+                            rearTriggerAllowWhileLocked,
+                            rearTriggerDoubleTapVerified,
+                            shizukuRearReady);
             if (LockedActionQueue.shouldBlockInUnlockedOnlyMode(riskTier, highRiskMode, true)) {
                 return new DispatchResult("blocked", LockedActionQueue.unlockedOnlyBlockedHint(displayActionLabel));
             }
             Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
                     app.getPackageManager().getLaunchIntentForPackage(app.brand.packageName));
+            boolean rearOriginForFallback = rearTriggerScopeActive;
             LockedActionQueue.QueuedContinuation slot = enqueueLockedContinuation(
                     app.brand.id,
                     app.activeVehicleId(),
@@ -2578,8 +2678,18 @@ final class ActionRouter {
                     highRiskMode,
                     unnecessaryForegroundLaunch,
                     new QueuedObserveMeta(authorized.entry(), voice, phoneLock, function, exclusive));
-            boolean trying = beginJump(slot, authorized, dispatch, launchIntent);
-            if (!trying) showLockedFallback(slot, launchIntent);
+            boolean trying = beginJump(slot, authorized, dispatch, launchIntent, quiet);
+            if (quiet && !trying) {
+                if (slot != null) {
+                    lockedQueue.cancelIfMatches(slot.id());
+                    clearQueuedObserveMeta(slot.id());
+                    unregisterLockedQueueReceiverAndDismissNotice();
+                }
+                return new DispatchResult("blocked", "无打扰临时屏不可用或需要本人确认，未点按");
+            }
+            if (!trying) {
+                showLockedFallback(slot, launchIntent, rearOriginForFallback);
+            }
             confirmations.clearWearable();
             confirmations.clearMiHome();
             boolean jumpEligibleEntry = authorized.entry() != LegacyEntry.PROXIMITY
@@ -2587,7 +2697,7 @@ final class ActionRouter {
                     && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
                     && LockedActionQueue.jumpEligible(slot);
             String queuedNote = trying
-                    ? "已排队，正在尝试锁屏跳转"
+                    ? (quiet ? "正在准备无打扰临时屏" : "已排队，正在尝试锁屏跳转")
                     : ForegroundLaunchPolicy.lockedFallbackNoteWithShizukuHint(
                             LockedActionQueue.queuedDispatchNoteForLabel(
                                     externalCarApp(), displayActionLabel, riskTier, highRiskMode, unnecessaryForegroundLaunch),
@@ -2648,10 +2758,14 @@ final class ActionRouter {
                 : (backgroundCpuHold ? acquireBackgroundControlCpuWakeLock() : null);
         boolean clicked = false;
         try {
+            app.trip.beforeClick(dispatch.dispatchedWall(), phoneLock == null ? dispatch.targetDirection() : phoneLock,
+                    authorized.entry() == LegacyEntry.PROXIMITY || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
+                            || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY);
             clicked = app.widgets.withJumpCaller(relay, () -> app.widgets.clickAuthorizedControl(
                     action, target, relay == null && authorized.allowStaleLock(),
                     foregroundLaunch || perActionOfficialConfirm));
             if (!clicked) {
+                app.trip.failedClick();
                 boolean forceStopped = app.widgets != null
                         && app.widgets.inspectOfficialPackageState().forceStopped();
                 String blockedReason = forceStopped
@@ -2754,6 +2868,7 @@ final class ActionRouter {
         final QueuedObserveMeta meta;
         final Intent launch;
         BandMessage wearRequest;
+        boolean quiet;
 
         PendingJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget authorized,
                     Dispatch dispatch, Intent launch) {
@@ -2771,7 +2886,9 @@ final class ActionRouter {
                     && app.widgets.boundForJump(authorized.target().cardId())
                     && (authorized.confirmationSource() == null || authorized.confirmationSource().getAsBoolean())
                     && confirmations.foregroundLaunchEnabled()
-                    && confirmations.highRiskLockscreenMode() == slot.highRiskMode()
+                    && (confirmations.highRiskLockscreenMode() == slot.highRiskMode()
+                            || (slot.highRiskMode() == LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK
+                                    && confirmations.highRiskLockscreenMode() != LockedActionQueue.HighRiskMode.UNLOCKED_ONLY))
                     && app.evaluateActiveAntiCrossover().allowRemoteControl()
                     && slot.packageName().equals(app.brand.packageName)
                     && slot.vehicleId().equals(app.activeVehicleId())
@@ -2810,6 +2927,10 @@ final class ActionRouter {
 
         void fallback(String reason, boolean unlocking) {
             if (preparingJump != this) return;
+            if (quiet) {
+                discard("无打扰执行已中止，未点按 · " + reason);
+                return;
+            }
             if (lockedQueue.peek(SystemClock.elapsedRealtime()) != slot || !stillAuthorized()) {
                 discard("授权或排队状态已变化，未发送");
                 return;
@@ -2831,7 +2952,13 @@ final class ActionRouter {
                 onUserUnlockedForQueuedAction(null, slot.id(), false);
                 return;
             }
-            showLockedFallback(slot, launch);
+            notifyRearObservationIfTracked(
+                    slot.action(),
+                    slot.vehicleId(),
+                    XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK,
+                    reason,
+                    true);
+            showLockedFallback(slot, launch, isPrimaryDisplayOffWithRearInteractive());
         }
 
         @Override public void unavailable(String reason) {
@@ -2840,7 +2967,7 @@ final class ActionRouter {
 
         @Override public void visible(JumpRelayActivity relay) {
             if (preparingJump != this) { jump.close(relay); return; }
-            if (!jump.lockedOff()) {
+            if (!jump.controlScreenMatches()) {
                 jump.close(relay);
                 fallback("屏幕状态已变化", false);
                 return;
@@ -2873,7 +3000,7 @@ final class ActionRouter {
                 if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(slot.action())) {
                     jump.record("已点按组件，等待官方组件确认");
                     scheduleSecondTapPending(authorized, wearRequest == null ? "" : wearRequest.token(), started,
-                            () -> jump.owns(relay) && relay.canLaunch() && jump.lockedOff()
+                            () -> jump.owns(relay) && relay.canLaunch() && jump.controlScreenMatches()
                                     && jump.readiness() == null && stillAuthorized(),
                             (state, note) -> complete(state), relay);
                     main.postDelayed(() -> {
@@ -2899,6 +3026,14 @@ final class ActionRouter {
                         slot.appName(), slot.actionLabel(), "", launch, CONTROL_WAIT_MS + 3000L);
             }
             recordAuthorizedDispatch(authorized, new DispatchResult(sent ? state : "unknown", result));
+            notifyRearObservationIfTracked(
+                    slot.action(),
+                    slot.vehicleId(),
+                    (sent && !official)
+                            ? XiaomiRearEnhancementPolicy.ExecutionStage.HANDED_OFF
+                            : XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK,
+                    result,
+                    !sent || official);
             if (meta.voice() != null) app.reportMiHomeControl(meta.voice().title(),
                     "dispatched".equals(state) ? ControlStage.DISPATCHED : ControlStage.UNKNOWN, result);
             reply("dispatched".equals(state) ? state : "unknown", result);
@@ -2906,16 +3041,17 @@ final class ActionRouter {
     }
 
     private boolean beginJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget target,
-                              Dispatch dispatch, Intent launch) {
+                              Dispatch dispatch, Intent launch, boolean quiet) {
         if (!jump.enabled() || !confirmations.foregroundLaunchEnabled()
-                || !LockedActionQueue.jumpEligible(slot) || !jump.lockedOff()) return false;
+                || !LockedActionQueue.jumpEligible(slot) || !(quiet ? jump.quietReady() : jump.lockedOff())) return false;
         // Automatic proximity policies and their existing timing stay untouched.
         if (target.entry() == LegacyEntry.PROXIMITY || target.entry() == LegacyEntry.LYNK_PROXIMITY
                 || target.entry() == LegacyEntry.GENERIC_PROXIMITY) return false;
         PendingJump attempt = new PendingJump(slot, target, dispatch, launch);
-        if (!jump.start(false, attempt)) {
+        attempt.quiet = quiet;
+        if (!jump.start(false, attempt, quiet)) {
             String error = jump.readiness();
-            if (error != null) jump.record(error + "，已转回解锁续跑");
+            if (error != null) jump.record(error + (quiet ? "，未点按" : "，已转回解锁续跑"));
             return false;
         }
         preparingJump = attempt;
@@ -2923,11 +3059,31 @@ final class ActionRouter {
     }
 
     private void showLockedFallback(LockedActionQueue.QueuedContinuation slot, Intent launchIntent) {
+        showLockedFallback(slot, launchIntent, false);
+    }
+
+    private void showLockedFallback(
+            LockedActionQueue.QueuedContinuation slot,
+            Intent launchIntent,
+            boolean rearOrigin) {
         if (slot == null) return;
         postLockedContinuationNotice(slot, launchIntent);
         app.note("已挂入 " + slot.remainingSeconds(SystemClock.elapsedRealtime()) + " 秒解锁续发队列",
                 LockedActionQueue.queuedDispatchNoteForLabel(slot.appName(), slot.actionLabel(),
                         slot.riskTier(), slot.highRiskMode(), slot.canDisableInAuthSettings()), false);
+        android.hardware.display.DisplayManager dm =
+                app.getSystemService(android.hardware.display.DisplayManager.class);
+        android.view.Display def = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        boolean primaryOff = def != null && def.getState() == android.view.Display.STATE_OFF;
+        XiaomiRearCardController rear = app.xiaomiRearCard();
+        boolean rearInteractive = rear != null
+                && rear.isRearScreenSupported()
+                && rear.displayHelper().hasHardwareRearDisplay()
+                && rear.displayHelper().isRearDisplayInteractive();
+        if (XiaomiRearEnhancementPolicy.shouldSuppressFrontScreenWakeOnLockedFallback(
+                rearOrigin, primaryOff, rearInteractive)) {
+            return;
+        }
         PowerManager.WakeLock relayWakeLock = acquireForegroundWakeLock();
         try {
             tryLaunchLockscreenRelay(slot.id());
@@ -2948,7 +3104,7 @@ final class ActionRouter {
         }
         ControlAuthorizationPrompt.Target original = app.authorizationTarget();
         main.postDelayed(() -> {
-            if (!jump.owns(relay) || !jump.lockedOff() || !relay.canLaunch()
+            if (!jump.owns(relay) || !jump.controlScreenMatches() || !relay.canLaunch()
                     || !original.equals(app.authorizationTarget()) || !app.isArmed()
                     || original.card() == null || app.widgets == null || !app.widgets.boundForJump(original.card().id)
                     || !app.evaluateActiveAntiCrossover().allowRemoteControl()
@@ -3136,6 +3292,7 @@ final class ActionRouter {
         long nowElapsed = SystemClock.elapsedRealtime();
         if (preparingJump != null && (expectedSlotId <= 0 || preparingJump.slot.id() == expectedSlotId)) {
             if (app.widgets != null && app.widgets.isKeyguardLocked()) return false;
+            if (preparingJump.quiet) return false;
             preparingJump.fallback("手机已解锁", true);
         }
         LockedActionQueue.PollOutcome outcome = lockedQueue.pollOnUnlock(
@@ -4093,6 +4250,12 @@ final class ActionRouter {
                 && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
                 && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED;
         completeControlMicroTrace(pending, confirming, effectiveWidgetUpdated, effectiveTimedOut);
+        if (pending.clicked && !confirming) {
+            app.trip.result(finished.vehicleId(), finished.dispatchedWall(),
+                    !effectiveTimedOut && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE,
+                    !pending.observedOfficialFailure.isEmpty(),
+                    finished.phoneLockDirection() != null ? finished.phoneLockDirection() : finished.targetDirection());
+        }
         if (!confirming || pending.confirmationSubmitted || pending.sharedConfirmation) {
             pending.receipt.finish(ControlReceipts.outcomeForVerdict(
                     confirming,
@@ -4101,6 +4264,41 @@ final class ActionRouter {
                     pending.unifiedVerdict,
                     effectiveWidgetUpdated,
                     effectiveTimedOut));
+        }
+        if (finished.entry() == LegacyEntry.PHONE_WIDGET && pending.clicked) {
+            if (!pending.observedOfficialFailure.isEmpty()) {
+                notifyRearObservationIfTracked(
+                        finished.action(),
+                        finished.vehicleId(),
+                        XiaomiRearEnhancementPolicy.ExecutionStage.FAILED,
+                        pending.observedOfficialFailure,
+                        true);
+            } else if (confirming && !pending.confirmationSubmitted) {
+                notifyRearObservationIfTracked(
+                        finished.action(),
+                        finished.vehicleId(),
+                        XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK,
+                        "请翻转手机确认",
+                        true);
+            } else if (!effectiveTimedOut
+                    && (pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
+                            || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                            || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED
+                            || effectiveWidgetUpdated)) {
+                notifyRearObservationIfTracked(
+                        finished.action(),
+                        finished.vehicleId(),
+                        XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED,
+                        "",
+                        true);
+            } else if (effectiveTimedOut) {
+                notifyRearObservationIfTracked(
+                        finished.action(),
+                        finished.vehicleId(),
+                        XiaomiRearEnhancementPolicy.ExecutionStage.TIMEOUT_UNVERIFIED,
+                        "",
+                        true);
+            }
         }
         if (finished.entry() == LegacyEntry.PROXIMITY && pending.clicked && !confirming && widgetUpdated
                 && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
@@ -5101,11 +5299,14 @@ final class ActionRouter {
                 null);
     }
 
-    void refresh(GalaxyWidgets.RefreshResult result) {
-        boolean proximityActive = (app.loadedCarKey() != null && app.loadedCarKey().running())
+    private boolean proximityActiveForRefresh() {
+        return (app.loadedCarKey() != null && app.loadedCarKey().running())
                 || (app.lynkKey != null && app.lynkKey.run() != null)
                 || (app.genericKey != null && app.genericKey.run() != null);
-        refreshInternal(false, proximityActive, (state, note, evidence) -> result.accept(state, note));
+    }
+
+    void refresh(GalaxyWidgets.RefreshResult result) {
+        refreshInternal(false, proximityActiveForRefresh(), (state, note, evidence) -> result.accept(state, note));
     }
 
     void refreshWithEvidence(GalaxyWidgets.DetailedRefreshResult result) {
@@ -5124,6 +5325,12 @@ final class ActionRouter {
             result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
+        app.trip.refresh(result,
+                wrapped -> dispatchTripRefresh(userInitiatedForeground, proximityRefresh, wrapped));
+    }
+
+    private void dispatchTripRefresh(boolean userInitiatedForeground, boolean proximityRefresh,
+                                     GalaxyWidgets.DetailedRefreshResult result) {
         PowerManager.WakeLock refreshWakeLock = acquireScreenOffRefreshWakeLock();
         if (refreshWakeLock == null) {
             app.widgets.refreshWithEvidence(result, userInitiatedForeground, proximityRefresh);

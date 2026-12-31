@@ -28,7 +28,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -48,6 +47,10 @@ import android.window.OnBackInvokedDispatcher;
 import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.AnchoredGlassBarHost;
+import com.otrong.carcontrol.handheld.BackdropBlurView;
+import com.otrong.carcontrol.handheld.BottomNavScrollHideTracker;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import org.json.JSONException;
 
@@ -208,8 +211,8 @@ public final class MainActivity extends Activity {
     private final ThemeDialogs dialogs = new ThemeDialogs(this, themeStyles);
     private FrameLayout homeRoot;
     private FrameLayout sceneLayer;
-    private MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
-    private MiuixUiPrimitives.BackdropBlurView headerBlurView;
+    private AnchoredGlassBarHost headerGlassHost;
+    private BackdropBlurView headerBlurView;
     private View headerTintView;
     private ImageView homeBackdrop;
     private View homeFade;
@@ -437,13 +440,14 @@ public final class MainActivity extends Activity {
             @Override public String keepAliveReminderSubtitle() { return currentKeepAliveReminderSubtitle(); }
             @Override public void openKeepAliveReminderManager() { showKeepAliveHealthSheet(true); }
             @Override public void reopenOnboardingChecklist() {
-                setSettingsOpen(false);
-                selectHomeTab(HomeLayoutMode.Tab.COCKPIT, true);
-                if (onboardingSection != null) {
-                    onboardingSection.reopenFromSettings();
-                    updateScreen();
-                    if (homeScroll != null) homeScroll.post(() -> homeScroll.smoothScrollTo(0, 0));
-                }
+                reopenOnboardingChecklistToHome();
+            }
+            @Override public void openShizukuSettings() {
+                new TripSettings(MainActivity.this, app, dialogs, ui).show(
+                        null, null, () -> {
+                            updateScreen();
+                            if (settingsOpen) settingsController.updateSettingsSummary();
+                        });
             }
             @Override public void openRuntimeLogs() {
                 setSettingsOpen(false);
@@ -1052,8 +1056,8 @@ public final class MainActivity extends Activity {
         });
 
         // Overlapping Pinned MIUIX Frosted-Glass Header Bar strictly anchored to headerColumn height
-        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(this);
-        headerBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(16), 0f);
+        headerGlassHost = new AnchoredGlassBarHost(this);
+        headerBlurView = new BackdropBlurView(this, dp(16), 0f);
         headerBlurView.setSourceView(sceneLayer);
         headerBlurView.setBlurEnabled(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
         headerBlurView.setAlpha(0f);
@@ -1090,7 +1094,7 @@ public final class MainActivity extends Activity {
         vehicleNameText.setContentDescription(
                 TopHeaderAndCarAudioPolicy.formatTopGarageCapsuleAccessibilityLabel(
                         app.needsBrandSelection(), app.brand.name, app.vehicleName(), app.boundVehicles().size()));
-        MiuixUiPrimitives.attachSpringPress(vehicleNameText);
+        HandheldMotion.attachSpringPress(vehicleNameText);
         vehicleNameText.setOnClickListener(v -> {
             if (TopHeaderAndCarAudioPolicy.resolveTopCapsuleTarget(app.needsBrandSelection())
                     == TopHeaderAndCarAudioPolicy.TopCapsuleTarget.BRAND_CENTER) {
@@ -1140,7 +1144,7 @@ public final class MainActivity extends Activity {
         keepAliveBadgeLp.setMarginStart(dp(5));
         headerKeepAliveCapsule.addView(headerKeepAliveBadgeText, keepAliveBadgeLp);
 
-        MiuixUiPrimitives.attachSpringPress(headerKeepAliveCapsule);
+        HandheldMotion.attachSpringPress(headerKeepAliveCapsule);
         headerKeepAliveCapsule.setOnClickListener(v -> showKeepAliveHealthSheet());
         LinearLayout.LayoutParams healthBounds = new LinearLayout.LayoutParams(
                 -2, dp(TopHeaderAndCarAudioPolicy.HEADER_NOTIFICATION_HEIGHT_DP));
@@ -1345,7 +1349,7 @@ public final class MainActivity extends Activity {
         departureCard.setVisibility(View.GONE);
         departureCard.setOnClickListener(view -> showDepartureGuard());
         ui.bindSurface(departureCard, PhoneUiKit.PANEL, 16);
-        MiuixUiPrimitives.attachSpringPress(departureCard);
+        HandheldMotion.attachSpringPress(departureCard);
         add(screen, departureCard, 8);
 
         officialUpgradeBanner = text("", 13, INK, true);
@@ -1370,7 +1374,7 @@ public final class MainActivity extends Activity {
         parkingCardHost.setOnClickListener(view -> startActivity(new Intent(this, ParkingActivity.class)
                 .putExtra("owner", app.activeVehicleId())));
         ui.bindSurface(parkingCardHost, PhoneUiKit.PANEL, 22);
-        MiuixUiPrimitives.attachSpringPress(parkingCardHost);
+        HandheldMotion.attachSpringPress(parkingCardHost);
 
         ImageView parkingIcon = buildCardHeaderAccentIcon(R.drawable.ic_ledger_parking);
         parkingCardHost.addView(parkingIcon, new LinearLayout.LayoutParams(dp(21), dp(21)));
@@ -1402,7 +1406,7 @@ public final class MainActivity extends Activity {
         recentControlsHost.setFocusable(true);
         recentControlsHost.setOnClickListener(view -> showRecentControls());
         ui.bindSurface(recentControlsHost, PhoneUiKit.PANEL, 22);
-        MiuixUiPrimitives.attachSpringPress(recentControlsHost);
+        HandheldMotion.attachSpringPress(recentControlsHost);
 
         ImageView recentIcon = buildCardHeaderAccentIcon(R.drawable.ic_auth_shield);
         recentControlsHost.addView(recentIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
@@ -1919,7 +1923,7 @@ public final class MainActivity extends Activity {
             activeScrollY = cockpitY;
         }
 
-        float fraction = MiuixUiPrimitives.headerCollapseFraction(activeScrollY, Math.max(1, dp(56)));
+        float fraction = HandheldMotion.headerCollapseFraction(activeScrollY, Math.max(1, dp(56)));
         boolean showChrome = fraction > 0.005f;
         boolean glass = ui.isGlassEffectEnabled();
         boolean photoScrim = ui.isPhotoScrimActive();
@@ -1938,7 +1942,7 @@ public final class MainActivity extends Activity {
                 activeHeaderPalette, photoScrim, glass, fraction);
 
         if (vehicleNameText != null) {
-            float scale = MiuixUiPrimitives.headerTitleScale(fraction);
+            float scale = HandheldMotion.headerTitleScale(fraction);
             vehicleNameText.setPivotX(vehicleNameText.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
                     ? vehicleNameText.getWidth() : 0f);
             vehicleNameText.setPivotY(vehicleNameText.getHeight() > 0 ? vehicleNameText.getHeight() / 2f : dp(20));
@@ -2120,10 +2124,7 @@ public final class MainActivity extends Activity {
             toast("当前后台运行与权限状态全部正常");
             return;
         }
-        if (fromSettings && !initialSummary.hasAnyDetectedIssues() && initialSavedIgnored.isEmpty()) {
-            toast("当前后台运行与权限状态全部正常，无已忽略提醒");
-            return;
-        }
+
 
         ScrollView sheetScroll = new ScrollView(dialogs.context());
         sheetScroll.setVerticalScrollBarEnabled(false);
@@ -2221,6 +2222,10 @@ public final class MainActivity extends Activity {
                     ui.add(card, actions, 9);
                     ui.add(box, card, i == 0 ? 12 : 8);
                 }
+            } else if (fromSettings && current.ignoredIssues().isEmpty() && savedIgnored.isEmpty()) {
+                ui.add(box, ui.text(
+                        "当前没有待处理的后台运行提醒。可在下方随时核对省电策略、通知监听与系统权限：",
+                        13, MUTED, false), 0);
             } else {
                 ui.add(box, ui.text(
                         "当前没有待处理的顶栏提醒。下方为已忽略项目，可随时恢复提醒：",
@@ -2284,12 +2289,8 @@ public final class MainActivity extends Activity {
                 Button clearRulesBtn = ui.button("清空规则", () -> {
                     TopHeaderAndCarAudioPolicy.clearAllIgnoredReminders(homeDisplay);
                     syncReminderUiAfterIgnoreChange();
-                    if (fromSettings && computeKeepAliveHealthSummary().issues().isEmpty()) {
-                        if (holder[0] != null) holder[0].dismiss();
-                        toast("已清空历史忽略规则");
-                    } else {
-                        renderSheet[0].run();
-                    }
+                    toast("已清空历史忽略规则");
+                    renderSheet[0].run();
                 }, true);
                 clearRulesBtn.setSingleLine(true);
                 clearRulesBtn.setTextSize(12f);
@@ -2301,6 +2302,53 @@ public final class MainActivity extends Activity {
                 ruleCard.addView(clearRulesBtn, clearLp);
                 ui.add(box, ruleCard, 12);
             }
+
+            if (fromSettings) {
+                ui.add(box, ui.text("权限与后台快捷设置", 13, MUTED, true), 16);
+                boolean exempt = VendorKeepAlive.isIgnoringBatteryOptimizations(this);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "省电策略与自启动",
+                        SettingsPageController.formatBatteryGuideSubtitle(
+                                exempt, rom, app.activeReclaimBanner()),
+                        "去设置",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            runtimeLogs.showBatteryGuide();
+                        },
+                        8);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "通知监听与受限解锁",
+                        SettingsPageController.notificationAccessSubtitle(
+                                MiHomeNotificationListener.hasAccess(this)),
+                        "查看",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            runtimeLogs.showNotificationKeepAliveGuide();
+                        },
+                        8);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "应用权限与系统信息",
+                        "前往系统设置管理蓝牙、位置与通知权限",
+                        "打开",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            VendorKeepAlive.openApplicationDetails(this, this::toast);
+                        },
+                        8);
+                appendKeepAliveHubToolCard(
+                        box,
+                        "新手激活与权限自检向导",
+                        "返回首页重新展开激活与权限自检清单",
+                        "展开",
+                        () -> {
+                            if (holder[0] != null) holder[0].dismiss();
+                            reopenOnboardingChecklistToHome();
+                        },
+                        8);
+            }
         };
 
         renderSheet[0].run();
@@ -2308,6 +2356,9 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("后台运行与权限提醒")
                 .setView(sheetScroll);
+        if (fromSettings) {
+            builder.setTitle(SettingsPageController.KEEP_ALIVE_HUB_ROW_TITLE);
+        }
         if (!initialSummary.issues().isEmpty()) {
             builder.setNeutralButton("全部忽略", (d, w) -> {
                 TopHeaderAndCarAudioPolicy.ignoreAllReminders(
@@ -2327,6 +2378,42 @@ public final class MainActivity extends Activity {
         }
         builder.setNegativeButton(fromSettings ? "完成" : "关闭", null);
         holder[0] = builder.show();
+    }
+
+    private void appendKeepAliveHubToolCard(LinearLayout parent,
+                                            String title,
+                                            String subtitle,
+                                            String actionLabel,
+                                            Runnable action,
+                                            int topDp) {
+        LinearLayout rowCard = ui.row();
+        rowCard.setGravity(Gravity.CENTER_VERTICAL);
+        rowCard.setPadding(dp(13), dp(11), dp(12), dp(11));
+        ui.bindSurface(rowCard, PhoneUiKit.CONTROL, 15);
+
+        LinearLayout copy = ui.column();
+        ui.add(copy, ui.text(title, 14, INK, true), 0);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            ui.add(copy, ui.text(subtitle, 12, MUTED, false), 2);
+        }
+        rowCard.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView pill = ui.actionCapsule(actionLabel, action);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
+        pillLp.setMarginStart(dp(8));
+        rowCard.addView(pill, pillLp);
+        rowCard.setOnClickListener(v -> action.run());
+        ui.add(parent, rowCard, topDp);
+    }
+
+    private void reopenOnboardingChecklistToHome() {
+        setSettingsOpen(false);
+        selectHomeTab(HomeLayoutMode.Tab.COCKPIT, true);
+        if (onboardingSection != null) {
+            onboardingSection.reopenFromSettings();
+            updateScreen();
+            if (homeScroll != null) homeScroll.post(() -> homeScroll.smoothScrollTo(0, 0));
+        }
     }
 
     private void addHomeFeature(HomeFeature feature, View card) {
@@ -3087,8 +3174,8 @@ public final class MainActivity extends Activity {
             add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与无感钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（无感钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
                     13, MUTED, false), 2);
         }
-        Switch jumpToggle = null;
         Switch foregroundLaunch = null;
+        Runnable[] syncOverlayRef = new Runnable[1];
         if (app.brand.controls != null) {
             LinearLayout launchRow = row();
             launchRow.addView(text("允许跳转官方 App 执行", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
@@ -3106,101 +3193,45 @@ public final class MainActivity extends Activity {
             Button overlayButton = button("去开启悬浮窗 / 后台弹出界面权限",
                     () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
             add(fields, overlayButton, 6);
-            ShizukuJump jump = app.actions.jump;
-            LinearLayout jumpRow = row();
-            String jumpTitle = "Shizuku 增强模式（试用）";
-            jumpRow.addView(text(jumpTitle, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-            jumpToggle = addConfirmationSwitch(jumpRow, jumpTitle, jump.enabled(), switchWidth);
-            add(fields, jumpRow, 12);
-            add(fields, text("锁屏息屏时用临时屏幕尝试跳转，适用于已授权动作。直控无需开启。"
-                    + "保留原有确认，官方验证需本人完成。不保存密码。切屏可能使官方 App 重启。"
-                    + "Shizuku 调试权限较大，可随时关闭增强并在 Shizuku 撤销授权。",
-                    13, MUTED, false), 4);
             Switch launchToggleRef = foregroundLaunch;
-            Switch jumpToggleRef = jumpToggle;
             boolean brandRequiresJump = app.brand.controls.foregroundLaunch()
                     || app.brand.controls.hasActionLevelForegroundRules();
-            TextView jumpStatus = text(
-                    jump.status(launchToggleRef.isChecked(), jumpToggleRef.isChecked(), brandRequiresJump, app.brand.appName),
-                    13, MUTED, false);
-            Runnable refreshJumpStatus = () -> jumpStatus.setText(
-                    jump.status(launchToggleRef.isChecked(), jumpToggleRef.isChecked(), brandRequiresJump, app.brand.appName));
-            jumpStatus.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
-                if (focused && jumpStatus.isAttachedToWindow()) refreshJumpStatus.run();
-            });
-            add(fields, jumpStatus, 6);
-            add(fields, button("检查环境（不发送车控）", () -> {
-                if (jump.readiness() != null) {
-                    jump.request(this, this::toast);
-                    refreshJumpStatus.run();
-                    return;
-                }
-                if (!jump.enabled() || !app.actions.confirmations.foregroundLaunchEnabled()) {
-                    toast("Shizuku 已就绪，请勾选「允许跳转官方 App 执行」与「Shizuku 增强模式」并点击保存后再测临时屏幕");
-                    refreshJumpStatus.run();
-                    return;
-                }
-                jumpStatus.setText("正在检查临时屏幕…");
-                jump.check(message -> { refreshJumpStatus.run(); toast(message); });
-            }), 4);
-            String targetOfficialName = (app.brand.appName == null || app.brand.appName.isBlank())
-                    ? "官方车控 App" : app.brand.appName;
-            Button hostJumpPermButton = button("设置「口袋车控」锁屏显示 / 后台弹出权限",
-                    () -> JumpPermissionInspector.openHostJumpPermissionSettings(this, this::toast));
-            add(fields, hostJumpPermButton, 4);
-            Button targetJumpPermButton = !app.brand.packageName.isBlank()
-                    ? button("设置「" + targetOfficialName + "」锁屏显示 / 后台弹出权限",
-                            () -> JumpPermissionInspector.openTargetJumpPermissionSettings(
-                                    this, app.brand.packageName, targetOfficialName, this::toast))
-                    : null;
-            if (targetJumpPermButton != null) {
-                add(fields, targetJumpPermButton, 4);
-            }
-            add(fields, button("查看 Shizuku 安装与使用指南", () -> {
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE))); }
-                catch (RuntimeException unavailable) { toast("请在口袋车控官网查看使用指南"); }
-            }), 4);
             Runnable syncOverlayRow = () -> {
-                boolean relevant = brandRequiresJump || launchToggleRef.isChecked();
-                boolean jumpPermRelevant = relevant || jumpToggleRef.isChecked();
+                boolean relevant = brandRequiresJump || launchToggleRef.isChecked() || app.actions.jump.enabled();
                 boolean grantedNow = ForegroundLaunchPolicy.canDrawOverlays(this);
                 overlayStatus.setText(ForegroundLaunchPolicy.overlayPermissionStatusCopy(grantedNow, app.brand.appName));
                 overlayStatus.setVisibility(relevant ? View.VISIBLE : View.GONE);
                 overlayButton.setVisibility(relevant && !grantedNow ? View.VISIBLE : View.GONE);
-                hostJumpPermButton.setVisibility(jumpPermRelevant ? View.VISIBLE : View.GONE);
-                if (targetJumpPermButton != null) {
-                    targetJumpPermButton.setVisibility(jumpPermRelevant ? View.VISIBLE : View.GONE);
-                }
             };
+            syncOverlayRef[0] = syncOverlayRow;
             syncOverlayRow.run();
-            foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                syncOverlayRow.run();
-                refreshJumpStatus.run();
-            });
-            jumpToggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                syncOverlayRow.run();
-                refreshJumpStatus.run();
-                if (ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(
-                        isChecked, launchToggleRef.isChecked())) {
-                    dialogs.builder()
-                            .setTitle(ForegroundLaunchPolicy.jumpForegroundLinkagePromptTitle())
-                            .setMessage(ForegroundLaunchPolicy.jumpForegroundLinkagePromptMessage(
-                                    brandRequiresJump, app.brand.appName, jump.prereqSnapshot()))
-                            .setPositiveButton("同步勾选", (d, w) -> {
-                                launchToggleRef.setChecked(true);
-                                refreshJumpStatus.run();
-                            })
-                            .setNegativeButton("暂不开启", (d, w) -> {
-                                jumpToggleRef.setChecked(false);
-                                refreshJumpStatus.run();
-                            })
-                            .setOnCancelListener(d -> {
-                                jumpToggleRef.setChecked(false);
-                                refreshJumpStatus.run();
-                            })
-                            .show();
-                }
-            });
+            foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> syncOverlayRow.run());
+        }
+
+        Switch finalForegroundLaunch = foregroundLaunch;
+        TextView[] shizukuRowSummaryRef = new TextView[1];
+        shizukuRowSummaryRef[0] = ui.addSettingsRow(
+                fields,
+                TripSettings.DIALOG_TITLE,
+                TripSettings.currentSummary(app),
+                () -> new TripSettings(this, app, dialogs, ui).show(
+                        finalForegroundLaunch == null
+                                ? app.actions.confirmations::foregroundLaunchEnabled
+                                : finalForegroundLaunch::isChecked,
+                        enabled -> {
+                            if (finalForegroundLaunch != null && Boolean.TRUE.equals(enabled)) {
+                                finalForegroundLaunch.setChecked(true);
+                            }
+                        },
+                        () -> {
+                            if (shizukuRowSummaryRef[0] != null) {
+                                shizukuRowSummaryRef[0].setText(TripSettings.currentSummary(app));
+                            }
+                            if (syncOverlayRef[0] != null) syncOverlayRef[0].run();
+                            updateScreen();
+                        }));
+
+        if (app.brand.controls != null) {
             Button lockscreenSelfTestBtn = button("锁屏预期、双主体权限与 15 秒接力自测",
                     () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
                             this, app, dialogs, ui,
@@ -3209,8 +3240,6 @@ public final class MainActivity extends Activity {
         }
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
-        Switch finalForegroundLaunch = foregroundLaunch;
-        Switch finalJumpToggle = jumpToggle;
         android.app.AlertDialog[] dialogRef = new android.app.AlertDialog[1];
         Button seamlessAll = button("一键设为无感直控（免二次确认 / 免强制刷新）", () -> {
             for (ConfirmationDraft draft : drafts) {
@@ -3228,7 +3257,7 @@ public final class MainActivity extends Activity {
                 finalForegroundLaunch.setChecked(false);
             }
             saveConfirmationSettings(
-                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch, null);
+                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
             updateScreen();
             if (dialogRef[0] != null) dialogRef[0].dismiss();
             toast("已设为无感直控并立即生效");
@@ -3250,7 +3279,7 @@ public final class MainActivity extends Activity {
                 13, MUTED, false), 4);
         dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
-                        drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch, finalJumpToggle)).show();
+                        drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
     }
 
     private String confirmationLabel(CarAction action, BrandAdapter.Control control) {
@@ -3288,7 +3317,7 @@ public final class MainActivity extends Activity {
                                      Switch wearable, Switch voice, Switch automation) {}
 
     private void saveConfirmationSettings(List<ConfirmationDraft> drafts, Switch strictRefresh,
-                                          Switch switchStateCheck, Switch foregroundLaunch, Switch jumpToggle) {
+                                          Switch switchStateCheck, Switch foregroundLaunch) {
         List<ConfirmationCoordinator.Change> changes = new ArrayList<>();
         boolean enabledVoice = false;
         for (ConfirmationDraft draft : drafts) {
@@ -3306,11 +3335,12 @@ public final class MainActivity extends Activity {
         boolean launchChanged = foregroundLaunch != null
                 && app.actions.confirmations.setForegroundLaunchEnabled(foregroundLaunch.isChecked());
         boolean saved = app.actions.confirmations.saveConfirmationSettings(changes);
-        if (saved && jumpToggle != null && app.actions.jump.enabled() != jumpToggle.isChecked()) {
-            app.actions.jump.enable(jumpToggle.isChecked());
-            if (jumpToggle.isChecked()) app.actions.jump.request(this, this::toast);
+        if (saved && foregroundLaunch != null && !foregroundLaunch.isChecked()
+                && app.trip.enabled(TripPolicy.Feature.QUIET)) {
+            app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.QUIET.name()), false).apply();
+            app.trip.reload();
         }
-        if (saved && jumpToggle != null && jumpToggle.isChecked()
+        if (saved && app.actions.jump.enabled()
                 && foregroundLaunch != null && !foregroundLaunch.isChecked()) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         }
@@ -4354,7 +4384,7 @@ public final class MainActivity extends Activity {
         pill.setStateListAnimator(null);
         pill.setElevation(0f);
         themeStyles.bind(pill, (target, palette) -> applyAuthMasterPillStyle((Button) target, palette));
-        MiuixUiPrimitives.attachSpringPress(pill);
+        HandheldMotion.attachSpringPress(pill);
         return pill;
     }
 

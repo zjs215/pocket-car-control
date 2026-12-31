@@ -54,6 +54,40 @@ function splitPerimeterChain(pct, lengths) {
   return out
 }
 
+export function resolveCapsuleStadiumSpanPx(screenWidth) {
+  const sw = typeof screenWidth === 'number' && isFinite(screenWidth) && screenWidth > 0 ? Math.round(screenWidth) : 0
+  if (sw <= 0) return 322
+  const cands = [322, 324, 320]
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i]
+    const rnd = Math.round((c * sw) / 336)
+    const flr = Math.floor((c * sw) / 336)
+    if (rnd % 2 === 0 && flr % 2 === 0) return c
+  }
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i]
+    if (Math.round((c * sw) / 336) % 2 === 0) return c
+  }
+  return 322
+}
+
+export function resolveRectCornerDiameterPx(screenWidth) {
+  const sw = typeof screenWidth === 'number' && isFinite(screenWidth) && screenWidth > 0 ? Math.round(screenWidth) : 0
+  if (sw <= 0) return 88
+  const cands = [88, 84, 86]
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i]
+    const rnd = Math.round((c * sw) / 336)
+    const flr = Math.floor((c * sw) / 336)
+    if (rnd % 2 === 0 && flr % 2 === 0) return c
+  }
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i]
+    if (Math.round((c * sw) / 336) % 2 === 0) return c
+  }
+  return 88
+}
+
 export function computePerimeterRingSegments(options) {
   const opts = options || {}
   const stadium = !!opts.stadium
@@ -66,12 +100,14 @@ export function computePerimeterRingSegments(options) {
   const primaryFillClass = opts.primaryFillClass || 'sb-fill-ev'
   const rightFillClass = isDual ? (opts.secondaryFillClass || 'sb-fill-fuel') : primaryFillClass
 
+  const capSpanPx = stadium ? resolveCapsuleStadiumSpanPx(opts.screenWidth) : 322
+  const cornerDiamPx = stadium ? 88 : resolveRectCornerDiameterPx(opts.screenWidth)
   let topHalfLen
   let cornerLen
   let sideLen
   let botHalfLen
   if (stadium) {
-    const r = 162
+    const r = capSpanPx * 0.5
     const quadDeg = isDual ? 76 : 90
     topHalfLen = 0
     botHalfLen = 0
@@ -80,7 +116,9 @@ export function computePerimeterRingSegments(options) {
   } else {
     const boxW = typeof opts.boxW === 'number' && opts.boxW > 80 ? opts.boxW : 324
     const boxH = typeof opts.boxH === 'number' && opts.boxH > 80 ? opts.boxH : 440
-    const r = typeof opts.cornerR === 'number' && opts.cornerR > 8 ? opts.cornerR : 44
+    const r = (typeof opts.screenWidth === 'number' && opts.screenWidth > 0)
+      ? (cornerDiamPx * 0.5)
+      : (typeof opts.cornerR === 'number' && opts.cornerR > 8 ? opts.cornerR : 44)
     const halfSpan = Math.max(12, (boxW * 0.5) - r - (isDual ? 8 : 0))
     topHalfLen = halfSpan
     botHalfLen = halfSpan
@@ -151,6 +189,15 @@ export function computePerimeterRingSegments(options) {
     isStadium: stadium,
     hasHorizBars: !stadium,
     isDual: isDual,
+    capSpanPx: capSpanPx,
+    capDomeSizeClass: capSpanPx === 324 ? ' sb-cap-dome-324' : (capSpanPx === 320 ? ' sb-cap-dome-320' : ''),
+    capArcSizeClass: capSpanPx === 324 ? ' sb-parc-cap-324' : (capSpanPx === 320 ? ' sb-parc-cap-320' : ''),
+    capVbarsSizeClass: capSpanPx === 324 ? ' sb-cap-vbars-324' : (capSpanPx === 320 ? ' sb-cap-vbars-320' : ''),
+    cornerDiamPx: cornerDiamPx,
+    rectCornersRowSizeClass: cornerDiamPx === 84 ? ' sb-corners-row-84' : (cornerDiamPx === 86 ? ' sb-corners-row-86' : ''),
+    rectArcSizeClass: cornerDiamPx === 84 ? ' sb-parc-84' : (cornerDiamPx === 86 ? ' sb-parc-86' : ''),
+    rectHbarsPadClass: cornerDiamPx === 84 ? ' sb-hbars-pad-84' : (cornerDiamPx === 86 ? ' sb-hbars-pad-86' : ''),
+    rectVbarsPadClass: cornerDiamPx === 84 ? ' sb-vbars-pad-84' : (cornerDiamPx === 86 ? ' sb-vbars-pad-86' : ''),
     halfBarWidthClass: isDual ? 'sb-perim-half-dual' : 'sb-perim-half-full',
     topRightDirClass: isDual ? 'sb-perim-hbar-end' : 'sb-perim-hbar-start',
     bottomRightDirClass: isDual ? 'sb-perim-hbar-start' : 'sb-perim-hbar-end',
@@ -558,6 +605,7 @@ export function resolveVelaSquareBandSpec(options) {
     ? computePerimeterRingSegments({
       stadium: isCapsule,
       isDual: isDualChannel,
+      screenWidth: opts.screenWidth,
       boxW: 324,
       boxH: isSquare ? 390 : 468,
       cornerR: 44,

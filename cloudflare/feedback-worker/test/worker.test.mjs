@@ -29,6 +29,7 @@ class FakeD1 {
     this.dailyQuota = new Map();
     this.usedChallenges = new Map();
     this.syncState = new Map();
+    this.ephemeralCarBlobs = new Map();
   }
 
   prepare(sql) {
@@ -51,6 +52,36 @@ class FakeD1 {
             }
           }
           return { success: true, meta: { changes } };
+        }
+        if (s.startsWith("DELETE FROM ephemeral_car_blobs WHERE expires_at <=")) {
+          const cutoff = this._args[0];
+          let changes = 0;
+          for (const [k, v] of db.ephemeralCarBlobs.entries()) {
+            if (v.expires_at <= cutoff) {
+              db.ephemeralCarBlobs.delete(k);
+              changes++;
+            }
+          }
+          return { success: true, meta: { changes } };
+        }
+        if (s.startsWith("DELETE FROM ephemeral_car_blobs WHERE blob_id = ?1")) {
+          const [blobId] = this._args;
+          const existed = db.ephemeralCarBlobs.delete(blobId);
+          return { success: true, meta: { changes: existed ? 1 : 0 } };
+        }
+        if (s.startsWith("INSERT INTO ephemeral_car_blobs")) {
+          const [blob_id, read_token_hash, payload_b64, byte_length, ip_day_hash, expires_at, created_at] = this._args;
+          if (db.ephemeralCarBlobs.has(blob_id)) throw new Error("UNIQUE constraint failed");
+          db.ephemeralCarBlobs.set(blob_id, {
+            blob_id,
+            read_token_hash,
+            payload_b64,
+            byte_length,
+            ip_day_hash,
+            expires_at,
+            created_at,
+          });
+          return { success: true, meta: { changes: 1 } };
         }
         if (s.startsWith("INSERT INTO used_challenges")) {
           const [id, exp] = this._args;
@@ -201,6 +232,21 @@ class FakeD1 {
         }
         if (s.startsWith("SELECT updated_at FROM sync_state")) {
           return db.syncState.get("opportunistic_reply_sync") || null;
+        }
+        if (s.includes("FROM ephemeral_car_blobs WHERE ip_day_hash = ?1")) {
+          const [ipHash, hourCutoff] = this._args;
+          let dayTotal = 0;
+          let hourTotal = 0;
+          for (const item of db.ephemeralCarBlobs.values()) {
+            if (item.ip_day_hash === ipHash) {
+              dayTotal++;
+              if (item.created_at >= hourCutoff) hourTotal++;
+            }
+          }
+          return { day_total: dayTotal, hour_total: hourTotal };
+        }
+        if (s.includes("FROM ephemeral_car_blobs WHERE blob_id = ?1")) {
+          return db.ephemeralCarBlobs.get(this._args[0]) || null;
         }
         if (s.startsWith("SELECT COUNT(*) AS day_total")) {
           const [day, ipHash, hourCutoff] = this._args;
@@ -1982,3 +2028,111 @@ test("Agent read-only API zero-write rate limiting: per-IP window & Cloudflare R
   assert.equal(db.syncState.size, 0);
 });
 
+test("Ephemeral E2EE car-image mailbox: PoW upload, atomic delete-on-read, bad token guard, 90s TTL & zero feedback quota impact", async () => {
+  const db = new FakeD1();
+  const env = baseEnv(db, { EPHEMERAL_CAR_TTL_SEC: "90" });
+  const clientIp = "198.51.100.42";
+
+  const chResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/v1/challenge", {
+      headers: { "X-PCC-Client": "android-v1", "cf-connecting-ip": clientIp },
+    }),
+    env,
+    {}
+  );
+  assert.equal(chResp.status, 200);
+  const { challenge, difficulty } = await chResp.json();
+  const nonce = await solvePow(challenge, difficulty);
+
+  const cipherText = "UENDMQ" + "A".repeat(256) + "-_" + "9".repeat(64);
+  const upResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/v1/ephemeral-car", {
+      method: "POST",
+      headers: {
+        "X-PCC-Client": "android-v1",
+        "Content-Type": "application/json",
+        "cf-connecting-ip": clientIp,
+      },
+      body: JSON.stringify({ challenge, nonce, ciphertext: cipherText }),
+    }),
+    env,
+    {}
+  );
+  assert.equal(upResp.status, 200);
+  const upJson = await upResp.json();
+  assert.equal(upJson.ok, true);
+  assert.equal(upJson.expiresIn, 90);
+  assert.match(upJson.id, /^[0-9a-f]{32}$/);
+  assert.match(upJson.token, /^[0-9a-f]{32}$/);
+  assert.equal(upJson.url, `https://feedback.otrong.com/v1/ephemeral-car/${upJson.id}?t=${upJson.token}`);
+  assert.equal(db.dailyQuota.size, 0, "ephemeral car relay must never consume feedback ticket daily_quota");
+
+  // Replaying same challenge fails with 409
+  const replayResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/v1/ephemeral-car", {
+      method: "POST",
+      headers: {
+        "X-PCC-Client": "android-v1",
+        "Content-Type": "application/json",
+        "cf-connecting-ip": clientIp,
+      },
+      body: JSON.stringify({ challenge, nonce, ciphertext: cipherText }),
+    }),
+    env,
+    {}
+  );
+  assert.equal(replayResp.status, 409);
+
+  // Wrong read token gets 403 and does NOT burn the pending one-time ciphertext
+  const badTokenResp = await worker.fetch(
+    new Request(`https://feedback.otrong.com/v1/ephemeral-car/${upJson.id}?t=${"0".repeat(32)}`),
+    env,
+    {}
+  );
+  assert.equal(badTokenResp.status, 403);
+  assert.equal(db.ephemeralCarBlobs.size, 1);
+
+  // First valid watch GET (via vivo Health BT proxy, without X-PCC-Client header) returns ciphertext and deletes row
+  const read1 = await worker.fetch(new Request(upJson.url), env, {});
+  assert.equal(read1.status, 200);
+  assert.equal(read1.headers.get("cache-control"), "no-store");
+  assert.equal(await read1.text(), cipherText);
+  assert.equal(db.ephemeralCarBlobs.size, 0, "must delete ciphertext immediately on first read");
+
+  // Second GET with same valid URL gets 404 (delete-on-read verified)
+  const read2 = await worker.fetch(new Request(upJson.url), env, {});
+  assert.equal(read2.status, 404);
+
+  // Expired blob returns 404 and is swept by pruneExpiredRecords
+  const ch2 = await (
+    await worker.fetch(
+      new Request("https://feedback.otrong.com/v1/challenge", {
+        headers: { "X-PCC-Client": "android-v1", "cf-connecting-ip": clientIp },
+      }),
+      env,
+      {}
+    )
+  ).json();
+  const nonce2 = await solvePow(ch2.challenge, ch2.difficulty);
+  const up2 = await (
+    await worker.fetch(
+      new Request("https://feedback.otrong.com/v1/ephemeral-car", {
+        method: "POST",
+        headers: {
+          "X-PCC-Client": "android-v1",
+          "Content-Type": "application/json",
+          "cf-connecting-ip": clientIp,
+        },
+        body: JSON.stringify({ challenge: ch2.challenge, nonce: nonce2, ciphertext: cipherText }),
+      }),
+      env,
+      {}
+    )
+  ).json();
+  assert.equal(db.ephemeralCarBlobs.size, 1);
+  const stored = db.ephemeralCarBlobs.get(up2.id);
+  stored.expires_at = Math.floor(Date.now() / 1000) - 1;
+  const pruneStats = await pruneExpiredRecords(env);
+  assert.equal(pruneStats.deletedEphemeralCars, 1);
+  assert.equal(db.ephemeralCarBlobs.size, 0);
+});

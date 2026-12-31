@@ -551,6 +551,8 @@ public final class LynkKeyService extends Service {
         engine.selectLockProfile(lockChoice);
         var sample = new CarTransport.Sample(run.address(), rssi, at, now, CONNECTION);
         if (engine.acceptsSample(sample) && app.lynkKey.verifiedAddress(run.address())) {
+            if (choice != null) app.trip.sample("lynk/connection", rssi, choice.dbm(), at, now,
+                    run.unlock() && !runtime.arbiter.blockUnlock() && !runtime.chargingPaused() && !runtime.cabin.saving());
             runtime.arbiter.sample(CONNECTION, rssi, choice == null ? GalaxyUnlockProfiles.DEFAULT_DBM : choice.dbm(), at, now);
         }
         if (engine.recordSample(sample, !runtime.arbiter.home() && lockChoice != null, choice != null, true, () -> choice)) {
@@ -617,6 +619,8 @@ public final class LynkKeyService extends Service {
         broadcastDistanceSampleAt = sample.atElapsedMs();
         if (window.phase() == KeyRangingWindow.Phase.ACTIVE && run.address().equals(sample.address())
                 && app.lynkKey.verifiedAddress(run.address())) {
+            if (choice != null) app.trip.sample("lynk/beacon", sample.rssi(), choice.dbm(), sample.atElapsedMs(), now,
+                    run.unlock() && !runtime.arbiter.blockUnlock() && !runtime.chargingPaused() && !runtime.cabin.saving());
             runtime.observeVerifiedKeySample(engine, sample.rssi(), sample.atElapsedMs());
             runtime.arbiter.sample("BEACON", sample.rssi(), choice == null ? GalaxyUnlockProfiles.DEFAULT_DBM : choice.dbm(),
                     sample.atElapsedMs(), now);

@@ -34,3 +34,5 @@
 # Shizuku creates this service by class name in the shell process.
 -keep public class com.otrong.carcontrol.phone.JumpDisplayService { *; }
 -keep class com.otrong.carcontrol.phone.IJump* { *; }
+-keep public class com.otrong.carcontrol.phone.TripSupportService { *; }
+-keep class com.otrong.carcontrol.phone.ITripSupport* { *; }

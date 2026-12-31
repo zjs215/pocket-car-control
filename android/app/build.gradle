@@ -68,8 +68,8 @@ android {
         applicationId 'com.otrong.carcontrol.phone'
         minSdk 28
         targetSdk 35
-        versionCode 263
-        versionName '1.1.5'
+        versionCode 267
+        versionName '1.1.6'
         buildConfigField 'String', 'THEME_CATALOG_URL', '"https://otrong.com/themes/catalog.json"'
         buildConfigField 'String', 'BRAND_CATALOG_URL', '"https://otrong.com/brands/catalog.json"'
         buildConfigField 'String', 'HUAWEI_APP_ID', '"' + huaweiAppId + '"'
@@ -116,6 +116,7 @@ android {
     }
     sourceSets {
         main.java.srcDir '../shared/src/main/java'
+        main.java.srcDir '../shared/src/handheld/java'
         main.java.srcDir '../shared-wear/src/main/java'
         main.assets.srcDir '../shared/src/main/assets'
         debug.res.srcDir new File(workspace, '.local/android-res')

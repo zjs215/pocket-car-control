@@ -81,14 +81,14 @@ public final class WearStatusRepliesTest {
             String encoded = BandMessage.encodeReply("q", () -> {
                 if ("internal".equals(reason)) throw new IllegalArgumentException();
                 return new JSONObject().put("huge", "a".repeat(65536));
-            }, error -> {}, attempt::failed);
+            }, error -> {}, attempt::failed).text();
             assertEquals(reason, new JSONObject(encoded).getString("error"));
             attempt.submitted();
             assertEquals(FAILED, replies.phase(band));
         }
         var good = replies.begin(band, changes::incrementAndGet);
         String encoded = BandMessage.encodeReply("ok", () -> new JSONObject().put("vehicle", new JSONObject()),
-                error -> fail(), good::failed);
+                error -> fail(), good::failed).text();
         assertTrue(new JSONObject(encoded).has("vehicle"));
         good.submitted();
         assertEquals(SUBMITTED, replies.phase(band));

@@ -68,9 +68,10 @@ final class NativeWidgetSmoke {
                 brand.brand.ordinal(), clicked, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT));
         host.updateAppWidget(views);
         var card = new GalaxyWidgets.Card(brand.brand.ordinal() + 1, host, new ArrayList<>());
-        var show = MainActivity.class.getDeclaredMethod("showWidget", GalaxyWidgets.Card.class);
+        var show = MainActivity.class.getDeclaredMethod("showWidget", GalaxyWidgets.Card.class,
+                PhoneCockpitCard.StagePage.class, boolean.class);
         show.setAccessible(true);
-        show.invoke(activity, card);
+        show.invoke(activity, card, PhoneCockpitCard.StagePage.OFFICIAL_CARD, false);
         var widgetContainer = MainActivity.class.getDeclaredField("widgetContainer");
         widgetContainer.setAccessible(true);
         FrameLayout surface = (FrameLayout) widgetContainer.get(activity);

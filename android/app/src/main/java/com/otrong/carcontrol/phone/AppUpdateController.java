@@ -13,7 +13,6 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -28,6 +27,7 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.io.File;
 import java.io.IOException;
@@ -490,7 +490,7 @@ final class AppUpdateController {
 
     private void fetchAndInstallInstallerApk() {
         if (downloading || checking) return;
-        if (Build.VERSION.SDK_INT >= 26 && !canInstallPackages()) {
+        if (!canInstallPackages()) {
             pendingInstallRelease = null;
             pendingIsInstallerApk = true;
             waitingForInstallPermission = true;
@@ -530,7 +530,7 @@ final class AppUpdateController {
     }
 
     private void beginApkInstallFlow(AppUpdater.ReleaseInfo release, boolean installerApk) {
-        if (Build.VERSION.SDK_INT >= 26 && !canInstallPackages()) {
+        if (!canInstallPackages()) {
             pendingInstallRelease = release;
             pendingIsInstallerApk = installerApk;
             waitingForInstallPermission = true;
@@ -723,7 +723,7 @@ final class AppUpdateController {
     }
 
     private boolean canInstallPackages() {
-        return Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls();
+        return activity.getPackageManager().canRequestPackageInstalls();
     }
 
     private String currentVersionName() {
@@ -759,7 +759,7 @@ final class AppUpdateController {
         LinearLayout statusCard = new LinearLayout(ctx);
         statusCard.setOrientation(LinearLayout.VERTICAL);
         statusCard.setPadding(dp(14), dp(11), dp(14), dp(11));
-        statusCard.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+        statusCard.setBackground(new SquircleDrawable(
                 colors.control(), (colors.border() & 0x00ffffff) | 0x55000000, dp(15), Math.max(1f, dp(1))));
 
         addTextRow(statusCard, ctx, display.phoneStatusLine(), 14f, colors.ink(), true, 0);

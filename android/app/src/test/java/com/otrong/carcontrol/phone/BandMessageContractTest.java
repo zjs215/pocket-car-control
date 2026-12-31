@@ -162,7 +162,7 @@ public final class BandMessageContractTest {
             JSONObject payload = phone.getJSONObject(stateKey).getJSONObject("payload");
             String encoded = BandMessage.encodeReply(payload.getString("id"),
                     () -> new JSONObject(payload.toString()),
-                    err -> fail(err.toString()));
+                    err -> fail(err.toString())).text();
             assertTrue(encoded.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
             JSONObject roundTripped = new JSONObject(encoded);
             assertEquals(payload.getString("vehicleName"), roundTripped.getString("vehicleName"));

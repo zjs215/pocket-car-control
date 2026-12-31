@@ -442,7 +442,7 @@ enum WearableProfile {
         }
         if (normalized.contains("华米") || normalized.contains("amazfit") || normalized.contains("zepp")) {
             return new DisambiguationHint(
-                    "华米 / Amazfit 手表（Zepp OS）采用独立 .zab 通道（非 Wear OS APK，也非小米 Vela）：请先在「手机」栏安装口袋车控主应用，配合官方 Zepp App 开发者模式扫码/安装包使用。",
+                    "华米 / Amazfit 手表（Zepp OS）已上架官方应用商店（非 Wear OS APK，也非小米 Vela）：请先在「手机」栏安装口袋车控主应用，并在手机官方「Zepp」App 应用商店搜索安装「口袋车控」配合使用。",
                     Collections.emptyList());
         }
         if (normalized.equals("oppowatch5") || normalized.equals("oppo手表5")) {

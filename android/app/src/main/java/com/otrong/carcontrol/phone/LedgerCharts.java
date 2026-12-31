@@ -4,16 +4,16 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.GradientLine;
+import com.otrong.carcontrol.handheld.HandheldMotion;
 
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -34,18 +34,30 @@ final class LedgerCharts {
         private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF segRect = new RectF();
-        private final List<SegmentHit> hits = new ArrayList<>();
+        private final List<Segment> segments = new ArrayList<>();
         private final boolean compact;
         private final Consumer<LedgerEntry.Category> onSegmentClick;
 
-        private List<LedgerAnalytics.CategoryShare> shares = List.of();
+        private long total;
+        private boolean hasDrawnSegments;
         private LedgerEntry.Category activeFilter;
         private boolean dayPalette;
         private float progress = 1f;
         private ValueAnimator animator;
         private float downX;
 
-        private record SegmentHit(float left, float right, LedgerEntry.Category category) {}
+        // Draw and hit test the same geometry, even while the distribution is animating.
+        private static final class Segment {
+            final LedgerAnalytics.CategoryShare share;
+            final GradientLine gradient = new GradientLine();
+            float width;
+            float left;
+            float right;
+
+            Segment(LedgerAnalytics.CategoryShare share) {
+                this.share = share;
+            }
+        }
 
         EnergyBarView(Context context, ThemeStyles theme, boolean compact, Consumer<LedgerEntry.Category> onSegmentClick) {
             super(context);
@@ -60,19 +72,22 @@ final class LedgerCharts {
         }
 
         void setData(List<LedgerAnalytics.CategoryShare> newShares, LedgerEntry.Category filter, boolean animate) {
-            List<LedgerAnalytics.CategoryShare> positive = new ArrayList<>();
+            hasDrawnSegments = false;
+            segments.clear();
+            total = 0L;
             if (newShares != null) {
-                for (LedgerAnalytics.CategoryShare s : newShares) {
-                    if (s.cents() > 0L) positive.add(s);
+                for (LedgerAnalytics.CategoryShare share : newShares) {
+                    if (share.cents() <= 0L) continue;
+                    total += share.cents();
+                    segments.add(new Segment(share));
                 }
             }
-            this.shares = positive;
             this.activeFilter = filter;
-            setVisibility(positive.isEmpty() ? GONE : VISIBLE);
+            setVisibility(segments.isEmpty() ? GONE : VISIBLE);
             if (animator != null) {
                 animator.cancel();
             }
-            if (animate && !positive.isEmpty() && isAttachedToWindow()) {
+            if (animate && !segments.isEmpty() && isAttachedToWindow()) {
                 progress = 0.15f;
                 animator = ValueAnimator.ofFloat(0.15f, 1f);
                 animator.setDuration(300L);
@@ -105,10 +120,10 @@ final class LedgerCharts {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            hits.clear();
+            hasDrawnSegments = false;
             int w = getWidth();
             int h = getHeight();
-            if (w <= 0 || h <= 0 || shares.isEmpty()) return;
+            if (w <= 0 || h <= 0 || segments.isEmpty()) return;
 
             float baseInset = compact ? 0f : dp(1.5f);
             float trackTop = baseInset;
@@ -119,30 +134,26 @@ final class LedgerCharts {
             segRect.set(0f, trackTop, w, trackBottom);
             canvas.drawRoundRect(segRect, radius, radius, trackPaint);
 
-            long total = 0L;
-            for (LedgerAnalytics.CategoryShare s : shares) {
-                total += s.cents();
-            }
             if (total <= 0L) return;
 
-            int n = shares.size();
+            int n = segments.size();
             float gap = n > 1 ? dp(compact ? 2.5f : 3.5f) : 0f;
             float available = Math.max(1f, (w - gap * (n - 1)) * progress);
             float minSegWidth = Math.min(dp(compact ? 8f : 14f), available / n);
 
-            float[] rawWidths = new float[n];
             float sumWidths = 0f;
             for (int i = 0; i < n; i++) {
-                float wSeg = Math.max(minSegWidth, available * (shares.get(i).cents() / (float) total));
-                rawWidths[i] = wSeg;
-                sumWidths += wSeg;
+                Segment segment = segments.get(i);
+                segment.width = Math.max(minSegWidth, available * (segment.share.cents() / (float) total));
+                sumWidths += segment.width;
             }
             float scale = sumWidths > 0f ? available / sumWidths : 1f;
 
             float cursor = 0f;
             for (int i = 0; i < n; i++) {
-                LedgerAnalytics.CategoryShare share = shares.get(i);
-                float segW = rawWidths[i] * scale;
+                Segment segment = segments.get(i);
+                LedgerAnalytics.CategoryShare share = segment.share;
+                float segW = segment.width * scale;
                 float left = cursor;
                 float right = Math.min(w, left + segW);
 
@@ -154,21 +165,23 @@ final class LedgerCharts {
 
                 int baseColor = share.category().colorForDay(dayPalette);
                 int alpha = focused ? 255 : (dayPalette ? 76 : 68);
-                int startColor = applyAlpha(MiuixUiPrimitives.blendArgb(baseColor, Color.WHITE, dayPalette ? 0.08f : 0.14f), alpha);
+                int startColor = applyAlpha(HandheldMotion.blendArgb(baseColor, Color.WHITE, dayPalette ? 0.08f : 0.14f), alpha);
                 int endColor = applyAlpha(baseColor, alpha);
 
-                barPaint.setShader(new LinearGradient(left, top, right, bottom, startColor, endColor, Shader.TileMode.CLAMP));
+                barPaint.setShader(segment.gradient.between(left, top, right, bottom, startColor, endColor));
                 segRect.set(left, top, right, bottom);
                 canvas.drawRoundRect(segRect, segR, segR, barPaint);
 
-                hits.add(new SegmentHit(left, right, share.category()));
+                segment.left = left;
+                segment.right = right;
                 cursor = right + gap;
             }
+            hasDrawnSegments = true;
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            if (onSegmentClick == null || shares.isEmpty()) {
+            if (onSegmentClick == null || segments.isEmpty()) {
                 return super.onTouchEvent(event);
             }
             int action = event.getActionMasked();
@@ -195,9 +208,11 @@ final class LedgerCharts {
         }
 
         private LedgerEntry.Category findHit(float x) {
-            for (SegmentHit hit : hits) {
-                if (x >= hit.left() - dp(3f) && x <= hit.right() + dp(3f)) {
-                    return hit.category();
+            if (!hasDrawnSegments) return null;
+            int margin = dp(3f);
+            for (Segment hit : segments) {
+                if (x >= hit.left - margin && x <= hit.right + margin) {
+                    return hit.share.category();
                 }
             }
             return null;
@@ -213,10 +228,18 @@ final class LedgerCharts {
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint valuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF barRect = new RectF();
         private final Consumer<YearMonth> onMonthClick;
 
-        private List<LedgerAnalytics.MonthPoint> points = List.of();
+        private record MonthBar(YearMonth month, long cents, String amount, String label) {
+            MonthBar(LedgerAnalytics.MonthPoint point) {
+                this(point.month(), point.cents(), LedgerAnalytics.formatCompactYuan(point.cents()),
+                        point.month().getMonthValue() + "月");
+            }
+        }
+
+        private final List<MonthBar> points = new ArrayList<>();
+        private final VerticalGradient activeGradient = new VerticalGradient();
+        private long maxCents;
         private YearMonth selectedMonth = YearMonth.now();
         private ThemeStyles.Palette resolvedPalette = MiuixUiPrimitives.PALETTE_NIGHT_GLASS;
         private boolean dayPalette;
@@ -239,7 +262,14 @@ final class LedgerCharts {
         }
 
         void setTrend(List<LedgerAnalytics.MonthPoint> trendPoints, YearMonth selected, boolean animate) {
-            this.points = trendPoints == null ? List.of() : List.copyOf(trendPoints);
+            points.clear();
+            maxCents = 0L;
+            if (trendPoints != null) {
+                for (LedgerAnalytics.MonthPoint point : trendPoints) {
+                    points.add(new MonthBar(point));
+                    maxCents = Math.max(maxCents, point.cents());
+                }
+            }
             this.selectedMonth = selected;
             setVisibility(this.points.isEmpty() ? GONE : VISIBLE);
             if (animator != null) {
@@ -276,15 +306,11 @@ final class LedgerCharts {
             int n = points.size();
             if (w <= 0 || h <= 0 || n == 0) return;
 
-            long maxCents = 0L;
-            for (LedgerAnalytics.MonthPoint p : points) {
-                if (p.cents() > maxCents) maxCents = p.cents();
-            }
-
-            float topLabelSpace = dp(17f);
-            float bottomLabelSpace = dp(19f);
-            float chartTop = topLabelSpace;
-            float chartBottom = h - bottomLabelSpace;
+            float chartTop = dp(17f);
+            float chartBottom = h - dp(19f);
+            float labelBaseline = h - dp(4f);
+            float valueMinBaseline = dp(11f);
+            float valueGap = dp(4.5f);
             float maxBarH = Math.max(dp(12f), chartBottom - chartTop);
             float minNonZeroH = dp(8f);
             float emptyH = dp(3.5f);
@@ -297,10 +323,10 @@ final class LedgerCharts {
             valuePaint.setTextSize(sp(10f));
 
             int hyperAccent = resolvedPalette.accent();
-            int activeTopAccent = MiuixUiPrimitives.blendArgb(hyperAccent, Color.WHITE, dayPalette ? 0.18f : 0.14f);
+            int activeTopAccent = HandheldMotion.blendArgb(hyperAccent, Color.WHITE, dayPalette ? 0.18f : 0.14f);
 
             for (int i = 0; i < n; i++) {
-                LedgerAnalytics.MonthPoint pt = points.get(i);
+                MonthBar pt = points.get(i);
                 boolean active = pt.month().equals(selectedMonth);
                 float cx = slotW * (i + 0.5f);
 
@@ -314,16 +340,17 @@ final class LedgerCharts {
                 float top = chartBottom - barH;
                 float left = cx - barW / 2f;
                 float right = cx + barW / 2f;
-                barRect.set(left, top, right, chartBottom);
 
                 if (active) {
                     glowPaint.setColor(applyAlpha(hyperAccent, dayPalette ? 22 : 34));
-                    RectF halo = new RectF(left - dp(2.2f), Math.max(0f, top - dp(2.2f)), right + dp(2.2f), chartBottom + dp(1.2f));
-                    canvas.drawRoundRect(halo, barRadius + dp(2f), barRadius + dp(2f), glowPaint);
+                    float edge = dp(2.2f);
+                    float haloRadius = barRadius + dp(2f);
+                    canvas.drawRoundRect(left - edge, Math.max(0f, top - edge), right + edge,
+                            chartBottom + dp(1.2f), haloRadius, haloRadius, glowPaint);
 
                     int topCol = pt.cents() > 0L ? activeTopAccent : applyAlpha(hyperAccent, 130);
                     int botCol = pt.cents() > 0L ? hyperAccent : applyAlpha(hyperAccent, 90);
-                    barPaint.setShader(new LinearGradient(cx, top, cx, chartBottom, topCol, botCol, Shader.TileMode.CLAMP));
+                    barPaint.setShader(activeGradient.forSpan(top, chartBottom, topCol, botCol));
                 } else {
                     barPaint.setShader(null);
                     if (pt.cents() > 0L) {
@@ -332,19 +359,17 @@ final class LedgerCharts {
                         barPaint.setColor(dayPalette ? 0x14111827 : 0x1AFFFFFF);
                     }
                 }
-                canvas.drawRoundRect(barRect, barRadius, barRadius, barPaint);
+                canvas.drawRoundRect(left, top, right, chartBottom, barRadius, barRadius, barPaint);
 
                 if (pt.cents() > 0L || active) {
                     valuePaint.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                     valuePaint.setColor(active ? hyperAccent : resolvedPalette.muted());
-                    String valText = pt.cents() > 0L ? LedgerAnalytics.formatCompactYuan(pt.cents()) : "¥0";
-                    canvas.drawText(valText, cx, Math.max(dp(11f), top - dp(4.5f)), valuePaint);
+                    canvas.drawText(pt.amount(), cx, Math.max(valueMinBaseline, top - valueGap), valuePaint);
                 }
 
                 labelPaint.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 labelPaint.setColor(active ? resolvedPalette.ink() : resolvedPalette.muted());
-                String mLabel = pt.month().getMonthValue() + "月";
-                canvas.drawText(mLabel, cx, h - dp(4f), labelPaint);
+                canvas.drawText(pt.label(), cx, labelBaseline, labelPaint);
             }
         }
 

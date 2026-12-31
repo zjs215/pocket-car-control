@@ -102,17 +102,7 @@
       <stack class="sb-watch-underlay" show="{{ squareBandDial.perimeterEnabled && watchPage === 0 }}">
         <stack class="sb-perim-stage" show="{{ squareBandDial.isPerimeterRing }}">
           <stack class="sb-perim-rect-wrap" show="{{ !squareBandDial.perim.isStadium }}">
-            <div class="sb-perim-corners-col">
-              <div class="sb-perim-corners-row">
-                <progress class="{{ 'sb-parc ' + squareBandDial.perim.tlArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-                <progress class="{{ 'sb-parc ' + squareBandDial.perim.trArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-              </div>
-              <div class="sb-perim-corners-row">
-                <progress class="{{ 'sb-parc ' + squareBandDial.perim.blArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-                <progress class="{{ 'sb-parc ' + squareBandDial.perim.brArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-              </div>
-            </div>
-            <div class="sb-perim-hbars-col">
+            <div class="{{ 'sb-perim-hbars-col' + squareBandDial.perim.rectHbarsPadClass }}">
               <div class="sb-perim-hbar-row">
                 <div class="{{ 'sb-perim-htrack sb-perim-hbar-start ' + squareBandDial.perim.halfBarWidthClass }}">
                   <div class="{{ 'sb-perim-hfill ' + squareBandDial.perim.leftFillClass }}" style="width: {{ squareBandDial.perim.topLeftPct }}%"></div>
@@ -130,33 +120,45 @@
                 </div>
               </div>
             </div>
-            <div class="sb-perim-vbars-row">
+            <div class="{{ 'sb-perim-vbars-row' + squareBandDial.perim.rectVbarsPadClass }}">
               <div class="{{ 'sb-perim-vtrack sb-perim-vbar-up' }}">
                 <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.leftFillClass }}" style="height: {{ squareBandDial.perim.leftEdgePct }}%"></div>
               </div>
               <div class="{{ 'sb-perim-vtrack ' + squareBandDial.perim.rightEdgeDirClass }}">
                 <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.rightFillClass }}" style="height: {{ squareBandDial.perim.rightEdgePct }}%"></div>
+              </div>
+            </div>
+            <div class="sb-perim-corners-col">
+              <div class="{{ 'sb-perim-corners-row' + squareBandDial.perim.rectCornersRowSizeClass }}">
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.tlArcClass + squareBandDial.perim.rectArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.trArcClass + squareBandDial.perim.rectArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </div>
+              <div class="{{ 'sb-perim-corners-row' + squareBandDial.perim.rectCornersRowSizeClass }}">
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.blArcClass + squareBandDial.perim.rectArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc ' + squareBandDial.perim.brArcClass + squareBandDial.perim.rectArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
               </div>
             </div>
           </stack>
           <stack class="sb-perim-cap-wrap" show="{{ squareBandDial.perim.isStadium }}">
-            <div class="sb-perim-cap-col">
-              <stack class="sb-perim-cap-dome">
-                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.tlArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.trArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-              </stack>
-              <stack class="sb-perim-cap-dome">
-                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.blArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.brArcClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
-              </stack>
+            <div class="sb-perim-cap-vbars-center">
+              <div class="{{ 'sb-perim-cap-vbars-row' + squareBandDial.perim.capVbarsSizeClass }}">
+                <div class="{{ 'sb-perim-vtrack sb-perim-vbar-up' }}">
+                  <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.leftFillClass }}" style="height: {{ squareBandDial.perim.leftEdgePct }}%"></div>
+                </div>
+                <div class="{{ 'sb-perim-vtrack ' + squareBandDial.perim.rightEdgeDirClass }}">
+                  <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.rightFillClass }}" style="height: {{ squareBandDial.perim.rightEdgePct }}%"></div>
+                </div>
+              </div>
             </div>
-            <div class="sb-perim-cap-vbars-row">
-              <div class="{{ 'sb-perim-vtrack sb-perim-vbar-up' }}">
-                <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.leftFillClass }}" style="height: {{ squareBandDial.perim.leftEdgePct }}%"></div>
-              </div>
-              <div class="{{ 'sb-perim-vtrack ' + squareBandDial.perim.rightEdgeDirClass }}">
-                <div class="{{ 'sb-perim-vfill ' + squareBandDial.perim.rightFillClass }}" style="height: {{ squareBandDial.perim.rightEdgePct }}%"></div>
-              </div>
+            <div class="sb-perim-cap-col">
+              <stack class="{{ 'sb-perim-cap-dome' + squareBandDial.perim.capDomeSizeClass }}">
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.tlArcClass + squareBandDial.perim.capArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.trArcClass + squareBandDial.perim.capArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerTrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </stack>
+              <stack class="{{ 'sb-perim-cap-dome' + squareBandDial.perim.capDomeSizeClass }}">
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.blArcClass + squareBandDial.perim.capArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBlPct }}" style="color: {{ squareBandDial.perim.leftColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+                <progress class="{{ 'sb-parc-cap ' + squareBandDial.perim.brArcClass + squareBandDial.perim.capArcSizeClass }}" type="arc" percent="{{ squareBandDial.perim.cornerBrPct }}" style="color: {{ squareBandDial.perim.rightColor }}; layer-color: {{ squareBandDial.perim.trackColor }}"></progress>
+              </stack>
             </div>
           </stack>
         </stack>

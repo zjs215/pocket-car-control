@@ -940,6 +940,9 @@ public final class GenericKeyService extends Service {
         }
         boolean allowLockTracking = !runtime.arbiter.home() && lockChoice != null;
         if (engine.recordSample(sample, allowLockTracking, choice != null, true, () -> choice)) {
+            if (choice != null) app.trip.sample("generic/" + arbiterSource, sample.rssi(), choice.dbm(),
+                    sample.atElapsedMs(), now, run.unlock() && !runtime.arbiter.blockUnlock()
+                            && !runtime.chargingPaused() && !runtime.cabin.saving());
             long sid = currentSessionId();
             FeedbackDiagnosticProbes.recordBlePostWakeSample(
                     app, "GENERIC_KEY", sid, arbiterSource, sample.rssi());

@@ -27,6 +27,20 @@ final class KeyJourneyHistory {
         return session == null ? "本次运行还没有本车的监测记录。" : session.describe();
     }
 
+    void prewarmed(String vehicle, boolean wearTriggered) {
+        Session session = sessions.get(vehicle);
+        if (session == null) return;
+        session.prewarms++;
+        session.event(wearTriggered ? "收到穿戴准备请求，提前预热网络" : "识别持续靠近，提前预热网络");
+    }
+
+    void unlockVibrated(String vehicle) {
+        Session session = sessions.get(vehicle);
+        if (session == null) return;
+        session.unlockVibrations++;
+        session.event("解锁回读确认，已触发轻震回执");
+    }
+
     void sent(String vehicle, ControlDirection direction, long dispatchedAt) {
         Session session = sessions.get(vehicle);
         if (session == null || direction == null) return;
@@ -51,6 +65,8 @@ final class KeyJourneyHistory {
         private GalaxyProximityPolicy.Band band;
         private ControlDirection pendingDirection;
         private long pendingSince;
+        private int prewarms;
+        private int unlockVibrations;
 
         Session() { event("开始监测"); }
 
@@ -130,7 +146,12 @@ final class KeyJourneyHistory {
             String summary = !gate.isEmpty() ? gate
                     : pendingDirection != null ? "未收到匹配的官方回读，车锁状态待核对"
                     : !sampled ? "本轮暂未收到有效测距信号" : last;
-            StringBuilder result = new StringBuilder(summary).append("\n");
+            StringBuilder result = new StringBuilder(summary);
+            if (prewarms > 0 || unlockVibrations > 0) {
+                result.append("\n本轮监测回执 · 网络预热 ").append(prewarms)
+                        .append(" 次 · 解锁轻震 ").append(unlockVibrations).append(" 次");
+            }
+            result.append("\n");
             for (String event : events) result.append("\n").append(event);
             return result.append("\n\n仅显示本车本次监测最近 24 条事件。提案与派发不代表实车动作。").toString();
         }

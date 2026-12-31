@@ -8,6 +8,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +22,8 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -30,21 +33,27 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Native dark/light adaptive dialog for submitting user feedback, sanitized runtime diagnostics,
- * and category-aware official widget hierarchy snapshots ({@code .pccsnap.json}) to the Feishu
- * Kanban gateway at {@code feedback.otrong.com}.
- *
- * <ul>
- *   <li>{@link FeedbackUploader.Category#CONTROL}: automatically captures and pre-checks the
- *       currently bound official widget snapshot, with visual layout + JSON preview and optional
- *       multi-frame interaction sampling.</li>
- *   <li>{@link FeedbackUploader.Category#BRAND_ADAPT}: embeds the guided unlisted-brand probe
- *       sandbox workflow with pre-bind candidate preview, inline desensitized layout preview,
- *       readiness audit badges, and 1-tap remediation for {@code 2×2} or unlogged snapshots.</li>
- * </ul>
+ * Native dark/light adaptive two-tab drawer ("提交反馈 · 我的反馈") for submitting user feedback,
+ * sanitized runtime diagnostics, and category-aware official widget hierarchy snapshots
+ * ({@code .pccsnap.json}) to the Feishu Kanban gateway at {@code feedback.otrong.com}, as well as
+ * tracking ticket progress and developer replies in one place.
  */
 final class FeedbackDialog {
+    static final String HUB_DIALOG_TITLE = "意见反馈与工单";
+
+    enum HubTab {
+        SUBMIT,
+        MY_FEEDBACK
+    }
+
     private FeedbackDialog() {}
+
+    static HubTab resolveInitialHubTab(int unreadCount, HubTab explicitTab) {
+        if (explicitTab != null) {
+            return explicitTab;
+        }
+        return unreadCount > 0 ? HubTab.MY_FEEDBACK : HubTab.SUBMIT;
+    }
 
     interface Host {
         String activeBrandSnapshotJson();
@@ -73,6 +82,17 @@ final class FeedbackDialog {
         }
     }
 
+    static void showHub(Activity activity,
+                        GarageApp app,
+                        ThemeDialogs dialogs,
+                        Host host,
+                        HubTab explicitInitialTab,
+                        Runnable onHistoryChanged) {
+        showInternal(activity, app, dialogs, host, "",
+                FeedbackUploader.Category.CONTROL, "", "", false,
+                explicitInitialTab, onHistoryChanged);
+    }
+
     static void show(Activity activity,
                      GarageApp app,
                      ThemeDialogs dialogs,
@@ -93,14 +113,61 @@ final class FeedbackDialog {
                      String initialSummary,
                      String initialContact,
                      boolean precheckSnapshot) {
+        showInternal(activity, app, dialogs, host, explicitSnapshotJson,
+                initialCategory, initialSummary, initialContact, precheckSnapshot,
+                HubTab.SUBMIT, null);
+    }
+
+    private static void showInternal(Activity activity,
+                                     GarageApp app,
+                                     ThemeDialogs dialogs,
+                                     Host host,
+                                     String explicitSnapshotJson,
+                                     FeedbackUploader.Category initialCategory,
+                                     String initialSummary,
+                                     String initialContact,
+                                     boolean precheckSnapshot,
+                                     HubTab explicitInitialTab,
+                                     Runnable onHistoryChanged) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
         ThemeStyles.Palette palette = dialogs.palette();
         boolean dayMode = MiuixUiPrimitives.isDayPalette(palette);
+        float density = activity.getResources().getDisplayMetrics().density;
         ScrollView scroll = new ScrollView(dialogs.context());
+        LinearLayout root = new LinearLayout(dialogs.context());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), dp(activity, 8));
+
+        List<FeedbackHistoryStore.Entry> initialEntries = FeedbackHistoryStore.load(activity);
+        final HubTab[] activeTab = new HubTab[]{
+                resolveInitialHubTab(FeedbackHistoryStore.countUnread(initialEntries), explicitInitialTab)
+        };
+        final boolean[] uploading = new boolean[]{false};
+
+        // Top two-pill segmented switcher: [提交反馈] [我的反馈 / 我的反馈 · N 未读]
+        LinearLayout tabRow = makeRow(activity);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView submitTabChip = makeHubTabChip(activity, "提交反馈", density);
+        TextView historyTabChip = makeHubTabChip(
+                activity, FeedbackHistoryStore.tabLabel(initialEntries), density);
+        LinearLayout.LayoutParams tabLp1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tabLp1.setMarginEnd(dp(activity, 6));
+        LinearLayout.LayoutParams tabLp2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tabRow.addView(submitTabChip, tabLp1);
+        tabRow.addView(historyTabChip, tabLp2);
+        root.addView(tabRow);
+
         LinearLayout body = new LinearLayout(dialogs.context());
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), dp(activity, 8));
+        addWithTopMargin(root, body, dp(activity, 12));
+
+        LinearLayout historyPane = new LinearLayout(dialogs.context());
+        historyPane.setOrientation(LinearLayout.VERTICAL);
+        historyPane.setVisibility(View.GONE);
+        addWithTopMargin(root, historyPane, dp(activity, 12));
 
         TextView intro = makeText(activity,
                 "日志与组件快照均已在手机本地自动剔除车架号、车牌、手机号、蓝牙地址与车型大图。无需登录账号即可提交。",
@@ -108,11 +175,9 @@ final class FeedbackDialog {
         intro.setLineSpacing(dp(activity, 3), 1f);
         body.addView(intro);
         final AlertDialog[] dialogHolder = new AlertDialog[]{null};
-        MyFeedbackDialog.attachHeaderEntryCard(
-                activity, app, dialogs, host, body, () -> dialogHolder[0]);
 
         TextView catLabel = makeText(activity, "问题分类", 13.5f, palette.ink(), true);
-        addWithTopMargin(body, catLabel, dp(activity, 14));
+        addWithTopMargin(body, catLabel, dp(activity, 12));
 
         final FeedbackUploader.Category[] selectedCategory = new FeedbackUploader.Category[]{
                 initialCategory == null ? FeedbackUploader.Category.CONTROL : initialCategory
@@ -191,14 +256,14 @@ final class FeedbackDialog {
         addWithTopMargin(body, snapshotContainer, dp(activity, 6));
         addWithTopMargin(body, LegalDocuments.buildCompactPrivacyLink(activity, dialogs), dp(activity, 10));
 
-        scroll.addView(body, new ScrollView.LayoutParams(
+        scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         AlertDialog dialog = dialogs.builder()
-                .setTitle("意见反馈与日志上报")
+                .setTitle(HUB_DIALOG_TITLE)
                 .setView(scroll)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("提交反馈", null)
+                .setNegativeButton(activeTab[0] == HubTab.MY_FEEDBACK ? "关闭" : "取消", null)
+                .setPositiveButton(activeTab[0] == HubTab.MY_FEEDBACK ? "刷新进度" : "提交反馈", null)
                 .show();
         dialogHolder[0] = dialog;
         ThemeDialogs.bindRotaryScroll(dialog, scroll);
@@ -286,7 +351,6 @@ final class FeedbackDialog {
             if (cat == FeedbackUploader.Category.BRAND_ADAPT) {
                 if (plan.hasSnapshot()) {
                     currentResolvedSnapRef[0] = plan.snapshotJson();
-                    float density = activity.getResources().getDisplayMetrics().density;
                     UnlistedWidgetAdvisor.SnapshotAudit audit = host != null
                             ? host.auditUnlistedSnapshot(plan.snapshotJson())
                             : null;
@@ -356,7 +420,6 @@ final class FeedbackDialog {
                                 dp(activity, 3));
                     }
 
-                    // Inline visual wireframe mini-preview right inside the feedback form
                     List<UnlistedWidgetAdvisor.WireframeFrame> wireframes =
                             UnlistedWidgetAdvisor.compileWireframeFrames(plan.snapshotJson());
                     if (!wireframes.isEmpty()) {
@@ -370,7 +433,6 @@ final class FeedbackDialog {
                         addWithTopMargin(card, inlinePreview, dp(activity, 6));
                     }
 
-                    // Audit status badge & 1-tap remediation if unlogged or 2x2 suboptimal
                     int auditColor = switch (resolvedAudit.level()) {
                         case READY -> SnapshotPreviewView.passColor(dayMode);
                         case CAUTION -> SnapshotPreviewView.warnColor(dayMode);
@@ -400,7 +462,7 @@ final class FeedbackDialog {
                             TextView loginBtn = makeActionLink(activity, "打开官方 App 登录", auditColor);
                             loginBtn.setPadding(0, dp(activity, 4), dp(activity, 12), dp(activity, 2));
                             loginBtn.setOnClickListener(v ->
-                                    host.openTargetOfficialApp(plan.brief().packageName()));
+                                     host.openTargetOfficialApp(plan.brief().packageName()));
                             quickFixRow.addView(loginBtn);
                             dynamicInteractiveViews.add(loginBtn);
                         }
@@ -604,9 +666,50 @@ final class FeedbackDialog {
         renderSymptomSection.run();
         renderSnapshotSection.run();
 
-        Button submitBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        Button positiveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         Button cancelBtn = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-        if (submitBtn != null) {
+
+        Runnable syncHistoryTabLabel = () -> {
+            historyTabChip.setText(FeedbackHistoryStore.tabLabel(FeedbackHistoryStore.load(activity)));
+            if (onHistoryChanged != null) {
+                onHistoryChanged.run();
+            }
+        };
+
+        final Runnable[] applyActiveTabRef = new Runnable[]{null};
+        MyFeedbackDialog.EmbeddedController historyController = MyFeedbackDialog.mountEmbeddedPane(
+                activity,
+                dialogs,
+                historyPane,
+                () -> dialogHolder[0],
+                syncHistoryTabLabel,
+                (enabled, label) -> {
+                    if (activeTab[0] == HubTab.MY_FEEDBACK && positiveBtn != null) {
+                        positiveBtn.setEnabled(enabled);
+                        positiveBtn.setText(label);
+                    }
+                },
+                (followUpCategory, prefillSummary) -> {
+                    if (uploading[0]) return;
+                    if (followUpCategory != null && selectedCategory[0] != followUpCategory) {
+                        selectedSymptoms.clear();
+                        selectedCategory[0] = followUpCategory;
+                        refreshCategoryChips(activity, chipViews, allCats, selectedCategory[0], palette);
+                        renderSymptomSection.run();
+                        renderSnapshotSection.run();
+                    }
+                    if (prefillSummary != null && !prefillSummary.isEmpty()) {
+                        summaryInput.setText(prefillSummary);
+                        summaryInput.setSelection(summaryInput.getText().length());
+                    }
+                    activeTab[0] = HubTab.SUBMIT;
+                    if (applyActiveTabRef[0] != null) {
+                        applyActiveTabRef[0].run();
+                    }
+                });
+
+        Runnable handleSubmitClick = () -> {
+            if (positiveBtn == null) return;
             Runnable executeSubmit = () -> {
                 String rawSummary = textOf(summaryInput);
                 String rawContact = textOf(contactInput);
@@ -623,15 +726,19 @@ final class FeedbackDialog {
                         withDiag,
                         withSnap ? currentResolvedSnapRef[0] : "");
 
+                uploading[0] = true;
+                submitTabChip.setEnabled(false);
+                historyTabChip.setEnabled(false);
                 List<View> allInteractive = new ArrayList<>(dynamicInteractiveViews);
                 allInteractive.addAll(symptomChipViews);
-                setFormEnabled(false, submitBtn, cancelBtn, summaryInput, contactInput,
+                setFormEnabled(false, positiveBtn, cancelBtn, summaryInput, contactInput,
                         attachDiagCheck, allInteractive, chipViews);
-                submitBtn.setText("正在加密上传…");
+                positiveBtn.setText("正在加密上传…");
 
                 Thread worker = new Thread(() -> {
                     FeedbackUploader.SubmitResult res = FeedbackUploader.submit(payload);
                     activity.runOnUiThread(() -> {
+                        uploading[0] = false;
                         if (activity.isFinishing() || activity.isDestroyed()) return;
                         dialog.dismiss();
                         if (res.success()) {
@@ -639,12 +746,16 @@ final class FeedbackDialog {
                             FeedbackUploader.recordLocalSubmission(activity, submittedAtMs);
                             FeedbackHistoryStore.recordSubmission(
                                     activity, res.feedbackId(), res.userToken(), payload, submittedAtMs);
+                            if (onHistoryChanged != null) {
+                                onHistoryChanged.run();
+                            }
                             if (app != null) {
                                 app.note("意见反馈已提交", "反馈单号 " + res.feedbackId(), false);
                             }
                             showSuccessReceipt(activity, app, dialogs, host,
                                     res.feedbackId(), res.userToken(),
-                                    !payload.snapshotJson().isEmpty());
+                                    !payload.snapshotJson().isEmpty(),
+                                    onHistoryChanged);
                         } else {
                             String fallbackText = FeedbackUploader.formatClipboardFallback(
                                     payload, res.message());
@@ -657,115 +768,202 @@ final class FeedbackDialog {
                 worker.start();
             };
 
-            submitBtn.setOnClickListener(v -> {
-                String rawSummary = textOf(summaryInput);
-                if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT && host != null) {
-                    String candidateSnap = !currentResolvedSnapRef[0].isEmpty()
-                            ? currentResolvedSnapRef[0]
-                            : probeSandboxSnap;
-                    FeedbackUploader.SnapshotBrief snapBrief = FeedbackUploader.inspectSnapshot(candidateSnap);
-                    String candidatePkg = snapBrief == null ? "" : snapBrief.packageName();
-                    BrandDirectory.ExistingBrandMatch existing =
-                            host.findExistingBrandForUnlisted(candidatePkg, rawSummary);
-                    if (existing != null) {
-                        AlertDialog.Builder guide = dialogs.builder()
-                                .setTitle("「" + existing.displayName() + "」已有适配支持")
-                                .setMessage(BrandDirectory.buildExistingBrandGuidanceMessage(existing))
-                                .setNegativeButton("留在当前页", null);
-                        if (existing.isReadyOnDevice()) {
-                            guide.setPositiveButton("去品牌中心启用", (d, w) -> {
-                                dialog.dismiss();
-                                host.onExistingBrandRedirect(existing, false);
-                            });
-                        } else {
-                            guide.setNeutralButton("去品牌中心下载/导入", (d, w) -> {
-                                dialog.dismiss();
-                                host.onExistingBrandRedirect(existing, false);
-                            });
-                            guide.setPositiveButton("去夸克网盘下载", (d, w) -> {
-                                dialog.dismiss();
-                                host.onExistingBrandRedirect(existing, true);
-                            });
-                        }
-                        guide.show();
-                        return;
-                    }
-                }
-                String validationError = FeedbackUploader.validateSummary(rawSummary);
-                if (!validationError.isEmpty()) {
-                    Toast.makeText(activity, validationError, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                long nowMs = System.currentTimeMillis();
-                String rateError = FeedbackUploader.checkLocalRateLimit(activity, nowMs);
-                if (!rateError.isEmpty()) {
-                    Toast.makeText(activity, rateError, Toast.LENGTH_LONG).show();
-                    return;
-                }
-
-                CheckBox snapBox = activeSnapCheckRef[0];
-                boolean hasAttachedSnap = snapBox != null && snapBox.isChecked()
-                        && !currentResolvedSnapRef[0].isEmpty();
-                if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT
-                        && !hasAttachedSnap
-                        && host != null) {
-                    String draftContact = textOf(contactInput);
-                    dialogs.builder()
-                            .setTitle("建议附带未收录组件快照")
-                            .setMessage("选择并预览一份零隐私 .pccsnap.json 小组件结构快照后，开发者无需索取庞大官方 APK 即可直接生成适配包，适配速度会快很多。\n\n是否现在花 10 秒预览并采集组件快照？")
-                            .setNegativeButton("仅提交文字", (d, w) -> executeSubmit.run())
-                            .setPositiveButton("去预览选组件", (d, w) -> {
-                                dialog.dismiss();
-                                host.launchUnlistedProbeFlow(rawSummary, draftContact, true);
-                            })
-                            .show();
-                    return;
-                }
-
-                if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT
-                        && hasAttachedSnap
-                        && host != null
-                        && currentAuditRef[0] != null
-                        && currentAuditRef[0].shouldPromptBeforeSubmit()) {
-                    UnlistedWidgetAdvisor.SnapshotAudit audit = currentAuditRef[0];
-                    FeedbackUploader.SnapshotBrief brief =
-                            FeedbackUploader.inspectSnapshot(currentResolvedSnapRef[0]);
-                    String targetPkg = brief == null ? "" : brief.packageName();
-                    String draftContact = textOf(contactInput);
-
-                    AlertDialog.Builder auditDialog = dialogs.builder()
-                            .setTitle(audit.headline())
-                            .setMessage(audit.actionSuggestion() + "\n\n是否先调整组件或登录状态后再提交？")
-                            .setNegativeButton("仍直接提交", (d, w) -> executeSubmit.run());
-
-                    if (audit.unloggedOrUnavailableGate() && !targetPkg.isEmpty()) {
-                        auditDialog.setPositiveButton("去官方 App 登录", (d, w) ->
-                                host.openTargetOfficialApp(targetPkg));
-                        auditDialog.setNeutralButton("回沙盒刷新", (d, w) -> {
+            String rawSummary = textOf(summaryInput);
+            if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT && host != null) {
+                String candidateSnap = !currentResolvedSnapRef[0].isEmpty()
+                        ? currentResolvedSnapRef[0]
+                        : probeSandboxSnap;
+                FeedbackUploader.SnapshotBrief snapBrief = FeedbackUploader.inspectSnapshot(candidateSnap);
+                String candidatePkg = snapBrief == null ? "" : snapBrief.packageName();
+                BrandDirectory.ExistingBrandMatch existing =
+                        host.findExistingBrandForUnlisted(candidatePkg, rawSummary);
+                if (existing != null) {
+                    AlertDialog.Builder guide = dialogs.builder()
+                            .setTitle("「" + existing.displayName() + "」已有适配支持")
+                            .setMessage(BrandDirectory.buildExistingBrandGuidanceMessage(existing))
+                            .setNegativeButton("留在当前页", null);
+                    if (existing.isReadyOnDevice()) {
+                        guide.setPositiveButton("去品牌中心启用", (d, w) -> {
                             dialog.dismiss();
-                            host.launchUnlistedProbeFlow(rawSummary, draftContact, false);
-                        });
-                    } else if (audit.hasBetterSibling() && !targetPkg.isEmpty()) {
-                        auditDialog.setPositiveButton("换绑推荐大卡", (d, w) -> {
-                            dialog.dismiss();
-                            host.launchRecommendedSiblingForPackage(targetPkg, rawSummary, draftContact);
-                        });
-                        auditDialog.setNeutralButton("重新选择组件", (d, w) -> {
-                            dialog.dismiss();
-                            host.launchUnlistedProbeFlow(rawSummary, draftContact, true);
+                            host.onExistingBrandRedirect(existing, false);
                         });
                     } else {
-                        auditDialog.setPositiveButton("去沙盒刷新/换卡", (d, w) -> {
+                        guide.setNeutralButton("去品牌中心下载/导入", (d, w) -> {
                             dialog.dismiss();
-                            host.launchUnlistedProbeFlow(rawSummary, draftContact, false);
+                            host.onExistingBrandRedirect(existing, false);
+                        });
+                        guide.setPositiveButton("去夸克网盘下载", (d, w) -> {
+                            dialog.dismiss();
+                            host.onExistingBrandRedirect(existing, true);
                         });
                     }
-                    auditDialog.show();
+                    guide.show();
                     return;
                 }
+            }
+            String validationError = FeedbackUploader.validateSummary(rawSummary);
+            if (!validationError.isEmpty()) {
+                Toast.makeText(activity, validationError, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            long nowMs = System.currentTimeMillis();
+            String rateError = FeedbackUploader.checkLocalRateLimit(activity, nowMs);
+            if (!rateError.isEmpty()) {
+                Toast.makeText(activity, rateError, Toast.LENGTH_LONG).show();
+                return;
+            }
 
-                executeSubmit.run();
+            CheckBox snapBox = activeSnapCheckRef[0];
+            boolean hasAttachedSnap = snapBox != null && snapBox.isChecked()
+                    && !currentResolvedSnapRef[0].isEmpty();
+            if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT
+                    && !hasAttachedSnap
+                    && host != null) {
+                String draftContact = textOf(contactInput);
+                dialogs.builder()
+                        .setTitle("建议附带未收录组件快照")
+                        .setMessage("选择并预览一份零隐私 .pccsnap.json 小组件结构快照后，开发者无需索取庞大官方 APK 即可直接生成适配包，适配速度会快很多。\n\n是否现在花 10 秒预览并采集组件快照？")
+                        .setNegativeButton("仅提交文字", (d, w) -> executeSubmit.run())
+                        .setPositiveButton("去预览选组件", (d, w) -> {
+                            dialog.dismiss();
+                            host.launchUnlistedProbeFlow(rawSummary, draftContact, true);
+                        })
+                        .show();
+                return;
+            }
+
+            if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT
+                    && hasAttachedSnap
+                    && host != null
+                    && currentAuditRef[0] != null
+                    && currentAuditRef[0].shouldPromptBeforeSubmit()) {
+                UnlistedWidgetAdvisor.SnapshotAudit audit = currentAuditRef[0];
+                FeedbackUploader.SnapshotBrief brief =
+                        FeedbackUploader.inspectSnapshot(currentResolvedSnapRef[0]);
+                String targetPkg = brief == null ? "" : brief.packageName();
+                String draftContact = textOf(contactInput);
+
+                AlertDialog.Builder auditDialog = dialogs.builder()
+                        .setTitle(audit.headline())
+                        .setMessage(audit.actionSuggestion() + "\n\n是否先调整组件或登录状态后再提交？")
+                        .setNegativeButton("仍直接提交", (d, w) -> executeSubmit.run());
+
+                if (audit.unloggedOrUnavailableGate() && !targetPkg.isEmpty()) {
+                    auditDialog.setPositiveButton("去官方 App 登录", (d, w) ->
+                            host.openTargetOfficialApp(targetPkg));
+                    auditDialog.setNeutralButton("回沙盒刷新", (d, w) -> {
+                        dialog.dismiss();
+                        host.launchUnlistedProbeFlow(rawSummary, draftContact, false);
+                    });
+                } else if (audit.hasBetterSibling() && !targetPkg.isEmpty()) {
+                    auditDialog.setPositiveButton("换绑推荐大卡", (d, w) -> {
+                        dialog.dismiss();
+                        host.launchRecommendedSiblingForPackage(targetPkg, rawSummary, draftContact);
+                    });
+                    auditDialog.setNeutralButton("重新选择组件", (d, w) -> {
+                        dialog.dismiss();
+                        host.launchUnlistedProbeFlow(rawSummary, draftContact, true);
+                    });
+                } else {
+                    auditDialog.setPositiveButton("去沙盒刷新/换卡", (d, w) -> {
+                        dialog.dismiss();
+                        host.launchUnlistedProbeFlow(rawSummary, draftContact, false);
+                    });
+                }
+                auditDialog.show();
+                return;
+            }
+
+            executeSubmit.run();
+        };
+
+        applyActiveTabRef[0] = () -> {
+            boolean submitSelected = activeTab[0] == HubTab.SUBMIT;
+            styleHubTabChip(activity, submitTabChip, submitSelected, palette, density);
+            styleHubTabChip(activity, historyTabChip, !submitSelected, palette, density);
+            body.setVisibility(submitSelected ? View.VISIBLE : View.GONE);
+            historyPane.setVisibility(submitSelected ? View.GONE : View.VISIBLE);
+            scroll.scrollTo(0, 0);
+
+            if (cancelBtn != null) {
+                cancelBtn.setText(submitSelected ? "取消" : "关闭");
+            }
+            if (positiveBtn != null) {
+                if (submitSelected) {
+                    positiveBtn.setEnabled(!uploading[0]);
+                    positiveBtn.setText(uploading[0] ? "正在加密上传…" : "提交反馈");
+                } else {
+                    boolean syncing = historyController.isSyncing();
+                    positiveBtn.setEnabled(!syncing);
+                    positiveBtn.setText(syncing ? "正在同步…" : "刷新进度");
+                }
+            }
+            if (!submitSelected) {
+                historyController.onActivated();
+                historyTabChip.setText(FeedbackHistoryStore.tabLabel(FeedbackHistoryStore.load(activity)));
+            }
+        };
+
+        submitTabChip.setOnClickListener(v -> {
+            if (uploading[0] || activeTab[0] == HubTab.SUBMIT) return;
+            activeTab[0] = HubTab.SUBMIT;
+            applyActiveTabRef[0].run();
+        });
+        historyTabChip.setOnClickListener(v -> {
+            if (uploading[0] || activeTab[0] == HubTab.MY_FEEDBACK) return;
+            activeTab[0] = HubTab.MY_FEEDBACK;
+            applyActiveTabRef[0].run();
+        });
+
+        if (positiveBtn != null) {
+            positiveBtn.setOnClickListener(v -> {
+                if (activeTab[0] == HubTab.SUBMIT) {
+                    handleSubmitClick.run();
+                } else {
+                    historyController.triggerSync();
+                }
             });
+        }
+
+        applyActiveTabRef[0].run();
+    }
+
+    private static TextView makeHubTabChip(Activity activity, String label, float density) {
+        TextView chip = new TextView(activity);
+        chip.setText(label);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setTextSize(13f);
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinHeight(Math.round(36 * density));
+        int padH = dp(activity, 8);
+        int padV = dp(activity, 7);
+        chip.setPadding(padH, padV, padH, padV);
+        HandheldMotion.attachSpringPress(chip);
+        return chip;
+    }
+
+    private static void styleHubTabChip(Activity activity,
+                                        TextView chip,
+                                        boolean selected,
+                                        ThemeStyles.Palette palette,
+                                        float density) {
+        chip.setSelected(selected);
+        int radiusPx = dp(activity, 13);
+        if (selected) {
+            chip.setTextColor(Color.WHITE);
+            chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            chip.setBackground(new SquircleDrawable(palette.accent(), 0, radiusPx, 0f));
+        } else {
+            boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+            int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(day, glass, palette.control());
+            int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(
+                    day, glass, false, palette.accent(), palette.border());
+            float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
+            chip.setTextColor(palette.ink());
+            chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+            chip.setBackground(new SquircleDrawable(fill, stroke, radiusPx, strokePx));
         }
     }
 
@@ -826,7 +1024,8 @@ final class FeedbackDialog {
                                            Host host,
                                            String feedbackId,
                                            String userToken,
-                                           boolean includedSnapshot) {
+                                           boolean includedSnapshot,
+                                           Runnable onHistoryChanged) {
         String idText = feedbackId == null || feedbackId.isEmpty() ? "已登记" : feedbackId;
         String normToken = FeedbackHistoryStore.normalizeUserToken(userToken);
         String copyCode = !normToken.isEmpty() && !"已登记".equals(idText)
@@ -846,7 +1045,7 @@ final class FeedbackDialog {
                     Toast.makeText(activity, tip, Toast.LENGTH_SHORT).show();
                 })
                 .setPositiveButton("查看我的反馈", (d, w) ->
-                        MyFeedbackDialog.show(activity, app, dialogs, host, null))
+                        MyFeedbackDialog.show(activity, app, dialogs, host, onHistoryChanged))
                 .show();
     }
 
@@ -931,7 +1130,7 @@ final class FeedbackDialog {
                 day, glass, accentBorder, palette.accent(), palette.border());
         float density = activity.getResources().getDisplayMetrics().density;
         float strokePx = stroke == 0 ? 0f : (accentBorder ? Math.max(1.2f, density) : Math.max(1f, density * 0.65f));
-        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
+        box.setBackground(new SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
         return box;
     }
 
@@ -948,8 +1147,8 @@ final class FeedbackDialog {
         btn.setMinimumHeight(dp(activity, 38));
         btn.setStateListAnimator(null);
         btn.setPadding(dp(activity, 14), dp(activity, 6), dp(activity, 14), dp(activity, 6));
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
-        MiuixUiPrimitives.attachSpringPress(btn);
+        btn.setBackground(new SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
+        HandheldMotion.attachSpringPress(btn);
         return btn;
     }
 
@@ -977,7 +1176,7 @@ final class FeedbackDialog {
             int softFill = Color.argb(day ? 34 : 52, Color.red(accent), Color.green(accent), Color.blue(accent));
             chip.setTextColor(accent);
             chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            chip.setBackground(new SquircleDrawable(
                     softFill, accent, dp(activity, 11), Math.max(1.2f, density)));
         } else {
             int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(day, glass, palette.control());
@@ -986,7 +1185,7 @@ final class FeedbackDialog {
             float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
             chip.setTextColor(palette.ink());
             chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-            chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+            chip.setBackground(new SquircleDrawable(
                     fill, stroke, dp(activity, 11), strokePx));
         }
         return chip;
@@ -1013,7 +1212,7 @@ final class FeedbackDialog {
             if (selected) {
                 chip.setTextColor(Color.WHITE);
                 chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
+                chip.setBackground(new SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
             } else {
                 boolean day = MiuixUiPrimitives.isDayPalette(palette);
                 boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
@@ -1023,7 +1222,7 @@ final class FeedbackDialog {
                 float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
                 chip.setTextColor(palette.ink());
                 chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-                chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                chip.setBackground(new SquircleDrawable(
                         fill, stroke, dp(activity, 13), strokePx));
             }
         }

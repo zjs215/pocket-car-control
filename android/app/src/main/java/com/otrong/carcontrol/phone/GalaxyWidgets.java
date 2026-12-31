@@ -1349,7 +1349,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         layoutForScan(card);
         return tree.diagnoseInvalidReading(card.view, System.currentTimeMillis(),
-                ZoneId.systemDefault(), card.latest.updatedAt());
+                ZoneId.systemDefault(), card.latest.updatedAt(), providerVersion(), icons);
     }
 
     Card primary() {
@@ -1417,6 +1417,30 @@ class GalaxyWidgets implements BrandAdapter {
         return resolveDisplayControlSlots(config, visibleControlSlots(card), controls);
     }
 
+    static boolean hasAnyNumericTelemetry(VehicleStatus status) {
+        return status != null && (status.totalKm() != null
+                || status.electricKm() != null
+                || status.fuelKm() != null
+                || status.electricPercent() != null
+                || status.fuelPercent() != null);
+    }
+
+    static VehicleStatus preserveSameTimestampNumericTelemetryIfPresent(
+            VehicleStatus previous, boolean previousValid, VehicleStatus current) {
+        if (!previousValid || previous == null || current == null) return current;
+        if (previous.updatedAt() <= 0L || current.updatedAt() != previous.updatedAt()) return current;
+        if (!hasAnyNumericTelemetry(previous) || hasAnyNumericTelemetry(current)) return current;
+        return new VehicleStatus(
+                previous.totalKm(),
+                previous.electricKm(),
+                previous.fuelKm(),
+                previous.electricPercent(),
+                previous.fuelPercent(),
+                current.motion(),
+                current.updatedAt(),
+                current.updatedLabel());
+    }
+
     private StatusPush recordReading(Card card, long receivedAt) {
         return recordReading(card, receivedAt, false);
     }
@@ -1470,7 +1494,9 @@ class GalaxyWidgets implements BrandAdapter {
                 VehicleStatus candidate = (!tree.confirmationVisible(card.view)
                         && !tree.anyControlSlotLoading(card.view)
                         && !tree.externalTransientTimeTipVisible(card.view))
-                        ? tree.readExternalIgnoringHeaderLoading(card.view, readingAt, ZoneId.systemDefault())
+                        ? tree.readExternalIgnoringHeaderLoading(
+                                card.view, readingAt, ZoneId.systemDefault(),
+                                providerVersion(), icons, () -> layoutForScan(card))
                         : VehicleStatus.EMPTY;
                 if (shouldAdoptExternalReadingWhileHeaderLoading(
                         true,
@@ -1509,7 +1535,10 @@ class GalaxyWidgets implements BrandAdapter {
         }
         VehicleStatus update = stalledLoadingUpdate.updatedAt() > 0L
                 ? stalledLoadingUpdate
-                : (normal ? tree.read(card.view, readingAt, ZoneId.systemDefault()) : VehicleStatus.EMPTY);
+                : (normal
+                        ? tree.read(card.view, readingAt, ZoneId.systemDefault(),
+                                providerVersion(), icons, () -> layoutForScan(card))
+                        : VehicleStatus.EMPTY);
         // Capture this before a transient banner can substitute card.latest for a missing reading.
         boolean providerReading = providerFrame && update.updatedAt() > 0L && !rawHeaderLoading;
         boolean usesHostObservedStamp = (config.pack != null && config.pack.hostObservedTime())
@@ -1546,6 +1575,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (config.external() && previousTime > 0L && update.updatedAt() > 0L && update.updatedAt() < previousTime) {
             update = BrandPack.reconcileRelativeTimestampJitter(update, previousTime);
         }
+        update = preserveSameTimestampNumericTelemetryIfPresent(card.latest, card.validReading, update);
         String previousLockSignature = card.lockReadingSignature;
         card.validReading = update.updatedAt() != 0 && update.updatedAt() >= previousTime;
         if (!card.validReading) {

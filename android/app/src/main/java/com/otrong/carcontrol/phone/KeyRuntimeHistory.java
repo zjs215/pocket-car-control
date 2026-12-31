@@ -67,6 +67,7 @@ final class KeyRuntimeHistory {
         final long minute;
         int locations;
         int queries;
+        int prewarms;
         Minute(long minute) { this.minute = minute; }
     }
     private long discardedUntil;
@@ -151,6 +152,7 @@ final class KeyRuntimeHistory {
 
     synchronized void locationRequested(long now) { bucket(now).locations++; }
     synchronized void statusRequested(long now) { bucket(now).queries++; }
+    synchronized void prewarmRequested(long now) { bucket(now).prewarms++; }
 
     synchronized void paused(Pause reason, long now) {
         pause = reason;
@@ -197,13 +199,15 @@ final class KeyRuntimeHistory {
         }
         if (discardedUntil > 0 && discardedUntil > now - DAY) out.append("\n早期记录已截断");
         pruneCounts(now / 60_000L);
-        int locations = 0, queries = 0;
+        int locations = 0, queries = 0, prewarms = 0;
         for (Minute count : counts) {
             locations += count.locations;
             queries += count.queries;
+            prewarms += count.prewarms;
         }
         return out.append("\n钥匙定位请求　").append(locations).append(" 次")
                 .append("\n穿戴车况查询　").append(queries).append(" 次")
+                .append("\n靠近网络预热　").append(prewarms).append(" 次（瞬时路由租约，零额外蓝牙扫描）")
                 .append("\n\n按连接采样档位和持锁请求计时，次数按分钟汇总。各项可能重叠，不能换算电量。进程重启后清空。")
                 .toString();
     }

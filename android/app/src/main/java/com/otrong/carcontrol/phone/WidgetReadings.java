@@ -98,8 +98,22 @@ final class WidgetReadings {
         return parse(BrandConfig.GALAXY, total, electric, fuel, motion, updateLabel, receivedAt, zone);
     }
 
+    static boolean isKnownTemplateTimestampLabel(String raw) {
+        if (raw == null) return false;
+        String trimmed = raw.trim();
+        return "03-15 12:00".equals(trimmed)
+                || "05-12 12:45".equals(trimmed)
+                || "更新于03/15 12:00".equals(trimmed);
+    }
+
     static VehicleStatus parse(BrandConfig config, Distance total, Energy electric, Energy fuel, String motion,
                                String updateLabel, long receivedAt, ZoneId zone) {
+        return parse(config, total, electric, fuel, motion, updateLabel, receivedAt, zone, false);
+    }
+
+    static VehicleStatus parse(BrandConfig config, Distance total, Energy electric, Energy fuel, String motion,
+                               String updateLabel, long receivedAt, ZoneId zone,
+                               boolean allowBoundNeutralTelemetry) {
         String label = updateLabel.trim();
         long updatedAt = parseTimestamp(label, receivedAt, zone);
         if (updatedAt == 0) return VehicleStatus.EMPTY;
@@ -121,7 +135,13 @@ final class WidgetReadings {
         }
         if (totalKm == null && electricKm == null && fuelKm == null
                 && electricPercent == null && fuel.percent() == null) {
-            return VehicleStatus.EMPTY;
+            if (!allowBoundNeutralTelemetry
+                    || isKnownTemplateTimestampLabel(label)
+                    || WidgetTree.isTimeLoadingText(label)
+                    || WidgetTree.isTransientTimeTipText(label)) {
+                return VehicleStatus.EMPTY;
+            }
+            return new VehicleStatus(null, null, null, null, null, motion.trim(), updatedAt, label);
         }
         return new VehicleStatus(totalKm, electricKm, fuelKm, electricPercent, fuel.percent(),
                 motion.trim(), updatedAt, label);
