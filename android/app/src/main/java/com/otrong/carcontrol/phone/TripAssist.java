@@ -24,6 +24,12 @@ final class TripAssist {
     private final TripNetwork network;
     private final ShizukuDisconnectNotice disconnectNotice;
     private final TripPolicy.Approach approach = new TripPolicy.Approach();
+    private final TripPolicy.Approach jumpApproach = new TripPolicy.Approach();
+    private boolean observingBinderForProximity;
+    private final rikka.shizuku.Shizuku.OnBinderReceivedListener proximityBinderReceived =
+            this::scheduleShizukuBinderChangedForProximity;
+    private final rikka.shizuku.Shizuku.OnBinderDeadListener proximityBinderDead =
+            this::scheduleShizukuBinderChangedForProximity;
     private final EnumSet<TripPolicy.Feature> options = EnumSet.noneOf(TripPolicy.Feature.class);
     private final LinkedHashMap<String, int[]> vehicleStats = new LinkedHashMap<>();
     private String owner = "";
@@ -92,7 +98,38 @@ final class TripAssist {
         if (!enabled(FREEZE) && bridge.hasFrozenJournal()) {
             bridge.unfreezeJournaledIfAny(null);
         }
-        disconnectNotice.watch(app.actions.jump.enabled() || hasSystemAcceleration());
+        syncShizukuObservers();
+    }
+
+    void syncShizukuObservers() {
+        boolean genericNeedsJump = app.genericKey != null && app.genericKey.needsShizukuRelayWatch();
+        boolean watchDisconnect = (app.actions != null && app.actions.jump.enabled())
+                || hasSystemAcceleration()
+                || genericNeedsJump;
+        disconnectNotice.watch(watchDisconnect);
+        if (observingBinderForProximity != genericNeedsJump) {
+            observingBinderForProximity = genericNeedsJump;
+            try {
+                if (genericNeedsJump) {
+                    rikka.shizuku.Shizuku.addBinderReceivedListener(proximityBinderReceived);
+                    rikka.shizuku.Shizuku.addBinderDeadListener(proximityBinderDead);
+                } else {
+                    rikka.shizuku.Shizuku.removeBinderReceivedListener(proximityBinderReceived);
+                    rikka.shizuku.Shizuku.removeBinderDeadListener(proximityBinderDead);
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void scheduleShizukuBinderChangedForProximity() {
+        main.post(this::onShizukuBinderChangedForProximity);
+    }
+
+    private void onShizukuBinderChangedForProximity() {
+        if (app.genericKey != null) {
+            app.genericKey.onShizukuConnectionChanged();
+        }
     }
 
     void reset() {
@@ -102,6 +139,7 @@ final class TripAssist {
         }
         finish();
         approach.reset();
+        jumpApproach.reset();
         options.clear();
         owner = "";
         main.removeCallbacks(reload);
@@ -112,6 +150,7 @@ final class TripAssist {
     void stopResources() {
         main.removeCallbacks(deferredFreezeTask);
         approach.reset();
+        jumpApproach.reset();
         finish();
     }
 
@@ -175,9 +214,26 @@ final class TripAssist {
                 && app.evaluateActiveAntiCrossover().allowCacheWrite();
     }
 
+    private boolean shouldPrewarmJumpOnApproach() {
+        return current()
+                && app.actions != null
+                && app.actions.jump.enabled()
+                && app.actions.confirmations.foregroundLaunchEnabled()
+                && ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand);
+    }
+
     void sample(String source, int dbm, int near, long at, long now, boolean allowed) {
+        boolean effectiveAllowed = allowed && (app.washMode == null || !app.washMode.blocked());
+        if (shouldPrewarmJumpOnApproach()
+                && jumpApproach.sample(source, dbm, near, at, now, effectiveAllowed)
+                && safeCard() && app.isArmed()
+                && app.evaluateActiveAntiCrossover().allowRemoteControl()) {
+            main.removeCallbacks(deferredFreezeTask);
+            bridge.ensureUnfrozen(app.brand.packageName, false);
+            app.actions.jump.prewarmForProximityApproach();
+        }
         if (!enabled(PREPARE) || !enabled(SYSTEM)) return;
-        if (!approach.sample(source, dbm, near, at, now, allowed && !app.washMode.blocked())
+        if (!approach.sample(source, dbm, near, at, now, effectiveAllowed)
                 || !safeCard() || !app.isArmed() || !app.evaluateActiveAntiCrossover().allowRemoteControl()) return;
         log("已识别持续靠近，本次仅做准备");
         if (hasDirectOfficialKeyReady()) {

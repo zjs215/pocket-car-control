@@ -820,8 +820,21 @@ final class ShizukuJump {
      * cold {@code app_process} startup without standby battery drain or accidental UI pop-up.
      */
     void prewarmForUpcomingExecute() {
+        prewarmInternal(true);
+    }
+
+    /**
+     * Pre-spawns {@code :jump} on rising BLE approach or departure-lock arming for foreground-launch
+     * vehicles regardless of whether the primary screen is off, on lockscreen, or unlocked.
+     */
+    void prewarmForProximityApproach() {
+        prewarmInternal(false);
+    }
+
+    private void prewarmInternal(boolean requireLockedOff) {
         main.post(() -> {
-            if (!enabled() || current != null || warmLease != null || !lockedOff() || readiness() != null) {
+            if (!enabled() || current != null || warmLease != null
+                    || (requireLockedOff && !lockedOff()) || readiness() != null) {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
@@ -875,12 +888,29 @@ final class ShizukuJump {
     private enum SessionMode {
         LOCKED_CONTROL,
         QUIET_CONTROL,
+        PROXIMITY_SILENT_CONTROL,
         ENV_CHECK,
         OFFSCREEN_WAKE
     }
 
     boolean canWakeOffscreen() {
         return enabled() && current == null && readiness() == null;
+    }
+
+    boolean canStartProximitySilent() {
+        return enabled() && current == null && readiness() == null;
+    }
+
+    boolean startProximitySilent(Listener listener) {
+        if (!canStartProximitySilent() || listener == null) return false;
+        generation++;
+        lastFailure = "";
+        lastWearFallbackReceipt = "";
+        WarmLease adopted = warmLease;
+        warmLease = null;
+        current = new Session(SessionMode.PROXIMITY_SILENT_CONTROL, listener, adopted);
+        main.post(current::bind);
+        return true;
     }
 
     boolean wakeOffscreen(String packageName, Runnable onLaunched, Consumer<String> onUnavailable) {
@@ -938,8 +968,10 @@ final class ShizukuJump {
     }
 
     boolean controlScreenMatches() {
-        return current != null && (current.mode == SessionMode.QUIET_CONTROL ? quietReady()
-                : current.mode == SessionMode.LOCKED_CONTROL && lockedOff());
+        if (current == null) return false;
+        if (current.mode == SessionMode.PROXIMITY_SILENT_CONTROL) return true;
+        return current.mode == SessionMode.QUIET_CONTROL ? quietReady()
+                : current.mode == SessionMode.LOCKED_CONTROL && lockedOff();
     }
 
     boolean start(boolean check, Listener listener) {
@@ -961,7 +993,8 @@ final class ShizukuJump {
 
     void cancelPreparation() {
         if (current != null && !current.accepted && (current.mode == SessionMode.LOCKED_CONTROL
-                || current.mode == SessionMode.QUIET_CONTROL)) {
+                || current.mode == SessionMode.QUIET_CONTROL
+                || current.mode == SessionMode.PROXIMITY_SILENT_CONTROL)) {
             current.finish("本次准备已取消");
         }
     }
@@ -1014,7 +1047,9 @@ final class ShizukuJump {
 
     boolean owns(JumpRelayActivity activity) {
         return current != null && current.relay == activity && current.accepted
-                && (current.mode == SessionMode.LOCKED_CONTROL || current.mode == SessionMode.QUIET_CONTROL);
+                && (current.mode == SessionMode.LOCKED_CONTROL
+                        || current.mode == SessionMode.QUIET_CONTROL
+                        || current.mode == SessionMode.PROXIMITY_SILENT_CONTROL);
     }
 
     void close(JumpRelayActivity activity) {
@@ -1253,7 +1288,10 @@ final class ShizukuJump {
 
             String eventTitle = mode == SessionMode.ENV_CHECK
                     ? "Shizuku 环境检查"
-                    : (mode == SessionMode.OFFSCREEN_WAKE ? "Shizuku 后台唤醒" : "Shizuku 临时屏幕");
+                    : (mode == SessionMode.OFFSCREEN_WAKE
+                            ? "Shizuku 后台唤醒"
+                            : (mode == SessionMode.PROXIMITY_SILENT_CONTROL
+                                    ? "Shizuku 无感钥匙临时屏" : "Shizuku 临时屏幕"));
             if (accepted) {
                 if (mode == SessionMode.ENV_CHECK) last = reason + "（" + stageBreakdown + "）";
                 app.appendEvent(eventTitle,

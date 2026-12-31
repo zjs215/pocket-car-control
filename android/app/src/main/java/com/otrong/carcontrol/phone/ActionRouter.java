@@ -31,7 +31,10 @@ final class ActionRouter {
     private static final String CONFIRM_CHANNEL = "galaxy_confirmation";
     private static final int FOREGROUND_LAUNCH_NOTICE = 9;
     private static final int LOCKED_QUEUE_NOTICE = 10;
+    private static final int PROXIMITY_SHIZUKU_LOCK_ALERT_NOTICE = 14;
     private static final String FOREGROUND_LAUNCH_CHANNEL = "foreground_launch_handoff";
+    private static final String PROXIMITY_SHIZUKU_LOCK_ALERT_CHANNEL = "proximity_shizuku_lock_alert";
+    private static final long PROXIMITY_LOCK_ALERT_COOLDOWN_MS = 25_000L;
     private final LockedActionQueue lockedQueue = new LockedActionQueue();
     private android.content.BroadcastReceiver lockedQueueReceiver;
     private static final String UNMAPPED = "请在手机核对银河小组件配置";
@@ -365,7 +368,8 @@ final class ActionRouter {
 
     // Publish on the main thread. The APK streaming worker must never inspect a widget or inFlight.
     private void publishRelayBusy() {
-        busyForRelay = liPending != null || pendingDormantControlWake != null || !inFlight.isEmpty()
+        busyForRelay = liPending != null || pendingDormantControlWake != null
+                || pendingProximityJump != null || !inFlight.isEmpty()
                 || relayConfirmCard != AppWidgetManager.INVALID_APPWIDGET_ID
                 || handledConfirmation != AppWidgetManager.INVALID_APPWIDGET_ID;
     }
@@ -663,6 +667,7 @@ final class ActionRouter {
 
     void revoke() {
         if (app.trip != null) app.trip.stopResources();
+        cancelPendingProximityJump("车控授权已撤销，已取消无感临时屏");
         resetLi();
         clearLockedContinuationQueue(false);
         confirmations.clearWearable();
@@ -678,6 +683,8 @@ final class ActionRouter {
 
     void onBrandChanged() {
         if (app.trip != null) app.trip.reset();
+        cancelPendingProximityJump("座驾已切换，已取消无感临时屏");
+        lastProximityLockAlertElapsedMs = -1L;
         resetLi();
         for (PendingControl pending : inFlight.snapshot()) {
             main.removeCallbacks(pending.timeout);
@@ -699,6 +706,7 @@ final class ActionRouter {
     boolean hasPendingWidgetObservation() {
         return !inFlight.isEmpty()
                 || liPending != null
+                || pendingProximityJump != null
                 || confirmations.hasPendingPhonePrompt()
                 || handledConfirmation != AppWidgetManager.INVALID_APPWIDGET_ID;
     }
@@ -1345,6 +1353,15 @@ final class ActionRouter {
     private String lastRearObservedLabel = "";
     private long lastRearObservedElapsedMs;
 
+    void prewarmProximityJumpIfNeeded() {
+        if (app.brand == null || !jump.enabled() || !confirmations.foregroundLaunchEnabled()) {
+            return;
+        }
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand)) {
+            jump.prewarmForProximityApproach();
+        }
+    }
+
     void prewarmJumpForRearTap(CarAction action, ControlDirection direction) {
         maybePrewarmShizukuOnPrepare(action, direction);
     }
@@ -1913,8 +1930,8 @@ final class ActionRouter {
         if (!app.genericKey.supportedForCurrentBrand() || app.widgets == null || !app.isArmed()) {
             return new DispatchResult("blocked", "请先核对" + app.brand.name + "官方卡片并开启允许车控");
         }
-        if (GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)) {
-            return new DispatchResult("blocked", GenericKeyAutomation.CardState.FOREGROUND_BLOCKED.hint);
+        if (app.genericKey.blockedByForegroundLaunch()) {
+            return new DispatchResult("blocked", app.genericKey.foregroundBlockGuidance());
         }
         if (!app.genericKey.current(run) || !app.genericKey.nearQuickNoticeEnabled()) {
             return new DispatchResult("blocked", "近距离快捷通知或钥匙绑定已变化");
@@ -2149,8 +2166,8 @@ final class ActionRouter {
                 || !app.genericKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或蓝牙距离证据已失效");
         }
-        if (GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)) {
-            return new DispatchResult("blocked", "当前品牌已开启前台拉起官方 App，不支持后台无感解闭锁");
+        if (app.genericKey.blockedByForegroundLaunch()) {
+            return new DispatchResult("blocked", app.genericKey.foregroundBlockGuidance());
         }
         if (SystemClock.elapsedRealtime() < nextGenericKeyActionAt
                 || liPending != null
@@ -2251,6 +2268,8 @@ final class ActionRouter {
         DispatchResult sent = executeDispatchControl(authorized);
         recordAuthorizedDispatch(authorized, sent);
         if ("dispatched".equals(sent.state())
+                && pendingProximityJump == null
+                && pendingDormantControlWake == null
                 && authorized != null && authorized.action() != null
                 && app.brand.requiresSecondTap(authorized.action(),
                         authorized.target() == null ? null : authorized.target().direction())) {
@@ -2284,7 +2303,7 @@ final class ActionRouter {
         var run = app.genericKey.run();
         return app.genericKey.current(run)
                 && app.genericKey.nearQuickNoticeEnabled()
-                && !GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)
+                && !app.genericKey.blockedByForegroundLaunch()
                 && app.genericKey.matchesWidget();
     }
 
@@ -2641,6 +2660,17 @@ final class ActionRouter {
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean unnecessaryForegroundLaunch = execDecision.unnecessaryUserForegroundOverride();
         boolean perActionOfficialConfirm = execDecision.officialAppConfirm();
+        if (authorized.entry() == LegacyEntry.GENERIC_PROXIMITY
+                && (execDecision.requiresForegroundGate() || perActionOfficialConfirm)) {
+            VehicleStatus preJumpReading = app.widgets.read();
+            Dispatch jumpDispatch = new Dispatch(target.cardId(), target.revision(), System.currentTimeMillis(),
+                    action, target.slot(), target.key(), attempt, voice,
+                    phoneLock, target.direction(), authorized.entry(),
+                    true, false, preJumpReading.motion(), app.activeVehicleId(), preJumpReading.updatedAt());
+            return dispatchGenericProximityViaShizukuJump(
+                    authorized, jumpDispatch, function, exclusive,
+                    perActionOfficialConfirm, unnecessaryForegroundLaunch);
+        }
         boolean foregroundWakeAttempt = false;
         if (execDecision.requiresForegroundGate()) {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
@@ -2885,6 +2915,402 @@ final class ActionRouter {
     }
 
     private PendingJump preparingJump;
+    private PendingProximityJump pendingProximityJump;
+    private long lastProximityLockAlertElapsedMs = -1L;
+
+    enum ProximityJumpGateOutcome {
+        PROCEED_SILENT_JUMP,
+        WAITING_JUMP_BUSY,
+        BLOCKED_OFFICIAL_MANUAL_CONFIRM,
+        BLOCKED_SHIZUKU_UNREADY
+    }
+
+    enum ProximityJumpClickDecision {
+        PROCEED_CLICK,
+        SKIP_ALREADY_AT_TARGET,
+        ABORT_IN_CABIN_OR_DRIVING,
+        ABORT_STATE_CHANGED
+    }
+
+    static ProximityJumpGateOutcome evaluateProximityForegroundGate(
+            boolean officialAppManualConfirm,
+            boolean foregroundSwitchEnabled,
+            boolean shizukuJumpEnabled,
+            ShizukuJump.PrereqSnapshot shizuku,
+            boolean jumpBusyOrInFlight) {
+        if (officialAppManualConfirm) {
+            return ProximityJumpGateOutcome.BLOCKED_OFFICIAL_MANUAL_CONFIRM;
+        }
+        if (!GenericKeyEligibility.isShizukuRelayLiveReady(
+                foregroundSwitchEnabled, shizukuJumpEnabled, shizuku)) {
+            return ProximityJumpGateOutcome.BLOCKED_SHIZUKU_UNREADY;
+        }
+        if (jumpBusyOrInFlight) {
+            return ProximityJumpGateOutcome.WAITING_JUMP_BUSY;
+        }
+        return ProximityJumpGateOutcome.PROCEED_SILENT_JUMP;
+    }
+
+    static ProximityJumpClickDecision evaluateProximityJumpClickSafety(
+            boolean relayOwnedAndCanLaunch,
+            boolean stillAuthorized,
+            boolean antiCrossoverOk,
+            ControlDirection requestedLockDirection,
+            boolean carAudioInCabin,
+            boolean vehicleDriving,
+            OfficialWidgetWakePolicy.PostWakeControlCheck postWakeSafety) {
+        if (!relayOwnedAndCanLaunch || !stillAuthorized || !antiCrossoverOk) {
+            return ProximityJumpClickDecision.ABORT_STATE_CHANGED;
+        }
+        if (requestedLockDirection == ControlDirection.LOCK && (carAudioInCabin || vehicleDriving)) {
+            return ProximityJumpClickDecision.ABORT_IN_CABIN_OR_DRIVING;
+        }
+        if (vehicleDriving) {
+            return ProximityJumpClickDecision.ABORT_IN_CABIN_OR_DRIVING;
+        }
+        if (postWakeSafety == OfficialWidgetWakePolicy.PostWakeControlCheck.ALREADY_AT_TARGET_DIRECTION) {
+            return ProximityJumpClickDecision.SKIP_ALREADY_AT_TARGET;
+        }
+        if (postWakeSafety != OfficialWidgetWakePolicy.PostWakeControlCheck.PROCEED_CLICK) {
+            return ProximityJumpClickDecision.ABORT_STATE_CHANGED;
+        }
+        return ProximityJumpClickDecision.PROCEED_CLICK;
+    }
+
+    static String formatProximityShizukuBlockedReason(
+            ControlDirection direction,
+            boolean foregroundSwitchEnabled,
+            boolean shizukuJumpEnabled,
+            ShizukuJump.PrereqSnapshot shizuku,
+            String appName) {
+        String actionWord = direction == ControlDirection.LOCK ? "离开自动上锁" : "靠近自动解锁";
+        String cleanApp = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        if (!foregroundSwitchEnabled || !shizukuJumpEnabled) {
+            return "未开启「允许跳转官方 App 执行」或「Shizuku 增强模式」，本次未执行" + actionWord;
+        }
+        if (shizuku == null) {
+            return "Shizuku 状态未就绪，本次未通过临时屏执行「" + cleanApp + "」" + actionWord;
+        }
+        String err = shizuku.readinessError();
+        String detail = (err == null || err.trim().isEmpty()) ? ("Shizuku " + shizuku.state().shortLabel()) : err.trim();
+        return detail + "，本次未通过临时屏执行「" + cleanApp + "」" + actionWord;
+    }
+
+    private DispatchResult dispatchGenericProximityViaShizukuJump(
+            AuthorizedTarget authorized,
+            Dispatch dispatch,
+            String function,
+            boolean exclusive,
+            boolean perActionOfficialConfirm,
+            boolean unnecessaryForegroundLaunch) {
+        ControlDirection lockDir = dispatch.phoneLockDirection();
+        ShizukuJump.PrereqSnapshot snap = jump.prereqSnapshot();
+        boolean busy = pendingProximityJump != null
+                || preparingJump != null
+                || pendingDormantControlWake != null
+                || !jump.canStartProximitySilent();
+        ProximityJumpGateOutcome gate = evaluateProximityForegroundGate(
+                perActionOfficialConfirm,
+                confirmations.foregroundLaunchEnabled(),
+                jump.enabled(),
+                snap,
+                busy);
+        if (gate == ProximityJumpGateOutcome.BLOCKED_OFFICIAL_MANUAL_CONFIRM) {
+            return new DispatchResult("blocked", "当前车型该操作需在官方 App 内手动确认，不支持无感自动执行");
+        }
+        if (gate == ProximityJumpGateOutcome.BLOCKED_SHIZUKU_UNREADY) {
+            String reason = formatProximityShizukuBlockedReason(
+                    lockDir, confirmations.foregroundLaunchEnabled(), jump.enabled(), snap, externalCarApp());
+            if (lockDir == ControlDirection.LOCK) {
+                notifyProximityLockBlockedByShizuku(reason);
+            }
+            return new DispatchResult("blocked", reason);
+        }
+        if (gate == ProximityJumpGateOutcome.WAITING_JUMP_BUSY) {
+            return new DispatchResult("waiting", "临时屏幕正在执行其他控车，稍后重试");
+        }
+        GenericKeyAutomation.Run activeRun = app.genericKey.run();
+        PendingProximityJump attempt = new PendingProximityJump(
+                activeRun,
+                authorized,
+                dispatch,
+                app.brand.packageName,
+                externalCarApp(),
+                function,
+                exclusive,
+                unnecessaryForegroundLaunch);
+        pendingProximityJump = attempt;
+        publishRelayBusy();
+        if (!jump.startProximitySilent(attempt)) {
+            pendingProximityJump = null;
+            publishRelayBusy();
+            String reason = formatProximityShizukuBlockedReason(
+                    lockDir, confirmations.foregroundLaunchEnabled(), jump.enabled(), jump.prereqSnapshot(), externalCarApp());
+            if (lockDir == ControlDirection.LOCK) {
+                notifyProximityLockBlockedByShizuku(reason);
+            }
+            return new DispatchResult("blocked", reason);
+        }
+        String actionWord = lockDir == ControlDirection.LOCK ? "上锁" : "解锁";
+        return new DispatchResult("dispatched", "正在通过 Shizuku 临时屏无感" + actionWord + "（" + externalCarApp() + "）");
+    }
+
+    private void cancelPendingProximityJump(String reason) {
+        PendingProximityJump active = pendingProximityJump;
+        if (active == null) return;
+        pendingProximityJump = null;
+        active.cancelled = true;
+        jump.cancelPreparation();
+        publishRelayBusy();
+        if (reason != null && !reason.isEmpty()) {
+            jump.record(reason);
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private void notifyProximityLockBlockedByShizuku(String reason) {
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (lastProximityLockAlertElapsedMs > 0L
+                && nowElapsed >= lastProximityLockAlertElapsedMs
+                && nowElapsed - lastProximityLockAlertElapsedMs < PROXIMITY_LOCK_ALERT_COOLDOWN_MS) {
+            return;
+        }
+        lastProximityLockAlertElapsedMs = nowElapsed;
+        String brandName = (app.brand == null || app.brand.name == null || app.brand.name.trim().isEmpty())
+                ? "当前车辆" : app.brand.name.trim();
+        String title = brandName + "离开未自动上锁";
+        String detail = reason + "，请手动确认锁车或重新启动 Shizuku";
+        app.setFailureResult(title, detail);
+        try {
+            android.os.Vibrator vib = app.getSystemService(android.os.Vibrator.class);
+            if (vib != null && vib.hasVibrator()) {
+                long[] wave = new long[]{0L, 120L, 90L, 160L};
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    vib.vibrate(android.os.VibrationEffect.createWaveform(wave, -1));
+                } else {
+                    vib.vibrate(wave, -1);
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        try {
+            NotificationManager nm = app.getSystemService(NotificationManager.class);
+            if (nm == null || !nm.areNotificationsEnabled()) return;
+            nm.createNotificationChannel(new NotificationChannel(
+                    PROXIMITY_SHIZUKU_LOCK_ALERT_CHANNEL,
+                    "无感钥匙未上锁提醒",
+                    NotificationManager.IMPORTANCE_HIGH));
+            Intent open = app.getPackageManager().getLaunchIntentForPackage(ShizukuJump.MANAGER);
+            if (open == null) open = new Intent(app, MainActivity.class);
+            PendingIntent pi = PendingIntent.getActivity(
+                    app,
+                    PROXIMITY_SHIZUKU_LOCK_ALERT_NOTICE,
+                    open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            nm.notify(PROXIMITY_SHIZUKU_LOCK_ALERT_NOTICE, new Notification.Builder(app, PROXIMITY_SHIZUKU_LOCK_ALERT_CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setContentTitle("未自动上锁 · " + brandName)
+                    .setContentText(detail)
+                    .setStyle(new Notification.BigTextStyle().bigText(detail))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build());
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /**
+     * One-shot offscreen virtual-display execution for {@link LegacyEntry#GENERIC_PROXIMITY}.
+     * Never enqueues into {@link LockedActionQueue} so phone unlock minutes later can never replay
+     * a stale proximity lock/unlock command.
+     */
+    private final class PendingProximityJump implements ShizukuJump.Listener {
+        final GenericKeyAutomation.Run capturedRun;
+        final AuthorizedTarget authorized;
+        final Dispatch originalDispatch;
+        final String expectedPkg;
+        final String appName;
+        final String function;
+        final boolean exclusive;
+        final boolean unnecessaryForegroundLaunch;
+        volatile boolean cancelled;
+
+        PendingProximityJump(GenericKeyAutomation.Run capturedRun,
+                             AuthorizedTarget authorized,
+                             Dispatch originalDispatch,
+                             String expectedPkg,
+                             String appName,
+                             String function,
+                             boolean exclusive,
+                             boolean unnecessaryForegroundLaunch) {
+            this.capturedRun = capturedRun;
+            this.authorized = authorized;
+            this.originalDispatch = originalDispatch;
+            this.expectedPkg = expectedPkg;
+            this.appName = appName;
+            this.function = function;
+            this.exclusive = exclusive;
+            this.unnecessaryForegroundLaunch = unnecessaryForegroundLaunch;
+        }
+
+        private void rollbackWithoutClick(String reason, boolean alertOnLock) {
+            ControlDirection dir = originalDispatch.phoneLockDirection();
+            if (dir == ControlDirection.LOCK || dir == ControlDirection.UNLOCK) {
+                ledger.onOfficialLockControlFailure(
+                        originalDispatch.cardId(), originalDispatch.widgetRevision(), dir);
+            }
+            lastGenericSeparateDirection = null;
+            nextGenericKeyActionAt = Math.max(nextGenericKeyActionAt, SystemClock.elapsedRealtime() + 5_000L);
+            if (capturedRun != null) {
+                app.genericKey.notifyOfficialControlFailure(capturedRun, dir, reason);
+            }
+            jump.record("无感钥匙临时屏未执行 · " + reason);
+            if (alertOnLock && dir == ControlDirection.LOCK) {
+                notifyProximityLockBlockedByShizuku("临时屏未完成（" + reason + "）");
+            }
+        }
+
+        @Override public void unavailable(String reason) {
+            if (cancelled || pendingProximityJump != this) return;
+            pendingProximityJump = null;
+            publishRelayBusy();
+            rollbackWithoutClick(reason == null || reason.isEmpty() ? "临时屏幕不可用" : reason, true);
+        }
+
+        @Override public void visible(JumpRelayActivity relay) {
+            if (cancelled || pendingProximityJump != this) {
+                jump.close(relay);
+                return;
+            }
+            pendingProximityJump = null;
+            publishRelayBusy();
+
+            ControlDirection lockDir = originalDispatch.phoneLockDirection();
+            boolean relayOk = jump.owns(relay) && relay.canLaunch()
+                    && jump.enabled() && confirmations.foregroundLaunchEnabled()
+                    && jump.readiness() == null;
+            boolean stillAuth = app.brand != null
+                    && expectedPkg.equals(app.brand.packageName)
+                    && app.isArmed()
+                    && Objects.equals(originalDispatch.vehicleId(), app.activeVehicleId())
+                    && app.genericKey.current(capturedRun)
+                    && (lockDir == null || capturedRun.enabled(lockDir));
+            boolean antiCrossoverOk = app.evaluateActiveAntiCrossover().allowRemoteControl();
+            boolean carAudioInCabin = app.genericKey.isCarAudioConnectedNow();
+            boolean driving = ProximityMonitorRuntime.isVehicleDriving(
+                    app.widgets, System.currentTimeMillis(), false);
+
+            BrandAdapter.Control freshControl = (app.brand != null && app.widgets != null)
+                    ? control(authorized.action()) : null;
+            boolean stateCheck = confirmations.switchStateCheckEnabled();
+            boolean usable = isControlUsableWithStatePolicy(freshControl, stateCheck)
+                    || (authorized.allowStaleLock() && freshControl != null && "loading".equals(freshControl.slotState()));
+            BrandAdapter.Target freshTarget = freshControl == null ? null : freshControl.target();
+            if (freshTarget == null && authorized.allowStaleLock()) {
+                freshTarget = authorized.target();
+            }
+            String expectedSlot = authorized.target() == null ? "" : authorized.target().slot();
+            String currentSlot = freshTarget == null ? "" : freshTarget.slot();
+            ControlDirection expectedTargetDir = authorized.target() == null ? null : authorized.target().direction();
+            ControlDirection currentTargetDir = freshTarget == null ? null : freshTarget.direction();
+
+            OfficialWidgetWakePolicy.PostWakeControlCheck postWakeSafety =
+                    OfficialWidgetWakePolicy.evaluatePostWakeControlSafety(
+                            stillAuth, antiCrossoverOk, usable,
+                            expectedSlot, currentSlot, expectedTargetDir, currentTargetDir);
+
+            ProximityJumpClickDecision decision = evaluateProximityJumpClickSafety(
+                    relayOk, stillAuth, antiCrossoverOk,
+                    lockDir, carAudioInCabin, driving, postWakeSafety);
+
+            if (decision == ProximityJumpClickDecision.SKIP_ALREADY_AT_TARGET) {
+                jump.close(relay);
+                String note = app.brand.name + "自动车锁 · 顶部卡片已处于目标车锁状态，无需重复点按";
+                jump.record(note);
+                app.setResult(note);
+                return;
+            }
+            if (decision == ProximityJumpClickDecision.ABORT_IN_CABIN_OR_DRIVING) {
+                jump.close(relay);
+                rollbackWithoutClick("检测到车辆行驶中或已回到车内，已中止自动控锁", false);
+                return;
+            }
+            if (decision != ProximityJumpClickDecision.PROCEED_CLICK || freshTarget == null) {
+                jump.close(relay);
+                rollbackWithoutClick("车辆、按钮或授权状态已变化", lockDir == ControlDirection.LOCK);
+                return;
+            }
+
+            final long started = SystemClock.elapsedRealtime();
+            try {
+                AuthorizedTarget refreshedAuth = new AuthorizedTarget(
+                        authorized.entry(),
+                        authorized.session(),
+                        authorized.action(),
+                        freshTarget,
+                        null,
+                        null,
+                        authorized.proximityDirection(),
+                        authorized.confirmationSource(),
+                        authorized.allowStaleLock(),
+                        authorized.allowDisconnectLock());
+                VehicleStatus before = app.widgets.read();
+                Dispatch actual = new Dispatch(
+                        freshTarget.cardId(),
+                        freshTarget.revision(),
+                        System.currentTimeMillis(),
+                        authorized.action(),
+                        freshTarget.slot(),
+                        freshTarget.key(),
+                        null,
+                        null,
+                        lockDir,
+                        freshTarget.direction(),
+                        authorized.entry(),
+                        true,
+                        false,
+                        before.motion(),
+                        originalDispatch.vehicleId(),
+                        before.updatedAt());
+                DispatchResult sent = clickAuthorized(
+                        refreshedAuth, actual, function, exclusive,
+                        true, false, unnecessaryForegroundLaunch, relay);
+                if (!"dispatched".equals(sent.state())) {
+                    jump.close(relay);
+                    rollbackWithoutClick(sent.note(), lockDir == ControlDirection.LOCK);
+                    return;
+                }
+                if (app.brand.requiresSecondTap(authorized.action(), freshTarget.direction())) {
+                    jump.record("无感钥匙已点按组件，等待官方组件二次确认");
+                    scheduleSecondTapPending(
+                            refreshedAuth,
+                            "",
+                            started,
+                            () -> jump.owns(relay) && relay.canLaunch() && jump.readiness() == null
+                                    && app.isArmed() && app.genericKey.current(capturedRun),
+                            (st, note) -> {
+                                if (!"dispatched".equals(st)) {
+                                    rollbackWithoutClick("官方二次确认未完成（" + note + "）", lockDir == ControlDirection.LOCK);
+                                } else {
+                                    jump.record("无感钥匙已完成临时屏二次点按，等待车况回读");
+                                }
+                            },
+                            relay);
+                } else {
+                    jump.record("无感钥匙已通过临时屏点按「" + appName + "」组件，等待车况回读");
+                }
+            } catch (RuntimeException unknown) {
+                jump.close(relay);
+                rollbackWithoutClick("临时屏点按异常", lockDir == ControlDirection.LOCK);
+            }
+        }
+    }
 
     // This is a lease on the existing pending-click slot, never a second command queue.
     private final class PendingJump implements ShizukuJump.Listener {
@@ -3942,7 +4368,7 @@ final class ActionRouter {
         }
         var run = app.genericKey.run();
         if (run == null || !app.genericKey.current(run) || !run.enabled(authorized.proximityDirection())
-                || GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)
+                || app.genericKey.blockedByForegroundLaunch()
                 || app.widgets == null) {
             return false;
         }
@@ -4237,6 +4663,7 @@ final class ActionRouter {
 
     void finishControlObservation() {
         cancelPendingDormantControlWake();
+        cancelPendingProximityJump(null);
         for (PendingControl pending : inFlight.snapshot()) finishControlObservation(pending, false);
     }
 
@@ -4905,7 +5332,9 @@ final class ActionRouter {
     }
 
     private ControlPause controlPause(String function, boolean exclusive) {
-        if (liPending != null || pendingDormantControlWake != null) return ControlPause.DISPATCH;
+        if (liPending != null || pendingDormantControlWake != null || pendingProximityJump != null) {
+            return ControlPause.DISPATCH;
+        }
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
         if (card != null && app.widgets.hasOfficialConfirmation(card.id)) {
             return card.id == handledConfirmation || app.brand.controls != null

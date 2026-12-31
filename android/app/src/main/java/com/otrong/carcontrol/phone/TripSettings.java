@@ -96,10 +96,20 @@ final class TripSettings {
     }
 
     static String compactPrereqBannerAction(ShizukuJump.PrereqSnapshot snap) {
+        return compactPrereqBannerAction(snap, true, false, false);
+    }
+
+    static String compactPrereqBannerAction(ShizukuJump.PrereqSnapshot snap,
+                                            boolean foregroundSwitchChecked,
+                                            boolean jumpSwitchChecked,
+                                            boolean brandRequiresJump) {
         ShizukuJump.State state = snap == null ? ShizukuJump.State.ERROR : snap.state();
         if (state == ShizukuJump.State.UNAUTHORIZED) return "去授权 ›";
         if (state == ShizukuJump.State.NOT_INSTALLED) return "使用指南 ›";
         if (state == ShizukuJump.State.NOT_RUNNING) return "环境体检 ›";
+        if (state == ShizukuJump.State.READY && jumpSwitchChecked && !foregroundSwitchChecked && brandRequiresJump) {
+            return "一键开启 ›";
+        }
         return "环境体检 ›";
     }
 
@@ -154,6 +164,7 @@ final class TripSettings {
                 PhoneUiKit.StatusTone.INFO, "", "", null);
         ui.add(content, statusBanner.root, 0);
 
+        final Runnable[] refreshSectionRef = new Runnable[1];
         Runnable syncTopBanner = () -> {
             ShizukuJump.PrereqSnapshot snap = jump.prereqSnapshot();
             boolean jumpChecked = jumpToggle != null && jumpToggle.isChecked();
@@ -165,12 +176,21 @@ final class TripSettings {
                             : PhoneUiKit.StatusTone.INFO);
             String summary = compactPrereqBannerSummary(
                     snap, pendingForegroundLaunchEnable, jumpChecked, brandRequiresJump);
-            String actionLabel = compactPrereqBannerAction(snap);
+            String actionLabel = compactPrereqBannerAction(
+                    snap, pendingForegroundLaunchEnable, jumpChecked, brandRequiresJump);
             Runnable action = () -> {
                 if (snap.state() == ShizukuJump.State.UNAUTHORIZED) {
                     jump.request(activity, this::toast, false);
                 } else if (snap.state() == ShizukuJump.State.NOT_INSTALLED) {
                     openShizukuGuide();
+                } else if (snap.state() == ShizukuJump.State.READY
+                        && jumpChecked && !pendingForegroundLaunchEnable && brandRequiresJump) {
+                    pendingForegroundLaunchEnable = true;
+                    if (syncForegroundLaunchDraft != null) {
+                        syncForegroundLaunchDraft.accept(true);
+                    }
+                    if (refreshSectionRef[0] != null) refreshSectionRef[0].run();
+                    toast("已同步开启「允许跳转官方 App 执行」，点击右下角「保存」生效");
                 } else {
                     runUnifiedEnvironmentCheck();
                 }
@@ -263,6 +283,7 @@ final class TripSettings {
                 jumpPermBox.setVisibility((brandRequiresJump || jumpOn) ? View.VISIBLE : View.GONE);
                 syncTopBanner.run();
             };
+            refreshSectionRef[0] = syncJumpSection;
             syncJumpSection.run();
 
             jumpToggle.setOnCheckedChangeListener((btn, isChecked) -> {
