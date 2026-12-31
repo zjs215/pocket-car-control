@@ -47,8 +47,6 @@ final class GalaxyProximityPolicy {
     private static final double DEPARTURE_TIME_CONSTANT_MS = 750.0;
     private static final long APPROACH_WINDOW_MS = 8_000L;
     private static final long RELOCK_RECOVERY_MIN_NEAR_AGE_MS = 3_000L;
-    private static final long QUICK_RELOCK_AWAY_MS = 1_500L;
-    private static final long QUICK_RELOCK_NEAR_MS = 2_500L;
     private static final long LOCK_READBACK_WAIT_MS = 45_000L;
 
     enum Visit { WAITING, AWAY, NEAR, LEFT }
@@ -62,7 +60,7 @@ final class GalaxyProximityPolicy {
     private record Sample(long at, int rssi) {}
     enum ProposalSource {
         STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, RECONNECTED_RETURN, OPTIMISTIC_RETURN,
-        POCKET_UNLOCK, POCKET_RESUME, POCKET_DEPARTURE, QUICK_RELOCK_RETURN
+        POCKET_UNLOCK, POCKET_RESUME, POCKET_DEPARTURE
     }
     record Proposal(ControlDirection direction, long at, ProposalSource source, long readbackSince) {
         Proposal(ControlDirection direction, long at, ProposalSource source) { this(direction, at, source, at); }
@@ -74,7 +72,6 @@ final class GalaxyProximityPolicy {
         boolean pocketUnlock() { return source == ProposalSource.POCKET_UNLOCK; }
         boolean pocketResume() { return source == ProposalSource.POCKET_RESUME; }
         boolean pocketDeparture() { return source == ProposalSource.POCKET_DEPARTURE; }
-        boolean quickRelock() { return source == ProposalSource.QUICK_RELOCK_RETURN; }
         long maxAge(Tuning tuning, boolean waitingForLock) {
             return waitingForLock && (source == ProposalSource.STANDARD || source == ProposalSource.OPTIMISTIC_RETURN)
                     ? LOCK_READBACK_WAIT_MS : tuning.requestAgeMs();
@@ -99,10 +96,6 @@ final class GalaxyProximityPolicy {
     private double smoothDbm;
     private int medianRssi;
     private boolean relockRecoveryUsed;
-    private long quickRelockUntil = -1L;
-    private long quickAwaySince = -1L;
-    private int quickAwaySamples;
-    private boolean quickAwayConfirmed;
     private boolean unlockedThisVisit;
     private long approachWeakSince = -1;
     private long approachWeakAt = -1;
@@ -313,7 +306,6 @@ final class GalaxyProximityPolicy {
                     && at - bandSince >= (unlock ? tuning.nearDwellMs() : tuning.farDwellMs())) rangeLostAt = -1;
         }
         expirePending(at);
-        if (observeQuickRelock(at)) return;
         if (bandCount < tuning.minSamples()) return;
 
         if (band == Band.NEAR && visit != Visit.NEAR && at - bandSince >= tuning.nearDwellMs()) {
@@ -334,41 +326,10 @@ final class GalaxyProximityPolicy {
             } else if ((visit == Visit.WAITING || visit == Visit.LEFT)
                     && at >= rearmAfter && at - bandSince >= tuning.returnDwellMs()) {
                 visit = Visit.AWAY;
-                cancelQuickRelock();
                 relockRecoveryUsed = false;
                 unlockedThisVisit = false;
             }
         }
-    }
-
-    private boolean observeQuickRelock(long at) {
-        if (quickRelockUntil < 0L || pending != null) return false;
-        if (at > quickRelockUntil) {
-            cancelQuickRelock();
-            return false;
-        }
-        if (band != Band.NEAR) {
-            if (quickAwaySince < 0L) quickAwaySince = at;
-            if (quickAwaySamples < tuning.minSamples()) quickAwaySamples++;
-            quickAwayConfirmed |= quickAwaySamples >= tuning.minSamples() && at - quickAwaySince >= QUICK_RELOCK_AWAY_MS;
-        } else if (!quickAwayConfirmed) {
-            quickAwaySince = -1L;
-            quickAwaySamples = 0;
-        } else if (bandCount >= tuning.minSamples() && at - bandSince >= QUICK_RELOCK_NEAR_MS) {
-            pending = new Proposal(ControlDirection.UNLOCK, at, ProposalSource.QUICK_RELOCK_RETURN);
-            visit = Visit.NEAR;
-            nearEnteredAt = at;
-            return true;
-        }
-        return false;
-    }
-
-    void cancelQuickRelock() {
-        quickRelockUntil = -1L;
-        quickAwaySince = -1L;
-        quickAwaySamples = 0;
-        quickAwayConfirmed = false;
-        if (pending != null && pending.quickRelock()) consume();
     }
 
     private void observeApproach(int rssi, int strongest, int nearDbm, long at) {
@@ -398,7 +359,6 @@ final class GalaxyProximityPolicy {
     Proposal pending(long now) {
         long staleMs = Math.max(tuning.sampleAgeMs(), tuning.gapRetainMs());
         if (lastSampleAt >= 0 && now - lastSampleAt > staleMs) resetEvidence();
-        if (quickRelockUntil >= 0L && now > quickRelockUntil) cancelQuickRelock();
         expirePending(now);
         return hasFreshSample(now) && rangeLostAt < 0 ? pending : null;
     }
@@ -425,11 +385,9 @@ final class GalaxyProximityPolicy {
     }
 
     void consume() {
-        boolean quick = pending != null && pending.quickRelock();
         pending = null;
         awaitingLock = null;
         rangeLostAt = -1;
-        if (quick) cancelQuickRelock();
     }
 
     void markUnlocked() {
@@ -443,7 +401,7 @@ final class GalaxyProximityPolicy {
      * an unlock was delivered in this visit and a newer confirmed LOCKED reading arrives.
      */
     boolean tryRelockRecovery(boolean confirmedLocked, long lockObservedWallMs, long unlockDispatchedWallMs,
-                              long wallNow, long now, boolean quickRelockEnabled) {
+                              long wallNow, long now) {
         if (!unlockedThisVisit || relockRecoveryUsed
                 || visit != Visit.NEAR || pending != null) {
             return false;
@@ -454,9 +412,6 @@ final class GalaxyProximityPolicy {
         relockRecoveryUsed = true;
         unlockedThisVisit = false;
         visit = Visit.WAITING;
-        if (quickRelockEnabled) {
-            quickRelockUntil = now + (GalaxyKeyLockDeliveryPolicy.MAX_CONFIRMED_LOCK_AGE_MS - (wallNow - lockObservedWallMs));
-        }
         return true;
     }
 
@@ -477,14 +432,12 @@ final class GalaxyProximityPolicy {
     }
 
     private void clearSampleWindow() {
-        cancelQuickRelock();
         clearApproach();
         resetFilterWindowState();
         consume();
     }
 
     private void clearSampleWindowForGap(long at) {
-        cancelQuickRelock();
         clearApproach();
         resetFilterWindowState();
         if (pending != awaitingLock) consume();

@@ -1200,12 +1200,7 @@ public final class GarageApp extends Application {
         prefs.edit().putBoolean("bluetoothKey.lockedApproachPriority", enabled).apply();
     }
 
-    boolean quickRelockEnabled() { return prefs.getBoolean("bluetoothKey.quickRelock", false); }
 
-    void setQuickRelockEnabled(boolean enabled) {
-        prefs.edit().putBoolean("bluetoothKey.quickRelock", enabled).apply();
-        if (carKey != null) carKey.recheckMonitoring();
-    }
 
     void setHideFromRecents(boolean hide) {
         if (hideFromRecents() == hide) return;

@@ -85,22 +85,7 @@ public final class KeyLockRefreshCoordinatorTest {
         assertFalse(coordinator.canFallbackAfterRefresh(unlockProposal, 2_999L));
         assertTrue(coordinator.canFallbackAfterRefresh(unlockProposal, 3_000L));
         assertTrue(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, wall, tenHoursAgo));
-        assertTrue(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, false, true, false, false, wall));
-    }
-
-    @Test public void rejectsQuickRelockFallbackPastNinetySecondsEvenWhenInferredLocked() {
-        var coordinator = new KeyLockRefreshCoordinator();
-        long wall = 500_000L;
-        var quickRelock = new GalaxyProximityPolicy.Proposal(
-                ControlDirection.UNLOCK, 1_000L, GalaxyProximityPolicy.ProposalSource.QUICK_RELOCK_RETURN, 0L);
-        coordinator.beginUnlockRefresh(1_000L, wall - 500L, KeyLockRefreshCoordinator.LockState.LOCKED, wall - 120_000L);
-        assertFalse(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, true, false, true, wall));
-        long token = coordinator.startOrAdoptProposalRefresh(quickRelock, 1_000L);
-        assertTrue(token > 0L);
-        assertTrue(coordinator.rejectedExpiredFallback(quickRelock, 3_000L, wall, wall - 120_000L));
-
-        coordinator.beginUnlockRefresh(4_000L, wall - 500L, KeyLockRefreshCoordinator.LockState.LOCKED, wall - 80_000L);
-        assertTrue(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, true, false, true, wall));
+        assertTrue(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, false, false, wall));
     }
 
     @Test public void allowsStalePreApproachUnlockedWidgetWithInferredLockButBlocksFreshUnlockedDuringApproach() {
@@ -112,12 +97,12 @@ public final class KeyLockRefreshCoordinatorTest {
         // UT-11: stale UNLOCKED snapshot from before approach + inferredLocked -> allowed
         coordinator.beginUnlockRefresh(10_000L, approachWall, KeyLockRefreshCoordinator.LockState.UNLOCKED, threeHoursAgo);
         assertFalse(coordinator.freshUnlockedDuringApproach(nowWall));
-        assertTrue(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, false, true, false, true, nowWall));
-        assertFalse(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, false, true, true, true, nowWall));
+        assertTrue(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, false, true, nowWall));
+        assertFalse(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, true, true, nowWall));
 
         // UT-12: fresh UNLOCKED snapshot observed during this approach -> strictly blocked even if inferredLocked
         coordinator.observeWidgetSnapshot(KeyLockRefreshCoordinator.LockState.UNLOCKED, approachWall + 1_500L);
         assertTrue(coordinator.freshUnlockedDuringApproach(nowWall));
-        assertFalse(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, false, true, false, true, nowWall));
+        assertFalse(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, false, true, nowWall));
     }
 }

@@ -142,12 +142,11 @@ final class GalaxyKeyLockDeliveryPolicy {
      */
     static boolean allowImmediateUnlockWithoutStateCheck(boolean switchStateCheckEnabled,
                                                          ControlDirection direction,
-                                                         boolean quickRelock,
                                                          boolean dedicatedOrSeparateButtons,
                                                          boolean currentWidgetShowsLocked,
                                                          boolean inferredLocked,
                                                          boolean freshUnlockedDuringApproach) {
-        if (switchStateCheckEnabled || direction != ControlDirection.UNLOCK || quickRelock) {
+        if (switchStateCheckEnabled || direction != ControlDirection.UNLOCK) {
             return false;
         }
         if (dedicatedOrSeparateButtons) return true;

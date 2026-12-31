@@ -174,6 +174,14 @@ final class BluetoothKeyPanelController {
                 vibrateOn);
     }
 
+    private String currentBlindVolumeSubtitle() {
+        return ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                ShizukuVolumeKeyController.isEnabled(app),
+                ShizukuVolumeKeyController.isShizukuReady(),
+                monitorRunning(),
+                ShizukuVolumeKeyController.getTripleAction(app));
+    }
+
     MainActivity.KeyStep keyStep(GalaxyProximity galaxy) {
         return keyStep(galaxy == null ? Backend.LYNK : Backend.GALAXY, galaxy);
     }
@@ -478,6 +486,8 @@ final class BluetoothKeyPanelController {
         ui.addSettingsRow(switches, "自动车锁方案", "默认距离、地点围栏与生效时段", () -> showUnlockProfiles(backend, proximity));
         TextView preferencesSummary = ui.addSettingsRow(switches, GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE,
                 currentPreferencesSubtitle(), () -> showKeyPreferences(backend, proximity));
+        TextView blindVolumeSummary = ui.addSettingsRow(switches, ShizukuVolumeKeyController.SETTINGS_ROW_TITLE,
+                currentBlindVolumeSubtitle(), this::showBlindVolumeKeySettings);
         ui.add(card, switches, 2);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -612,7 +622,10 @@ final class BluetoothKeyPanelController {
             }
             quickToggleRow.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
-            if (bound) updateKeyText(preferencesSummary, currentPreferencesSubtitle());
+            if (bound) {
+                updateKeyText(preferencesSummary, currentPreferencesSubtitle());
+                updateKeyText(blindVolumeSummary, currentBlindVolumeSubtitle());
+            }
             utilityRow.setVisibility(shouldShowUtilityFooter(bound) ? View.VISIBLE : View.GONE);
             int switchesTopMargin = ui.dp(2);
             if (switchesBounds.topMargin != switchesTopMargin) {
@@ -656,17 +669,29 @@ final class BluetoothKeyPanelController {
                 || (app.genericKey != null && app.genericKey.run() != null);
     }
 
+    static final String[] REHEARSAL_SCOPE_TAGS = new String[]{
+            "✓ 90 秒只读广播扫描",
+            "✓ 零连接 · 零车控动作",
+            "✓ 免定位 · 仅本页记录",
+            "ⓘ 切后台即自动结束"
+    };
+
     private void showRehearsal(Backend backend, GalaxyProximity galaxy) {
         String owner = app.activeVehicleId();
         if (monitorRunning()) {
             dialogs.builder().setTitle("请先停止自动监测")
-                    .setMessage("自动监测可能实际开锁或上锁。请先关掉监测，再开始演练。演练结束后由你决定何时恢复。")
+                    .setMessage("请先关闭右上角自动监测开关再启动只读演练，避免走近时触发真实开锁或上锁。")
                     .setPositiveButton("知道了", null).show();
             return;
         }
+        LinearLayout body = ui.column();
+        body.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(4));
+        ui.add(body, ui.text("从车外远处停留几秒，走到车旁再离开以观测信号轨迹：", 13, PhoneUiKit.INK, false), 0);
+        ui.add(body, ui.scopeTagGroup(REHEARSAL_SCOPE_TAGS), 8);
+        ui.add(body, ui.text("注：仅连接后才可读取信号的加密钥匙在只读广播模式下可能无读数。", 12, PhoneUiKit.MUTED, false), 8);
+
         dialogs.builder().setTitle(REHEARSAL_DIALOG_TITLE)
-                .setMessage("从车外远处开始，停留几秒，走到车旁再离开。90 秒内仅扫描已绑定钥匙的广播，切到后台即结束。\n\n"
-                        + "使用“其他地点”方案，不获取位置，不连接钥匙，不执行车控。记录仅在本次页面显示。仅支持连接后读信号的钥匙可能收不到广播。")
+                .setView(body)
                 .setNegativeButton("取消", null)
                 .setNeutralButton("示例回放", (dialog, which) -> {
                     var demo = BleKeyRehearsal.example();
@@ -1275,6 +1300,15 @@ final class BluetoothKeyPanelController {
         if (built == null) return;
         unlockProfileDialogs = built;
         unlockProfileDialogs.show();
+    }
+
+    private void showBlindVolumeKeySettings() {
+        ShizukuVolumeKeySettingsDialog.show(
+                activity,
+                app,
+                dialogs,
+                this::renderIfReady,
+                () -> new TripSettings(activity, app, dialogs, ui).show(null, null, this::renderIfReady));
     }
 
     private void showKeyPreferences(Backend backend, GalaxyProximity proximity) {

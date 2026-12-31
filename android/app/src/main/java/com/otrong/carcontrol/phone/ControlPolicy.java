@@ -206,29 +206,65 @@ final class ControlPolicy {
                                          boolean anyWearableConfirmOn,
                                          boolean unnecessaryFgLaunch) {
         if (unnecessaryFgLaunch && anyWearableConfirmOn) {
-            return "车控已授权 · 当前开启了穿戴二次确认与非必需「允许跳转官方 App 执行」（锁屏需解锁手机），可在下方「授权确认」按需关闭或点「一键设为无感直控」";
+            return "车控已授权 · 当前开启了穿戴二次确认与非必需「允许跳转官方 App 执行」（锁屏需解锁手机），可在下方「授权确认」按需关闭";
         }
         if (unnecessaryFgLaunch) {
-            return "车控已授权 · 纯后台车型误开了「允许跳转官方 App 执行」（锁屏控车需解锁手机确认），可在下方「授权确认」关闭或点「一键设为无感直控」";
+            return "车控已授权 · 纯后台车型误开了「允许跳转官方 App 执行」（锁屏控车需解锁手机确认），可在下方「授权确认」关闭";
         }
         if (anyWearableConfirmOn) {
-            return "车控已授权 · 手表/手环点击默认需二次确认，可在下方「授权确认」按动作关闭或点「一键设为无感直控」";
+            return "车控已授权 · 手表/手环点击默认需二次确认，可在下方「授权确认」按动作关闭";
         }
         return externalControl
                 ? "车控已授权 · 已设为免二次确认无感直控"
                 : "车控已授权 · 可用米家语音或穿戴端控车";
     }
 
+    /**
+     * Single-line concise subtitle for the Cockpit Authorization Master Card when armed, avoiding
+     * 3-line wrapped paragraphs on the home screen while exposing a clear tap-to-optimize cue.
+     */
+    static String compactArmedControlSubtitle(boolean unnecessaryFgLaunch) {
+        if (unnecessaryFgLaunch) {
+            return "纯后台车型已开前台跳转（锁屏需解锁） · 点此优化 ›";
+        }
+        return CockpitControlBarPolicy.ARMED_CONCISE_SUBTITLE;
+    }
+
     static String confirmationDialogTopHint() {
-        return "手表/手环点击默认需二次确认防误触（寻车默认直发），米家语音默认直控，NFC 碰一碰与外部自动化默认仅高风险动作需确认；可按动作与通道独立开关，或点击下方「一键设为无感直控」免除弹框。";
+        return "手表/手环点击默认需二次确认防误触（寻车默认直发），米家语音默认直控，NFC 碰一碰与外部自动化默认仅高风险动作需确认；下方可按动作与通道独立开关。";
+    }
+
+    static String compactConfirmationTopHint() {
+        return "开启即需二次确认防误触，关闭则免确认直发";
+    }
+
+    static String compactStrictRefreshSubtitle() {
+        return "开启后控车前先刷新小组件，关闭则即点即发";
+    }
+
+    static String strictRefreshInfoDetail(boolean hasOwnerButtons) {
+        if (hasOwnerButtons) {
+            return "默认关闭（即点即发，不因超过 10 分钟未刷新而隐藏控车按钮）；开启后仅在最近 10 分钟内有新车况时允许控车。";
+        }
+        return "默认关闭（即点即发，不卡 10 分钟车况时效）；开启后控车前先尝试刷新小组件，若最近 10 分钟内已有有效车况，刷新超时后也会自动兜底放行。";
+    }
+
+    static String compactSwitchStateCheckSubtitle() {
+        return "车况过期或状态未知时先拦截确认，关闭则直接发送";
+    }
+
+    static String switchStateCheckInfoDetail() {
+        return "生效范围涵盖米家语音、控制中心磁贴、手表/手环与无感钥匙：\n\n"
+                + "• 开启时：当小组件车况过期或单键开关方向未知时先尝试刷新或拦截确认，防止反相误触；\n"
+                + "• 关闭时：不因方向未知或车况滞后等待刷新，直接向官方小组件发送点击（无感钥匙在独立解锁键、卡片待解锁或确认离车后默认免等待直解）。";
     }
 
     static String enableControlDialogIntro(BrandConfig brand) {
         if (brand != null && brand.ownerButtons != null) {
-            return "请确认官方小组件当前绑定车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭或一键设为无感直控。";
+            return "请确认官方小组件当前绑定车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭。";
         }
         if (brand != null && brand.controls != null) {
-            return "请确认官方小组件选中目标车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭或一键设为无感直控"
+            return "请确认官方小组件选中目标车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭"
                     + (brand.controls.isIconButtons() ? "。" : "，授权驾驶可能启动车辆。");
         }
         String brandName = brand == null ? "官方" : brand.name;

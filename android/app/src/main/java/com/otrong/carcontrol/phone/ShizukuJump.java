@@ -532,7 +532,7 @@ final class ShizukuJump {
         out.append('\n');
 
         if (!foregroundSwitchChecked) {
-            if (jumpSwitchChecked) {
+            if (jumpSwitchChecked && brandDeclaresForeground) {
                 out.append("前置未满足：上方「允许跳转官方 App 执行」尚未开启，跳转指令在派发前会被拦截，请同步开启并保存");
             } else if (brandDeclaresForeground) {
                 out.append("完整前置步骤：1.开启上方「允许跳转官方 App 执行」 → 2.安装并启动 Shizuku 服务（ADB 授权口袋车控） → 3.开启「Shizuku 增强模式」并保存");
@@ -553,8 +553,8 @@ final class ShizukuJump {
                     .append("（未就绪前锁屏将自动回退解锁续跑）");
         }
 
-        // Step-by-step full prerequisite checklist whenever brand requires foreground jump or user toggles on jump
-        if (brandDeclaresForeground || foregroundSwitchChecked || jumpSwitchChecked) {
+        // Step-by-step full prerequisite checklist whenever brand requires foreground jump or user forces foreground launch
+        if (brandDeclaresForeground || foregroundSwitchChecked) {
             out.append("\n全前置核对清单：");
             boolean step1Install = snapshot != null && snapshot.sdkInt() >= 34 && !snapshot.cleanupBlocked()
                     && (permAudit == null || permAudit.system() == null || !permAudit.system().harmonyNextContainer())

@@ -224,12 +224,14 @@ export function computePerimeterRingSegments(options) {
   }
 }
 
+const EMPTY_PERIM_SPEC = computePerimeterRingSegments({
+  stadium: false,
+  isDual: false,
+  primaryPct: 0
+})
+
 export function createDisabledSquareBandSpec() {
-  const emptyPerim = computePerimeterRingSegments({
-    stadium: false,
-    isDual: false,
-    primaryPct: 0
-  })
+  const emptyPerim = EMPTY_PERIM_SPEC
   return {
     enabled: false,
     perimeterEnabled: false,

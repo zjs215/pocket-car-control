@@ -384,6 +384,18 @@ final class VendorKeepAlive {
 
     @SuppressLint("BatteryLife")
     static void requestIgnoreBatteryOptimizations(Activity activity, Consumer<String> toast) {
+        Consumer<String> safeToast = toast == null ? msg -> {} : toast;
+        if (!isIgnoringBatteryOptimizations(activity) && ShizukuPermissionHealer.isShizukuReady()) {
+            ShizukuPermissionHealer.HealOutcome healed = ShizukuPermissionHealer.healSubjectPermissions(
+                    activity, activity.getPackageName(), "口袋车控", true, JumpPermissionInspector.currentRomProfile());
+            if (isIgnoringBatteryOptimizations(activity)) {
+                safeToast.accept("已通过 Shizuku 一键将省电策略设为「无限制」并解除后台限制");
+                return;
+            }
+            if (healed.colorOsFirewallBlocked()) {
+                safeToast.accept(ShizukuPermissionHealer.COLOROS_ADB_FIREWALL_GUIDANCE);
+            }
+        }
         if (!isIgnoringBatteryOptimizations(activity)) {
             Intent direct = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                     Uri.fromParts("package", activity.getPackageName(), null));

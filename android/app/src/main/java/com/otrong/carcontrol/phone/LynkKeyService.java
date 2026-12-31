@@ -1292,7 +1292,7 @@ public final class LynkKeyService extends Service {
         boolean currentWidgetLocked = snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED
                 || refreshCoordinator.preRefreshLockState() == KeyLockRefreshCoordinator.LockState.LOCKED;
         boolean immediateUnlock = GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                app.actions.confirmations.switchStateCheckEnabled(), direction, proposal.quickRelock(), false,
+                app.actions.confirmations.switchStateCheckEnabled(), direction, false,
                 currentWidgetLocked, engine.isInferredLocked(),
                 refreshCoordinator.freshUnlockedDuringApproach(dispatchWall));
         if (!immediateUnlock && refreshCoordinator.shouldWaitWhileRefreshing(proposal, now)) {
@@ -1300,12 +1300,11 @@ public final class LynkKeyService extends Service {
             engine.markWaitingForLockReadback();
             return;
         }
-        boolean allowStale = !proposal.quickRelock()
-                && (immediateUnlock || refreshCoordinator.canFallbackAfterRefresh(proposal, now));
+        boolean allowStale = immediateUnlock || refreshCoordinator.canFallbackAfterRefresh(proposal, now);
         boolean widgetStaleAllowed = allowStale && refreshCoordinator.canFallbackToStaleState(
-                direction, proposal.quickRelock(), true, false, engine.isInferredLocked(), dispatchWall);
+                direction, true, false, engine.isInferredLocked(), dispatchWall);
         boolean allowInferredStaleUnlock = widgetStaleAllowed && engine.isInferredLocked();
-        if (direction == ControlDirection.UNLOCK && !proposal.quickRelock()
+        if (direction == ControlDirection.UNLOCK
                 && refreshCoordinator.freshUnlockedDuringApproach(dispatchWall)) {
             refreshCoordinator.resetAll();
             engine.recordUnlockEnd(proposal, "本次接近期间领克卡片已显示解锁");
@@ -1439,7 +1438,7 @@ public final class LynkKeyService extends Service {
         boolean currentLocked = snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED
                 || refreshCoordinator.preRefreshLockState() == KeyLockRefreshCoordinator.LockState.LOCKED;
         if (!quickNoticeApproaching && GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                app.actions.confirmations.switchStateCheckEnabled(), ControlDirection.UNLOCK, false, false,
+                app.actions.confirmations.switchStateCheckEnabled(), ControlDirection.UNLOCK, false,
                 currentLocked, engine.isInferredLocked(), refreshCoordinator.freshUnlockedDuringApproach(nowWall))) {
             return;
         }

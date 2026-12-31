@@ -792,26 +792,31 @@ final class SmartVehicleAlerts {
         container.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(6));
         scroll.addView(container, new ScrollView.LayoutParams(-1, -2));
 
-        ui.add(container, ui.text(
-                "车载蓝牙断开后按下方选项检查本车，最多尝试一次静默刷新。15 分钟内可在首页查看结果，重连或切车后结束。没有新车况时提醒核对，守护不会自动操作车辆。",
-                13, PhoneUiKit.MUTED, false), 0);
+        LinearLayout topLine = ui.row();
+        topLine.addView(ui.text("断开车载蓝牙后静默查车一次，仅通知提醒不自动控车", 12, PhoneUiKit.MUTED, false),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        topLine.addView(ui.infoBadge("智能离车守护", () -> dialogs.builder()
+                .setTitle("智能离车守护机制")
+                .setMessage("车载蓝牙断开后按所选时间复核本车状态，最多尝试一次静默刷新；15 分钟内可在首页查看结果，重新上车重连或切换座驾后自动结束。若官方小组件无最新车况则提醒手动核对，全程不会自动操作车辆。")
+                .setPositiveButton("知道了", null)
+                .show()));
+        ui.add(container, topLine, 0);
 
-        LinearLayout unlockRow = ui.row();
-        LinearLayout unlockLabels = ui.column();
-        ui.add(unlockLabels, ui.text("离车未锁与门窗未关提醒", 15, PhoneUiKit.INK, true), 0);
-        ui.add(unlockLabels, ui.text("车载蓝牙断开后若仍显示未上锁或门窗/尾门未关则推送通知", 12, PhoneUiKit.MUTED, false), 2);
-        unlockRow.addView(unlockLabels, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch unlockSwitch = ui.styledSwitch("离车未锁与门窗未关提醒");
-        unlockSwitch.setMinimumHeight(ui.dp(48));
-        unlockSwitch.setChecked(unlockedEnabled[0]);
-        unlockRow.addView(unlockSwitch, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, unlockRow, 12);
+        PhoneUiKit.CompactSwitchRow unlockRow = ui.compactSwitchRow(
+                "离车未锁与门窗未关提醒",
+                "仍显示未上锁或门窗/尾门未关时推送提醒",
+                unlockedEnabled[0],
+                null);
+        Switch unlockSwitch = unlockRow.toggle;
+        ui.add(container, unlockRow.root, 8);
 
-        TextView delaySummary = ui.text("", 13, PhoneUiKit.INK, false);
-        Button delayPickerBtn = ui.button("切换延迟", null);
-        Runnable refreshDelayCopy = () -> delaySummary.setText("离车复核延迟：断开后 " + delayMinutes[0] + " 分钟复核");
+        LinearLayout delayRow = ui.row();
+        delayRow.addView(ui.text("复核延迟", 13, PhoneUiKit.MUTED, false),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView delayChip = ui.inlineValueChip("", null);
+        Runnable refreshDelayCopy = () -> delayChip.setText("断开 " + delayMinutes[0] + " 分钟后 ▾");
         refreshDelayCopy.run();
-        delayPickerBtn.setOnClickListener(v -> {
+        delayChip.setOnClickListener(v -> {
             String[] labels = new String[ALLOWED_DELAY_MINUTES.length];
             int checked = 1;
             for (int i = 0; i < ALLOWED_DELAY_MINUTES.length; i++) {
@@ -828,27 +833,25 @@ final class SmartVehicleAlerts {
                     .setNegativeButton("取消", null)
                     .show();
         });
-        LinearLayout delayRow = ui.row();
-        delayRow.addView(delaySummary, new LinearLayout.LayoutParams(0, -2, 1));
-        delayRow.addView(delayPickerBtn, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, delayRow, 6);
+        delayRow.addView(delayChip, new LinearLayout.LayoutParams(-2, -2));
+        delayRow.setVisibility(unlockedEnabled[0] ? View.VISIBLE : View.GONE);
+        ui.add(container, delayRow, 2);
 
-        LinearLayout batteryRow = ui.row();
-        LinearLayout batteryLabels = ui.column();
-        ui.add(batteryLabels, ui.text("停车低电量未插枪提醒", 15, PhoneUiKit.INK, true), 0);
-        ui.add(batteryLabels, ui.text("离车后电量低于设定阈值且未检测到插枪充电时提醒补能", 12, PhoneUiKit.MUTED, false), 2);
-        batteryRow.addView(batteryLabels, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch batterySwitch = ui.styledSwitch("停车低电量未插枪提醒");
-        batterySwitch.setMinimumHeight(ui.dp(48));
-        batterySwitch.setChecked(lowBatteryEnabled[0]);
-        batteryRow.addView(batterySwitch, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, batteryRow, 14);
+        PhoneUiKit.CompactSwitchRow batteryRow = ui.compactSwitchRow(
+                "停车低电量未插枪提醒",
+                "电量低于设定阈值且未插枪充电时提醒补能",
+                lowBatteryEnabled[0],
+                null);
+        Switch batterySwitch = batteryRow.toggle;
+        ui.add(container, batteryRow.root, 8);
 
-        TextView thresholdSummary = ui.text("", 13, PhoneUiKit.INK, false);
-        Button thresholdPickerBtn = ui.button("切换阈值", null);
-        Runnable refreshThresholdCopy = () -> thresholdSummary.setText("低电量提醒阈值：≤ " + batteryThreshold[0] + "%");
+        LinearLayout thresholdRow = ui.row();
+        thresholdRow.addView(ui.text("低电量阈值", 13, PhoneUiKit.MUTED, false),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView thresholdChip = ui.inlineValueChip("", null);
+        Runnable refreshThresholdCopy = () -> thresholdChip.setText("电量 ≤ " + batteryThreshold[0] + "% ▾");
         refreshThresholdCopy.run();
-        thresholdPickerBtn.setOnClickListener(v -> {
+        thresholdChip.setOnClickListener(v -> {
             String[] labels = new String[ALLOWED_BATTERY_THRESHOLDS.length];
             int checked = 1;
             for (int i = 0; i < ALLOWED_BATTERY_THRESHOLDS.length; i++) {
@@ -866,28 +869,35 @@ final class SmartVehicleAlerts {
                     .setNegativeButton("取消", null)
                     .show();
         });
-        LinearLayout thresholdRow = ui.row();
-        thresholdRow.addView(thresholdSummary, new LinearLayout.LayoutParams(0, -2, 1));
-        thresholdRow.addView(thresholdPickerBtn, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, thresholdRow, 6);
+        thresholdRow.addView(thresholdChip, new LinearLayout.LayoutParams(-2, -2));
+        thresholdRow.setVisibility(lowBatteryEnabled[0] ? View.VISIBLE : View.GONE);
+        ui.add(container, thresholdRow, 2);
 
-        TextView audioSummary = ui.text("", 13, PhoneUiKit.MUTED, false);
-        Runnable refreshAudioCopy = () -> audioSummary.setText("触发车载蓝牙：" + formatCarAudioLabel(carAudioAddress[0], carAudioName[0]));
-        refreshAudioCopy.run();
-        ui.add(container, audioSummary, 14);
-
-        Button pickAudioBtn = ui.button("关联车载多媒体蓝牙（与无感钥匙共用）", () -> {
-            if (!ensureRuntimePermissions(activity, true, false)) return;
-            showCarAudioPicker(activity, dialogs, carAudioAddress, carAudioName, refreshAudioCopy);
-        });
-        ui.add(container, pickAudioBtn, 6);
+        PhoneUiKit.HealthStatusBanner audioBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO, "", "", null);
+        Runnable[] refreshAudioRef = new Runnable[1];
+        refreshAudioRef[0] = () -> {
+            boolean bound = carAudioAddress[0] != null && !carAudioAddress[0].isEmpty();
+            audioBanner.update(
+                    bound ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.INFO,
+                    "车载蓝牙：" + formatCarAudioLabel(carAudioAddress[0], carAudioName[0]),
+                    bound ? "更换 ›" : "去关联 ›",
+                    () -> {
+                        if (!ensureRuntimePermissions(activity, true, false)) return;
+                        showCarAudioPicker(activity, dialogs, carAudioAddress, carAudioName, refreshAudioRef[0]);
+                    });
+        };
+        refreshAudioRef[0].run();
+        ui.add(container, audioBanner.root, 12);
 
         unlockSwitch.setOnCheckedChangeListener((btn, checked) -> {
             unlockedEnabled[0] = checked;
+            delayRow.setVisibility(checked ? View.VISIBLE : View.GONE);
             if (checked) ensureRuntimePermissions(activity, true, true);
         });
         batterySwitch.setOnCheckedChangeListener((btn, checked) -> {
             lowBatteryEnabled[0] = checked;
+            thresholdRow.setVisibility(checked ? View.VISIBLE : View.GONE);
             if (checked) ensureRuntimePermissions(activity, true, true);
         });
 

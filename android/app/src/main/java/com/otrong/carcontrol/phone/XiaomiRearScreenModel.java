@@ -62,12 +62,27 @@ final class XiaomiRearScreenModel {
             "2509fpn0bg");
 
     /**
-     * Verified Xiaomi 18 Pro / 18 Pro Max hardware {@code Build.MODEL} codes observed on device.
+     * Verified Xiaomi 18 Pro (madrid, 912x596) &amp; 18 Pro Max (hongkong, 976x596) hardware
+     * {@code Build.MODEL} codes across China, Global, India, and pre-release firmware builds.
      */
     private static final Set<String> KNOWN_XIAOMI_18_PRO_MODELS = Set.of(
+            "2609bpn61c",
+            "2609bpn61g",
+            "2609bpn61i",
+            "2611fpnfac",
+            "2611fpnfag",
+            "2611fpnfar",
             "m154ff",
             "m1544f",
             "m610bb");
+
+    private static final Set<String> KNOWN_XIAOMI_17_PRO_CODENAMES = Set.of(
+            "pandora",
+            "popsicle");
+
+    private static final Set<String> KNOWN_XIAOMI_18_PRO_CODENAMES = Set.of(
+            "madrid",
+            "hongkong");
 
     static final long MIN_SUBSCREEN_LIVE_UPDATE_VERSION_CODE = 426_091_816L;
     static final long RECOMMENDED_SUBSCREEN_17PRO_VERSION_CODE = 426_121_015L;
@@ -91,7 +106,7 @@ final class XiaomiRearScreenModel {
     static final String QUARK_REAR_UPDATE_FOLDER = "小米背屏官方软件更新包";
 
     static String buildStep4VersionGuideBody() {
-        return "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x）。"
+        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持第三方动态卡片（请在「设置 → 百变背屏」同时开启「背屏常亮显示」与「背屏通知」；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退原生卡片保底）；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x）。"
                 + "背屏软件不是最新版的，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
                 + "』目录下载官方更新包（" + BrandCatalog.QUARK_SHARE_URL + "）。";
     }
@@ -136,9 +151,23 @@ final class XiaomiRearScreenModel {
 
     static final int DEFAULT_REAR_WIDTH_PX = 904;
     static final int DEFAULT_REAR_HEIGHT_PX = 572;
+    static final int XIAOMI_18_PRO_WIDTH_PX = 912;
+    static final int XIAOMI_18_PRO_HEIGHT_PX = 596;
     static final int WIDE_REAR_WIDTH_PX = 976;
     static final int WIDE_REAR_HEIGHT_PX = 596;
     static final int STOCK_REAR_DENSITY_DPI = 450;
+    static final int DISPLAY_FLAG_OWN_CONTENT_ONLY =
+            resolveHiddenDisplayFlag("FLAG_OWN_CONTENT_ONLY", 1 << 7);
+    static final int DISPLAY_FLAG_REAR =
+            resolveHiddenDisplayFlag("FLAG_REAR", 1 << 13);
+
+    private static int resolveHiddenDisplayFlag(String fieldName, int fallbackBit) {
+        try {
+            return Display.class.getField(fieldName).getInt(null);
+        } catch (Throwable ignored) {
+            return fallbackBit;
+        }
+    }
 
     private XiaomiRearScreenModel() {}
 
@@ -710,7 +739,7 @@ final class XiaomiRearScreenModel {
                 if (bar == null || !bar.hasPercent()) continue;
                 if (!bar.fuel() && elecPct == null) {
                     elecPct = sanitizePercent(bar.percent());
-                } else if (bar.fuel() && !twoWheel && fuelPct == null) {
+                } else if (bar.fuel() && fuelPct == null) {
                     fuelPct = sanitizePercent(bar.percent());
                 }
             }
@@ -794,13 +823,43 @@ final class XiaomiRearScreenModel {
         return combined.contains("fold") || combined.contains("flip") || combined.contains("pad");
     }
 
+    static boolean isLikelyXiaomi18Series(String model, String marketName) {
+        return isLikelyXiaomi18Series(model, marketName, "");
+    }
+
+    static boolean isLikelyXiaomi18Series(String model, String marketName, String deviceCodename) {
+        if (isFoldOrFlipFormFactor(model, marketName)) {
+            return false;
+        }
+        String normModel = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+        if (KNOWN_XIAOMI_18_PRO_MODELS.contains(normModel)) {
+            return true;
+        }
+        String normDevice = deviceCodename == null ? "" : deviceCodename.trim().toLowerCase(Locale.ROOT);
+        if (KNOWN_XIAOMI_18_PRO_CODENAMES.contains(normDevice)) {
+            return true;
+        }
+        String combined = ((marketName == null ? "" : marketName) + " " + normModel)
+                .toLowerCase(Locale.ROOT);
+        return combined.contains("18 pro") || combined.contains("18pro");
+    }
+
     static boolean isKnownXiaomiRearScreenModel(String model, String marketName) {
+        return isKnownXiaomiRearScreenModel(model, marketName, "");
+    }
+
+    static boolean isKnownXiaomiRearScreenModel(String model, String marketName, String deviceCodename) {
         if (isFoldOrFlipFormFactor(model, marketName)) {
             return false;
         }
         String normModel = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
         if (KNOWN_XIAOMI_17_PRO_MODELS.contains(normModel)
                 || KNOWN_XIAOMI_18_PRO_MODELS.contains(normModel)) {
+            return true;
+        }
+        String normDevice = deviceCodename == null ? "" : deviceCodename.trim().toLowerCase(Locale.ROOT);
+        if (KNOWN_XIAOMI_17_PRO_CODENAMES.contains(normDevice)
+                || KNOWN_XIAOMI_18_PRO_CODENAMES.contains(normDevice)) {
             return true;
         }
         String combined = ((marketName == null ? "" : marketName) + " " + normModel)
@@ -836,6 +895,22 @@ final class XiaomiRearScreenModel {
             SubScreenCenterStatus subScreenCenterStatus,
             String model,
             String marketName) {
+        return isSupportedRearScreenDevice(
+                isXiaomiRomOrDevice,
+                hasHardwareRearDisplay,
+                subScreenCenterStatus,
+                model,
+                marketName,
+                "");
+    }
+
+    static boolean isSupportedRearScreenDevice(
+            boolean isXiaomiRomOrDevice,
+            boolean hasHardwareRearDisplay,
+            SubScreenCenterStatus subScreenCenterStatus,
+            String model,
+            String marketName,
+            String deviceCodename) {
         if (!isXiaomiRomOrDevice) {
             return false;
         }
@@ -845,7 +920,8 @@ final class XiaomiRearScreenModel {
         if (isFoldOrFlipFormFactor(model, marketName)) {
             return false;
         }
-        return hasHardwareRearDisplay || isKnownXiaomiRearScreenModel(model, marketName);
+        return hasHardwareRearDisplay
+                || isKnownXiaomiRearScreenModel(model, marketName, deviceCodename);
     }
 
     static SubScreenCenterStatus evaluateSubScreenCenterStatus(
@@ -947,15 +1023,111 @@ final class XiaomiRearScreenModel {
         return lower.contains("setting") || lower.contains("config") || lower.contains("manage") || lower.contains("preference");
     }
 
+    static boolean isExternalOrVirtualDisplayName(String displayName) {
+        if (displayName == null) return false;
+        String lower = displayName.trim().toLowerCase(Locale.ROOT);
+        if (lower.isEmpty()) return false;
+        return lower.contains("pocket car")
+                || lower.contains("scrcpy")
+                || lower.contains("miracast")
+                || lower.contains("wifidisplay")
+                || lower.contains("wifi display")
+                || lower.contains("chromecast")
+                || lower.contains("airplay")
+                || lower.contains("overlay #")
+                || lower.contains("simulate")
+                || lower.contains("模拟")
+                || lower.contains("virtual")
+                || lower.contains("hdmi")
+                || lower.contains("displayport");
+    }
+
+    static boolean isBuiltInOrSubScreenDisplayName(String displayName) {
+        if (displayName == null) return false;
+        String lower = displayName.trim().toLowerCase(Locale.ROOT);
+        if (lower.isEmpty()) return false;
+        return lower.contains("内置")
+                || lower.contains("built-in")
+                || lower.contains("internal")
+                || lower.contains("背屏")
+                || lower.contains("副屏")
+                || lower.contains("妙享")
+                || lower.contains("百变")
+                || lower.contains("subscreen")
+                || lower.contains("sub_screen")
+                || lower.contains("sub screen")
+                || lower.contains("rear")
+                || lower.contains("secondary");
+    }
+
+    static boolean isKnownExactRearResolution(int widthPx, int heightPx) {
+        int w = Math.max(widthPx, heightPx);
+        int h = Math.min(widthPx, heightPx);
+        return (w == DEFAULT_REAR_WIDTH_PX && h == DEFAULT_REAR_HEIGHT_PX)
+                || (w == XIAOMI_18_PRO_WIDTH_PX && h == XIAOMI_18_PRO_HEIGHT_PX)
+                || (w == WIDE_REAR_WIDTH_PX && h == WIDE_REAR_HEIGHT_PX);
+    }
+
+    /**
+     * Matches Xiaomi 17 Pro / 18 Pro's physical secondary rear display across both HyperOS 3
+     * (where Display 1 shares Display 0's {@code "内置屏幕"} name) and HyperOS 4 on Xiaomi 18 Pro
+     * (where Display 1 carries {@link Display#FLAG_OWN_CONTENT_ONLY} and may report a distinct
+     * subscreen / built-in display name), while strictly rejecting private, virtual, cast, and
+     * external HDMI/Miracast displays.
+     */
     static boolean isMatchingRearBuiltInDisplay(
             int displayId,
             String displayName,
             int displayFlags,
             String defaultDisplayName) {
-        if (displayId == Display.DEFAULT_DISPLAY || displayId < 0) return false;
+        if (displayId <= Display.DEFAULT_DISPLAY) return false;
         if ((displayFlags & Display.FLAG_PRIVATE) != 0) return false;
-        if (defaultDisplayName == null || defaultDisplayName.trim().isEmpty()) return false;
-        return defaultDisplayName.equals(displayName);
+        if (isExternalOrVirtualDisplayName(displayName)) return false;
+
+        if (defaultDisplayName != null && !defaultDisplayName.trim().isEmpty()
+                && defaultDisplayName.equals(displayName)) {
+            return true;
+        }
+        if ((displayFlags & Display.FLAG_PRESENTATION) != 0) {
+            return false;
+        }
+        if (isBuiltInOrSubScreenDisplayName(displayName)) {
+            return true;
+        }
+        if ((displayFlags & DISPLAY_FLAG_REAR) != 0) {
+            return true;
+        }
+        return displayId == 1;
+    }
+
+    static int scoreRearDisplayCandidate(
+            int displayId,
+            String displayName,
+            int displayFlags,
+            int displayWidthPx,
+            int displayHeightPx,
+            String defaultDisplayName,
+            int primaryWidthPx,
+            int primaryHeightPx) {
+        if (!isMatchingRearBuiltInDisplay(displayId, displayName, displayFlags, defaultDisplayName)
+                || !isCompactRearDisplayDimensions(
+                        displayWidthPx, displayHeightPx, primaryWidthPx, primaryHeightPx)) {
+            return -1;
+        }
+        int score = 10;
+        if (displayId == 1) {
+            score += 40;
+        }
+        if (isKnownExactRearResolution(displayWidthPx, displayHeightPx)) {
+            score += 30;
+        }
+        if ((displayFlags & (DISPLAY_FLAG_OWN_CONTENT_ONLY | DISPLAY_FLAG_REAR)) != 0) {
+            score += 10;
+        }
+        if (defaultDisplayName != null && defaultDisplayName.equals(displayName)) {
+            score += 10;
+        }
+        return score;
     }
 
     static boolean isRearDisplayStateInteractive(int displayState) {

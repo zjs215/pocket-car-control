@@ -1,6 +1,6 @@
 # pocket-car-control（口袋车控 / 腕上车控）
 
-Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口袋车控**」支持托管读取 **4 个内置品牌**（**吉利银河、吉利汽车、中国版领克、极氪**）及**品牌资源中心 61 个在线品牌适配包**（含 **55 个汽车品牌**与 **6 个两轮车品牌：九号出行、雅迪智行、台铃智能、小牛电动、金箭智行、奔达摩托**）官方桌面小组件的车况与车控能力。**即使没有任何智能手表或手环，仅安装手机端亦可 100% 独立运行**，提供**跨品牌原生座舱**、**多车档案与车库抽屉**、**系统下拉控制中心快捷磁贴**、**米家语音直控**、**OPPO 小布语音试点**、**NFC 碰一碰车控贴纸**、**蓝牙钥匙近场自动控锁**与**纯本地澎湃能量账本 2.0**。搭配穿戴端「**腕上车控**」，支持在 **REDMI Watch 6、REDMI Watch 5 / 5 eSIM**、**小米 Watch S3 / S4 全系 / S5**、**小米手环 8 Pro–11 全系**、**小米 Watch 5 / 6**、**华为 WATCH 3 / 4 系列（鸿蒙 2–4）**、**OPPO / 一加全智能手表**上查看车况并执行控车，同时提供 **vivo / iQOO 蓝河手表**与 **华米 Zepp OS** 试用包；配合「**车控安装助手**」可在手机端一键安装或更新各端应用。
+Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口袋车控**」支持托管读取 **4 个内置品牌**（**吉利银河、吉利汽车、中国版领克、极氪**）及**品牌资源中心 62 个在线品牌适配包**（含 **55 个汽车品牌**与 **7 个两轮车品牌：九号出行、雅迪智行、台铃智能、小牛电动、金箭智行、奔达摩托、新大洲本田**）官方桌面小组件的车况与车控能力。**即使没有任何智能手表或手环，仅安装手机端亦可 100% 独立运行**，提供**跨品牌原生座舱**、**多车档案与车库抽屉**、**系统下拉控制中心快捷磁贴**、**米家语音直控**、**OPPO 小布语音试点**、**NFC 碰一碰车控贴纸**、**蓝牙钥匙近场自动控锁**与**纯本地澎湃能量账本 2.0**。搭配穿戴端「**腕上车控**」，支持在 **REDMI Watch 6、REDMI Watch 5 / 5 eSIM**、**小米 Watch S3 / S4 全系 / S5**、**小米手环 8 Pro–11 全系**、**小米 Watch 5 / 6**、**华为 WATCH 3 / 4 系列（鸿蒙 2–4）**、**OPPO / 一加全智能手表**上查看车况并执行控车，同时提供 **vivo / iQOO 蓝河手表**与 **华米 Zepp OS** 试用包；配合「**车控安装助手**」可在手机端一键安装或更新各端应用。
 
 > [!TIP]
 > **没有穿戴设备同样完整可用（纯手机独立模式）**
@@ -22,23 +22,27 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 
 ## 下载
 
-手机、穿戴和安装助手按下表分别选包。vivo 蓝河已转正发布（`v1.1.4`），Zepp OS 供预发布试用。国内网络推荐优先通过 [夸克网盘全套合集](https://otrong.com/quark?src=github_readme)（手机打开、先保存整包、再下载安装，自动同步更新，保存整包可支持作者持续维护），也可访问 [官网下载页](https://otrong.com/download) 或 [加速分发镜像](https://car.otrong.com/)。
+手机、穿戴和安装助手按下表分别选包。vivo 蓝河已转正发布（`v1.1.6`），Zepp OS 供预发布试用。国内网络推荐优先通过 [夸克网盘全套合集](https://otrong.com/quark?src=github_readme)（手机打开、先保存整包、再下载安装，自动同步更新，保存整包可支持作者持续维护），也可访问 [官网下载页](https://otrong.com/download) 或 [加速分发镜像](https://car.otrong.com/)。
 
 | 设备 | 当前版本 | 安装包（GitHub Release） |
 | --- | --- | --- |
-| Android / 鸿蒙 2–4 手机（API 28+，**无穿戴亦可独立完整使用**） | `v1.1.4`（257） | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.1.4/pocket-car-control.apk) |
-| **B 类（普通 RPK 默认）**：**REDMI Watch 6**、**REDMI Watch 5 / 5 eSIM**、小米 Watch S3 / S4 全系（含 Sport / 41mm / eSIM / 15周年）/ S5（41mm & 46mm，待验证，无上限）、小米手环 10 Pro（无上限） | `v1.1.4`（180） | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.1.4/wrist-car-control.rpk) |
-| **C 类（Lite RPK 默认）**：小米手环 8 Pro（内置 SPP V1 免解绑直装）、手环 9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版；B 类卡顿亦可切 Lite） | `v1.1.4`（180） | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.1.4/wrist-car-control-lite.rpk) |
-| **A 类（Watch APK）**：小米 Watch 5 / 6、华为 WATCH 3 / 4 系列（鸿蒙 2–4 双框架）、OPPO / 一加全智能手表；2019 老款小米手表不支持 | `v1.1.4`（180） | [Watch APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.1.4/wrist-car-control-watch.apk) |
-| Android 车控安装助手（支持在线检查更新与刷入版本静默同步） | `v1.0.2`（103） | [安装助手 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v1.0.2/wrist-car-control-installer.apk) |
-| vivo 蓝河手表（标准版 / Lite） | `v1.1.4` | [标准版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.1.4/wrist-car-control-vivo-1.1.4.rpk) · [Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.1.4/wrist-car-control-vivo-lite-1.1.4.rpk) |
-| Zepp OS 手表（预发布试用） | `v0.2.4` | [Zepp ZAB 包](https://github.com/zjs215/pocket-car-control/releases/download/zepp-v0.2.4/wrist-car-control-zepp-0.2.4.zab) |
+| Android / 鸿蒙 2–4 手机（API 28+，**无穿戴亦可独立完整使用**） | `v1.1.6`（267） | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.1.6/pocket-car-control.apk) |
+| **B 类（普通 RPK 默认）**：**REDMI Watch 6**、**REDMI Watch 5 / 5 eSIM**、小米 Watch S3 / S4 全系（含 Sport / 41mm / eSIM / 15周年）/ S5（41mm & 46mm，待验证，无上限）、小米手环 10 Pro（无上限） | `v1.1.6`（189） | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.1.6/wrist-car-control.rpk) |
+| **C 类（Lite RPK 默认）**：小米手环 8 Pro（内置 SPP V1 免解绑直装）、手环 9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版；B 类卡顿亦可切 Lite） | `v1.1.6`（189） | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.1.6/wrist-car-control-lite.rpk) |
+| **A 类（Watch APK）**：小米 Watch 5 / 6、华为 WATCH 3 / 4 系列（鸿蒙 2–4 双框架）、OPPO / 一加全智能手表；2019 老款小米手表不支持 | `v1.1.6`（189） | [Watch APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.1.6/wrist-car-control-watch.apk) |
+| Android 车控安装助手（支持在线检查更新与刷入版本静默同步） | `v1.0.4`（108） | [安装助手 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v1.0.4/wrist-car-control-installer.apk) |
+| vivo 蓝河手表（标准版 / Lite） | `v1.1.6` | [标准版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.1.6/wrist-car-control-vivo-1.1.6.rpk) · [Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.1.6/wrist-car-control-vivo-lite-1.1.6.rpk) |
+| Zepp OS 手表（预发布试用） | `v1.0.0` | [Zepp ZAB 包](https://github.com/zjs215/pocket-car-control/releases/download/zepp-v1.0.0/wrist-car-control-zepp-1.0.0.zab) |
 
-[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v1.1.4) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v1.1.4) · [安装助手发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/installer-v1.0.2) · [vivo 蓝河发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/vivo-v1.1.4) · [Zepp OS 预发布](https://github.com/zjs215/pocket-car-control/releases/tag/zepp-v0.2.4) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.1.4/SHA256SUMS.txt)
+[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v1.1.6) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v1.1.6) · [安装助手发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/installer-v1.0.4) · [vivo 蓝河发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/vivo-v1.1.6) · [Zepp OS 预发布](https://github.com/zjs215/pocket-car-control/releases/tag/zepp-v1.0.0) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.1.6/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)会按设备型号区分推荐穿戴包类型与安装方式，支持在线检查最新稳定版并校验 SHA-256，也支持使用内置包离线安装或手动选择本地穿戴包直接安装，并可将最近刷入的穿戴版本静默同步给口袋车控。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端支持从「设置 → 桌面图标」切换六套图标（含紫色两轮与薄荷两轮款式）；Watch 5 支持四套桌面图标；Vela 可选桌面图标变体可按[构建说明](docs/development.md)本地生成。
 
 ### 近期已合入功能
+
+- **1.1.5 / 1.1.6 全端正式发布与华米 Zepp OS 1.0.0（#665 / #667 / #680 / #681 / #682 / #683 / #684 / #698）**：`phone-v1.1.6`（267）、`wear-v1.1.6`（189）、`installer-v1.0.4`（108）、`vivo-v1.1.6` 正式发布，Zepp OS 升至 `zepp-v1.0.0` 预发布并对齐 Zepp OS v3+ 交互规范；vivo 蓝河新增一次性端到端加密代理车图同步与离线缓存；修复 Vela 1000 Lite 冷启动与跑道外圈接缝对齐（#674 / #678）。
+- **Shizuku 2.0 增强、安装助手静默装包与小米 18 Pro 背屏直控（#666 / #673 / #675 / #679 / #691 / #692 / #694 / #695 / #696 / #700 / #702）**：新增车企官方 App 控完即冻省电闭环与唤醒恢复、权限一键自愈、无感钥匙蓝牙黑匣子抓包、近场围栏下的揣兜熄屏音量键盲操重构及 Shizuku 断连提醒；安装助手支持 Shizuku 静默装包与手表无线配对热点辅助；小米 18 Pro 无通知背屏升级为 Shizuku 背屏宿主直投，支持原生卡片自动回退与自定义 DPI 物理像素自适应。
+- **新大洲本田两轮双动力包与全端体验修复（#668–#671 / #676 / #677 / #685 / #687–#690 / #693 / #699 / #701）**：新增新大洲本田 `v1` 品牌包（两轮燃油摩托/电动车后台静默直控）；统一全应用渐进式轻量交互与状态胶囊，整合设置页后台运行与关于分组；修复比亚迪 9.18.1 关后备箱图标变体、繁体时间前缀、单槽加载态误报待识别、官方公告同步及 catalog Gzip/ETag 缓存抖动。
 
 - **1.1.4 全端正式发布与跨端自动选通道（#655 / #657 / #658 / #662）**：`phone-v1.1.4`（257）、`wear-v1.1.4`（180）、`vivo-v1.1.4` 正式发布，`zepp-v0.2.4` 更新预发布；支持根据已连接穿戴设备自动选择通信通道、安装助手自动匹配穿戴机型与跨生态防走错门分流，四端 hello 握手上报真实表盘形态 `screen`，并修复 Vela Lite 胶囊手环双屏与跑道外圈同步失效及表盘工作台伪在线提示。
 - **全品牌小组件自愈、小米背屏校准与兼容性升级（#637 / #646 / #647 / #650 / #653 / #654 / #656）**：新增全品牌官方小组件强停休眠探测与按需唤醒自愈；校准小米背屏底部摄像头光环同心对位并支持快捷按钮背景显隐配置，识别小米背屏组件 4.0.x 为已就绪；穿戴连接支持设置返回复查与车况回复进度；兼容华为 WATCH 3/4 未知应用安装器拦截并内置断连恢复保护；Watch 端 APK 最低支持版本降至 API 27（Android 8.1）；停车提醒支持重启恢复、离场记账与按车月度对比。
@@ -82,7 +86,7 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 
 ## 多品牌适配与品牌资源中心
 
-同一个手机伴侣与穿戴包共支持 **4 个内置品牌** 与 **61 个在线品牌适配包**（合计 **65 个品牌**，含 55 个汽车与 6 个两轮车品牌）。点击手机首页顶栏即可进入全屏主题化的品牌选择与品牌资源中心页面，支持**按车企归类、多维实时搜索**、分类筛选胶囊与能力标签展开。
+同一个手机伴侣与穿戴包共支持 **4 个内置品牌** 与 **62 个在线品牌适配包**（合计 **66 个品牌**，含 55 个汽车与 7 个两轮车品牌）。点击手机首页顶栏即可进入全屏主题化的品牌选择与品牌资源中心页面，支持**按车企归类、多维实时搜索**、分类筛选胶囊与能力标签展开。
 
 支持**多车档案管理与「我的车库」澎湃毛玻璃底部抽屉**：点选即可快速切换车辆，按车辆/品牌维度独立快照保留并隔离配置（包括小组件绑定、蓝牙钥匙配对与地点时段方案、二次确认策略、车辆名称、快捷开关及充电暂停/Wi-Fi 抑制偏好），提供**三档防串车保护**与两轮电动车 Schema/UI 适配。切换后默认进入未启用（disarmed）状态，暂停原品牌后台钥匙监测与语音直控；切回后自动恢复已存配置，由车主核对小组件后手动重新开启「允许车控」或蓝牙监测，避免切换即误触控车。
 
@@ -160,6 +164,7 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 | **林肯之道** | `v1` | `com.lincoln.lincolnwaycn`（4×2 `MiddleHomeWidgetProvider`） | 后台直控不跳前台；支持续航、电量/油量、锁车状态、车型图与刷新时间回读，支持启动/熄火、解锁、上锁、寻车四项车控及米家语音与无感钥匙。 | `LINCOLN_EXTERNAL` |
 | **奔达** | `v1` | `com.benda.motor`（4×2 `BendaCarWidget4x2Provider`） | **两轮燃油摩托 · 需跳官方App执行**；支持油量百分比与进度条、实车图及刷新时间回读（剔除街道定位地址防隐私外露），支持车辆开关机单键远控。 |
 | **FREELANDER神行者** | `v1` | `com.chery.app.fr`（4×2/4×4 `WidgetProviderM`） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；支持总续航、插混油电续航与进度条、充电状态、锁态告警、车型图与更新时间同步，支持车锁、空调、后备箱/尾门、前备箱、车窗与寻车六项车控。 | `FREELANDER_EXTERNAL` |
+| **新大洲本田** | `v1` | `com.sundirohonda.app`（4×2 `VehicleWidgetProviderMedium`，兼容 2×2） | **两轮燃油摩托/电动车 · 后台静默直控**；支持油电双动力车况识别（燃油分数油格折算、电动续航与充电态）、实车图与多格式更新时间同步（剔除街道定位与投屏入口），支持电源/电门锁（含 3 秒自动二次确认）、设防撤防与寻车鸣笛。 | `SUNDIROHONDA_EXTERNAL` |
 
 > [!NOTE]
 > 静态分析、单元测试与构建校验通过不代表全部车型、年款及官方固件在真机环境均已实测验证；在线适配包统一标注为「试用」，实际车况回读与控车表现以登录官方账号后的真机卡片及实车安全环境测试为准。
@@ -233,6 +238,6 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-需要同时生成三套可选桌面图标的 Vela RPK 变体时追加 `-IncludeVelaIconVariants`；同时构建独立安装助手时追加 `-IncludeInstaller`（或单独运行 `.\scripts\build-installer.ps1`）。脚本会校验小米官方 Wearable SDK SHA-256，生成或复用 `.local` 本地签名，执行 Android 单元测试、Lint 与 Vela 双构建 Node 回归测试，并在 `artifacts/v<版本>` 下输出安装包、61 个 `.brandpack` 签名适配包与 `SHA256SUMS.txt`。
+需要同时生成三套可选桌面图标的 Vela RPK 变体时追加 `-IncludeVelaIconVariants`；同时构建独立安装助手时追加 `-IncludeInstaller`（或单独运行 `.\scripts\build-installer.ps1`）。脚本会校验小米官方 Wearable SDK SHA-256，生成或复用 `.local` 本地签名，执行 Android 单元测试、Lint 与 Vela 双构建 Node 回归测试，并在 `artifacts/v<版本>` 下输出安装包、62 个 `.brandpack` 签名适配包与 `SHA256SUMS.txt`。
 
 后续本地升级请保留 `.local` 中的签名文件以支持同证书覆盖安装；私钥、口令与构建缓存在 Git 忽略目录中保存，切勿提交入库。详细工程结构与联调说明见 [开发与构建](docs/development.md)。

@@ -25,3 +25,5 @@
 # 保留行号与脱敏源文件名以便崩溃日志定位
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+-dontwarn rikka.shizuku.**

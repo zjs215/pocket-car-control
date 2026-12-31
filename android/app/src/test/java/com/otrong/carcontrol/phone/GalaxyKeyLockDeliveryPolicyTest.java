@@ -103,27 +103,25 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
     @Test public void immediateUnlockWithoutStateCheckEnforcesSafetyBoundaries() {
         // When switchStateCheck is ON (default), never bypasses refresh wait
         assertFalse(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                true, ControlDirection.UNLOCK, false, true, true, true, false));
+                true, ControlDirection.UNLOCK, true, true, true, false));
 
         // When switchStateCheck is OFF:
-        // 1. Separate/dedicated unlock buttons are idempotent -> allowed immediately on UNLOCK (except quickRelock)
+        // 1. Separate/dedicated unlock buttons are idempotent -> allowed immediately on UNLOCK
         assertTrue(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.UNLOCK, false, true, false, false, true));
-        assertFalse(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.UNLOCK, true, true, true, true, false));
+                false, ControlDirection.UNLOCK, true, false, false, true));
 
         // 2. Single-button toggle: allowed immediately if widget already shows LOCKED or inferredLocked is true
         assertTrue(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.UNLOCK, false, false, true, false, false));
+                false, ControlDirection.UNLOCK, false, true, false, false));
         assertTrue(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.UNLOCK, false, false, false, true, false));
+                false, ControlDirection.UNLOCK, false, false, true, false));
 
-        // 3. Single-button toggle safety rails: blocked ifLOCK direction, genuinely unlocked during approach, or zero lock evidence
+        // 3. Single-button toggle safety rails: blocked if LOCK direction, genuinely unlocked during approach, or zero lock evidence
         assertFalse(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.LOCK, false, false, true, true, false));
+                false, ControlDirection.LOCK, false, true, true, false));
         assertFalse(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.UNLOCK, false, false, false, true, true));
+                false, ControlDirection.UNLOCK, false, false, true, true));
         assertFalse(GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                false, ControlDirection.UNLOCK, false, false, false, false, false));
+                false, ControlDirection.UNLOCK, false, false, false, false));
     }
 }

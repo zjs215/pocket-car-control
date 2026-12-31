@@ -25,7 +25,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                  OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
                  String changeNotes, String payloadSha256, VehicleType vehicleType,
-                 boolean contentDescriptionFallback, boolean periodicRedrawNoise) {
+                 boolean contentDescriptionFallback, boolean periodicRedrawNoise,
+                 String fuelTotal, boolean dualPowertrain) {
     static final String VEHICLE_IMAGE_NONE = "none";
     static final String TIME_POLICY_WIDGET = "widget";
     static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
@@ -44,7 +45,11 @@ record BrandPack(String id, String name, int version, String packageName, String
     private static final Pattern HOURS_AGO = Pattern.compile(
             "([0-9]{1,4})\\s*(?:小时前|小时之前|小时以前|hrs?(?:\\s+ago)?|hours?(?:\\s+ago)?)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DAYS_AGO = Pattern.compile(
-            "([0-9]{1,3})\\s*(?:天前|天之前|天以前|days?(?:\\s+ago)?)", Pattern.CASE_INSENSITIVE);
+            "([0-9]{1,3})\\s*(?:天前|天之前|天以前|天未点火|天未启动|days?(?:\\s+ago)?)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DATE_ONLY = Pattern.compile(
+            "(?:([0-9]{4})\\s*年\\s*)?([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日"
+                    + "|([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})"
+                    + "|([0-9]{2})[-/.]([0-9]{2})");
     private static final Pattern TIME_PREFIX = Pattern.compile(
             "^(?:(?:车况|最后|上次)?更新(?:于|时间)?[:：]?|今天|updated\\s+(?:on|at|from\\s+vehicle)\\s*|vehicle\\s+updated\\s*) *",
             Pattern.CASE_INSENSITIVE);
@@ -74,6 +79,26 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     BrandPack {
         vehicleType = vehicleType == null ? VehicleType.CAR : vehicleType;
+        fuelTotal = fuelTotal == null ? "" : fuelTotal;
+    }
+
+    BrandPack(String id, String name, int version, String packageName, String provider,
+              long officialVersion, String certificate, String layout, String vehicleName, List<String> vehicleImages,
+              String login, String noCar, List<String> noCars, String total, String totalUnit, String totalLabel,
+              String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
+              String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
+              String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
+              String motion, String time, List<String> times, boolean hostObservedTime,
+              OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+              int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
+              String changeNotes, String payloadSha256, VehicleType vehicleType,
+              boolean contentDescriptionFallback, boolean periodicRedrawNoise) {
+        this(id, name, version, packageName, provider, officialVersion, certificate, layout, vehicleName, vehicleImages,
+                login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
+                fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
+                motion, time, times, hostObservedTime, owner, controls, ownerButtons,
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256,
+                vehicleType, contentDescriptionFallback, periodicRedrawNoise, "", false);
     }
 
     BrandPack(String id, String name, int version, String packageName, String provider,
@@ -175,17 +200,45 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     boolean isPureFuelTwoWheel() {
         return isTwoWheel()
+                && !dualPowertrain
                 && electrics.isEmpty()
                 && batteries.isEmpty()
                 && electricBars.isEmpty()
                 && deputyFuel.isEmpty()
-                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelBars.isEmpty());
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelTotal.isEmpty() || !fuelBars.isEmpty());
+    }
+
+    boolean usesFuelTwoWheelPresentation(VehicleStatus reading) {
+        if (!isTwoWheel()) return false;
+        if (isPureFuelTwoWheel()) return true;
+        if (!dualPowertrain || reading == null) return false;
+        boolean hasFuel = reading.fuelPercent() != null || reading.fuelKm() != null;
+        boolean hasElectric = reading.electricPercent() != null || reading.electricKm() != null;
+        return hasFuel && !hasElectric;
+    }
+
+    static Integer parseFuelGridPercent(String rawValue, String rawTotal) {
+        if (rawValue == null || rawTotal == null) return null;
+        String valStr = rawValue.replace('\u00a0', ' ').trim();
+        String totStr = rawTotal.replace('\u00a0', ' ').trim();
+        if (totStr.startsWith("/")) {
+            totStr = totStr.substring(1).trim();
+        }
+        if (!valStr.matches("[0-9]{1,3}") || !totStr.matches("[0-9]{1,3}")) {
+            return null;
+        }
+        int val = Integer.parseInt(valStr);
+        int tot = Integer.parseInt(totStr);
+        if (tot <= 0 || tot > 100 || val < 0 || val > tot) {
+            return null;
+        }
+        return Integer.valueOf((int) Math.round(val * 100.0 / tot));
     }
 
     static JSONObject adaptTwoWheelWireVehicleJson(BrandConfig wireBrand, VehicleStatus reading) throws JSONException {
         if (reading == null) return new JSONObject();
         JSONObject adapted = reading.json();
-        if (wireBrand == null || !wireBrand.isPureFuelTwoWheel()) return adapted;
+        if (wireBrand == null || !wireBrand.usesFuelTwoWheelPresentation(reading)) return adapted;
         if (!adapted.has("electricPercent") && reading.fuelPercent() != null) {
             adapted.put("electricPercent", reading.fuelPercent());
         }
@@ -305,6 +358,19 @@ record BrandPack(String id, String name, int version, String packageName, String
         String fuel = fuels.isEmpty() ? "" : fuels.get(0);
         List<String> fuelPercentFields = resourceOrList(fields, "fuelPercent", true);
         String fuelPercentField = fuelPercentFields.isEmpty() ? "" : fuelPercentFields.get(0);
+        String fuelTotal = optionalField(fields, "fuelTotal");
+        boolean dualPowertrain = false;
+        if (fields.has("dualPowertrain")) {
+            if (schema == 1) throw new JSONException("扩展字段需要适配包 schema 2");
+            Object rawDual = fields.get("dualPowertrain");
+            if (!(rawDual instanceof Boolean flag)) {
+                throw new JSONException("无效字段 dualPowertrain");
+            }
+            if (flag && vehicleType != VehicleType.TWO_WHEEL) {
+                throw new JSONException("四轮适配包无需声明 dualPowertrain");
+            }
+            dualPowertrain = flag;
+        }
         boolean optionalEnergyMeta = owner != null || (controls != null && controls.isIconButtons());
         List<String> batteries = resourceOrList(fields, "battery", optionalEnergyMeta);
         String battery = batteries.isEmpty() ? "" : batteries.get(0);
@@ -312,9 +378,11 @@ record BrandPack(String id, String name, int version, String packageName, String
         List<String> electricBars = fields.has("electricBars") ? resources(fields, "electricBars") : List.of();
         List<String> fuelBars = fields.has("fuelBars") ? resources(fields, "fuelBars") : List.of();
         boolean pureFuelTwoWheel = vehicleType == VehicleType.TWO_WHEEL
+                && !dualPowertrain
                 && electrics.isEmpty() && batteries.isEmpty() && electricBars.isEmpty() && deputyFuel.isEmpty()
-                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelBars.isEmpty());
-        if (vehicleType == VehicleType.TWO_WHEEL && !pureFuelTwoWheel && (!fuels.isEmpty() || !fuelPercentFields.isEmpty()
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelTotal.isEmpty() || !fuelBars.isEmpty());
+        if (vehicleType == VehicleType.TWO_WHEEL && !pureFuelTwoWheel && !dualPowertrain
+                && (!fuels.isEmpty() || !fuelPercentFields.isEmpty() || !fuelTotal.isEmpty()
                 || !deputyFuel.isEmpty() || !fuelBars.isEmpty())) {
             throw new JSONException("两轮电动车适配包不支持燃油字段");
         }
@@ -364,7 +432,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
                 resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
                 minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest,
-                vehicleType, contentDescriptionFallback, periodicRedrawNoise);
+                vehicleType, contentDescriptionFallback, periodicRedrawNoise, fuelTotal, dualPowertrain);
     }
 
     private static void validateTwoWheelActionRestrictions(
@@ -490,15 +558,65 @@ record BrandPack(String id, String name, int version, String packageName, String
     static final long RELATIVE_HOUR_JITTER_TOLERANCE_MS = 3_660_000L;
     static final long RELATIVE_DAY_JITTER_TOLERANCE_MS = 86_460_000L;
 
+    static String normalizeTraditionalTimeText(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder out = null;
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            char mapped = switch (c) {
+                case '於' -> '于';
+                case '時' -> '时';
+                case '間' -> '间';
+                case '車' -> '车';
+                case '況' -> '况';
+                case '輛' -> '辆';
+                case '後' -> '后';
+                case '剛' -> '刚';
+                case '鐘' -> '钟';
+                case '點' -> '点';
+                case '請' -> '请';
+                case '開' -> '开';
+                case '關' -> '关';
+                case '鎖' -> '锁';
+                case '尋' -> '寻';
+                case '發' -> '发';
+                case '處' -> '处';
+                case '執' -> '执';
+                case '載' -> '载';
+                case '獲' -> '获';
+                case '從' -> '从';
+                case '線' -> '线';
+                case '離' -> '离';
+                case '電' -> '电';
+                default -> c;
+            };
+            if (mapped != c && out == null) {
+                out = new StringBuilder(len);
+                out.append(raw, 0, i);
+            }
+            if (out != null) {
+                out.append(mapped);
+            }
+        }
+        String normalized = out == null ? raw : out.toString();
+        return normalized.contains("昨日") ? normalized.replace("昨日", "昨天") : normalized;
+    }
+
     static String stripLeadingTimeDash(String raw) {
         if (raw == null) return "";
         String trimmed = raw.trim();
         if (trimmed.isEmpty() || isDashPlaceholder(trimmed)) return trimmed;
-        return LEADING_TIME_DASH.matcher(trimmed).replaceFirst("").trim();
+        String probe = normalizeTraditionalTimeText(trimmed);
+        var m = LEADING_TIME_DASH.matcher(probe);
+        if (m.find() && m.start() == 0 && m.end() <= trimmed.length()) {
+            return trimmed.substring(m.end()).trim();
+        }
+        return trimmed;
     }
 
     private static String extractNormalizedStampCandidate(String raw) {
-        String first = stripLeadingTimeDash(raw);
+        String first = stripLeadingTimeDash(normalizeTraditionalTimeText(raw));
         String afterPrefix = TIME_PREFIX.matcher(first).replaceFirst("");
         String afterDash = stripLeadingTimeDash(afterPrefix);
         return TIME_SUFFIX.matcher(afterDash).replaceFirst("").trim();
@@ -516,7 +634,7 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (HOURS_AGO.matcher(stamp).matches()) {
             return RELATIVE_HOUR_JITTER_TOLERANCE_MS;
         }
-        if (DAYS_AGO.matcher(stamp).matches()) {
+        if (DAYS_AGO.matcher(stamp).matches() || DATE_ONLY.matcher(stamp).matches()) {
             return RELATIVE_DAY_JITTER_TOLERANCE_MS;
         }
         return 0L;
@@ -604,10 +722,38 @@ record BrandPack(String id, String name, int version, String packageName, String
                     candidate = candidate.minusDays(1);
                 }
                 stamp = candidate.toLocalDate() + " " + candidate.getHour() + ":" + clock.group(3);
-            } else if (contentDescriptionFallback) {
-                String embedded = extractEmbeddedTimestampClause(label);
-                if (!embedded.isEmpty() && !embedded.equals(label.trim())) {
-                    return normalizeTimestamp(embedded, now, zone, clock24);
+            } else {
+                var dateOnly = DATE_ONLY.matcher(stamp);
+                if (dateOnly.matches()) {
+                    LocalDate currentDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
+                    String yearGroup = dateOnly.group(1) != null ? dateOnly.group(1) : dateOnly.group(4);
+                    String monthGroup = dateOnly.group(2) != null ? dateOnly.group(2)
+                            : (dateOnly.group(5) != null ? dateOnly.group(5) : dateOnly.group(7));
+                    String dayGroup = dateOnly.group(3) != null ? dateOnly.group(3)
+                            : (dateOnly.group(6) != null ? dateOnly.group(6) : dateOnly.group(8));
+                    int month = Integer.parseInt(monthGroup);
+                    int day = Integer.parseInt(dayGroup);
+                    int year = yearGroup != null ? Integer.parseInt(yearGroup) : currentDate.getYear();
+                    LocalDate parsedDate;
+                    try {
+                        parsedDate = LocalDate.of(year, month, day);
+                        if (yearGroup == null && parsedDate.isAfter(currentDate)) {
+                            parsedDate = LocalDate.of(year - 1, month, day);
+                        }
+                    } catch (java.time.DateTimeException invalidDate) {
+                        return null;
+                    }
+                    if (parsedDate.isAfter(currentDate)) {
+                        return null;
+                    }
+                    stamp = parsedDate.isBefore(currentDate)
+                            ? (parsedDate + " 23:59")
+                            : (parsedDate + " 00:00");
+                } else if (contentDescriptionFallback) {
+                    String embedded = extractEmbeddedTimestampClause(label);
+                    if (!embedded.isEmpty() && !embedded.equals(label.trim())) {
+                        return normalizeTimestamp(embedded, now, zone, clock24);
+                    }
                 }
             }
         }
@@ -782,7 +928,13 @@ record BrandPack(String id, String name, int version, String packageName, String
         Integer fuelPercent = fuelDistance.percent();
         String rawFuelPercent = firstText(text, fuelPercentFields);
         if (fuelPercent == null && !fuelPercentFields.isEmpty()) {
-            fuelPercent = firstPercent(text, fuelPercentFields, rawFuelPercent);
+            if (!fuelTotal.isEmpty()) {
+                fuelPercent = rawFuelPercent.contains("%")
+                        ? units(rawFuelPercent, "").percent()
+                        : parseFuelGridPercent(rawFuelPercent, text.apply(fuelTotal));
+            } else {
+                fuelPercent = firstPercent(text, fuelPercentFields, rawFuelPercent);
+            }
         }
         if ("WULING".equals(id) && electricPercent != null && fuelPercent == null
                 && (text.apply("tv_battery_label").contains("油")
@@ -880,7 +1032,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && hasNegativeNumberToken(rawFuel)) {
             totalDistance = electricDistance;
         }
-        if (isTwoWheel() && !isPureFuelTwoWheel()) {
+        if (isTwoWheel() && !isPureFuelTwoWheel() && !dualPowertrain) {
             fuelDistance = units("", "");
             fuelPercent = null;
         }
@@ -1018,7 +1170,7 @@ record BrandPack(String id, String name, int version, String packageName, String
             Predicate<String> visible) {
         if (!verifiedControlButtons) return false;
         if (controls == null && ownerButtons == null) return false;
-        if (isTwoWheel() && !isPureFuelTwoWheel()) return false;
+        if (isTwoWheel() && !isPureFuelTwoWheel() && !dualPowertrain) return false;
         if (isModelUnavailableStatus(status)) return false;
         if (owner != null && (!visible.test(owner.panel()) || visible.test(owner.loading()))) {
             return false;
@@ -1246,8 +1398,15 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     static String extractEmbeddedTimestampClause(String raw) {
         if (raw == null || raw.isEmpty()) return "";
-        var matcher = EMBEDDED_TIME_CLAUSE.matcher(raw);
-        return matcher.find() ? matcher.group(1).trim() : "";
+        String normalized = normalizeTraditionalTimeText(raw);
+        var matcher = EMBEDDED_TIME_CLAUSE.matcher(normalized);
+        if (!matcher.find()) return "";
+        int start = matcher.start(1);
+        int end = matcher.end(1);
+        if (normalized.length() == raw.length() && start >= 0 && end <= raw.length()) {
+            return raw.substring(start, end).trim();
+        }
+        return matcher.group(1).trim();
     }
 
     static String sanitizeCompositeVehicleName(String raw) {

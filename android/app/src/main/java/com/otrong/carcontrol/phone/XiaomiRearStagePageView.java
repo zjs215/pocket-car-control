@@ -166,7 +166,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             if (checked) {
                 XiaomiRearEnhancementPolicy.EnhancementOptions opts = ctrl.currentEnhancementOptions();
                 if (opts.carrierMode().usesDirectRearOverlay()) {
-                    ensureDirectOverlayPermissionOrPrompt();
+                    ensureDirectHostShizukuReadyOrPrompt();
                 } else {
                     XiaomiRearDisplayHelper.EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
                     if (!env.notificationsAllowed()) {
@@ -198,8 +198,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
             ctrl.setCarrierMode(next);
             this.onConfigMutated.run();
             if (next.usesDirectRearOverlay()) {
-                if (ensureDirectOverlayPermissionOrPrompt()) {
-                    this.toast.accept("已切换为无通知直显模式（主屏不常驻通知栏）");
+                if (ensureDirectHostShizukuReadyOrPrompt()) {
+                    this.toast.accept("已切换为无通知直显（Shizuku 副屏宿主已就绪，主屏不常驻通知）");
                 }
             } else {
                 this.toast.accept("已切换为原生背屏卡片模式");
@@ -490,41 +490,47 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 onConfigMutated);
     }
 
-    private boolean overlayPermissionBannerActive;
+    private boolean shizukuFallbackBannerActive;
+    private boolean directHostBlockedBannerActive;
 
-    private boolean ensureDirectOverlayPermissionOrPrompt() {
+    private boolean ensureDirectHostShizukuReadyOrPrompt() {
         Context ctx = getContext();
-        if (XiaomiRearOverlayController.canDrawRearOverlay(ctx)) {
+        if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
+            XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(ctx);
             return true;
         }
-        if (XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(ctx)) {
-            return true;
-        }
-        toast.accept("无通知直显模式需开启「显示在其他应用上层（悬浮窗）」与澎湃「锁屏显示」权限");
-        openOverlayPermissionSettings(ctx);
+        toast.accept("无通知直显需 Shizuku 运行并授权 · 未就绪前已自动使用「原生卡片」保底显示");
+        promptShizukuSetup(ctx);
         return false;
     }
 
-    private void openOverlayPermissionSettings(Context ctx) {
+    private void promptShizukuSetup(Context ctx) {
         if (ctx == null) return;
-        if (ctx instanceof Activity act) {
-            ForegroundLaunchPolicy.openOverlayPermissionSettings(act, toast);
+        if (lastApp != null && lastApp.actions != null && ctx instanceof Activity act) {
+            lastApp.actions.jump.request(act, toast, false);
             return;
         }
         try {
-            Intent intent = new Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.fromParts("package", ctx.getPackageName(), null))
+            Intent manager = ctx.getPackageManager().getLaunchIntentForPackage(ShizukuJump.MANAGER);
+            if (manager != null) {
+                manager.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(manager);
+                return;
+            }
+            Intent guide = new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(intent);
+            ctx.startActivity(guide);
         } catch (RuntimeException ignored) {
-            XiaomiRearDisplayHelper.openNotificationSettings(ctx);
         }
     }
 
     private void handleIssueBannerTap() {
-        if (overlayPermissionBannerActive) {
-            openOverlayPermissionSettings(getContext());
+        if (directHostBlockedBannerActive) {
+            openTroubleshootingGuide();
+            return;
+        }
+        if (shizukuFallbackBannerActive) {
+            promptShizukuSetup(getContext());
             return;
         }
         switch (activeIssueAction) {
@@ -600,22 +606,33 @@ final class XiaomiRearStagePageView extends LinearLayout {
             btn.setEnabled(mappedTile != null || (cockpitModel != null && !cockpitModel.readOnly()));
         }
 
-        overlayPermissionBannerActive = false;
+        shizukuFallbackBannerActive = false;
+        directHostBlockedBannerActive = false;
         if (enhOpts.carrierMode().usesDirectRearOverlay()) {
-            boolean overlayOk = XiaomiRearOverlayController.canDrawRearOverlay(getContext());
-            if (cfg.enabled() && !overlayOk) {
-                overlayPermissionBannerActive = true;
-                issueBannerView.setText("无通知直显模式需开启「悬浮窗」与澎湃「锁屏显示」权限 · 点此去开启 ›");
+            boolean shizukuReady = XiaomiRearOverlayController.isShizukuReadyForRearHost();
+            if (shizukuReady) {
+                XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(getContext());
+            }
+            boolean hostFailed = ctrl.peekOverlayController() != null
+                    && ctrl.peekOverlayController().isDirectHostFailedForCurrentWake();
+            ShizukuJump.PrereqSnapshot shizukuSnap = (app.actions == null || app.actions.jump == null)
+                    ? null : app.actions.jump.prereqSnapshot(false);
+            if (!shizukuReady || hostFailed) {
+                String fallbackBanner = XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(
+                        shizukuSnap, hostFailed);
+                directHostBlockedBannerActive = hostFailed;
+                shizukuFallbackBannerActive = !hostFailed;
+                issueBannerView.setText(fallbackBanner);
                 issueBannerView.setVisibility(View.VISIBLE);
+                envSummaryView.setText("自动回退保底中（原生卡片）：" + env.summaryLine());
             } else {
                 issueBannerView.setVisibility(View.GONE);
+                String autoText = env.autostartAllowed() == null
+                        ? "" : (" · 自启动 " + (env.autostartAllowed() ? "✓" : "待开启"));
+                envSummaryView.setText("无通知直显体检：Shizuku 副屏宿主 ✓ · 主屏无常驻通知 ✓"
+                        + autoText
+                        + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制"));
             }
-            String autoText = env.autostartAllowed() == null
-                    ? "" : (" · 自启动 " + (env.autostartAllowed() ? "✓" : "待开启"));
-            envSummaryView.setText("无通知直显体检：主屏无常驻通知 ✓ · 悬浮窗 "
-                    + (overlayOk ? "✓" : "待开启")
-                    + autoText
-                    + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制"));
         } else {
             String issueText = env.primaryIssueBanner(cfg.enabled(), shadeDismissed);
             activeIssueAction = env.primaryIssueAction(cfg.enabled(), shadeDismissed);

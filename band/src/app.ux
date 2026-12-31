@@ -1,4 +1,19 @@
 <script>
+if (typeof Object.fromEntries !== 'function') {
+  Object.fromEntries = function fromEntries(entries) {
+    const out = {}
+    if (!entries) return out
+    const list = Array.isArray(entries) ? entries : Array.from(entries)
+    for (let i = 0; i < list.length; i++) {
+      const pair = list[i]
+      if (pair && pair.length >= 2) {
+        out[pair[0]] = pair[1]
+      }
+    }
+    return out
+  }
+}
+
 export default {
   onError(error) {
     console.error('腕上车控运行异常', error && (error.message || error))

@@ -6,18 +6,22 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -37,6 +41,14 @@ public class OfficialNoticeCenterTest {
 
     private static final long BASE_NOW_MS =
             Instant.parse("2026-12-27T08:00:00Z").toEpochMilli();
+
+    // Exact public signed envelope served by https://otrong.com/notices/active.json (seq=1, kid=50d365f3cdc03364).
+    private static final String LIVE_ACTIVE_JSON_SEQ1 =
+            "{\n"
+            + "  \"kid\": \"50d365f3cdc03364\",\n"
+            + "  \"payload\": \"eyJzY2hlbWEiOjEsInR5cGUiOiJub3RpY2UtbWFuaWZlc3QtdjEiLCJzZXEiOjEsImdlbmVyYXRlZEF0IjoiMjAyNi0xMi0zMFQyMzozMzowMFoiLCJub3RpY2VzIjpbeyJpZCI6IjIwMjYxMjMxLWxvY2stc2NyZWVuLWNvbnRyb2wiLCJyZXYiOjEsImxldmVsIjoiUDEiLCJzdGF0dXMiOiJhY3RpdmUiLCJ0aXRsZSI6IumUgeWxj+aOp+i9puW3suaUr+aMge+8jOasoui/juabtOaWsOS9k+mqjCIsInN1bW1hcnkiOiLljp/mnaXpnIDopoHot7PovazlrpjmlrkgQXBwIOeahOWTgeeJjOi9puWei++8jOabtOaWsOWIsOacgOaWsOeJiOWQjuWPr+WwneivlemUgeWxj+aOp+i9pu+8jOepv+aItOiuvuWkh+S5n+WPr+S7peS9v+eUqOS6huOAgiIsImJvZHkiOiLljp/mnaXpnIDopoHot7PovazlrpjmlrkgQXBwIOaJp+ihjOeahOWTgeeJjOi9puWei+eUqOaIt++8muabtOaWsOWPo+iii+i9puaOp+WIsOacgOaWsOeJiOWQju+8jOWNs+WPr+WwneivleWunueOsOmUgeWxj+aOp+i9pu+8jOaJi+eOr+OAgeaJi+ihqOetieepv+aItOiuvuWkh+S5n+WPr+S7peS9v+eUqOS6huOAglxu5aaC6ZyA5pu056iz5a6a55qE6ZSB5bGP6Lez6L2s5pWI5p6c77yM5Y+v5oyJ5a6Y572RIFNoaXp1a3Ug5aKe5by65oyH5Y2X5byA5ZCv5Y+v6YCJ55qEIFNoaXp1a3Ug5aKe5by65qih5byP44CCIiwic3RhcnRzQXQiOiIyMDI2LTEyLTMwVDIzOjMzOjAwWiIsImV4cGlyZXNBdCI6IjIwMjctMDEtMzBUMjM6MzM6MDBaIiwiYmFkZ2UiOnRydWUsIndlYnNpdGVCYW5uZXIiOnRydWUsImFjdGlvbkxhYmVsIjoi5qOA5p+l5pu05pawIiwiYWN0aW9uVXJsIjoicG9ja2V0Oi8vdXBkYXRlcyJ9XX0=\",\n"
+            + "  \"signature\": \"MEUCIHXz2x11FQK9KGLrZFGjALddWd75u/IYGSknnM4YzOU7AiEA0fQD4jL+lWoIBTuv8IHJJ4jSroPsu4S09EVcQaPQ0ns=\"\n"
+            + "}";
 
     private static final class EphemeralSigner {
         final String kid;
@@ -300,6 +312,353 @@ public class OfficialNoticeCenterTest {
         OfficialNoticeCenter.markAllNoticesRead(prefs, matched);
         assertEquals(0, OfficialNoticeCenter.countUnreadBadgeNotices(prefs, matched, laterMs));
         assertFalse(TopHeaderAndCarAudioPolicy.isCombinedHeaderBellVisible(healthy, 0));
+    }
+
+    @Test
+    public void seqZeroEmptyManifestUsesTwoHourForegroundIntervalWhilePanelOpenRefreshesImmediately()
+            throws Exception {
+        assertEquals(2L * 60L * 60L * 1000L, OfficialNoticeCenter.FOREGROUND_FETCH_INTERVAL_MS);
+        assertEquals(2L * 60L * 60L * 1000L, OfficialNoticeCenter.EMPTY_MANIFEST_FETCH_INTERVAL_MS);
+        assertEquals(10L * 60L * 1000L, OfficialNoticeCenter.FAILURE_RETRY_INTERVAL_MS);
+
+        SharedPreferences prefs = createMemoryPrefs();
+        EphemeralSigner signer = new EphemeralSigner();
+        long t0 = Instant.parse("2026-12-30T23:25:00Z").toEpochMilli();
+
+        // Never synced -> must fetch immediately and auto-refresh on panel open
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(prefs, t0, false, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), t0));
+
+        // Cache seq=0 bootstrap empty manifest before an announcement is published
+        byte[] seqZeroEmpty = makeBaseManifest(0, new JSONArray())
+                .toString().getBytes(StandardCharsets.UTF_8);
+        assertTrue(OfficialNoticeCenter.applyVerifiedRawBytes(
+                prefs, seqZeroEmpty, "\"etag-0\"", t0, signer.trustedMap));
+        assertEquals(OfficialNoticeCenter.EMPTY_MANIFEST_FETCH_INTERVAL_MS,
+                OfficialNoticeCenter.effectiveForegroundFetchIntervalMs(prefs, signer.trustedMap));
+
+        // Within 4 minutes: background onResume is throttled, BUT opening the empty notice panel auto-forces fetch!
+        long fourMinLater = t0 + 4L * 60L * 1000L;
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, fourMinLater, false, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, fourMinLater, true, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), fourMinLater));
+
+        // At 30 minutes: background onResume stays throttled (>= 2h), while opening empty panel still auto-fetches!
+        long thirtyMinLater = t0 + 30L * 60L * 1000L;
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, thirtyMinLater, false, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), thirtyMinLater));
+
+        // At 2 hours: foreground onResume conditional ETag check wakes up
+        long twoHoursLater = t0 + 2L * 60L * 60L * 1000L;
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, twoHoursLater, false, signer.trustedMap));
+
+        // Once seq=1 signed active manifest is cached, foreground throttle remains 2 hours
+        JSONObject p1 = makeNotice("20261231-active", 1, "P1",
+                "2026-12-30T23:30:00Z", "2027-01-30T23:30:00Z");
+        byte[] seqOneSigned = signer.signManifest(makeBaseManifest(1, new JSONArray().put(p1)));
+        long t1 = Instant.parse("2026-12-30T23:35:00Z").toEpochMilli();
+        assertTrue(OfficialNoticeCenter.applyVerifiedRawBytes(
+                prefs, seqOneSigned, "\"etag-1\"", t1, signer.trustedMap));
+        assertEquals(OfficialNoticeCenter.FOREGROUND_FETCH_INTERVAL_MS,
+                OfficialNoticeCenter.effectiveForegroundFetchIntervalMs(prefs, signer.trustedMap));
+
+        OfficialNoticeCenter.Manifest loaded =
+                OfficialNoticeCenter.loadCachedManifest(prefs, signer.trustedMap);
+        OfficialNoticeCenter.Audience aud = new OfficialNoticeCenter.Audience(
+                267, Collections.singleton("galaxy"),
+                Collections.<String, Long>emptyMap(), Collections.<String>emptySet());
+        List<OfficialNoticeCenter.Notice> active =
+                OfficialNoticeCenter.selectMatchingNotices(loaded, aud, t1 + 10L * 60L * 1000L);
+        assertEquals(1, active.size());
+
+        // Fresh & non-empty at +10m -> neither background fetch nor panel auto-fetch needed
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, t1 + 10L * 60L * 1000L, false, signer.trustedMap));
+        assertFalse(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, active, t1 + 10L * 60L * 1000L, signer.trustedMap));
+
+        // Still fresh at +30m -> throttled until 2h
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, t1 + 30L * 60L * 1000L, false, signer.trustedMap));
+        assertFalse(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, active, t1 + 30L * 60L * 1000L, signer.trustedMap));
+
+        // Expired at +2h -> both foreground conditional ETag fetch and panel-open auto-refresh trigger
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, t1 + 2L * 60L * 60L * 1000L, false, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, active, t1 + 2L * 60L * 60L * 1000L, signer.trustedMap));
+    }
+
+    @Test
+    public void syncFailuresDoNotSwallowExceptionsAndDecoupleUnsyncedFailedAndEmptyPanelStates()
+            throws Exception {
+        SharedPreferences prefs = createMemoryPrefs();
+        List<OfficialNoticeCenter.Notice> noNotices = Collections.emptyList();
+
+        // 1. Initial state before any sync -> UNSYNCED (never claims "当前暂无生效中的官方公告")
+        OfficialNoticeCenter.PanelViewModel unsyncedVm =
+                OfficialNoticeCenter.buildPanelViewModel(prefs, noNotices, false);
+        assertEquals(OfficialNoticeCenter.PanelStateKind.UNSYNCED, unsyncedVm.kind());
+        assertEquals("尚未同步官方公告", unsyncedVm.headline());
+        assertEquals("上次同步：未同步", unsyncedVm.syncMetaLine());
+        assertFalse(unsyncedVm.body().contains("当前暂无生效中的官方公告"));
+
+        OfficialNoticeCenter.PanelViewModel syncingInitialVm =
+                OfficialNoticeCenter.buildPanelViewModel(prefs, noNotices, true);
+        assertEquals(OfficialNoticeCenter.PanelStateKind.UNSYNCED, syncingInitialVm.kind());
+        assertEquals("正在同步官方公告…", syncingInitialVm.headline());
+
+        // 2. Primary times out & mirror returns Cloudflare Pages SPA HTML fallback -> records primary error,
+        //    leaves lastSyncMs at 0, and renders FETCH_FAILED instead of "暂无公告".
+        long failAtMs = Instant.parse("2026-12-31T00:05:00Z").toEpochMilli(); // 08:05 UTC+8
+        OfficialNoticeCenter.SyncResult timeoutRes = OfficialNoticeCenter.syncWithTransport(
+                prefs,
+                false,
+                failAtMs,
+                OfficialNoticeCenter.defaultTrustedKeys(),
+                new OfficialNoticeCenter.EndpointTransport() {
+                    @Override
+                    public OfficialNoticeCenter.EndpointResponse get(
+                            String urlStr, String ifNoneMatch, boolean bypassCache) throws IOException {
+                        if (OfficialNoticeCenter.PRIMARY_MANIFEST_URL.equals(urlStr)) {
+                            throw new SocketTimeoutException("connect timed out");
+                        }
+                        byte[] html = "<!doctype html><html><body>Download</body></html>"
+                                .getBytes(StandardCharsets.UTF_8);
+                        return new OfficialNoticeCenter.EndpointResponse(
+                                200, "text/html; charset=utf-8", "", html);
+                    }
+                });
+        assertFalse(timeoutRes.succeeded());
+        assertEquals(OfficialNoticeCenter.SyncOutcomeKind.FAILED, timeoutRes.kind());
+        assertEquals("网络连接超时", timeoutRes.errorMessage());
+        assertEquals(0L, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
+        assertEquals("网络连接超时", OfficialNoticeCenter.getLastSyncError(prefs));
+
+        OfficialNoticeCenter.PanelViewModel failedVm =
+                OfficialNoticeCenter.buildPanelViewModel(prefs, noNotices, false);
+        assertEquals(OfficialNoticeCenter.PanelStateKind.FETCH_FAILED, failedVm.kind());
+        assertEquals("官方公告拉取失败", failedVm.headline());
+        assertTrue(failedVm.body().contains("网络连接超时"));
+        assertFalse(failedVm.body().contains("当前暂无生效中的官方公告"));
+        assertEquals("上次同步：未同步 · 最近尝试：2026-12-31 08:05 (UTC+8)", failedVm.syncMetaLine());
+        assertEquals("上次公告同步失败 · 点击刷新重试",
+                OfficialNoticeCenter.formatSettingsRowSubtitle(prefs, 0, 0));
+
+        // Failure backoff throttles automatic onResume retries for 10m (panel open still forces immediate retry)
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(prefs, failAtMs + 60_000L, false));
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(prefs, failAtMs + 10L * 60_000L, false));
+
+        // 3. Forced refresh truly penetrates cache (bypassCache=true & empty If-None-Match)
+        //    and when seq=0 empty manifest genuinely succeeds, transitions to EMPTY_NO_NOTICES with sync time.
+        final List<Boolean> capturedBypassFlags = new ArrayList<Boolean>();
+        final List<String> capturedEtags = new ArrayList<String>();
+        final byte[] validEmptyBytes = makeBaseManifest(0, new JSONArray())
+                .toString().getBytes(StandardCharsets.UTF_8);
+        prefs.edit().putString(OfficialNoticeCenter.KEY_CACHED_ETAG, "\"stale-etag\"").apply();
+
+        long emptySyncMs = Instant.parse("2026-12-31T00:06:00Z").toEpochMilli(); // 08:06 UTC+8
+        OfficialNoticeCenter.SyncResult emptyOk = OfficialNoticeCenter.syncWithTransport(
+                prefs,
+                true,
+                emptySyncMs,
+                OfficialNoticeCenter.defaultTrustedKeys(),
+                new OfficialNoticeCenter.EndpointTransport() {
+                    @Override
+                    public OfficialNoticeCenter.EndpointResponse get(
+                            String urlStr, String ifNoneMatch, boolean bypassCache) {
+                        capturedBypassFlags.add(Boolean.valueOf(bypassCache));
+                        capturedEtags.add(ifNoneMatch);
+                        return new OfficialNoticeCenter.EndpointResponse(
+                                200, "application/json", "\"etag-empty\"", validEmptyBytes);
+                    }
+                });
+        assertTrue(emptyOk.succeeded());
+        assertEquals(1, capturedBypassFlags.size());
+        assertEquals(Boolean.TRUE, capturedBypassFlags.get(0));
+        assertEquals("", capturedEtags.get(0));
+        assertEquals("", OfficialNoticeCenter.getLastSyncError(prefs));
+        assertEquals(emptySyncMs, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
+
+        OfficialNoticeCenter.PanelViewModel genuineEmptyVm =
+                OfficialNoticeCenter.buildPanelViewModel(prefs, noNotices, false);
+        assertEquals(OfficialNoticeCenter.PanelStateKind.EMPTY_NO_NOTICES, genuineEmptyVm.kind());
+        assertEquals("当前暂无生效中的官方公告", genuineEmptyVm.headline());
+        assertTrue(genuineEmptyVm.body().contains("当前暂无生效中的官方公告"));
+        assertEquals("上次同步：2026-12-31 08:06 (UTC+8)", genuineEmptyVm.syncMetaLine());
+    }
+
+    @Test
+    public void verifiesLiveProductionActiveJsonEnvelopeAndDisplaysForGalaxy116InBeijingTime()
+            throws Exception {
+        SharedPreferences prefs = createMemoryPrefs();
+        // Existing user installed on 2026-12-30 before announcement was published
+        long installMs = Instant.parse("2026-12-30T02:00:00Z").toEpochMilli();
+        OfficialNoticeCenter.ensureFirstInstallBaseline(prefs, installMs);
+
+        // Earlier at 05:25 CST (21:25Z), app had cached bootstrap seq=0 empty manifest
+        long prePublishMs = Instant.parse("2026-12-30T21:25:00Z").toEpochMilli();
+        byte[] bootstrapEmpty = makeBaseManifest(0, new JSONArray())
+                .toString().getBytes(StandardCharsets.UTF_8);
+        assertTrue(OfficialNoticeCenter.applyVerifiedRawBytes(
+                prefs, bootstrapEmpty, "\"etag-0\"", prePublishMs,
+                OfficialNoticeCenter.defaultTrustedKeys()));
+
+        // User checks at 2026-12-31 08:08 CST (2026-12-31T00:08:00Z) on Galaxy 星耀8, formal phone v1.1.6 (vc 267)
+        long checkAtMs = Instant.parse("2026-12-31T00:08:00Z").toEpochMilli();
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(prefs, checkAtMs, false));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), prePublishMs + 10L * 60_000L));
+
+        final byte[] liveBytes = LIVE_ACTIVE_JSON_SEQ1.getBytes(StandardCharsets.UTF_8);
+        OfficialNoticeCenter.SyncResult syncRes = OfficialNoticeCenter.syncWithTransport(
+                prefs,
+                true,
+                checkAtMs,
+                OfficialNoticeCenter.defaultTrustedKeys(),
+                new OfficialNoticeCenter.EndpointTransport() {
+                    @Override
+                    public OfficialNoticeCenter.EndpointResponse get(
+                            String urlStr, String ifNoneMatch, boolean bypassCache) {
+                        return new OfficialNoticeCenter.EndpointResponse(
+                                200,
+                                "application/json",
+                                "\"777186472b25ab5923fae749c542edb8\"",
+                                liveBytes);
+                    }
+                });
+        assertTrue(syncRes.succeeded());
+        assertEquals(OfficialNoticeCenter.SyncOutcomeKind.UPDATED, syncRes.kind());
+
+        OfficialNoticeCenter.Manifest cached = OfficialNoticeCenter.loadCachedManifest(prefs);
+        assertTrue(cached.signed());
+        assertEquals(1, cached.seq());
+        assertEquals("50d365f3cdc03364", cached.kid());
+        assertEquals(1, cached.notices().size());
+
+        OfficialNoticeCenter.Notice lockNotice = cached.notices().get(0);
+        assertEquals("20261231-lock-screen-control", lockNotice.id());
+        assertEquals(OfficialNoticeCenter.Level.P1, lockNotice.level());
+        assertEquals("锁屏控车已支持，欢迎更新体验", lockNotice.title());
+        assertEquals("检查更新", lockNotice.actionLabel());
+        assertEquals("pocket://updates", lockNotice.actionUrl());
+        assertEquals("2026-12-31 07:33", OfficialNoticeCenter.formatBeijingTime(lockNotice.startsAtMs()));
+        assertEquals("2027-01-31 07:33", OfficialNoticeCenter.formatBeijingTime(lockNotice.expiresAtMs()));
+
+        OfficialNoticeCenter.Audience galaxy116 = new OfficialNoticeCenter.Audience(
+                267,
+                Collections.singleton("galaxy"),
+                Collections.singletonMap("galaxy", Long.valueOf(20000L)),
+                Collections.singleton("vela"));
+        List<OfficialNoticeCenter.Notice> matched =
+                OfficialNoticeCenter.selectMatchingNotices(cached, galaxy116, checkAtMs);
+        assertEquals(1, matched.size());
+        assertEquals(1, OfficialNoticeCenter.countUnreadBadgeNotices(prefs, matched, checkAtMs));
+        assertEquals("1 条未读公告 · 点击查看",
+                OfficialNoticeCenter.formatSettingsRowSubtitle(prefs, matched.size(), 1));
+
+        OfficialNoticeCenter.PanelViewModel activeVm =
+                OfficialNoticeCenter.buildPanelViewModel(prefs, matched, false);
+        assertEquals(OfficialNoticeCenter.PanelStateKind.HAS_NOTICES, activeVm.kind());
+        assertEquals("上次同步：2026-12-31 08:08 (UTC+8)", activeVm.syncMetaLine());
+        assertFalse(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, matched, checkAtMs + 30L * 60L * 1000L));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, matched, checkAtMs + 2L * 60L * 60L * 1000L));
+
+        // Conditional foreground refresh after 2h sends If-None-Match and completes on HTTP 304 (0-byte body, no mirror hit)
+        final List<String> conditionalUrls = new ArrayList<String>();
+        final List<String> conditionalIfNoneMatch = new ArrayList<String>();
+        long recheckAt2hMs = checkAtMs + 2L * 60L * 60L * 1000L;
+        OfficialNoticeCenter.SyncResult notModifiedRes = OfficialNoticeCenter.syncWithTransport(
+                prefs,
+                false,
+                recheckAt2hMs,
+                OfficialNoticeCenter.defaultTrustedKeys(),
+                new OfficialNoticeCenter.EndpointTransport() {
+                    @Override
+                    public OfficialNoticeCenter.EndpointResponse get(
+                            String urlStr, String ifNoneMatch, boolean bypassCache) {
+                        conditionalUrls.add(urlStr);
+                        conditionalIfNoneMatch.add(ifNoneMatch);
+                        assertFalse(bypassCache);
+                        return new OfficialNoticeCenter.EndpointResponse(
+                                304, "", "\"777186472b25ab5923fae749c542edb8\"", new byte[0]);
+                    }
+                });
+        assertTrue(notModifiedRes.succeeded());
+        assertEquals(OfficialNoticeCenter.SyncOutcomeKind.NOT_MODIFIED, notModifiedRes.kind());
+        assertEquals(1, conditionalUrls.size());
+        assertEquals(OfficialNoticeCenter.PRIMARY_MANIFEST_URL, conditionalUrls.get(0));
+        assertEquals("\"777186472b25ab5923fae749c542edb8\"", conditionalIfNoneMatch.get(0));
+        assertEquals(recheckAt2hMs, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
+
+        // If a subsequent refresh fails offline, cached seq=1 notice stays visible and meta surfaces both error & last sync!
+        long offlineTryMs = Instant.parse("2026-12-31T03:15:00Z").toEpochMilli();
+        OfficialNoticeCenter.SyncResult offlineFail = OfficialNoticeCenter.syncWithTransport(
+                prefs,
+                true,
+                offlineTryMs,
+                OfficialNoticeCenter.defaultTrustedKeys(),
+                new OfficialNoticeCenter.EndpointTransport() {
+                    @Override
+                    public OfficialNoticeCenter.EndpointResponse get(
+                            String urlStr, String ifNoneMatch, boolean bypassCache) throws IOException {
+                        throw new UnknownHostException("Unable to resolve host");
+                    }
+                });
+        assertFalse(offlineFail.succeeded());
+        assertEquals(recheckAt2hMs, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
+        OfficialNoticeCenter.PanelViewModel cachedWithErrVm =
+                OfficialNoticeCenter.buildPanelViewModel(prefs, matched, false);
+        assertEquals(OfficialNoticeCenter.PanelStateKind.HAS_NOTICES, cachedWithErrVm.kind());
+        assertTrue(cachedWithErrVm.syncMetaLine().contains("最近刷新失败（无法解析服务器地址，请检查网络）"));
+        assertTrue(cachedWithErrVm.syncMetaLine().contains("上次同步：2026-12-31 10:08 (UTC+8)"));
+    }
+
+    @Test
+    public void mainActivityNoticeSheetEnforcesInPlaceRefreshAutoFetchAndViewModelBinding()
+            throws Exception {
+        File mainFile = locateMainActivitySource();
+        String src = new String(Files.readAllBytes(mainFile.toPath()), StandardCharsets.UTF_8);
+        int start = src.indexOf("private void showOfficialNoticesSheet()");
+        int end = src.indexOf("private void executeOfficialNoticeAction(", start);
+        assertTrue("showOfficialNoticesSheet block must exist", start > 0 && end > start);
+        String block = src.substring(start, end);
+
+        assertTrue("Sheet must bind OfficialNoticeCenter.buildPanelViewModel",
+                block.contains("OfficialNoticeCenter.buildPanelViewModel("));
+        assertTrue("Neutral button must not auto-dismiss dialog on click",
+                block.contains(".setNeutralButton(\"刷新\", null)")
+                        && block.contains("getButton(AlertDialog.BUTTON_NEUTRAL)")
+                        && block.contains("refreshBtn.setOnClickListener("));
+        assertTrue("Opening sheet must auto-trigger forced refresh when empty or expired",
+                block.contains("OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(")
+                        && block.contains("OfficialNoticeCenter.fetchInForeground(noticePrefs, true,"));
+        assertTrue("Sync completion must redraw open sheet in-place",
+                block.contains("holder[0].isShowing()") && block.contains("render.run()"));
+    }
+
+    private static File locateMainActivitySource() {
+        String rel = "src/main/java/com/otrong/carcontrol/phone/MainActivity.java";
+        File[] candidates = new File[]{
+                new File(rel),
+                new File("app/" + rel),
+                new File("android/app/" + rel)
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            if (candidates[i].isFile()) return candidates[i];
+        }
+        throw new AssertionError("Cannot locate MainActivity.java from working dir: "
+                + new File(".").getAbsolutePath());
     }
 
     private static SharedPreferences createMemoryPrefs() {

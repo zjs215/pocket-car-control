@@ -175,33 +175,45 @@ final class GalaxyUnlockProfileDialogs {
         // Group 1: Ranging & Response Cadence
         add(content, heading("测距与响应档位"), 0);
         LinearLayout rangingCard = surface();
-        Switch priorityToggle = addActionToggle(rangingCard, "锁屏靠近优先", app.lockedApproachPriority());
-        add(rangingCard, label("锁屏返车过渡区每 0.5–1 秒测距，检出靠近趋势时短时提速至 0.25 秒（全局生效；关闭则采用均衡省电测距）。"), 2);
+        Switch priorityToggle = addActionToggleWithInfo(
+                rangingCard,
+                "锁屏靠近优先",
+                "锁屏走近爱车时自动加快测距响应，关闭则均衡省电",
+                app.lockedApproachPriority(),
+                () -> showQuickInfo("锁屏靠近优先",
+                        "锁屏返车过渡区每 0.5–1 秒测距，检出靠近趋势时短时提速至 0.25 秒（全局生效；关闭则采用均衡省电测距）。"));
         priorityToggle.setOnCheckedChangeListener((view, enabled) -> {
             app.setLockedApproachPriority(enabled);
             onChanged.run();
         });
 
         if (!generic) {
-            Switch wake = addActionToggle(rangingCard, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
+            Switch wake = addActionToggleWithInfo(
+                    rangingCard,
+                    "允许唤醒官方钥匙",
+                    "必要时协同唤醒官方钥匙连接以提升近车响应",
+                    officialWakeEnabled.getAsBoolean(),
+                    null);
             wake.setEnabled(reviewVehicle != null);
             wake.setOnCheckedChangeListener((view, enabled) -> {
                 setOfficialWakeEnabled.accept(enabled);
                 onChanged.run();
             });
         } else {
-            add(rangingCard, group(), 6);
             addGenericProbeSensitivitySettings(rangingCard, app);
         }
 
         if (app.trip != null && app.trip.current()) {
             boolean accelReady = app.trip.hasSystemAcceleration();
-            Switch prepareToggle = addActionToggle(rangingCard, "靠近提前准备",
-                    accelReady && app.trip.enabled(TripPolicy.Feature.PREPARE));
+            Switch prepareToggle = addActionToggleWithInfo(
+                    rangingCard,
+                    "靠近提前准备",
+                    accelReady
+                            ? "识别持续靠近或穿戴唤起时提前预热移动网络"
+                            : "需先在「Shizuku 增强」启用弱网路由或省电豁免",
+                    accelReady && app.trip.enabled(TripPolicy.Feature.PREPARE),
+                    null);
             prepareToggle.setEnabled(accelReady);
-            add(rangingCard, label(accelReady
-                    ? "识别持续靠近或收到手表准备请求时提前预热移动数据网络，不执行解锁。"
-                    : "需先在「Shizuku 增强」启用弱网路由模式或控车短时省电豁免。"), 2);
             prepareToggle.setOnCheckedChangeListener((view, enabled) -> {
                 app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.PREPARE.name()), enabled).apply();
                 if (!enabled) app.trip.stopResources();
@@ -209,40 +221,40 @@ final class GalaxyUnlockProfileDialogs {
                 onChanged.run();
             });
             if (!accelReady && openShizukuSettings != null) {
-                Button jumpShizukuBtn = button("前往「Shizuku 增强」开启弱网加速", null);
-                add(rangingCard, jumpShizukuBtn, 6);
-                jumpShizukuBtn.setOnClickListener(v -> openShizukuSettings.run());
+                TextView jumpLink = buildCompactLinkPill("去开启 Shizuku 弱网加速 ›", openShizukuSettings);
+                add(rangingCard, jumpLink, 4);
             }
         }
         add(content, rangingCard, 8);
 
         // Group 2: Anti-Mistrigger & Dwell Protection
-        add(content, heading("防误触与驻留保护"), 18);
+        add(content, heading("防误触与驻留保护"), 16);
         LinearLayout guardCard = surface();
         addNetworkSuppressionSection(guardCard, app);
-        Switch charging = addActionToggle(guardCard, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
+        Switch charging = addActionToggleWithInfo(
+                guardCard,
+                "手机充电时暂停自动解闭锁",
+                "居家或车内插线充电期间暂停自动触发",
+                app.pauseKeyWhileCharging(),
+                null);
         charging.setOnCheckedChangeListener((view, enabled) -> {
             app.setPauseKeyWhileCharging(enabled);
             onChanged.run();
         });
         addWashSettings(guardCard, app);
-        if (galaxy) {
-            Switch quickRelock = addActionToggle(guardCard, "短离车快速回解", app.quickRelockEnabled());
-            quickRelock.setOnCheckedChangeListener((view, enabled) -> {
-                app.setQuickRelockEnabled(enabled);
-                onChanged.run();
-            });
-            add(guardCard, summary("确认车辆已上锁，短暂拉远再靠近时生效。"), 3);
-        }
         add(content, guardCard, 8);
 
         // Group 3: Unlock Confirmation Feedback
         if (app.trip != null && app.trip.current()) {
-            add(content, heading("控锁回执反馈"), 18);
+            add(content, heading("控锁回执反馈"), 16);
             LinearLayout feedbackCard = surface();
-            Switch vibrateToggle = addActionToggle(feedbackCard, "解锁回读后轻震",
-                    app.trip.enabled(TripPolicy.Feature.VIBRATE));
-            add(feedbackCard, label("仅在官方卡片回读确认达到解锁状态时短震一次（75 毫秒），无需开启 Shizuku。"), 2);
+            Switch vibrateToggle = addActionToggleWithInfo(
+                    feedbackCard,
+                    "解锁回读后轻震",
+                    "官方卡片确认达到解锁状态时手机短震提醒",
+                    app.trip.enabled(TripPolicy.Feature.VIBRATE),
+                    () -> showQuickInfo("解锁回读后轻震",
+                            "仅在官方卡片回读确认达到解锁状态时短震一次（75 毫秒），无需开启 Shizuku。"));
             vibrateToggle.setOnCheckedChangeListener((view, enabled) -> {
                 app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.VIBRATE.name()), enabled).apply();
                 app.trip.reload();
@@ -250,6 +262,14 @@ final class GalaxyUnlockProfileDialogs {
             });
             add(content, feedbackCard, 8);
         }
+
+        // Group 4: Pocket Screen-Off Volume Key Blind Control (Shizuku F6 - visual gesture mapping)
+        add(content, heading("揣兜熄屏音量键盲操"), 18);
+        LinearLayout blindSection = group();
+        Runnable[] refreshBlindRef = new Runnable[1];
+        ShizukuVolumeKeySettingsDialog.populateInteractiveBody(
+                activity, app, dialogs, blindSection, true, onChanged, openShizukuSettings, null, refreshBlindRef);
+        add(content, blindSection, 8);
 
         ScrollView scroll = scroll(content);
         AlertDialog dialog = planDialog(PREFERENCES_DIALOG_TITLE + " · " + app.vehicleName())
@@ -262,13 +282,28 @@ final class GalaxyUnlockProfileDialogs {
     private void addGenericProbeSensitivitySettings(LinearLayout parent, GarageApp app) {
         GenericKeyProbePolicy.Sensitivity[] modes = GenericKeyProbePolicy.Sensitivity.values();
         String[] options = {
-                "智能双模（推荐） · 芯片白名单零唤醒守候 + 靠近直连快探",
-                "高灵敏常驻 · 持续高频主动探测（适配静默加密钥匙熄屏秒解）",
-                "省电优先 · 仅依靠蓝牙广播与亮屏唤醒短时探测"
+                "智能双模（推荐） · 芯片白名单守候 + 靠近快探",
+                "高灵敏常驻 · 高频探测（适配静默加密车钥匙熄屏秒解）",
+                "省电优先 · 仅依靠广播与亮屏短时探测"
         };
-        Button selector = button("", null);
-        Runnable render = () -> selector.setText("连接探测灵敏度 · " + app.genericKey.probeSensitivity().label);
-        selector.setOnClickListener(v -> {
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(46));
+        LinearLayout left = column();
+        LinearLayout titleRow = row();
+        titleRow.addView(label("连接探测灵敏度", 14, true, dialogs.palette().ink()),
+                new LinearLayout.LayoutParams(-2, -2));
+        TextView infoBtn = buildMiniInfoBadge("连接探测灵敏度", () -> showQuickInfo("连接探测灵敏度",
+                "针对配对后空闲不发广播的加密车钥匙（如红旗等），「智能双模」通过蓝牙芯片白名单兼顾熄屏秒连与待机省电；若实车熄屏走近响应偏慢，可切换至「高灵敏常驻」。"));
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(-2, -2);
+        infoLp.setMarginStart(dp(5));
+        titleRow.addView(infoBtn, infoLp);
+        add(left, titleRow, 0);
+        add(left, label("兼顾熄屏走近秒连与日常待机省电", 12, false, dialogs.palette().muted()), 1);
+        line.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView modeChip = buildCompactLinkPill("", null);
+        Runnable render = () -> modeChip.setText(app.genericKey.probeSensitivity().label + " ▾");
+        Runnable openPicker = () -> {
             int selected = 0;
             GenericKeyProbePolicy.Sensitivity current = app.genericKey.probeSensitivity();
             for (int i = 0; i < modes.length; i++) {
@@ -280,21 +315,35 @@ final class GalaxyUnlockProfileDialogs {
                 onChanged.run();
                 dialog.dismiss();
             }).setNegativeButton("取消", null).show();
-        });
+        };
+        modeChip.setOnClickListener(v -> openPicker.run());
+        line.setOnClickListener(v -> openPicker.run());
         render.run();
-        add(parent, selector, 0);
-        add(parent, summary("针对红旗等配对后空闲不发广播的加密车钥匙，智能双模通过蓝牙芯片白名单兼顾熄屏秒连与待机省电；若实车熄屏走近响应偏慢可切至「高灵敏常驻」。"), 3);
+        line.addView(modeChip, new LinearLayout.LayoutParams(-2, -2));
+        add(parent, line, 6);
     }
 
     private void addWashSettings(LinearLayout parent, GarageApp app) {
         GalaxyWashMode wash = app.washMode;
         int[] values = {15, 30, 60, 0};
         String[] options = {"15 分钟", "30 分钟", "60 分钟", "手动恢复"};
+
+        LinearLayout headerLine = row();
+        headerLine.addView(label("洗车与驻留暂停", 14, true, dialogs.palette().ink()),
+                new LinearLayout.LayoutParams(-2, -2));
+        TextView infoBtn = buildMiniInfoBadge("洗车模式", () -> showQuickInfo("洗车与驻留暂停",
+                "临时暂停自动解闭锁（适用于洗车、保养、露营驻留），也可在常驻监测通知栏一键开启；结束后需确认远离车辆一次再恢复靠近解锁。"));
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(-2, -2);
+        infoLp.setMarginStart(dp(5));
+        headerLine.addView(infoBtn, infoLp);
+        add(parent, headerLine, 8);
+
+        LinearLayout actionPair = row();
         Button duration = button("", null);
         Button toggle = button("", null);
         Runnable render = () -> {
             int minutes = wash.minutes();
-            duration.setText("洗车时长 · " + (minutes == 0 ? "手动恢复" : minutes + " 分钟"));
+            duration.setText("时长 · " + (minutes == 0 ? "手动" : minutes + "分") + " ▾");
             toggle.setText(washSettingsToggleLabel(wash.state()));
         };
         duration.setOnClickListener(v -> {
@@ -315,9 +364,11 @@ final class GalaxyUnlockProfileDialogs {
             onChanged.run();
         });
         render.run();
-        add(parent, duration, 10);
-        add(parent, toggle, 4);
-        add(parent, summary("暂停口袋车控的自动解闭锁（适用于洗车、保养、露营驻留），也可在无感钥匙常驻监测通知栏一键开启；结束后需先确认远离再恢复靠近解锁。"), 3);
+        actionPair.addView(duration, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(0, -2, 1.15f);
+        toggleLp.setMarginStart(dp(8));
+        actionPair.addView(toggle, toggleLp);
+        add(parent, actionPair, 4);
     }
 
     static String washSettingsToggleLabel(long washState) {
@@ -327,24 +378,38 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     private void addNetworkSuppressionSection(LinearLayout keyWake, GarageApp app) {
-        Switch networkToggle = addActionToggle(keyWake, "网络抑制", app.networkSuppressionEnabled());
-        add(keyWake, label("指定 Wi-Fi 可用且信号良好时暂停自动解闭锁，手动按钮不受影响"), 2);
-        Switch smart = addActionToggle(keyWake, "智能互斥", app.smartNetworkSelected());
-        smart.setEnabled(networkToggle.isChecked());
-        add(keyWake, label("保留低频蓝牙监听。确认本车持续靠近后恢复原方案判断，离车上锁优先。不切换 Wi-Fi。"), 2);
-        TextView networkStatus = summary("");
-        add(keyWake, networkStatus, 4);
-        Button manageNetworks = button("指定网络", null);
-        add(keyWake, manageNetworks, 6);
-        Runnable refreshStatus = () -> networkStatus.setText(app.smartNetworkSuppression()
-                ? "智能互斥 · 已指定 " + app.networkSuppressionSsids().size() + " 个网络，实时状态见钥匙监测"
-                : NetworkSuppressionGate.statusSummary(
+        Switch networkToggle = addActionToggleWithInfo(
+                keyWake,
+                "家庭 Wi-Fi 抑制",
+                "连上指定 Wi-Fi 且信号良好时暂停自动解闭锁",
                 app.networkSuppressionEnabled(),
-                app.networkSuppressionSsids(),
-                NetworkSuppressionGate.readCurrentSnapshot(activity),
-                app.networkSuppressionMinDbm()));
+                null);
+        Switch smart = addActionToggleWithInfo(
+                keyWake,
+                "智能互斥",
+                "保留低频监听，确认走近爱车时自动解除抑制",
+                app.smartNetworkSelected(),
+                () -> showQuickInfo("智能互斥",
+                        "连上抑制 Wi-Fi 期间仍保留低频蓝牙监听：一旦确认持续走近本车，立即恢复原距离方案判断（离车上锁始终优先，全程不会关闭或切换系统 Wi-Fi）。"));
+        smart.setEnabled(networkToggle.isChecked());
+
+        LinearLayout statusRow = row();
+        TextView networkStatus = summary("");
+        statusRow.addView(networkStatus, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView manageNetworks = buildCompactLinkPill("指定网络 ›", null);
+        statusRow.addView(manageNetworks, new LinearLayout.LayoutParams(-2, -2));
+        add(keyWake, statusRow, 4);
+
+        Runnable refreshStatus = () -> networkStatus.setText(app.smartNetworkSuppression()
+                ? "智能互斥 · 已选 " + app.networkSuppressionSsids().size() + " 个 Wi-Fi"
+                : NetworkSuppressionGate.statusSummary(
+                        app.networkSuppressionEnabled(),
+                        app.networkSuppressionSsids(),
+                        NetworkSuppressionGate.readCurrentSnapshot(activity),
+                        app.networkSuppressionMinDbm()));
         refreshStatus.run();
         manageNetworks.setOnClickListener(view -> showNetworkSuppressionDialog(app, refreshStatus));
+        statusRow.setOnClickListener(view -> showNetworkSuppressionDialog(app, refreshStatus));
         smart.setOnCheckedChangeListener((view, enabled) -> {
             app.setSmartNetworkSuppression(enabled);
             refreshStatus.run();
@@ -381,22 +446,50 @@ final class GalaxyUnlockProfileDialogs {
         var saved = app.networkSuppressionSsids();
         var selected = new java.util.LinkedHashSet<>(saved);
         LinearLayout content = column();
-        add(content, label("可多选。手机连上所选 Wi-Fi 后，按网络质量和互斥设置判断是否暂停自动解闭锁。"), 0);
-        TextView info = label("");
-        add(content, info, 8);
+        add(content, label("勾选驻留期间需暂停自动解闭锁的 Wi-Fi（支持多选）：", 12, false, dialogs.palette().muted()), 0);
+
+        LinearLayout locAlertBox = column();
+        TextView info = label("", 12, false, dialogs.palette().accent());
+        add(locAlertBox, info, 0);
+        LinearLayout permRow = row();
         Button permission = button("授权精确定位", null);
-        add(content, permission, 6);
         Button location = button("开启系统定位", () -> openSettings(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
-        add(content, location, 6);
-        add(content, button("打开系统 Wi-Fi 面板", () -> openSettings(new Intent(
-                android.os.Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS))), 6);
-        Button refresh = button("刷新列表", null);
-        add(content, refresh, 6);
-        add(content, heading("手动添加网络"), 12);
+        permRow.addView(permission, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams locBtnLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        locBtnLp.setMarginStart(dp(6));
+        permRow.addView(location, locBtnLp);
+        add(locAlertBox, permRow, 6);
+        add(content, locAlertBox, 6);
+
+        TextView currentSignal = summary("");
+        add(content, currentSignal, 6);
+
+        SeekBar rssiSlider = addSensitivity(content, "有效 Wi-Fi 信号门槛",
+                app.networkSuppressionMinDbm(),
+                NetworkSuppressionGate.MIN_THRESHOLD_DBM,
+                NetworkSuppressionGate.MAX_THRESHOLD_DBM,
+                SliderKind.WIFI, null);
+        add(content, label("低于此强度或断网时自动恢复解闭锁（避免地库误拦）", 12, false, dialogs.palette().muted()), 2);
+
+        LinearLayout listHeader = row();
+        TextView count = heading("");
+        listHeader.addView(count, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView sysWifiChip = buildCompactLinkPill("系统 Wi-Fi", () -> openSettings(new Intent(
+                android.os.Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS)));
+        listHeader.addView(sysWifiChip, new LinearLayout.LayoutParams(-2, -2));
+        TextView refresh = buildCompactLinkPill("刷新", null);
+        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(-2, -2);
+        refLp.setMarginStart(dp(6));
+        listHeader.addView(refresh, refLp);
+        add(content, listHeader, 12);
+
+        LinearLayout rows = group();
+        add(content, rows, 4);
+
         LinearLayout manualRow = row();
         EditText manualInput = new EditText(dialogs.context());
         manualInput.setSingleLine(true);
-        manualInput.setHint("输入 Wi-Fi 名称（SSID）");
+        manualInput.setHint("手动输入 Wi-Fi 名称（SSID）");
         manualInput.setContentDescription("手动输入 Wi-Fi 名称");
         manualInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
         dialogs.styleInput(manualInput);
@@ -406,29 +499,18 @@ final class GalaxyUnlockProfileDialogs {
         LinearLayout.LayoutParams manualAddParams = new LinearLayout.LayoutParams(-2, -2);
         manualAddParams.setMarginStart(dp(8));
         manualRow.addView(manualAdd, manualAddParams);
-        add(content, manualRow, 6);
-        TextView count = heading("");
-        LinearLayout rows = group();
-        TextView currentSignal = summary("");
-        add(content, currentSignal, 12);
-        SeekBar rssiSlider = addSensitivity(content, "有效 Wi-Fi 信号门槛",
-                app.networkSuppressionMinDbm(),
-                NetworkSuppressionGate.MIN_THRESHOLD_DBM,
-                NetworkSuppressionGate.MAX_THRESHOLD_DBM,
-                SliderKind.WIFI, null);
-        add(content, summary("低于此信号强度或无有效网络时自动解除抑制，避免走进地下车库时拦住自动解锁。"), 2);
-        add(content, count, 12);
-        add(content, rows, 4);
+        add(content, manualRow, 8);
+
         Runnable updateCount = () -> count.setText("已选 " + selected.size() + " 个网络");
         Runnable render = () -> {
             var live = NetworkSuppressionGate.readCurrentSnapshot(activity);
             if (live.hasSsid()) {
                 String rssiText = live.rssiDbm() != NetworkSuppressionGate.UNKNOWN_RSSI
                         ? " · " + KeySetupAdvisor.formatWifiThresholdLabel(live.rssiDbm()) : "";
-                String netText = live.validated() ? "（网络可用）" : "（无有效网络）";
-                currentSignal.setText("当前信号：" + live.ssid() + rssiText + netText);
+                String netText = live.validated() ? "（可用）" : "（无外网）";
+                currentSignal.setText("当前连接：" + live.ssid() + rssiText + netText);
             } else {
-                currentSignal.setText("当前信号：未连接 Wi-Fi");
+                currentSignal.setText("当前未连接 Wi-Fi");
             }
             boolean allowed = GalaxyUnlockLocation.preciseAllowed(activity);
             var manager = activity.getSystemService(android.location.LocationManager.class);
@@ -440,9 +522,12 @@ final class GalaxyUnlockProfileDialogs {
             var retained = new ArrayList<>(saved);
             retained.addAll(selected);
             var choices = NetworkSuppressionGate.choices(current, retained, visible);
-            info.setText(!allowed || !enabled ? "读取附近 Wi-Fi 需要精确定位权限和系统定位。原有选择会保留。"
-                    : choices.isEmpty() ? "未发现网络，请打开系统 Wi-Fi 面板后返回刷新。"
-                    : "显示当前连接、已保存的选择和系统最近发现的网络。同名 Wi-Fi 只列一次。");
+            boolean needsLoc = !allowed || !enabled;
+            locAlertBox.setVisibility((needsLoc || choices.isEmpty()) ? View.VISIBLE : View.GONE);
+            permRow.setVisibility(needsLoc ? View.VISIBLE : View.GONE);
+            info.setText(needsLoc ? "扫描附近 Wi-Fi 需开启定位权限与系统定位（已选记录不受影响）"
+                    : choices.isEmpty() ? "暂未发现附近 Wi-Fi，可点右侧「系统 Wi-Fi」扫描后刷新，或在底部手动输入"
+                    : "");
             rows.removeAllViews();
             for (String name : choices) {
                 var item = new android.widget.CheckBox(dialogs.context());
@@ -1077,8 +1162,13 @@ final class GalaxyUnlockProfileDialogs {
             syncPresetHighlight.run();
             message(res.message());
         });
-        Switch plugged = addActionToggle(content, "车辆已插枪时暂停本方案", settings.pauseWhenPlugged());
-        add(content, summary("官方卡片轮播出现已插枪或充电中时暂停自动解锁和上锁。连续观察 60 秒未再出现后恢复。"), 3);
+        Switch plugged = addActionToggleWithInfo(
+                content,
+                "车辆已插枪时暂停本方案",
+                "检测到卡片显示已插枪或充电中时暂停自动解闭锁",
+                settings.pauseWhenPlugged(),
+                () -> showQuickInfo("车辆已插枪暂停",
+                        "官方小组件出现已插枪或充电中状态时自动暂停本方案的靠近解锁与离开上锁；拔枪且连续观察 60 秒未再出现充电态后自动恢复。"));
         LinearLayout route = group();
         Switch notification = null;
         if (galaxy) {
@@ -1115,10 +1205,85 @@ final class GalaxyUnlockProfileDialogs {
 
     private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
         LinearLayout row = row();
-        row.addView(label(action), new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(label(action, 14, true, dialogs.palette().ink()), new LinearLayout.LayoutParams(0, -2, 1));
         Switch toggle = addProfileSwitch(row, action, enabled);
         add(content, row, 4);
         return toggle;
+    }
+
+    private Switch addActionToggleWithInfo(LinearLayout content,
+                                           String titleText,
+                                           String shortSub,
+                                           boolean enabled,
+                                           Runnable onInfoClick) {
+        LinearLayout row = row();
+        row.setMinimumHeight(dp(48));
+        LinearLayout copy = column();
+        LinearLayout titleLine = row();
+        titleLine.addView(label(titleText, 14, true, dialogs.palette().ink()),
+                new LinearLayout.LayoutParams(-2, -2));
+        if (onInfoClick != null) {
+            TextView badge = buildMiniInfoBadge(titleText, onInfoClick);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+            badgeLp.setMarginStart(dp(5));
+            titleLine.addView(badge, badgeLp);
+        }
+        add(copy, titleLine, 0);
+        if (shortSub != null && !shortSub.isEmpty()) {
+            add(copy, label(shortSub, 12, false, dialogs.palette().muted()), 2);
+        }
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        copyLp.setMarginEnd(dp(8));
+        row.addView(copy, copyLp);
+        Switch toggle = addProfileSwitch(row, titleText, enabled);
+        row.setOnClickListener(v -> {
+            if (toggle.isEnabled()) toggle.toggle();
+        });
+        add(content, row, 6);
+        return toggle;
+    }
+
+    private TextView buildMiniInfoBadge(String titleText, Runnable onClick) {
+        TextView badge = new TextView(dialogs.context());
+        badge.setText("ⓘ");
+        badge.setTextSize(12f);
+        badge.setTextColor(dialogs.palette().accent());
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        badge.setContentDescription(titleText + "详细说明");
+        badge.setClickable(true);
+        badge.setFocusable(true);
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        badge.setBackground(new SquircleDrawable(day ? 0x14256FF0 : 0x24599CFF, 0, dp(99), 0f));
+        HandheldMotion.attachSpringPress(badge);
+        badge.setOnClickListener(v -> onClick.run());
+        return badge;
+    }
+
+    private TextView buildCompactLinkPill(String text, Runnable onClick) {
+        TextView pill = new TextView(dialogs.context());
+        pill.setText(text);
+        pill.setTextSize(12f);
+        pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pill.setTextColor(dialogs.palette().accent());
+        pill.setSingleLine(true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        pill.setClickable(true);
+        pill.setFocusable(true);
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        pill.setBackground(new SquircleDrawable(day ? 0x14256FF0 : 0x24599CFF, 0, dp(99), 0f));
+        HandheldMotion.attachSpringPress(pill);
+        if (onClick != null) {
+            pill.setOnClickListener(v -> onClick.run());
+        }
+        return pill;
+    }
+
+    private void showQuickInfo(String titleText, String detail) {
+        planDialog(titleText)
+                .setMessage(detail)
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     private boolean checkDistances(GalaxyUnlockProfiles.Actions settings) {

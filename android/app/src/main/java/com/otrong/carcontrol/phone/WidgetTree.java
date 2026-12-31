@@ -335,8 +335,8 @@ final class WidgetTree {
     }
 
     static boolean isTimeLoadingText(String raw) {
-        return raw != null && raw.trim().matches(
-                "(?i).*(正在刷新|刷新中|加载中|更新中|获取中|正在执行|执行中|指令发送中|指令下发中|请求中|处理中|正在解锁|正在上锁|正在闭锁|正在锁车|正在开锁|正在开启|正在关闭|正在寻车|请稍候|refreshing|loading).*");
+        return raw != null && BrandPack.normalizeTraditionalTimeText(raw).trim().matches(
+                "(?i).*(正在刷新|刷新中|加载中|载入中|更新中|获取中|正在执行|执行中|指令发送中|指令下发中|请求中|处理中|正在解锁|正在上锁|正在闭锁|正在锁车|正在开锁|正在开启|正在关闭|正在寻车|请稍候|refreshing|loading).*");
     }
 
     static boolean isTransientTimeTipText(String raw) {
@@ -344,7 +344,7 @@ final class WidgetTree {
         String trimmed = raw.trim();
         return !trimmed.isEmpty() && !isTimeLoadingText(trimmed)
                 && trimmed.matches(
-                        ".*(指令执行(完成|失败|超时)|再次点击|再[点按]一次|确认.*安全|不支持远程|(开启|关闭|打开|解锁|上锁|闭锁|寻车|操作)(成功|失败|超时|完成)).*");
+                        ".*(指令执行(完成|失败|超时)|指令已(发送|下发)|再次点击|再[点按]一次|确认.*安全|不支持远程|无法(设防|撤防|解防|寻车|解锁|上锁|操作)|网络异常.*(重试|检查网络)|服务已过期|(开启|关闭|打开|解锁|上锁|闭锁|设防|撤防|解防|寻车|操作)(成功|失败|超时|完成)).*");
     }
 
     static boolean shouldTreatAsExternalTransientTip(boolean ownerContainerActive,
@@ -477,8 +477,19 @@ final class WidgetTree {
         if (root == null || model == null) return null;
         if (!model.isCollectionItem()) {
             View slot = named(root, model.container());
-            if (slot == null && ("CHANGAN".equals(config.id) || "FORTHING".equals(config.id)) && !model.icon().isEmpty()) {
-                slot = named(root, model.icon());
+            if (slot == null && ("CHANGAN".equals(config.id) || "FORTHING".equals(config.id))) {
+                if (!model.icon().isEmpty()) {
+                    slot = named(root, model.icon());
+                }
+                if (slot == null && model.progress() != null && !model.progress().isEmpty()) {
+                    View progress = named(root, model.progress());
+                    if (progress != null) {
+                        slot = (progress.getParent() instanceof ViewGroup parent
+                                && parent.getId() == View.NO_ID
+                                && parent.getVisibility() == View.VISIBLE)
+                                ? parent : progress;
+                    }
+                }
             }
             return slot == null ? null : new ResolvedSlot(model, slot, slot, null);
         }
@@ -637,6 +648,55 @@ final class WidgetTree {
         return resolved != null && slotLoading(resolved.slotRoot(), model);
     }
 
+    WidgetIcons.Match identifyLoadingSlotMatch(View root, String slotName, String providerVersion, WidgetIcons icons) {
+        if (root == null || slotName == null || slotName.isEmpty()
+                || providerVersion == null || icons == null
+                || confirmationVisible(root) || showsGuest(root)) {
+            return null;
+        }
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        if (resolved == null || !slotLoading(resolved.slotRoot(), model)) {
+            return null;
+        }
+        View slot = resolved.slotRoot();
+        View activeIcon = model.activeIcon().isEmpty() ? null : named(slot, model.activeIcon());
+        View inactiveIcon = resolveSlotIcon(slot, model);
+        if (activeIcon == null && inactiveIcon == null && !model.icon().isEmpty()) {
+            inactiveIcon = only(all(slot, view -> model.icon().equals(resource(view)) && view instanceof ImageView));
+        }
+        if (activeIcon != null && inactiveIcon != null) return null;
+        boolean activeSlotView = activeIcon != null;
+        View icon = activeSlotView ? activeIcon : inactiveIcon;
+        String slotLabelText = "";
+        if (!model.labelView().isEmpty()) {
+            View labelNode = named(slot, model.labelView());
+            if (labelNode == null) {
+                labelNode = only(all(slot, view -> model.labelView().equals(resource(view))));
+            }
+            slotLabelText = text(labelNode);
+            if (isSlotActionLoadingText(slotLabelText)) {
+                slotLabelText = "";
+            }
+        }
+        WidgetIcons.Match labelMatch = (config.controls != null && config.controls.isIconButtons() && !slotLabelText.isEmpty())
+                ? config.controls.matchTextLabel(slotLabelText) : null;
+        ImageView image = (icon instanceof ImageView img && img.getDrawable() != null) ? img : null;
+        if (image == null && labelMatch == null) return null;
+        try {
+            boolean needsIconLookup = labelMatch == null
+                    || (labelMatch.direction() == null
+                            && labelMatch.lockState().isEmpty()
+                            && labelMatch.variantLabel().isEmpty());
+            WidgetIcons.Match iconMatch = (needsIconLookup && image != null)
+                    ? icons.identify(image, providerVersion, activeSlotView)
+                    : null;
+            return mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+        } catch (RuntimeException unsupportedDrawable) {
+            return null;
+        }
+    }
+
     boolean slotVisible(View root, String slotName) {
         return resolveSlot(root, config.slot(slotName)) != null;
     }
@@ -734,9 +794,9 @@ final class WidgetTree {
                 && isAnimatedLoadingDrawable(iv.getDrawable())) {
             return true;
         }
-        if (config.contentDescriptionFallback) {
-            View labelNode = (model.labelView() == null || model.labelView().isEmpty())
-                    ? slot : named(slot, model.labelView());
+        boolean hasExplicitLabelView = model.labelView() != null && !model.labelView().isEmpty();
+        if (config.contentDescriptionFallback || hasExplicitLabelView) {
+            View labelNode = !hasExplicitLabelView ? slot : named(slot, model.labelView());
             if (isSlotActionLoadingText(text(labelNode))) {
                 return true;
             }
@@ -746,7 +806,7 @@ final class WidgetTree {
 
     static boolean isSlotActionLoadingText(String raw) {
         return raw != null && raw.trim().matches(
-                "(?i)^(处理中|执行中|加载中|请求中|指令发送中|指令下发中|正在刷新|正在刷新车况|refreshing|loading)$");
+                "(?i)^(处理中|执行中|加载中|请求中|指令发送中|指令下发中|正在刷新|正在刷新车况|refreshing|loading)(?:…|\\.{1,3})?$");
     }
 
     private WidgetReadings.Energy energy(View root, String containerName, String barName) {
@@ -1164,6 +1224,7 @@ final class WidgetTree {
                 + "|" + firstVisiblePackIdentityText(root, config.pack.batteries())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.fuels())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.fuelPercentFields())
+                + "|" + packIdentityText(root, config.pack.fuelTotal())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.charges())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.times())
                 + (slotLabelText == null || slotLabelText.isEmpty() ? "" : "|lbl=" + slotLabelText);
@@ -1257,6 +1318,9 @@ final class WidgetTree {
             if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
         }
         for (String field : config.pack.fuels()) {
+            if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
+        }
+        for (String field : config.pack.fuelPercentFields()) {
             if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
         }
         return false;
@@ -1429,6 +1493,7 @@ final class WidgetTree {
                 || entry.equals(config.pack.totalLabel()) || entry.equals(config.pack.motion())
                 || config.pack.electrics().contains(entry) || config.pack.batteries().contains(entry)
                 || config.pack.fuels().contains(entry) || config.pack.fuelPercentFields().contains(entry)
+                || entry.equals(config.pack.fuelTotal())
                 || config.pack.charges().contains(entry) || config.pack.times().contains(entry))) {
             return true;
         }

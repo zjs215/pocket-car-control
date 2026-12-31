@@ -177,18 +177,36 @@ interface BrandAdapter {
     }
 
     record Control(Target target, String blockedReason, String slotState, String slotLabel,
-                   ControlDirection displayDirection, boolean statelessTap) {
+                   ControlDirection displayDirection, boolean statelessTap, String slotName) {
+        public Control {
+            slotName = (slotName == null || slotName.isEmpty())
+                    ? (target == null ? "" : target.slot())
+                    : slotName;
+        }
+
+        Control(Target target, String blockedReason, String slotState, String slotLabel,
+                ControlDirection displayDirection, boolean statelessTap) {
+            this(target, blockedReason, slotState, slotLabel, displayDirection, statelessTap,
+                    target == null ? "" : target.slot());
+        }
+
         Control(Target target, String blockedReason, String slotState, String slotLabel,
                 ControlDirection displayDirection) {
-            this(target, blockedReason, slotState, slotLabel, displayDirection, false);
+            this(target, blockedReason, slotState, slotLabel, displayDirection, false,
+                    target == null ? "" : target.slot());
         }
 
         Control(Target target, String blockedReason, String slotState, String slotLabel) {
-            this(target, blockedReason, slotState, slotLabel, target == null ? null : target.direction(), false);
+            this(target, blockedReason, slotState, slotLabel, target == null ? null : target.direction(), false,
+                    target == null ? "" : target.slot());
         }
 
         ControlDirection wearDirection() {
             return ready() ? displayDirection : null;
+        }
+
+        String effectiveSlot() {
+            return !slotName.isEmpty() ? slotName : (target == null ? "" : target.slot());
         }
 
         Control(Target target, String blockedReason) {

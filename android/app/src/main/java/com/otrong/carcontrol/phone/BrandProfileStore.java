@@ -36,7 +36,6 @@ final class BrandProfileStore {
     private static final String NETWORK_SUPPRESSION_ENABLED = "bluetoothKey.networkSuppressionEnabled";
     private static final String NETWORK_SUPPRESSION_SSIDS = "bluetoothKey.networkSuppressionSsids";
     private static final String NETWORK_SUPPRESSION_MIN_DBM = "bluetoothKey.networkSuppressionMinDbm";
-    private static final String QUICK_RELOCK = "bluetoothKey.quickRelock";
 
     private enum KeyType { STRING, BOOLEAN, INT }
     private record PrefKey(String name, KeyType type) {}
@@ -48,8 +47,7 @@ final class BrandProfileStore {
             new PrefKey(SMART_NETWORK, KeyType.BOOLEAN),
             new PrefKey(NETWORK_SUPPRESSION_ENABLED, KeyType.BOOLEAN),
             new PrefKey(NETWORK_SUPPRESSION_SSIDS, KeyType.STRING),
-            new PrefKey(NETWORK_SUPPRESSION_MIN_DBM, KeyType.INT),
-            new PrefKey(QUICK_RELOCK, KeyType.BOOLEAN));
+            new PrefKey(NETWORK_SUPPRESSION_MIN_DBM, KeyType.INT));
 
     private static final List<PrefKey> GALAXY_KEY_PREFS = List.of(
             new PrefKey("galaxyProximity.card", KeyType.INT),
@@ -505,11 +503,8 @@ final class BrandProfileStore {
         if (shared.optBoolean(SMART_NETWORK, false)) return true;
         if (shared.optBoolean(NETWORK_SUPPRESSION_ENABLED, false)) return true;
         if (!shared.optString(NETWORK_SUPPRESSION_SSIDS, "").trim().isEmpty()) return true;
-        if (shared.optInt(NETWORK_SUPPRESSION_MIN_DBM, NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM)
-                != NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM) {
-            return true;
-        }
-        return shared.optBoolean(QUICK_RELOCK, false);
+        return shared.optInt(NETWORK_SUPPRESSION_MIN_DBM, NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM)
+                != NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM;
     }
 
     private static boolean hasNonEmptyJsonArray(String raw) {

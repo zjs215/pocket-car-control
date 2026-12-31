@@ -335,6 +335,11 @@ final class WidgetIcons {
             if ("WULING".equals(config.id)) {
                 return matchRenderedWulingV2(drawable);
             }
+            if ("BYD".equals(config.id)) {
+                Match supplemental = matchBydSupplementalBackDoor(resources, drawable);
+                if (supplemental != null) return supplemental;
+                return matchRenderedBydSupplementalBackDoorDigest16(drawable);
+            }
             if ("XPENG".equals(config.id)) {
                 Match supplemental = matchXpengSupplementalUnlock(resources, drawable);
                 if (supplemental != null) return supplemental;
@@ -563,6 +568,115 @@ final class WidgetIcons {
             }
         }
         return XPENG_BLE_START_MATCH;
+    }
+
+    static final Match BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH =
+            new Match(CarAction.TRUNK, "", ControlDirection.CLOSE);
+    private static final double BYD_SUPPLEMENTAL_BACK_DOOR_MAX_L1 = 3.2;
+    private static final double BYD_SUPPLEMENTAL_BACK_DOOR_MIN_GAP = 2.0;
+    private static final String BYD_BACK_DOOR_WHITE_DIGEST16 =
+            "0000000000001c001f0001e0003800080008018c03cc1e781e7003c000000000:00300e010d150700";
+    private static final String BYD_OPEN_BACKDOOR_WHITE_DIGEST16 =
+            "0000000000001c001f0001e0003800080008018c03cc1e781e7003c000000000:00230e010d150700";
+
+    private static Match matchRenderedBydSupplementalBackDoorDigest16(Drawable drawable) {
+        Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            return matchBydSupplementalBackDoorDigest16(SnapshotRedactor.computeIconDigest16(pixels));
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static Match matchBydSupplementalBackDoorDigest16(String digest16) {
+        if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return null;
+        if (BYD_BACK_DOOR_WHITE_DIGEST16.equals(digest16)) {
+            return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
+        }
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        int closeAlpha = hexHammingDistance(alphaHex, BYD_BACK_DOOR_WHITE_DIGEST16.substring(0, 64));
+        int closeDhash = hexHammingDistance(dhashHex, BYD_BACK_DOOR_WHITE_DIGEST16.substring(65));
+        int openDhash = hexHammingDistance(dhashHex, BYD_OPEN_BACKDOOR_WHITE_DIGEST16.substring(65));
+        if (closeAlpha >= 0 && closeAlpha <= 4
+                && closeDhash >= 0 && closeDhash <= 1
+                && openDhash - closeDhash >= 2) {
+            return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
+        }
+        return null;
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private Match matchBydSupplementalBackDoor(Resources resources, Drawable drawable) {
+        if (resources == null || drawable == null) return null;
+        String[] backDoorNames = {"back_door", "back_door_white"};
+        String[] excludeNames = {
+                "open_backdoor", "open_backdoor_white",
+                "close_backdoor", "close_backdoor_white"
+        };
+        List<Bitmap> backDoorBitmaps = new ArrayList<>(backDoorNames.length);
+        List<Bitmap> excludeBitmaps = new ArrayList<>(excludeNames.length);
+        loadSupplementalBitmaps(resources, backDoorNames, backDoorBitmaps);
+        if (backDoorBitmaps.isEmpty()) return null;
+        loadSupplementalBitmaps(resources, excludeNames, excludeBitmaps);
+        if (drawable instanceof BitmapDrawable bitmapDrawable) {
+            Bitmap live = bitmapDrawable.getBitmap();
+            if (live != null && !live.isRecycled()) {
+                boolean matchesExact = false;
+                for (Bitmap ref : backDoorBitmaps) {
+                    if (live.sameAs(ref)) {
+                        matchesExact = true;
+                        break;
+                    }
+                }
+                if (matchesExact) {
+                    for (Bitmap ex : excludeBitmaps) {
+                        if (live.sameAs(ex)) return null;
+                    }
+                    return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
+                }
+            }
+        }
+        Bitmap rendered = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] sample = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            rendered.getPixels(sample, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            List<int[]> backDoorRefs = extract48x48PixelList(resources, backDoorNames);
+            List<int[]> excludeRefs = extract48x48PixelList(resources, excludeNames);
+            return matchBydSupplementalBackDoorPixels(sample, backDoorRefs, excludeRefs);
+        } finally {
+            rendered.recycle();
+        }
+    }
+
+    static Match matchBydSupplementalBackDoorPixels(int[] sample,
+                                                    List<int[]> backDoorRefs,
+                                                    List<int[]> excludeRefs) {
+        if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
+                || backDoorRefs == null || backDoorRefs.isEmpty()) {
+            return null;
+        }
+        double bestBackDoor = Double.POSITIVE_INFINITY;
+        for (int[] ref : backDoorRefs) {
+            double avg = premultipliedL1Average(sample, ref);
+            if (avg < bestBackDoor) bestBackDoor = avg;
+        }
+        if (bestBackDoor > BYD_SUPPLEMENTAL_BACK_DOOR_MAX_L1) {
+            return null;
+        }
+        if (excludeRefs != null && !excludeRefs.isEmpty()) {
+            double bestExclude = Double.POSITIVE_INFINITY;
+            for (int[] ex : excludeRefs) {
+                double avg = premultipliedL1Average(sample, ex);
+                if (avg < bestExclude) bestExclude = avg;
+            }
+            if (bestExclude - bestBackDoor < BYD_SUPPLEMENTAL_BACK_DOOR_MIN_GAP) {
+                return null;
+            }
+        }
+        return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
     }
 
     private static Match matchChanganDigest16(Drawable drawable) {

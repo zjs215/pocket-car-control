@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -34,6 +35,98 @@ final class PhoneUiKit {
     static final int MUTED = MiuixUiPrimitives.DARK_MUTED;
     static final int MINT = MiuixUiPrimitives.HYPER_BLUE_DARK;
     static final int[][] BUTTON_STATES = {{-android.R.attr.state_enabled}, {android.R.attr.state_activated}, {}};
+
+    enum StatusTone {
+        READY,
+        WARNING,
+        INFO
+    }
+
+    static final class CompactSwitchRow {
+        final LinearLayout root;
+        final TextView titleView;
+        final TextView subtitleView;
+        final Switch toggle;
+        final TextView infoBadge;
+
+        CompactSwitchRow(LinearLayout root,
+                         TextView titleView,
+                         TextView subtitleView,
+                         Switch toggle,
+                         TextView infoBadge) {
+            this.root = root;
+            this.titleView = titleView;
+            this.subtitleView = subtitleView;
+            this.toggle = toggle;
+            this.infoBadge = infoBadge;
+        }
+
+        void setSubtitle(String copy) {
+            String safe = copy == null ? "" : copy.trim();
+            subtitleView.setText(safe);
+            subtitleView.setVisibility(safe.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        void setEnabledState(boolean enabled) {
+            toggle.setEnabled(enabled);
+            root.setAlpha(enabled ? 1f : 0.55f);
+        }
+    }
+
+    static final class HealthStatusBanner {
+        final LinearLayout root;
+        final View dot;
+        final TextView summaryView;
+        final TextView actionPill;
+        private StatusTone currentTone;
+        private Runnable currentAction;
+        private final ThemeStyles themeStyles;
+        private final PhoneUiKit kit;
+
+        HealthStatusBanner(PhoneUiKit kit,
+                           ThemeStyles themeStyles,
+                           LinearLayout root,
+                           View dot,
+                           TextView summaryView,
+                           TextView actionPill,
+                           StatusTone initialTone,
+                           Runnable initialAction) {
+            this.kit = kit;
+            this.themeStyles = themeStyles;
+            this.root = root;
+            this.dot = dot;
+            this.summaryView = summaryView;
+            this.actionPill = actionPill;
+            this.currentTone = initialTone == null ? StatusTone.INFO : initialTone;
+            this.currentAction = initialAction;
+        }
+
+        StatusTone tone() {
+            return currentTone;
+        }
+
+        void update(StatusTone tone, String summaryText, String actionLabel, Runnable action) {
+            this.currentTone = tone == null ? StatusTone.INFO : tone;
+            this.currentAction = action;
+            String safeSummary = summaryText == null ? "" : summaryText.trim();
+            summaryView.setText(safeSummary);
+            String safeAction = actionLabel == null ? "" : actionLabel.trim();
+            boolean hasAction = !safeAction.isEmpty() && action != null;
+            actionPill.setText(safeAction);
+            actionPill.setVisibility(hasAction ? View.VISIBLE : View.GONE);
+            root.setClickable(action != null);
+            root.setFocusable(action != null);
+            themeStyles.bind(root, (target, palette) -> kit.applyHealthBannerSurface(target, currentTone, palette));
+            themeStyles.bind(dot, (target, palette) -> kit.applyHealthDotStyle(target, currentTone, palette));
+            themeStyles.bind(actionPill, (target, palette) -> kit.applyHealthActionPillStyle((TextView) target, currentTone, palette));
+        }
+
+        void invokeCurrentAction() {
+            if (currentAction != null) {
+                currentAction.run();
+            }
+        }
+    }
 
     private static volatile boolean activeGlassEffectEnabled = true;
     private static volatile boolean activePhotoScrim = false;
@@ -189,8 +282,284 @@ final class PhoneUiKit {
             target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
         });
         HandheldMotion.attachSpringPress(pill);
-        pill.setOnClickListener(view -> clicked.run());
+        if (clicked != null) {
+            pill.setOnClickListener(view -> clicked.run());
+        }
         return pill;
+    }
+
+    /**
+     * Builds a compact tappable info icon badge ("ⓘ") for progressive disclosure of advanced rules.
+     */
+    TextView infoBadge(String accessibilityTitle, Runnable onInfoClick) {
+        TextView badge = new TextView(activity);
+        badge.setText("ⓘ");
+        badge.setTextSize(12.5f);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        badge.setGravity(Gravity.CENTER);
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        badge.setContentDescription((accessibilityTitle == null ? "" : accessibilityTitle) + "详细说明");
+        badge.setClickable(true);
+        badge.setFocusable(true);
+        themeStyles.bind(badge, (target, palette) -> {
+            boolean day = palette == ThemeStyles.DAY;
+            ((TextView) target).setTextColor(foreground(MINT, palette));
+            int fill = day ? 0x12256FF0 : 0x1F599CFF;
+            int ripple = day ? 0x24256FF0 : 0x33599CFF;
+            Drawable surface = squircle(fill, 0, 999);
+            Drawable mask = squircle(Color.WHITE, 0, 999);
+            target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
+        });
+        HandheldMotion.attachSpringPress(badge);
+        if (onInfoClick != null) {
+            badge.setOnClickListener(v -> onInfoClick.run());
+        }
+        return badge;
+    }
+
+    /**
+     * Builds a standardized MIUIX switch row with a concise 1-2 line subtitle and an optional
+     * progressive-disclosure {@code ⓘ} badge so detailed engineering rules don't bloat the main sheet.
+     */
+    CompactSwitchRow compactSwitchRow(String titleText,
+                                      String subtitleText,
+                                      boolean initialChecked,
+                                      Runnable onInfoClick) {
+        LinearLayout item = row();
+        item.setMinimumHeight(dp(50));
+        item.setPaddingRelative(0, dp(5), 0, dp(5));
+
+        LinearLayout copy = column();
+        LinearLayout titleLine = row();
+        TextView titleView = text(titleText, 15, INK, false);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleLine.addView(titleView, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView badge = null;
+        if (onInfoClick != null) {
+            badge = infoBadge(titleText, onInfoClick);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+            badgeLp.setMarginStart(dp(5));
+            titleLine.addView(badge, badgeLp);
+        }
+        add(copy, titleLine, 0);
+
+        String safeSub = subtitleText == null ? "" : subtitleText.trim();
+        TextView subView = text(safeSub, 12, MUTED, false);
+        subView.setLineSpacing(dp(2), 1f);
+        subView.setMaxLines(2);
+        subView.setEllipsize(TextUtils.TruncateAt.END);
+        subView.setVisibility(safeSub.isEmpty() ? View.GONE : View.VISIBLE);
+        add(copy, subView, 2);
+
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        copyLp.setMarginEnd(dp(10));
+        item.addView(copy, copyLp);
+
+        Switch toggle = styledSwitch(titleText);
+        toggle.setChecked(initialChecked);
+        item.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+
+        item.setOnClickListener(v -> {
+            if (toggle.isEnabled()) {
+                toggle.toggle();
+            }
+        });
+        return new CompactSwitchRow(item, titleView, subView, toggle, badge);
+    }
+
+    /**
+     * Builds a compact status indicator capsule strip with a semantic color dot, concise diagnosis,
+     * and an optional right-aligned action capsule (replacing multi-line permission walls).
+     */
+    HealthStatusBanner healthStatusBanner(StatusTone initialTone,
+                                          String initialSummary,
+                                          String initialActionLabel,
+                                          Runnable initialAction) {
+        LinearLayout box = row();
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPaddingRelative(dp(12), dp(9), dp(10), dp(9));
+
+        View dot = new View(activity);
+        dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        dotLp.setMarginEnd(dp(8));
+        box.addView(dot, dotLp);
+
+        TextView summary = text("", 12, INK, false);
+        summary.setLineSpacing(dp(2), 1f);
+        summary.setMaxLines(2);
+        summary.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(summary, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView pill = new TextView(activity);
+        pill.setTextSize(12f);
+        pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pill.setSingleLine(true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(9), dp(4), dp(8), dp(4));
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
+        pillLp.setMarginStart(dp(8));
+        box.addView(pill, pillLp);
+
+        HealthStatusBanner banner = new HealthStatusBanner(
+                this, themeStyles, box, dot, summary, pill, initialTone, initialAction);
+        HandheldMotion.attachSpringPress(box);
+        HandheldMotion.attachSpringPress(pill);
+        box.setOnClickListener(v -> banner.invokeCurrentAction());
+        pill.setOnClickListener(v -> banner.invokeCurrentAction());
+        banner.update(initialTone, initialSummary, initialActionLabel, initialAction);
+        return banner;
+    }
+
+    /**
+     * Builds an inline compact parameter chip (e.g., "断开 3 分钟后 ▾", "电量 ≤ 20% ▾", "一键无感直控").
+     */
+    TextView inlineValueChip(String label, Runnable onClick) {
+        TextView chip = new TextView(activity);
+        chip.setText(label);
+        chip.setTextSize(12.5f);
+        chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(11), dp(6), dp(11), dp(6));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        themeStyles.bind(chip, (target, palette) -> {
+            ((TextView) target).setTextColor(foreground(MINT, palette));
+            int fill = surfaceColor(CONTROL, palette);
+            int ripple = rippleColor(palette);
+            Drawable surface = squircle(fill, 0, 999);
+            Drawable mask = squircle(Color.WHITE, 0, 999);
+            target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
+        });
+        HandheldMotion.attachSpringPress(chip);
+        if (onClick != null) {
+            chip.setOnClickListener(v -> onClick.run());
+        }
+        return chip;
+    }
+
+    /**
+     * Builds a scannable 2-column grid of compact scope/rule tags (e.g. "✓ 品牌与表盘", "ⓘ 账本独立导 CSV")
+     * to replace long bullet-list paragraphs in backup, migration, and rehearsal sheets.
+     */
+    LinearLayout scopeTagGroup(String[] tags) {
+        LinearLayout wrapper = column();
+        if (tags == null || tags.length == 0) {
+            return wrapper;
+        }
+        for (int i = 0; i < tags.length; i += 2) {
+            LinearLayout pair = row();
+            TextView left = buildScopeTagCell(tags[i]);
+            pair.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (i + 1 < tags.length) {
+                TextView right = buildScopeTagCell(tags[i + 1]);
+                LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                rightLp.setMarginStart(dp(6));
+                pair.addView(right, rightLp);
+            }
+            add(wrapper, pair, i == 0 ? 0 : 6);
+        }
+        return wrapper;
+    }
+
+    private TextView buildScopeTagCell(String rawTag) {
+        String safe = rawTag == null ? "" : rawTag.trim();
+        boolean isNote = safe.startsWith("ⓘ") || safe.startsWith("✕");
+        TextView cell = new TextView(activity);
+        cell.setText(safe);
+        cell.setTextSize(12f);
+        cell.setSingleLine(true);
+        cell.setEllipsize(TextUtils.TruncateAt.END);
+        cell.setPaddingRelative(dp(10), dp(7), dp(10), dp(7));
+        themeStyles.bind(cell, (target, palette) -> {
+            ((TextView) target).setTextColor(foreground(isNote ? MUTED : INK, palette));
+            target.setBackground(squircle(surfaceColor(CONTROL, palette), 0, 12));
+        });
+        return cell;
+    }
+
+    /**
+     * Builds a zero-dependency collapsible text disclosure block so verbose manual system menu paths
+     * stay folded out of sight until the user explicitly taps to expand them.
+     */
+    LinearLayout collapsibleDetailRow(String collapsedTitle,
+                                      String expandedTitle,
+                                      String detailBody) {
+        LinearLayout wrapper = column();
+        TextView trigger = text(collapsedTitle, 12, MINT, false);
+        trigger.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        trigger.setPaddingRelative(dp(2), dp(6), dp(8), dp(6));
+        trigger.setClickable(true);
+        trigger.setFocusable(true);
+
+        TextView detail = text(detailBody == null ? "" : detailBody.trim(), 12, MUTED, false);
+        detail.setLineSpacing(dp(2), 1f);
+        detail.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
+        bindSurface(detail, CONTROL, 12);
+        detail.setVisibility(View.GONE);
+
+        trigger.setOnClickListener(v -> {
+            boolean willShow = detail.getVisibility() != View.VISIBLE;
+            detail.setVisibility(willShow ? View.VISIBLE : View.GONE);
+            trigger.setText(willShow ? expandedTitle : collapsedTitle);
+        });
+        add(wrapper, trigger, 0);
+        add(wrapper, detail, 2);
+        return wrapper;
+    }
+
+    private void applyHealthBannerSurface(View target, StatusTone tone, ThemeStyles.Palette palette) {
+        boolean day = palette == ThemeStyles.DAY;
+        int fill;
+        if (tone == StatusTone.WARNING) {
+            fill = day ? 0xFFFFF4E5 : 0x33F59E0B;
+        } else if (tone == StatusTone.READY) {
+            fill = day ? 0xFFEEF9F2 : 0x2210B981;
+        } else {
+            fill = surfaceColor(CONTROL, palette);
+        }
+        Drawable surface = squircle(fill, 0, 15);
+        Drawable mask = squircle(Color.WHITE, 0, 15);
+        target.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor(palette)), surface, mask));
+    }
+
+    private void applyHealthDotStyle(View target, StatusTone tone, ThemeStyles.Palette palette) {
+        boolean day = palette == ThemeStyles.DAY;
+        int dotColor;
+        if (tone == StatusTone.WARNING) {
+            dotColor = day ? 0xFFD97706 : 0xFFF59E0B;
+        } else if (tone == StatusTone.READY) {
+            dotColor = day ? 0xFF16A34A : 0xFF34D399;
+        } else {
+            dotColor = foreground(MINT, palette);
+        }
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(dotColor);
+        target.setBackground(circle);
+    }
+
+    private void applyHealthActionPillStyle(TextView pill, StatusTone tone, ThemeStyles.Palette palette) {
+        boolean day = palette == ThemeStyles.DAY;
+        int textColor;
+        int fill;
+        if (tone == StatusTone.WARNING) {
+            textColor = day ? 0xFFB45309 : 0xFFFBBF24;
+            fill = day ? 0x1FD97706 : 0x2EF59E0B;
+        } else if (tone == StatusTone.READY) {
+            textColor = day ? 0xFF15803D : 0xFF6EE7B7;
+            fill = day ? 0x1A16A34A : 0x2910B981;
+        } else {
+            textColor = foreground(MINT, palette);
+            fill = day ? 0x16256FF0 : 0x26599CFF;
+        }
+        pill.setTextColor(textColor);
+        Drawable surface = squircle(fill, 0, 999);
+        Drawable mask = squircle(Color.WHITE, 0, 999);
+        pill.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor(palette)), surface, mask));
     }
 
     ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked) {

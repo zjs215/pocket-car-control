@@ -48,7 +48,6 @@ public final class BrandSwitchPreservationTest {
                 .putBoolean("bluetoothKey.networkSuppressionEnabled", true)
                 .putString("bluetoothKey.networkSuppressionSsids", "HomeWiFi\nGarageWiFi")
                 .putInt("bluetoothKey.networkSuppressionMinDbm", -70)
-                .putBoolean("bluetoothKey.quickRelock", true)
                 // Galaxy Bluetooth key binding & active runtime monitoring flags
                 .putInt("galaxyProximity.card", 101)
                 .putString("galaxyProximity.signature", "15900:1700000000:galaxy_car_hash")
@@ -157,7 +156,6 @@ public final class BrandSwitchPreservationTest {
         assertTrue(main.getBoolean("bluetoothKey.networkSuppressionEnabled", false));
         assertEquals("HomeWiFi\nGarageWiFi", main.getString("bluetoothKey.networkSuppressionSsids", ""));
         assertEquals(-70, main.getInt("bluetoothKey.networkSuppressionMinDbm", -80));
-        assertTrue(main.getBoolean("bluetoothKey.quickRelock", false));
         assertFalse(main.getBoolean("confirm.GALAXY.lock.wearable", true));
         assertTrue(main.getBoolean("confirm.GALAXY.lock.voice", false));
         assertTrue(modules.voiceEnabled(ModuleRegistry.Voice.OPPO, BrandConfig.GALAXY));

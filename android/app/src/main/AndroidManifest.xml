@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:ignore="BatteryLife" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
@@ -315,6 +316,19 @@
             android:taskAffinity=""
             android:theme="@style/GarageTranslucentTheme"
             android:turnScreenOn="true" />
+        <activity
+            android:name=".XiaomiRearHostActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.otrong.carcontrol.phone.rear_host"
+            android:theme="@style/GarageTranslucentTheme">
+            <meta-data
+                android:name="miui.rear.policy"
+                android:value="1" />
+        </activity>
         <activity
             android:name=".AutomationTriggerActivity"
             android:enabled="false"

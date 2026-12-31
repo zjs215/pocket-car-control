@@ -246,10 +246,49 @@ final class FeedbackDialog {
         diagRow.addView(attachDiagCheck, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        final boolean shizukuBlackboxReady = ShizukuBleBlackboxCollector.isShizukuReady();
+        final CheckBox shizukuBleCheck = shizukuBlackboxReady
+                ? makeCheckBox(activity,
+                        ShizukuBleBlackboxCollector.CHECKBOX_LABEL,
+                        ShizukuBleBlackboxCollector.defaultCheckedForCategory(selectedCategory[0]),
+                        palette)
+                : null;
+        final boolean[] manualShizukuBleChoice = new boolean[]{false};
+        final boolean[] updatingShizukuBleProgrammatically = new boolean[]{false};
+
+        Runnable syncShizukuBlackboxFlag = () -> {
+            boolean want = attachDiagCheck.isChecked()
+                    && shizukuBleCheck != null
+                    && shizukuBleCheck.isChecked();
+            ShizukuBleBlackboxCollector.setIncludeInExport(want);
+            if (want) {
+                ShizukuBleBlackboxCollector.warmCacheAsync();
+            }
+        };
+
         TextView previewDiagBtn = makeActionLink(activity, "预览", palette.accent());
-        previewDiagBtn.setOnClickListener(v -> showDiagnosticsPreview(activity, app, dialogs));
+        previewDiagBtn.setOnClickListener(v -> {
+            syncShizukuBlackboxFlag.run();
+            showDiagnosticsPreview(activity, app, dialogs);
+        });
         diagRow.addView(previewDiagBtn);
         addWithTopMargin(body, diagRow, dp(activity, 10));
+        if (shizukuBleCheck != null) {
+            addWithTopMargin(body, shizukuBleCheck, dp(activity, 2));
+            attachDiagCheck.setOnCheckedChangeListener((btn, checked) -> {
+                shizukuBleCheck.setEnabled(checked);
+                syncShizukuBlackboxFlag.run();
+            });
+            shizukuBleCheck.setOnCheckedChangeListener((btn, checked) -> {
+                if (!updatingShizukuBleProgrammatically[0]) {
+                    manualShizukuBleChoice[0] = true;
+                }
+                syncShizukuBlackboxFlag.run();
+            });
+            syncShizukuBlackboxFlag.run();
+        } else {
+            ShizukuBleBlackboxCollector.setIncludeInExport(false);
+        }
 
         LinearLayout snapshotContainer = new LinearLayout(dialogs.context());
         snapshotContainer.setOrientation(LinearLayout.VERTICAL);
@@ -266,6 +305,7 @@ final class FeedbackDialog {
                 .setPositiveButton(activeTab[0] == HubTab.MY_FEEDBACK ? "刷新进度" : "提交反馈", null)
                 .show();
         dialogHolder[0] = dialog;
+        dialog.setOnDismissListener(d -> ShizukuBleBlackboxCollector.setIncludeInExport(false));
         ThemeDialogs.bindRotaryScroll(dialog, scroll);
 
         final String explicitTrim = explicitSnapshotJson == null ? "" : explicitSnapshotJson.trim();
@@ -333,6 +373,12 @@ final class FeedbackDialog {
 
         Runnable renderSnapshotSection = () -> {
             FeedbackUploader.Category cat = selectedCategory[0];
+            if (shizukuBleCheck != null && !manualShizukuBleChoice[0]) {
+                updatingShizukuBleProgrammatically[0] = true;
+                shizukuBleCheck.setChecked(ShizukuBleBlackboxCollector.defaultCheckedForCategory(cat));
+                updatingShizukuBleProgrammatically[0] = false;
+                syncShizukuBlackboxFlag.run();
+            }
             summaryInput.setHint(FeedbackUploader.summaryHintForCategory(cat));
             snapshotContainer.removeAllViews();
             dynamicInteractiveViews.clear();
@@ -718,19 +764,29 @@ final class FeedbackDialog {
                 boolean withSnap = snapBox != null && snapBox.isChecked()
                         && !currentResolvedSnapRef[0].isEmpty();
 
-                FeedbackUploader.Payload payload = FeedbackUploader.buildFromApp(
-                        app,
-                        selectedCategory[0],
-                        rawSummary,
-                        rawContact,
-                        withDiag,
-                        withSnap ? currentResolvedSnapRef[0] : "");
+                ShizukuBleBlackboxCollector.setIncludeInExport(
+                        withDiag && shizukuBleCheck != null && shizukuBleCheck.isChecked());
+                FeedbackUploader.Payload payload;
+                try {
+                    payload = FeedbackUploader.buildFromApp(
+                            app,
+                            selectedCategory[0],
+                            rawSummary,
+                            rawContact,
+                            withDiag,
+                            withSnap ? currentResolvedSnapRef[0] : "");
+                } finally {
+                    ShizukuBleBlackboxCollector.setIncludeInExport(false);
+                }
 
                 uploading[0] = true;
                 submitTabChip.setEnabled(false);
                 historyTabChip.setEnabled(false);
                 List<View> allInteractive = new ArrayList<>(dynamicInteractiveViews);
                 allInteractive.addAll(symptomChipViews);
+                if (shizukuBleCheck != null) {
+                    allInteractive.add(shizukuBleCheck);
+                }
                 setFormEnabled(false, positiveBtn, cancelBtn, summaryInput, contactInput,
                         attachDiagCheck, allInteractive, chipViews);
                 positiveBtn.setText("正在加密上传…");

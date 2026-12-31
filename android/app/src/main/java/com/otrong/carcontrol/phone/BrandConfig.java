@@ -36,6 +36,10 @@ final class BrandConfig {
         return pack != null && pack.isPureFuelTwoWheel();
     }
 
+    boolean usesFuelTwoWheelPresentation(VehicleStatus reading) {
+        return pack != null && pack.usesFuelTwoWheelPresentation(reading);
+    }
+
     LiAuto.DoubleTapConfirm doubleTapConfirm() {
         if (controls == null || !controls.isIconButtons()) return null;
         if (controls.doubleTapConfirm() != null) return controls.doubleTapConfirm();
@@ -64,11 +68,23 @@ final class BrandConfig {
         return dt != null && dt.covers(canonicalControlAction(action));
     }
 
+    boolean requiresDoubleTapConfirm(CarAction action, ControlDirection direction) {
+        LiAuto.DoubleTapConfirm dt = doubleTapConfirm();
+        return dt != null && dt.covers(canonicalControlAction(action), direction);
+    }
+
     boolean requiresSecondTap(CarAction action) {
         if (controls == null) return false;
         if (controls.isLiAuto()) return LiAuto.twice(action);
         CarAction canonical = canonicalControlAction(action);
         return controls.requiresOverlayConfirm(canonical) || requiresDoubleTapConfirm(canonical);
+    }
+
+    boolean requiresSecondTap(CarAction action, ControlDirection direction) {
+        if (controls == null) return false;
+        if (controls.isLiAuto()) return LiAuto.twice(action);
+        CarAction canonical = canonicalControlAction(action);
+        return controls.requiresOverlayConfirm(canonical) || requiresDoubleTapConfirm(canonical, direction);
     }
 
     long secondTapTimeoutMs(CarAction action) {
@@ -77,9 +93,20 @@ final class BrandConfig {
         return controls.secondTapTimeoutMs();
     }
 
+    long secondTapTimeoutMs(CarAction action, ControlDirection direction) {
+        if (controls == null) return LiAuto.DEFAULT_CONFIRM_WINDOW_MS;
+        if (requiresDoubleTapConfirm(action, direction)) return doubleTapConfirm().timeoutMs();
+        return controls.secondTapTimeoutMs();
+    }
+
     long secondTapMinDelayMs(CarAction action) {
         LiAuto.DoubleTapConfirm dt = doubleTapConfirm();
         return dt != null && dt.covers(canonicalControlAction(action)) ? dt.minDelayMs() : 0L;
+    }
+
+    long secondTapMinDelayMs(CarAction action, ControlDirection direction) {
+        LiAuto.DoubleTapConfirm dt = doubleTapConfirm();
+        return dt != null && dt.covers(canonicalControlAction(action), direction) ? dt.minDelayMs() : 0L;
     }
 
     boolean externalControl() { return controls != null || ownerButtons != null; }
@@ -409,6 +436,7 @@ final class BrandConfig {
     static final String LINCOLN_NAMESPACE = "LINCOLN_EXTERNAL";
     static final String BENDA_NAMESPACE = "BENDA_EXTERNAL";
     static final String FREELANDER_NAMESPACE = "FREELANDER_EXTERNAL";
+    static final String SUNDIROHONDA_NAMESPACE = "SUNDIROHONDA_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

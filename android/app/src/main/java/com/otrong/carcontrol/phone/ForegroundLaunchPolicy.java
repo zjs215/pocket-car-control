@@ -105,6 +105,21 @@ final class ForegroundLaunchPolicy {
         return new ExecutionDecision(declared, officialConfirm, effectiveFg, manualGlobalOverride);
     }
 
+    static boolean brandRequiresForegroundJump(BrandConfig brand) {
+        return brand != null
+                && brand.controls != null
+                && (brand.controls.foregroundLaunch()
+                        || brand.controls.hasActionLevelForegroundRules());
+    }
+
+    static boolean shouldWarnMissingForegroundLaunchOnSave(BrandConfig brand,
+                                                           boolean jumpSwitchEnabled,
+                                                           boolean foregroundLaunchEnabled) {
+        return jumpSwitchEnabled
+                && !foregroundLaunchEnabled
+                && brandRequiresForegroundJump(brand);
+    }
+
     static boolean brandRequiresForegroundForLockOrUnlock(BrandConfig brand) {
         if (brand == null || brand.controls == null) return false;
         if (brand.controls.foregroundLaunch()) return true;
@@ -403,6 +418,48 @@ final class ForegroundLaunchPolicy {
             return "后台自动拉起权限：悬浮窗已开启（小米/vivo/OPPO 等系统请同时允许口袋车控与" + name + "「后台弹出界面」）";
         }
         return "后台自动拉起权限：未开启悬浮窗（语音或手表在后台触发后无法自动拉起" + name + "，请点击下方按钮开启）";
+    }
+
+    static String compactOverlayStatusSummary(boolean overlayGranted, String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        if (overlayGranted) {
+            return "悬浮窗已就绪 · 请确认双端已开「后台弹出界面」";
+        }
+        return "缺少悬浮窗与后台弹出权限，可能无法拉起" + name;
+    }
+
+    static String compactOverlayActionLabel(boolean overlayGranted) {
+        return overlayGranted ? "去检查 ›" : "去开启 ›";
+    }
+
+    static String compactSettingsSubtitle(boolean brandDeclaresForeground,
+                                          boolean switchEnabled,
+                                          String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        if (brandDeclaresForeground) {
+            return switchEnabled
+                    ? "建议亮屏解锁使用，搭配穿戴蓝牙解锁可免密直达"
+                    : ("该品牌需拉起" + name + "前台执行，关闭后无法控车");
+        }
+        return switchEnabled
+                ? "纯后台车型建议关闭此项，以恢复锁屏静默直控"
+                : "纯后台控车车型无需开启，保持关闭可锁屏静默直控";
+    }
+
+    static String compactMatrixRelayBanner(boolean brandRequiresAllRelay,
+                                           boolean hasFineActionRules,
+                                           boolean switchEnabled,
+                                           String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        if (brandRequiresAllRelay) {
+            return switchEnabled
+                    ? "当前为前台跳转模式，锁屏触发将在解锁后自动接力执行"
+                    : ("当前车型需拉起" + name + "控车，请开启下方「允许跳转官方 App 执行」");
+        }
+        if (!hasFineActionRules && switchEnabled) {
+            return "已开启前台跳转（锁屏需解锁接力），纯后台车型关闭后可恢复静默直控";
+        }
+        return "";
     }
 
     static String overlayPermissionPromptMessage(String appName) {

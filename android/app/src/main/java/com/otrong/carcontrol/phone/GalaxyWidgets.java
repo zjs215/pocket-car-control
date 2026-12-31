@@ -1392,8 +1392,11 @@ class GalaxyWidgets implements BrandAdapter {
         if (visibleSlots != null) active.addAll(visibleSlots);
         if (controls != null) {
             for (Control control : controls.values()) {
-                if (control != null && control.target() != null) {
-                    active.add(control.target().slot());
+                if (control != null) {
+                    String slotKey = control.effectiveSlot();
+                    if (!slotKey.isEmpty()) {
+                        active.add(slotKey);
+                    }
                 }
             }
         }
@@ -1794,10 +1797,8 @@ class GalaxyWidgets implements BrandAdapter {
             for (Map.Entry<String, CarAction> entry : card.lastMapped.entrySet()) {
                 String preservedLabel = card.lastSlotLabels.getOrDefault(entry.getKey(), "");
                 Control paused = loading
-                        ? new Control(null, "加载中", "loading", preservedLabel)
-                        : (preservedLabel.isEmpty()
-                                ? WAITING_FOR_WIDGET
-                                : new Control(null, WAITING_FOR_WIDGET_REASON, "", preservedLabel));
+                        ? new Control(null, "加载中", "loading", preservedLabel, null, false, entry.getKey())
+                        : new Control(null, WAITING_FOR_WIDGET_REASON, "", preservedLabel, null, false, entry.getKey());
                 result.put(entry.getValue(), paused);
             }
             return result;
@@ -1990,6 +1991,21 @@ class GalaxyWidgets implements BrandAdapter {
         if (!liveSlots.isEmpty() && liveSlots.size() >= card.lastMapped.size()) {
             card.overlaySettleUntilElapsed = 0L;
         }
+        Map<String, WidgetIcons.Match> coldLoadingMatches = new LinkedHashMap<>();
+        if (config.externalControl()) {
+            String currentProviderVersion = providerVersion();
+            for (String slot : config.slots) {
+                if (liveSlots.containsKey(slot) || card.lastMapped.containsKey(slot)) continue;
+                if (!tree.slotLoading(card.view, slot)) continue;
+                WidgetIcons.Match loadingMatch = tree.identifyLoadingSlotMatch(
+                        card.view, slot, currentProviderVersion, icons);
+                if (loadingMatch != null && loadingMatch.action() != null) {
+                    coldLoadingMatches.put(slot, loadingMatch);
+                }
+            }
+        }
+        Map<String, Control> coldLoadingControls = resolveColdLoadingSlotControls(
+                config, coldLoadingMatches, live, buttons);
         Map<String, CarAction> mapped = new LinkedHashMap<>();
         Map<String, String> slotLabels = new LinkedHashMap<>();
         for (String slot : config.slots) {
@@ -2000,22 +2016,29 @@ class GalaxyWidgets implements BrandAdapter {
                 control = live.get(action);
             } else if (config.externalControl()) {
                 action = card.lastMapped.get(slot);
-                if (action == null || live.containsKey(action)
-                        || !shouldPreserveExternalSlotAsLoading(
-                                tree.slotLoading(card.view, slot),
-                                overlaySettling || card.isSlotDispatchSettling(slot, nowElapsed),
-                                tree.slotVisibleWithoutClickTarget(card.view, slot))) {
-                    continue;
+                if (action != null) {
+                    if (live.containsKey(action)
+                            || !shouldPreserveExternalSlotAsLoading(
+                                    tree.slotLoading(card.view, slot),
+                                    overlaySettling || card.isSlotDispatchSettling(slot, nowElapsed),
+                                    tree.slotVisibleWithoutClickTarget(card.view, slot))) {
+                        continue;
+                    }
+                    String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
+                    control = new Control(null, "加载中", "loading", preservedLabel, null, false, slot);
+                } else {
+                    control = coldLoadingControls.get(slot);
+                    if (control == null) continue;
+                    action = extractColdLoadingAction(config, coldLoadingMatches.get(slot), live, mapped);
+                    if (action == null) continue;
                 }
-                String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
-                control = new Control(null, "加载中", "loading", preservedLabel);
             } else {
                 action = card.lastMapped.get(slot);
                 if (action == null || live.containsKey(action) || !tree.slotVisible(card.view, slot)) continue;
                 String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
                 control = tree.slotLoading(card.view, slot)
-                        ? new Control(null, "加载中", "loading", preservedLabel)
-                        : new Control(null, "状态未知，请在官方 App 核对", "unknown", preservedLabel);
+                        ? new Control(null, "加载中", "loading", preservedLabel, null, false, slot)
+                        : new Control(null, "状态未知，请在官方 App 核对", "unknown", preservedLabel, null, false, slot);
             }
             if (duplicateOwnerActions.contains(action)) continue;
             mapped.put(slot, action);
@@ -2028,6 +2051,87 @@ class GalaxyWidgets implements BrandAdapter {
         card.lastSlotLabels = slotLabels;
         blockLoadingFunctions(result);
         return result;
+    }
+
+    static CarAction extractColdLoadingAction(BrandConfig config,
+                                              WidgetIcons.Match match,
+                                              Map<CarAction, Control> live,
+                                              Map<String, CarAction> alreadyMapped) {
+        if (config == null || match == null || match.action() == null) return null;
+        CarAction baseAction = match.action();
+        if (!config.vehicleType().allowsAction(baseAction)) return null;
+        Map<CarAction, Control> combined = new LinkedHashMap<>(live);
+        if (alreadyMapped != null) {
+            for (CarAction existing : alreadyMapped.values()) {
+                if (!combined.containsKey(existing)) {
+                    combined.put(existing, new Control(null, "加载中"));
+                }
+            }
+        }
+        ControlDirection dir = baseAction == CarAction.LOCK
+                ? WidgetTree.effectiveLockDirection(match)
+                : match.direction();
+        CarAction resolved = resolveSlotAction(config, baseAction, dir, match.variantLabel(), combined);
+        return (resolved != null && config.vehicleType().allowsAction(resolved) && !combined.containsKey(resolved))
+                ? resolved : null;
+    }
+
+    static Map<String, Control> resolveColdLoadingSlotControls(
+            BrandConfig config,
+            Map<String, WidgetIcons.Match> coldLoadingMatches,
+            Map<CarAction, Control> live,
+            List<WidgetTree.Button> liveButtons) {
+        if (config == null || coldLoadingMatches == null || coldLoadingMatches.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        int totalLockIcons = 0;
+        int unlockDirIcons = 0;
+        int closeDirIcons = 0;
+        if (liveButtons != null) {
+            for (WidgetTree.Button btn : liveButtons) {
+                if (btn != null && btn.role().isEmpty() && btn.match() != null && btn.match().action() == CarAction.LOCK) {
+                    totalLockIcons++;
+                    ControlDirection d = WidgetTree.effectiveLockDirection(btn.match());
+                    if (d == ControlDirection.UNLOCK) unlockDirIcons++;
+                    else if (d == ControlDirection.LOCK) closeDirIcons++;
+                }
+            }
+        }
+        for (WidgetIcons.Match m : coldLoadingMatches.values()) {
+            if (m != null && m.action() == CarAction.LOCK) {
+                totalLockIcons++;
+                ControlDirection d = WidgetTree.effectiveLockDirection(m);
+                if (d == ControlDirection.UNLOCK) unlockDirIcons++;
+                else if (d == ControlDirection.LOCK) closeDirIcons++;
+            }
+        }
+        boolean iconButtonsProfile = config.controls != null && config.controls.isIconButtons();
+        boolean dropLoadingLocks = WidgetTree.shouldDropDuplicateLockIcons(
+                iconButtonsProfile, totalLockIcons, unlockDirIcons, closeDirIcons);
+
+        Map<String, Control> out = new LinkedHashMap<>();
+        Map<String, CarAction> tempMapped = new LinkedHashMap<>();
+        for (Map.Entry<String, WidgetIcons.Match> entry : coldLoadingMatches.entrySet()) {
+            String slot = entry.getKey();
+            WidgetIcons.Match match = entry.getValue();
+            if (match == null || match.action() == null) continue;
+            if (dropLoadingLocks && match.action() == CarAction.LOCK) continue;
+            CarAction resolvedAction = extractColdLoadingAction(config, match, live, tempMapped);
+            if (resolvedAction == null) continue;
+            ControlDirection dir = match.action() == CarAction.LOCK
+                    ? WidgetTree.effectiveLockDirection(match)
+                    : match.direction();
+            boolean promoted = resolvedAction != match.action();
+            String slotLabel = match.action() == CarAction.FIND && !match.variantLabel().isEmpty()
+                    ? match.variantLabel()
+                    : resolveDirectionalSlotLabel(config, match.action(), dir, promoted);
+            if (slotLabel.isEmpty()) {
+                slotLabel = config.defaultActionLabel(resolvedAction);
+            }
+            tempMapped.put(slot, resolvedAction);
+            out.put(slot, new Control(null, "加载中", "loading", slotLabel, dir, false, slot));
+        }
+        return out;
     }
 
     static String formatSwitchActionTitle(String rawTitle, ControlDirection direction) {

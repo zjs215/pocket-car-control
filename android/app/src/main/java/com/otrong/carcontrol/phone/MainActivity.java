@@ -2855,18 +2855,7 @@ public final class MainActivity extends Activity {
         boolean isLynk = app.brand == BrandConfig.LYNKCO;
         long lynkVerified = isLynk
                 ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
-        int matchedDisplaySlots = 0;
-        for (String slot : displaySlots) {
-            boolean matched = false;
-            for (var entry : controls.entrySet()) {
-                var target = entry.getValue().target();
-                if (target != null && slot.equals(target.slot())) {
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched) matchedDisplaySlots++;
-        }
+        int matchedDisplaySlots = countMatchedDisplaySlots(displaySlots, controls);
         String resolvedMappingText = "";
         List<String> recognized = new ArrayList<>();
         if (strictRefreshStale) {
@@ -2891,19 +2880,8 @@ public final class MainActivity extends Activity {
             }
             if (app.brand.recognizedIconsOnly()) {
                 for (String slot : displaySlots) {
-                    String label = "待识别";
-                    for (var entry : controls.entrySet()) {
-                        var target = entry.getValue().target();
-                        if (target != null && slot.equals(target.slot())) {
-                            String slotLabel = entry.getValue().slotLabel();
-                            String actionLabel = !slotLabel.isEmpty()
-                                    ? PhoneCockpitCard.expandPhoneControlSlotLabel(slotLabel, target)
-                                    : app.brand.defaultActionLabel(entry.getKey());
-                            label = actionLabel + (entry.getValue().ready() ? "" : "（待确认）");
-                            break;
-                        }
-                    }
-                    recognized.add((recognized.size() + 1) + " " + label);
+                    recognized.add((recognized.size() + 1) + " "
+                            + formatRecognizedSlotSummaryLabel(app.brand, slot, controls));
                 }
             }
             lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
@@ -2968,8 +2946,7 @@ public final class MainActivity extends Activity {
         boolean unnecessaryFgLaunch = app.brand.controls != null
                 && !app.brand.controls.foregroundLaunch()
                 && app.actions.confirmations.foregroundLaunchEnabled();
-        String armedHint = ControlPolicy.armedControlStatusHint(
-                app.brand.externalControl(), anyWearableConfirmOn, unnecessaryFgLaunch);
+        String armedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
         boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
         String rawDetailHint = armed ? armedHint
@@ -2992,6 +2969,9 @@ public final class MainActivity extends Activity {
         controlStatus.setVisibility(View.VISIBLE);
         controlStatus.setText(CockpitControlBarPolicy.resolveAuthMasterSubtitle(
                 armed, unnecessaryFgLaunch, rawDetailHint));
+        boolean tappableOptimize = armed && unnecessaryFgLaunch;
+        controlStatus.setClickable(tappableOptimize);
+        controlStatus.setOnClickListener(tappableOptimize ? v -> showControlConfirmationSettings() : null);
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
         boolean showConfigure = CockpitControlBarPolicy.shouldShowInlinePrimaryConfigureButton(
                 armed, needsConfig, hasReady, canConfigure);
@@ -3118,23 +3098,45 @@ public final class MainActivity extends Activity {
         int switchWidth = hasVoice ? dp(56) : dp(68);
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout fields = column();
-        fields.setPadding(dp(20), 0, dp(20), dp(10));
+        fields.setPadding(dp(20), dp(4), dp(20), dp(10));
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
-        add(fields, text(ControlPolicy.confirmationDialogTopHint(), 13, MUTED, false), 0);
+
+        List<ConfirmationDraft> drafts = new ArrayList<>();
+
+        LinearLayout topIntroRow = row();
+        TextView topIntroText = text(ControlPolicy.compactConfirmationTopHint(), 12, MUTED, false);
+        topIntroRow.addView(topIntroText, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView topInfoBadge = ui.infoBadge("授权确认规则", () -> dialogs.builder()
+                .setTitle("默认确认与通道规则")
+                .setMessage(ControlPolicy.confirmationDialogTopHint()
+                        + "\n\n• 米家确认开启后在手机通知或车控授权页确认（30 秒内有效）；"
+                        + "\n• 若在 NFC 设置中开启「所有控车动作强制弹窗确认」，则优先执行全局确认。")
+                .setPositiveButton("知道了", null)
+                .show());
+        LinearLayout.LayoutParams infoBadgeLp = new LinearLayout.LayoutParams(-2, -2);
+        infoBadgeLp.setMarginStart(dp(6));
+        topIntroRow.addView(topInfoBadge, infoBadgeLp);
+        add(fields, topIntroRow, 0);
+
+        PhoneUiKit.HealthStatusBanner matrixRelayBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO, "", "", null);
+        matrixRelayBanner.root.setVisibility(View.GONE);
+        add(fields, matrixRelayBanner.root, 6);
+
         LinearLayout heading = row();
         heading.addView(text("动作", 13, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
         addConfirmationColumn(heading, hasVoice ? "穿戴" : "穿戴确认", switchWidth);
         if (hasVoice) addConfirmationColumn(heading, "米家", switchWidth);
         addConfirmationColumn(heading, hasVoice ? "NFC" : "NFC确认", switchWidth);
-        add(fields, heading, 8);
+        add(fields, heading, 6);
 
-        List<ConfirmationDraft> drafts = new ArrayList<>();
+        boolean harmonyNext = LockscreenExpectationAndSelfTest.isHarmonyNextContainer();
         for (var entry : controls) {
             CarAction action = entry.getKey();
             BrandAdapter.Target target = entry.getValue().target();
             String label = confirmationLabel(action, entry.getValue());
-            String displayLabel = LockscreenExpectationAndSelfTest.decorateConfirmationActionLabel(
-                    app.brand, action, target, label, LockscreenExpectationAndSelfTest.isHarmonyNextContainer());
+            String displayLabel = LockscreenExpectationAndSelfTest.decorateMatrixRowLabel(
+                    app.brand, action, target, label, harmonyNext);
             ConfirmationCoordinator.Settings initial = app.actions.confirmations.confirmationSettings(action, target);
             LinearLayout line = row();
             line.addView(text(displayLabel, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
@@ -3146,66 +3148,108 @@ public final class MainActivity extends Activity {
                 TextView unavailable = text("—", 13, MUTED, false);
                 unavailable.setGravity(Gravity.CENTER);
                 unavailable.setContentDescription(label + "不支持米家语音");
-                line.addView(unavailable, new LinearLayout.LayoutParams(switchWidth, dp(48)));
+                line.addView(unavailable, new LinearLayout.LayoutParams(switchWidth, dp(46)));
             }
             Switch automation = addConfirmationSwitch(line, label + "NFC与外部自动化确认", initial.automation(), switchWidth);
             drafts.add(new ConfirmationDraft(action, target, initial, wearable, voice, automation));
             add(fields, line, 0);
         }
+
         Switch strictRefresh = null;
         if (app.brand.externalControl()) {
-            LinearLayout refreshRow = row();
-            refreshRow.addView(text("控车前强制刷新", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-            strictRefresh = addConfirmationSwitch(refreshRow, "控车前强制刷新",
-                    app.actions.confirmations.strictRefreshEnabled(), switchWidth);
-            add(fields, refreshRow, 8);
-            String refreshHint = app.brand.ownerButtons != null
-                    ? "默认关闭（与银河一致即点即发、不因超 10 分钟未刷新隐藏按钮）；开启后仅在最近 10 分钟内有新车况时允许控车。"
-                    : "默认关闭（与银河一致即点即发、不卡 10 分钟车况时效）；开启后控车前先尝试刷新小组件（10 分钟内有效车况可在超时后兜底放行）。";
-            add(fields, text(refreshHint, 13, MUTED, false), 2);
+            boolean hasOwnerBtns = app.brand.ownerButtons != null;
+            PhoneUiKit.CompactSwitchRow refreshSwitchRow = ui.compactSwitchRow(
+                    "控车前强制刷新",
+                    ControlPolicy.compactStrictRefreshSubtitle(),
+                    app.actions.confirmations.strictRefreshEnabled(),
+                    () -> dialogs.builder()
+                            .setTitle("控车前强制刷新")
+                            .setMessage(ControlPolicy.strictRefreshInfoDetail(hasOwnerBtns))
+                            .setPositiveButton("知道了", null)
+                            .show());
+            strictRefresh = refreshSwitchRow.toggle;
+            add(fields, refreshSwitchRow.root, 6);
         }
+
         Switch switchStateCheck = null;
         if (!app.brand.readOnly()) {
-            LinearLayout directionRow = row();
-            directionRow.addView(text("开关状态确认", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-            switchStateCheck = addConfirmationSwitch(directionRow, "开关状态确认",
-                    app.actions.confirmations.switchStateCheckEnabled(), switchWidth);
-            add(fields, directionRow, 8);
-            add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与无感钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（无感钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
-                    13, MUTED, false), 2);
+            PhoneUiKit.CompactSwitchRow stateSwitchRow = ui.compactSwitchRow(
+                    "开关状态确认",
+                    ControlPolicy.compactSwitchStateCheckSubtitle(),
+                    app.actions.confirmations.switchStateCheckEnabled(),
+                    () -> dialogs.builder()
+                            .setTitle("开关状态确认")
+                            .setMessage(ControlPolicy.switchStateCheckInfoDetail())
+                            .setPositiveButton("知道了", null)
+                            .show());
+            switchStateCheck = stateSwitchRow.toggle;
+            add(fields, stateSwitchRow.root, 4);
         }
+
         Switch foregroundLaunch = null;
         Runnable[] syncOverlayRef = new Runnable[1];
         if (app.brand.controls != null) {
-            LinearLayout launchRow = row();
-            launchRow.addView(text("允许跳转官方 App 执行", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-            foregroundLaunch = addConfirmationSwitch(launchRow, "允许跳转官方 App 执行",
-                    app.actions.confirmations.foregroundLaunchEnabled(), switchWidth);
-            add(fields, launchRow, 8);
-            add(fields, text(ForegroundLaunchPolicy.settingsHint(
-                    app.brand.controls.foregroundLaunch(), app.brand.appName),
-                    13, MUTED, false), 2);
-            boolean overlayGranted = ForegroundLaunchPolicy.canDrawOverlays(this);
-            TextView overlayStatus = text(
-                    ForegroundLaunchPolicy.overlayPermissionStatusCopy(overlayGranted, app.brand.appName),
-                    13, MUTED, false);
-            add(fields, overlayStatus, 4);
-            Button overlayButton = button("去开启悬浮窗 / 后台弹出界面权限",
-                    () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
-            add(fields, overlayButton, 6);
+            boolean brandDeclaresFg = app.brand.controls.foregroundLaunch();
+            boolean hasFineFg = app.brand.controls.hasActionLevelForegroundRules();
+            boolean initialFgChecked = app.actions.confirmations.foregroundLaunchEnabled();
+            PhoneUiKit.CompactSwitchRow launchSwitchRow = ui.compactSwitchRow(
+                    "允许跳转官方 App 执行",
+                    ForegroundLaunchPolicy.compactSettingsSubtitle(
+                            brandDeclaresFg, initialFgChecked, app.brand.appName),
+                    initialFgChecked,
+                    () -> dialogs.builder()
+                            .setTitle("允许跳转官方 App 执行")
+                            .setMessage(ForegroundLaunchPolicy.settingsHint(brandDeclaresFg, app.brand.appName))
+                            .setPositiveButton("知道了", null)
+                            .show());
+            foregroundLaunch = launchSwitchRow.toggle;
+            add(fields, launchSwitchRow.root, 4);
+
+            PhoneUiKit.HealthStatusBanner overlayBanner = ui.healthStatusBanner(
+                    PhoneUiKit.StatusTone.INFO, "", "", null);
+            add(fields, overlayBanner.root, 4);
+
             Switch launchToggleRef = foregroundLaunch;
-            boolean brandRequiresJump = app.brand.controls.foregroundLaunch()
-                    || app.brand.controls.hasActionLevelForegroundRules();
+            boolean brandRequiresJump = brandDeclaresFg || hasFineFg;
             Runnable syncOverlayRow = () -> {
-                boolean relevant = brandRequiresJump || launchToggleRef.isChecked() || app.actions.jump.enabled();
+                boolean fgChecked = launchToggleRef.isChecked();
+                launchSwitchRow.setSubtitle(ForegroundLaunchPolicy.compactSettingsSubtitle(
+                        brandDeclaresFg, fgChecked, app.brand.appName));
+
+                String relayCopy = harmonyNext
+                        ? LockscreenExpectationAndSelfTest.BehaviorTier.HARMONY_NEXT_CONTAINER.description
+                        : ForegroundLaunchPolicy.compactMatrixRelayBanner(
+                                brandDeclaresFg, hasFineFg, fgChecked, app.brand.appName);
+                if (relayCopy.isEmpty()) {
+                    matrixRelayBanner.root.setVisibility(View.GONE);
+                } else {
+                    PhoneUiKit.StatusTone relayTone = (brandDeclaresFg && !fgChecked)
+                            || (!brandDeclaresFg && !hasFineFg && fgChecked)
+                            ? PhoneUiKit.StatusTone.WARNING
+                            : PhoneUiKit.StatusTone.INFO;
+                    matrixRelayBanner.update(relayTone, relayCopy, "", null);
+                    matrixRelayBanner.root.setVisibility(View.VISIBLE);
+                }
+
+                boolean relevant = brandRequiresJump || fgChecked || app.actions.jump.enabled();
                 boolean grantedNow = ForegroundLaunchPolicy.canDrawOverlays(this);
-                overlayStatus.setText(ForegroundLaunchPolicy.overlayPermissionStatusCopy(grantedNow, app.brand.appName));
-                overlayStatus.setVisibility(relevant ? View.VISIBLE : View.GONE);
-                overlayButton.setVisibility(relevant && !grantedNow ? View.VISIBLE : View.GONE);
+                overlayBanner.update(
+                        grantedNow ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
+                        ForegroundLaunchPolicy.compactOverlayStatusSummary(grantedNow, app.brand.appName),
+                        ForegroundLaunchPolicy.compactOverlayActionLabel(grantedNow),
+                        () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
+                overlayBanner.root.setVisibility(relevant ? View.VISIBLE : View.GONE);
             };
             syncOverlayRef[0] = syncOverlayRow;
             syncOverlayRow.run();
             foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> syncOverlayRow.run());
+        } else if (harmonyNext) {
+            matrixRelayBanner.update(
+                    PhoneUiKit.StatusTone.WARNING,
+                    LockscreenExpectationAndSelfTest.BehaviorTier.HARMONY_NEXT_CONTAINER.description,
+                    "",
+                    null);
+            matrixRelayBanner.root.setVisibility(View.VISIBLE);
         }
 
         Switch finalForegroundLaunch = foregroundLaunch;
@@ -3232,52 +3276,18 @@ public final class MainActivity extends Activity {
                         }));
 
         if (app.brand.controls != null) {
-            Button lockscreenSelfTestBtn = button("锁屏预期、双主体权限与 15 秒接力自测",
+            ui.addSettingsRow(
+                    fields,
+                    "锁屏预期与 15 秒接力自测",
+                    LockscreenExpectationAndSelfTest.compactEntrySummary(app.brand),
                     () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
                             this, app, dialogs, ui,
                             quickTilesSection == null ? null : quickTilesSection::openQuickTilesPicker));
-            add(fields, lockscreenSelfTestBtn, 6);
         }
+
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
-        android.app.AlertDialog[] dialogRef = new android.app.AlertDialog[1];
-        Button seamlessAll = button("一键设为无感直控（免二次确认 / 免强制刷新）", () -> {
-            for (ConfirmationDraft draft : drafts) {
-                draft.wearable().setChecked(false);
-                if (draft.voice() != null) draft.voice().setChecked(false);
-                draft.automation().setChecked(false);
-            }
-            ExternalAutomationManager.setForceConfirmAll(
-                    app.getSharedPreferences("garage", MODE_PRIVATE), false);
-            if (nfcSection != null) nfcSection.refreshSummary();
-            if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
-            if (finalStrictRefresh != null) finalStrictRefresh.setChecked(false);
-            if (finalForegroundLaunch != null && app.brand.controls != null
-                    && ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(app.brand.controls.foregroundLaunch())) {
-                finalForegroundLaunch.setChecked(false);
-            }
-            saveConfirmationSettings(
-                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
-            updateScreen();
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
-            toast("已设为无感直控并立即生效");
-        });
-        add(fields, seamlessAll, 8);
-        if (app.brand.ownerButtons != null) {
-            add(fields, text("默认免米家语音确认、免控车前强制刷新，寻车免穿戴确认；关闭其余穿戴确认后可一键直发，请核对官方小组件当前绑定车辆和按钮动作（车窗按钮执行切换）。",
-                    13, MUTED, false), 4);
-        } else if (app.brand.controls != null) {
-            boolean iconButtons = app.brand.controls.isIconButtons();
-            add(fields, text("默认免米家语音确认、免控车前强制刷新，指令将直接转交"
-                    + app.brand.appName + "小组件执行（是否先刷新车况及核对开关状态，按上方开关执行）。"
-                    + (iconButtons ? "" : "理想车锁、车窗、尾门和授权驾驶会在 3 秒内自动完成官方卡片第二次点击校验。"),
-                    13, MUTED, false), 4);
-        }
-        if (hasVoice) add(fields, text("米家语音默认直控；如需二次确认可开启对应动作的米家确认（在手机通知或车控授权中确认，30 秒内有效）。",
-                13, MUTED, false), 4);
-        add(fields, text("NFC 碰一碰与外部自动化独立读取「NFC」列：默认仅尾门、车窗、天窗、启动等高风险动作开启二次确认，常规动作碰一碰直发（若在 NFC 设置中开启「所有控车动作强制弹窗确认」则全局弹窗）。",
-                13, MUTED, false), 4);
-        dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
+        dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
                         drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
     }
@@ -3340,8 +3350,10 @@ public final class MainActivity extends Activity {
             app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.QUIET.name()), false).apply();
             app.trip.reload();
         }
-        if (saved && app.actions.jump.enabled()
-                && foregroundLaunch != null && !foregroundLaunch.isChecked()) {
+        if (saved && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
+                app.brand,
+                app.actions.jump.enabled(),
+                foregroundLaunch != null && foregroundLaunch.isChecked())) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
@@ -3544,7 +3556,7 @@ public final class MainActivity extends Activity {
         List<OfficialNoticeCenter.Notice> active = activeMatchingOfficialNotices();
         int unread = OfficialNoticeCenter.countUnreadBadgeNotices(
                 noticePrefs, active, System.currentTimeMillis());
-        return OfficialNoticeCenter.formatSettingsRowSubtitle(active.size(), unread);
+        return OfficialNoticeCenter.formatSettingsRowSubtitle(noticePrefs, active.size(), unread);
     }
 
     private void refreshUrgentOfficialNoticeBanner() {
@@ -3708,16 +3720,31 @@ public final class MainActivity extends Activity {
         sheetScroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
         final AlertDialog[] holder = new AlertDialog[1];
+        final boolean[] syncing = new boolean[]{OfficialNoticeCenter.isSyncInFlight()};
         final Runnable[] render = new Runnable[1];
         render[0] = () -> {
             box.removeAllViews();
             List<OfficialNoticeCenter.Notice> notices = activeMatchingOfficialNotices();
-            if (notices.isEmpty()) {
-                ui.add(box, ui.text(
-                        "当前暂无生效中的官方公告、兼容预警或使用贴士。\n\n我们仅在车企官方 App 大改版需要兼容提醒或有重要功能上新时定向发布通知，平时保持静默零打扰。",
-                        13, MUTED, false), 4);
-            } else {
+            OfficialNoticeCenter.PanelViewModel vm =
+                    OfficialNoticeCenter.buildPanelViewModel(noticePrefs, notices, syncing[0]);
+            if (vm.kind() == OfficialNoticeCenter.PanelStateKind.HAS_NOTICES) {
                 appendOfficialNoticeCardsToSheet(box, notices, holder, render[0]);
+                ui.add(box, ui.text(vm.syncMetaLine(), 11, MUTED, false), 10);
+            } else {
+                LinearLayout statusCard = ui.column();
+                statusCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+                ui.bindSurface(statusCard, PhoneUiKit.CONTROL, 16);
+                ui.add(statusCard, ui.text(vm.headline(), 15, INK, true), 0);
+                ui.add(statusCard, ui.text(vm.body(), 13, MUTED, false), 4);
+                ui.add(statusCard, ui.text(vm.syncMetaLine(), 11, MUTED, false), 8);
+                ui.add(box, statusCard, 4);
+            }
+            if (holder[0] != null && holder[0].isShowing()) {
+                Button btn = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+                if (btn != null) {
+                    btn.setText(syncing[0] ? "刷新中…" : "刷新");
+                    btn.setEnabled(!syncing[0]);
+                }
             }
         };
         render[0].run();
@@ -3725,17 +3752,52 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("消息与官方公告")
                 .setView(sheetScroll)
-                .setNeutralButton("刷新", (d, w) -> {
-                    OfficialNoticeCenter.maybeFetchInForeground(noticePrefs, true, () -> {
-                        if (!isFinishing() && !isDestroyed()) {
-                            syncReminderUiAfterIgnoreChange();
-                            toast("已同步最新官方公告状态");
-                        }
-                    });
-                })
+                .setNeutralButton("刷新", null)
                 .setPositiveButton("官网归档页", (d, w) -> executeOfficialNoticeAction("https://otrong.com/notices"))
                 .setNegativeButton("关闭", null);
         holder[0] = builder.show();
+
+        Button refreshBtn = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (refreshBtn != null) {
+            refreshBtn.setText(syncing[0] ? "刷新中…" : "刷新");
+            refreshBtn.setEnabled(!syncing[0]);
+            refreshBtn.setOnClickListener(v ->
+                    triggerOfficialNoticesSheetRefresh(holder, syncing, render[0], true));
+        }
+
+        List<OfficialNoticeCenter.Notice> initialNotices = activeMatchingOfficialNotices();
+        if (OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                noticePrefs, initialNotices, System.currentTimeMillis())) {
+            triggerOfficialNoticesSheetRefresh(holder, syncing, render[0], false);
+        }
+    }
+
+    private void triggerOfficialNoticesSheetRefresh(
+            AlertDialog[] holder,
+            boolean[] syncing,
+            Runnable render,
+            boolean manualTap) {
+        if (isFinishing() || isDestroyed()) return;
+        syncing[0] = true;
+        if (render != null) render.run();
+        OfficialNoticeCenter.fetchInForeground(noticePrefs, true, result -> {
+            if (isFinishing() || isDestroyed()) return;
+            syncing[0] = OfficialNoticeCenter.isSyncInFlight();
+            syncReminderUiAfterIgnoreChange();
+            if (holder != null && holder[0] != null && holder[0].isShowing() && render != null) {
+                render.run();
+            }
+            if (manualTap) {
+                if (result.succeeded()) {
+                    toast("已同步最新官方公告状态");
+                } else {
+                    String err = result.errorMessage();
+                    toast(err == null || err.isEmpty()
+                            ? "官方公告同步失败，请稍后重试"
+                            : "公告同步失败：" + err);
+                }
+            }
+        });
     }
 
     private void executeOfficialNoticeAction(String actionUrl) {
@@ -4795,4 +4857,47 @@ public final class MainActivity extends Activity {
     }
     private Switch styledSwitch(String description) { return ui.styledSwitch(description); }
     private GradientDrawable rounded(int color, int radius) { return ui.rounded(color, radius); }
+
+    static int countMatchedDisplaySlots(
+            List<String> displaySlots,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        if (displaySlots == null || controls == null) return 0;
+        int matchedDisplaySlots = 0;
+        for (String slot : displaySlots) {
+            if (slot == null || slot.isEmpty()) continue;
+            for (BrandAdapter.Control control : controls.values()) {
+                if (control != null && slot.equals(control.effectiveSlot())) {
+                    matchedDisplaySlots++;
+                    break;
+                }
+            }
+        }
+        return matchedDisplaySlots;
+    }
+
+    static String formatRecognizedSlotSummaryLabel(
+            BrandConfig brand,
+            String slot,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        if (brand == null || slot == null || slot.isEmpty() || controls == null) {
+            return "待识别";
+        }
+        for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
+            BrandAdapter.Control control = entry.getValue();
+            if (control == null) continue;
+            String controlSlot = control.effectiveSlot();
+            if (!controlSlot.isEmpty() && slot.equals(controlSlot)) {
+                BrandAdapter.Target target = control.target();
+                String slotLabel = control.slotLabel();
+                String actionLabel = !slotLabel.isEmpty()
+                        ? (target != null ? PhoneCockpitCard.expandPhoneControlSlotLabel(slotLabel, target) : slotLabel)
+                        : brand.defaultActionLabel(entry.getKey());
+                String suffix = control.ready()
+                        ? ""
+                        : ("loading".equals(control.slotState()) ? "（同步中）" : "（待确认）");
+                return actionLabel + suffix;
+            }
+        }
+        return "待识别";
+    }
 }

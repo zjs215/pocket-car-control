@@ -112,13 +112,21 @@ final class LiAuto {
      * twice within a short safety window (e.g. XPeng trunk toast "请确认周边安全后再次点击").
      * An empty {@code actions} set explicitly opts out of any built-in brand default.
      */
-    record DoubleTapConfirm(Set<CarAction> actions, long minDelayMs, long timeoutMs) {
+    record DoubleTapConfirm(Set<CarAction> actions,
+                            Map<CarAction, Set<ControlDirection>> actionDirections,
+                            long minDelayMs,
+                            long timeoutMs) {
+        DoubleTapConfirm(Set<CarAction> actions, long minDelayMs, long timeoutMs) {
+            this(actions, Map.of(), minDelayMs, timeoutMs);
+        }
+
         static DoubleTapConfirm ofDefaults(Set<CarAction> defaultActions) {
             Set<CarAction> copy = defaultActions == null || defaultActions.isEmpty()
                     ? EnumSet.noneOf(CarAction.class)
                     : EnumSet.copyOf(defaultActions);
             return new DoubleTapConfirm(
                     Collections.unmodifiableSet(copy),
+                    Map.of(),
                     DEFAULT_DOUBLE_TAP_MIN_DELAY_MS,
                     DEFAULT_DOUBLE_TAP_WINDOW_MS);
         }
@@ -146,17 +154,45 @@ final class LiAuto {
                 throw new JSONException("二次点按车控动作数量超出范围");
             }
             Set<CarAction> actions = EnumSet.noneOf(CarAction.class);
+            Map<CarAction, Set<ControlDirection>> directions = new LinkedHashMap<>();
             for (int i = 0; i < list.length(); i++) {
                 Object rawItem = list.get(i);
-                if (!(rawItem instanceof String rawId)) {
+                if (!(rawItem instanceof String rawSpec) || rawSpec.isBlank()) {
                     throw new JSONException("无效的二次点按车控动作");
                 }
-                CarAction action = CarAction.fromBrandPackActionId(rawId, vehicleType);
-                if (action == null || !declaredActions.contains(action)) {
-                    throw new JSONException("二次点按包含未声明的车控动作");
-                }
-                if (!actions.add(action)) {
-                    throw new JSONException("重复的二次点按车控动作");
+                String spec = rawSpec.trim();
+                int colon = spec.indexOf(':');
+                CarAction action;
+                if (colon < 0) {
+                    action = CarAction.fromBrandPackActionId(spec, vehicleType);
+                    if (action == null || !declaredActions.contains(action)) {
+                        throw new JSONException("二次点按包含未声明的车控动作");
+                    }
+                    if (directions.containsKey(action) || !actions.add(action)) {
+                        throw new JSONException("重复的二次点按车控动作");
+                    }
+                } else {
+                    String actionPart = spec.substring(0, colon).trim();
+                    String dirPart = spec.substring(colon + 1).trim().toLowerCase(java.util.Locale.ROOT);
+                    action = CarAction.fromBrandPackActionId(actionPart, vehicleType);
+                    if (action == null || !declaredActions.contains(action)) {
+                        throw new JSONException("二次点按包含未声明的车控动作");
+                    }
+                    ControlDirection dir = ControlDirection.fromId(dirPart);
+                    boolean validTwoWheelTrunk = vehicleType == VehicleType.TWO_WHEEL
+                            && action == CarAction.TRUNK
+                            && (dir == ControlDirection.OPEN || dir == ControlDirection.CLOSE);
+                    if (dir == null || (!action.acceptsDirection(dir) && !validTwoWheelTrunk)) {
+                        throw new JSONException("无效的二次点按车控方向");
+                    }
+                    if (actions.contains(action)) {
+                        throw new JSONException("重复的二次点按车控动作");
+                    }
+                    Set<ControlDirection> dirSet = directions.computeIfAbsent(
+                            action, k -> EnumSet.noneOf(ControlDirection.class));
+                    if (!dirSet.add(dir)) {
+                        throw new JSONException("重复的二次点按车控动作");
+                    }
                 }
                 if (overlay != null && overlay.covers(action)) {
                     throw new JSONException("同一车控动作不能同时声明遮罩确认与二次点按");
@@ -174,11 +210,29 @@ final class LiAuto {
             if (timeoutMs < 1_500L || timeoutMs > 8_000L || minDelayMs >= timeoutMs) {
                 throw new JSONException("无效的二次点按超时窗口");
             }
-            return new DoubleTapConfirm(Collections.unmodifiableSet(actions), minDelayMs, timeoutMs);
+            Map<CarAction, Set<ControlDirection>> frozenDirs = new LinkedHashMap<>();
+            for (Map.Entry<CarAction, Set<ControlDirection>> e : directions.entrySet()) {
+                frozenDirs.put(e.getKey(), Collections.unmodifiableSet(e.getValue()));
+            }
+            return new DoubleTapConfirm(
+                    Collections.unmodifiableSet(actions),
+                    Collections.unmodifiableMap(frozenDirs),
+                    minDelayMs,
+                    timeoutMs);
         }
 
         boolean covers(CarAction action) {
-            return action != null && actions.contains(action);
+            return action != null && (actions.contains(action)
+                    || (actionDirections != null && actionDirections.containsKey(action)));
+        }
+
+        boolean covers(CarAction action, ControlDirection direction) {
+            if (action == null) return false;
+            if (actions.contains(action)) return true;
+            if (actionDirections == null) return false;
+            Set<ControlDirection> dirs = actionDirections.get(action);
+            if (dirs == null || dirs.isEmpty()) return false;
+            return direction == null || dirs.contains(direction);
         }
     }
 
@@ -310,6 +364,10 @@ final class LiAuto {
 
         boolean requiresDoubleTapConfirm(CarAction action) {
             return doubleTapConfirm != null && doubleTapConfirm.covers(action);
+        }
+
+        boolean requiresDoubleTapConfirm(CarAction action, ControlDirection direction) {
+            return doubleTapConfirm != null && doubleTapConfirm.covers(action, direction);
         }
 
         long secondTapTimeoutMs() {

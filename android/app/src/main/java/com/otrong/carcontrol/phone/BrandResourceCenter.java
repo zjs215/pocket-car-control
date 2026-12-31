@@ -11,6 +11,8 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -195,6 +197,8 @@ final class BrandResourceCenter {
         }
     }
 
+    private static final ConcurrentHashMap<String, Object> PREVIEW_FETCH_LOCKS = new ConcurrentHashMap<>();
+
     private BrandResourceCenter() {}
 
     static BrandPackStore.Prepared prepareLocal(BrandPackStore store, byte[] bytes) throws IOException {
@@ -208,6 +212,67 @@ final class BrandResourceCenter {
 
     static OnlinePrepared download(Context context, URL catalogUrl, BrandCatalog.Entry entry,
                                    BrandPackStore store, BooleanSupplier cancelled) throws IOException, JSONException {
+        File previewDir = context == null ? null : BrandIcons.previewRoot(context);
+        File iconsDir = context == null ? null : BrandIcons.installedRoot(context);
+        return download(previewDir, iconsDir, catalogUrl, entry, store, cancelled, BrandIcons::inspect);
+    }
+
+    static OnlinePrepared download(File previewDir, File iconsDir, URL catalogUrl, BrandCatalog.Entry entry,
+                                   BrandPackStore store, BooleanSupplier cancelled,
+                                   BrandIcons.ImageVerifier verifier) throws IOException, JSONException {
+        long nowMs = System.currentTimeMillis();
+        // 1. Short-circuit if the exact same catalog version is already verified & installed locally.
+        if (entry != null && store != null) {
+            String upperId = entry.id().toUpperCase(Locale.ROOT);
+            BrandPack existing = store.installed(upperId);
+            if (existing != null && existing.hasVerifiedPayload() && existing.version() == entry.version()
+                    && existing.icon() != null && entry.iconPath().equals(existing.icon().path())
+                    && matchesCatalogQuietly(entry, existing)) {
+                byte[] installedEnvelope = store.readInstalledEnvelope(upperId);
+                if (installedEnvelope != null) {
+                    BrandPackStore.Prepared prepared = store.prepare(installedEnvelope);
+                    verifyCatalogMatch(entry, prepared.pack());
+                    if (iconsDir != null) {
+                        File verifiedIcon = BrandIcons.verifiedCached(iconsDir, existing, verifier);
+                        if (verifiedIcon != null) {
+                            byte[] localIconBytes = Files.readAllBytes(verifiedIcon.toPath());
+                            if (BrandIcons.sha256(localIconBytes).equals(existing.icon().sha256())) {
+                                return new OnlinePrepared(entry, prepared, localIconBytes);
+                            }
+                        }
+                    }
+                    BrandIcons.VerifiedPreviewBundle previewHit =
+                            BrandIcons.readVerifiedPreviewBundle(previewDir, entry, nowMs, verifier);
+                    if (previewHit != null && BrandIcons.sha256(previewHit.iconBytes()).equals(existing.icon().sha256())) {
+                        return new OnlinePrepared(entry, prepared, previewHit.iconBytes());
+                    }
+                    byte[] repairedIcon = downloadInstalledIcon(catalogUrl, existing, cancelled, verifier);
+                    return new OnlinePrepared(entry, prepared, repairedIcon);
+                }
+            }
+        }
+
+        // 2. Reuse already-verified preview bundle (.brandpack + icon) downloaded for Brand Center list preview.
+        BrandIcons.VerifiedPreviewBundle cachedPreview =
+                BrandIcons.readVerifiedPreviewBundle(previewDir, entry, nowMs, verifier);
+        if (cachedPreview != null) {
+            try {
+                BrandPackStore.Prepared prepared = store.prepare(cachedPreview.envelope());
+                BrandPack pack = prepared.pack();
+                verifyCatalogMatch(entry, pack);
+                if (pack.icon() != null && entry.iconPath().equals(pack.icon().path())
+                        && BrandIcons.sha256(cachedPreview.iconBytes()).equals(pack.icon().sha256())) {
+                    BrandIcons.ImageInfo info = verifier.verify(cachedPreview.iconBytes());
+                    if (BrandIcons.extension(pack.icon().path()).equals(BrandIcons.extension(info.mimeType()))) {
+                        return new OnlinePrepared(entry, prepared, cachedPreview.iconBytes());
+                    }
+                }
+            } catch (IOException ignored) {
+                // Fall back to fresh network download if local preview bundle does not satisfy store checks.
+            }
+        }
+
+        // 3. Fresh network download + warm preview cache so subsequent list renders do not re-fetch.
         URL packUrl = entry.packageUrl(catalogUrl);
         byte[] envelope = BrandCatalog.fetch(packUrl, BrandPackStore.MAX_BYTES, catalogUrl, cancelled);
         BrandPackStore.Prepared prepared = store.prepare(envelope);
@@ -218,11 +283,26 @@ final class BrandResourceCenter {
         URL iconUrl = BrandCatalog.resolve(catalogUrl, pack.icon().path());
         byte[] iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
         if (!BrandIcons.sha256(iconBytes).equals(pack.icon().sha256())) throw new IOException("图标摘要不匹配");
-        BrandIcons.ImageInfo info = BrandIcons.inspect(iconBytes);
+        BrandIcons.ImageInfo info = verifier.verify(iconBytes);
         if (!BrandIcons.extension(pack.icon().path()).equals(BrandIcons.extension(info.mimeType()))) {
             throw new IOException("图标真实格式与路径不一致");
         }
+        if (previewDir != null) {
+            try {
+                BrandIcons.storePreview(previewDir, entry, envelope, iconBytes, nowMs, verifier);
+            } catch (IOException ignored) {
+            }
+        }
         return new OnlinePrepared(entry, prepared, iconBytes);
+    }
+
+    private static boolean matchesCatalogQuietly(BrandCatalog.Entry entry, BrandPack pack) {
+        try {
+            verifyCatalogMatch(entry, pack);
+            return true;
+        } catch (IOException mismatch) {
+            return false;
+        }
     }
 
     static byte[] downloadInstalledIcon(URL catalogUrl, BrandPack installedPack, BooleanSupplier cancelled)
@@ -323,16 +403,24 @@ final class BrandResourceCenter {
                                        boolean allowNetwork, long nowMs, BooleanSupplier cancelled,
                                        BrandIcons.ImageVerifier verifier) {
         File cached = BrandIcons.verifiedPreviewCached(previewDir, entry, nowMs, verifier);
-        if (cached != null || !allowNetwork) return cached;
+        if (cached != null || !allowNetwork || entry == null) return cached;
+        String lockKey = entry.id() + "@v" + entry.version();
+        Object lock = PREVIEW_FETCH_LOCKS.computeIfAbsent(lockKey, k -> new Object());
         try {
-            URL packUrl = entry.packageUrl(catalogUrl);
-            byte[] envelope = BrandCatalog.fetch(packUrl, BrandPackStore.MAX_BYTES, catalogUrl, cancelled);
-            PreviewPack preview = verifyPreviewPack(envelope, entry);
-            URL iconUrl = BrandCatalog.resolve(catalogUrl, preview.icon().path());
-            byte[] iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
-            return BrandIcons.storePreview(previewDir, entry, envelope, iconBytes, nowMs, verifier);
+            synchronized (lock) {
+                File rechecked = BrandIcons.verifiedPreviewCached(previewDir, entry, nowMs, verifier);
+                if (rechecked != null) return rechecked;
+                URL packUrl = entry.packageUrl(catalogUrl);
+                byte[] envelope = BrandCatalog.fetch(packUrl, BrandPackStore.MAX_BYTES, catalogUrl, cancelled);
+                PreviewPack preview = verifyPreviewPack(envelope, entry);
+                URL iconUrl = BrandCatalog.resolve(catalogUrl, preview.icon().path());
+                byte[] iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
+                return BrandIcons.storePreview(previewDir, entry, envelope, iconBytes, nowMs, verifier);
+            }
         } catch (IOException ignored) {
             return null;
+        } finally {
+            PREVIEW_FETCH_LOCKS.remove(lockKey, lock);
         }
     }
 
