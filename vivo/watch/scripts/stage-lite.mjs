@@ -40,6 +40,8 @@ export function stageVivoLiteBuild({ watchDir = DEFAULT_WATCH_DIR, stageDir } = 
   const stageGarage = path.join(stageSrc, 'Garage')
   fs.mkdirSync(stageGarage, { recursive: true })
   fs.copyFileSync(path.join(srcDir, 'Garage', 'lite.ux'), path.join(stageGarage, 'index.ux'))
+  fs.copyFileSync(path.join(srcDir, 'Garage', 'lite.css'), path.join(stageGarage, 'lite.css'))
+  fs.cpSync(path.join(srcDir, 'Garage', 'styles'), path.join(stageGarage, 'styles'), { recursive: true })
 
   const stageLib = path.join(stageSrc, 'lib')
   fs.cpSync(path.join(srcDir, 'lib'), stageLib, { recursive: true })

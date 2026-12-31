@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readPageStyles } from './helpers/page-styles.mjs'
 
 import { buildPhoneCursorFrame, buildPhoneResetFrame, createChunkAssembler, CURSOR_DONE, packetizeMessage, TYPE_PHONE_CHUNK, TYPE_WATCH_CHUNK } from '../src/lib/frames.mjs'
 import { createBleMailboxServer, RESUME_STALE_SESSION_MS } from '../src/lib/ble-server-core.mjs'
@@ -2047,12 +2048,13 @@ test('FB-261231-KJPF: BlueOS Garage/index.ux hardens two-page tp-home & squircle
   const path = await import('node:path')
   const { fileURLToPath } = await import('node:url')
   const testDir = path.dirname(fileURLToPath(import.meta.url))
-  const ux = fs.readFileSync(path.join(testDir, '../src/Garage/index.ux'), 'utf8')
+  const pagePath = path.join(testDir, '../src/Garage/index.ux')
+  const ux = fs.readFileSync(pagePath, 'utf8')
 
   // 1. Frosted daylight scrim covers both bezel-bg-layer (under squircle_halo/outerRing on page 0) and twopage-shell
   assert.match(ux, /themeDay\s*\?\s*\(useTwoPage\s*\?\s*'bezel-bg-layer tp-shell-day'/)
   assert.match(ux, /'twopage-shell tp-shell-day'/)
-  assert.match(ux, /\.tp-shell-day\s*\{\s*background-color:\s*rgba\(231,\s*244,\s*247,\s*0\.85\);/)
+  assert.match(readPageStyles(pagePath), /\.tp-shell-day\s*\{\s*background-color:\s*rgba\(231,\s*244,\s*247,\s*0\.85\);/)
   assert.match(ux, /sq-perim-track-day/)
   assert.match(ux, /tp-home-halo/)
   assert.match(ux, /watch-swiper-day/)

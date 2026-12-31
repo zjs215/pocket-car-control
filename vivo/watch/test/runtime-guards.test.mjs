@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readPageStyles } from './helpers/page-styles.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -57,8 +58,7 @@ test('BlueOS watch source files avoid forbidden runtime globals and unsupported 
     }
   }
 
-  const uxText = fs.readFileSync(path.join(srcRoot, 'Garage/index.ux'), 'utf8')
-  const styleBlock = uxText.split('<style>')[1].split('</style>')[0]
+  const styleBlock = readPageStyles(path.join(srcRoot, 'Garage/index.ux'))
   const unsupportedCss = [/\bflex\s*:/, /\bflex-grow\s*:/, /\bflex-shrink\s*:/, /\bmin-height\s*:/, /\bmax-width\s*:/]
   for (const rule of unsupportedCss) {
     assert.equal(rule.test(styleBlock), false, `Garage/index.ux style contains unsupported BlueOS CSS ${rule}`)
