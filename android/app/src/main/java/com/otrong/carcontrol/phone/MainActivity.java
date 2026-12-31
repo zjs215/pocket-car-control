@@ -3544,7 +3544,7 @@ public final class MainActivity extends Activity {
         List<OfficialNoticeCenter.Notice> active = activeMatchingOfficialNotices();
         int unread = OfficialNoticeCenter.countUnreadBadgeNotices(
                 noticePrefs, active, System.currentTimeMillis());
-        return OfficialNoticeCenter.formatSettingsRowSubtitle(active.size(), unread);
+        return OfficialNoticeCenter.formatSettingsRowSubtitle(noticePrefs, active.size(), unread);
     }
 
     private void refreshUrgentOfficialNoticeBanner() {
@@ -3708,16 +3708,31 @@ public final class MainActivity extends Activity {
         sheetScroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
         final AlertDialog[] holder = new AlertDialog[1];
+        final boolean[] syncing = new boolean[]{OfficialNoticeCenter.isSyncInFlight()};
         final Runnable[] render = new Runnable[1];
         render[0] = () -> {
             box.removeAllViews();
             List<OfficialNoticeCenter.Notice> notices = activeMatchingOfficialNotices();
-            if (notices.isEmpty()) {
-                ui.add(box, ui.text(
-                        "当前暂无生效中的官方公告、兼容预警或使用贴士。\n\n我们仅在车企官方 App 大改版需要兼容提醒或有重要功能上新时定向发布通知，平时保持静默零打扰。",
-                        13, MUTED, false), 4);
-            } else {
+            OfficialNoticeCenter.PanelViewModel vm =
+                    OfficialNoticeCenter.buildPanelViewModel(noticePrefs, notices, syncing[0]);
+            if (vm.kind() == OfficialNoticeCenter.PanelStateKind.HAS_NOTICES) {
                 appendOfficialNoticeCardsToSheet(box, notices, holder, render[0]);
+                ui.add(box, ui.text(vm.syncMetaLine(), 11, MUTED, false), 10);
+            } else {
+                LinearLayout statusCard = ui.column();
+                statusCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+                ui.bindSurface(statusCard, PhoneUiKit.CONTROL, 16);
+                ui.add(statusCard, ui.text(vm.headline(), 15, INK, true), 0);
+                ui.add(statusCard, ui.text(vm.body(), 13, MUTED, false), 4);
+                ui.add(statusCard, ui.text(vm.syncMetaLine(), 11, MUTED, false), 8);
+                ui.add(box, statusCard, 4);
+            }
+            if (holder[0] != null && holder[0].isShowing()) {
+                Button btn = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+                if (btn != null) {
+                    btn.setText(syncing[0] ? "刷新中…" : "刷新");
+                    btn.setEnabled(!syncing[0]);
+                }
             }
         };
         render[0].run();
@@ -3725,17 +3740,52 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("消息与官方公告")
                 .setView(sheetScroll)
-                .setNeutralButton("刷新", (d, w) -> {
-                    OfficialNoticeCenter.maybeFetchInForeground(noticePrefs, true, () -> {
-                        if (!isFinishing() && !isDestroyed()) {
-                            syncReminderUiAfterIgnoreChange();
-                            toast("已同步最新官方公告状态");
-                        }
-                    });
-                })
+                .setNeutralButton("刷新", null)
                 .setPositiveButton("官网归档页", (d, w) -> executeOfficialNoticeAction("https://otrong.com/notices"))
                 .setNegativeButton("关闭", null);
         holder[0] = builder.show();
+
+        Button refreshBtn = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (refreshBtn != null) {
+            refreshBtn.setText(syncing[0] ? "刷新中…" : "刷新");
+            refreshBtn.setEnabled(!syncing[0]);
+            refreshBtn.setOnClickListener(v ->
+                    triggerOfficialNoticesSheetRefresh(holder, syncing, render[0], true));
+        }
+
+        List<OfficialNoticeCenter.Notice> initialNotices = activeMatchingOfficialNotices();
+        if (OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                noticePrefs, initialNotices, System.currentTimeMillis())) {
+            triggerOfficialNoticesSheetRefresh(holder, syncing, render[0], false);
+        }
+    }
+
+    private void triggerOfficialNoticesSheetRefresh(
+            AlertDialog[] holder,
+            boolean[] syncing,
+            Runnable render,
+            boolean manualTap) {
+        if (isFinishing() || isDestroyed()) return;
+        syncing[0] = true;
+        if (render != null) render.run();
+        OfficialNoticeCenter.fetchInForeground(noticePrefs, true, result -> {
+            if (isFinishing() || isDestroyed()) return;
+            syncing[0] = OfficialNoticeCenter.isSyncInFlight();
+            syncReminderUiAfterIgnoreChange();
+            if (holder != null && holder[0] != null && holder[0].isShowing() && render != null) {
+                render.run();
+            }
+            if (manualTap) {
+                if (result.succeeded()) {
+                    toast("已同步最新官方公告状态");
+                } else {
+                    String err = result.errorMessage();
+                    toast(err == null || err.isEmpty()
+                            ? "官方公告同步失败，请稍后重试"
+                            : "公告同步失败：" + err);
+                }
+            }
+        });
     }
 
     private void executeOfficialNoticeAction(String actionUrl) {
