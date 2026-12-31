@@ -21,10 +21,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Predicate;
 
@@ -910,9 +913,24 @@ final class WidgetTree {
         return null;
     }
 
+    record ButtonScan(List<Button> buttons, Set<String> droppedDuplicateLockSlots) {
+        static final ButtonScan EMPTY =
+                new ButtonScan(Collections.emptyList(), Collections.emptySet());
+
+        boolean hasDroppedDuplicateLockIcons() {
+            return droppedDuplicateLockSlots != null && !droppedDuplicateLockSlots.isEmpty();
+        }
+    }
+
     List<Button> buttons(ViewGroup root, String providerVersion, boolean controlsReady, WidgetIcons icons) {
+        return scanButtons(root, providerVersion, controlsReady, icons).buttons();
+    }
+
+    ButtonScan scanButtons(ViewGroup root, String providerVersion, boolean controlsReady, WidgetIcons icons) {
         List<Button> buttons = new ArrayList<>();
-        if (confirmationVisible(root) || showsGuest(root)) return buttons;
+        if (confirmationVisible(root) || showsGuest(root)) {
+            return new ButtonScan(buttons, Collections.emptySet());
+        }
 
         View settings = null;
         for (String settingName : config.settingsViews) {
@@ -956,9 +974,11 @@ final class WidgetTree {
             for (LynkSlotScan scan : lynkSlots(root, providerVersion)) {
                 if (scan.button() != null) buttons.add(scan.button());
             }
-            return buttons;
+            return new ButtonScan(buttons, Collections.emptySet());
         }
-        if (!controlsReady && config.slotMode == BrandConfig.SlotMode.DYNAMIC) return buttons;
+        if (!controlsReady && config.slotMode == BrandConfig.SlotMode.DYNAMIC) {
+            return new ButtonScan(buttons, Collections.emptySet());
+        }
         int lockIcons = 0;
         int unlockDirectionLockIcons = 0;
         int closeDirectionLockIcons = 0;
@@ -1043,11 +1063,21 @@ final class WidgetTree {
         // The unconfigured template uses the closed-lock image in every slot, whereas customizable
         // icon_buttons widgets (e.g. GAC Aion) allow placing separate unlock + lock tiles side by side.
         boolean iconButtonsProfile = config.controls != null && config.controls.isIconButtons();
+        Set<String> droppedDuplicateLockSlots = Collections.emptySet();
         if (shouldDropDuplicateLockIcons(
                 iconButtonsProfile, lockIcons, unlockDirectionLockIcons, closeDirectionLockIcons)) {
+            Set<String> dropped = new LinkedHashSet<>();
+            for (Button button : buttons) {
+                if (recognizedLock(button) && button.slot() != null && !button.slot().isEmpty()) {
+                    dropped.add(button.slot());
+                }
+            }
             buttons.removeIf(this::recognizedLock);
+            if (!dropped.isEmpty()) {
+                droppedDuplicateLockSlots = Collections.unmodifiableSet(dropped);
+            }
         }
-        return buttons;
+        return new ButtonScan(buttons, droppedDuplicateLockSlots);
     }
 
     static WidgetIcons.Match mergeSlotLabelAndIconMatch(

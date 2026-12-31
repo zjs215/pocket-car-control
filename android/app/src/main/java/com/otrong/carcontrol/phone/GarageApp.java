@@ -1543,13 +1543,18 @@ public final class GarageApp extends Application {
         GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
         boolean validReading = card != null && widgets.hasValidReading(card.id);
         String invalidReason = card != null && !validReading ? widgets.invalidReadingReason() : "";
+        Map<CarAction, BrandAdapter.Control> resolvedControls =
+                widgets == null ? java.util.Map.of() : widgets.resolve();
+        java.util.Set<String> droppedDuplicateLockSlots =
+                (widgets == null || card == null) ? java.util.Set.of() : widgets.droppedDuplicateLockSlots(card);
         String snapshot = WearDiagnostics.formatWidgetSnapshot(
                 brand,
                 card != null,
                 validReading,
                 invalidReason,
                 isArmed(),
-                widgets == null ? java.util.Map.of() : widgets.resolve());
+                resolvedControls,
+                droppedDuplicateLockSlots);
         if (brand == BrandConfig.LYNKCO) snapshot += lynkKey.diagnostic();
         else if (genericKey.supportedForCurrentBrand()) snapshot += genericKey.diagnostic();
         GalaxyProximity key = loadedCarKey();

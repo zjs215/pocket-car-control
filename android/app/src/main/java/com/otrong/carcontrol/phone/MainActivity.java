@@ -55,6 +55,7 @@ import com.otrong.carcontrol.handheld.HandheldMotion;
 import org.json.JSONException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -2855,6 +2856,11 @@ public final class MainActivity extends Activity {
         boolean isLynk = app.brand == BrandConfig.LYNKCO;
         long lynkVerified = isLynk
                 ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
+        GalaxyWidgets.Card card = authTarget.card();
+        Set<String> droppedDuplicateLockSlots = (card != null && app.widgets != null)
+                ? app.widgets.droppedDuplicateLockSlots(card)
+                : Collections.emptySet();
+        boolean duplicateLockIconsDropped = !droppedDuplicateLockSlots.isEmpty();
         int matchedDisplaySlots = countMatchedDisplaySlots(displaySlots, controls);
         String resolvedMappingText = "";
         List<String> recognized = new ArrayList<>();
@@ -2881,13 +2887,12 @@ public final class MainActivity extends Activity {
             if (app.brand.recognizedIconsOnly()) {
                 for (String slot : displaySlots) {
                     recognized.add((recognized.size() + 1) + " "
-                            + formatRecognizedSlotSummaryLabel(app.brand, slot, controls));
+                            + formatRecognizedSlotSummaryLabel(app.brand, slot, controls, droppedDuplicateLockSlots));
                 }
             }
             lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
             if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         }
-        GalaxyWidgets.Card card = authTarget.card();
         boolean hasSystemConfigure = card != null && app.widgets.hasSystemConfigure(card);
         boolean canConfigure = card != null && app.widgets.canConfigure(card);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
@@ -2923,7 +2928,8 @@ public final class MainActivity extends Activity {
                         app.brand.name,
                         app.brand.appName,
                         resolvedMappingText,
-                        recognized);
+                        recognized,
+                        droppedDuplicateLockSlots);
         pendingIncompleteRecognitionSummary = recognitionGuide.prefillSummary();
         if (mappingFeedbackAction != null) {
             mappingFeedbackAction.setText(recognitionGuide.actionLabel().isEmpty()
@@ -2932,13 +2938,18 @@ public final class MainActivity extends Activity {
             mappingFeedbackAction.setVisibility(recognitionGuide.visible() ? View.VISIBLE : View.GONE);
         }
         boolean showRecognizedSlots = CockpitControlBarPolicy.shouldShowRecognizedSlotSummary(
-                strictRefreshStale, recognitionGuide.visible(), showingCockpit, !recognized.isEmpty());
+                strictRefreshStale,
+                recognitionGuide.visible(),
+                duplicateLockIconsDropped,
+                showingCockpit,
+                !recognized.isEmpty());
         lynkIconStatus.setVisibility(showRecognizedSlots ? View.VISIBLE : View.GONE);
         String setupHint = !legacyCardHint.isEmpty()
                 ? legacyCardHint
                 : recognitionGuide.visible()
                         ? recognitionGuide.disarmedZeroReadyHint()
-                        : WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
+                        : WidgetConfigurationPolicy.setupHint(
+                                needsConfig, showsSetup, duplicateLockIconsDropped, app.brand.appName);
         boolean anyWearableConfirmOn = controls.entrySet().stream()
                 .anyMatch(entry -> entry.getValue().target() != null
                         && app.actions.confirmations.confirmationSettings(
@@ -2946,15 +2957,21 @@ public final class MainActivity extends Activity {
         boolean unnecessaryFgLaunch = app.brand.controls != null
                 && !app.brand.controls.foregroundLaunch()
                 && app.actions.confirmations.foregroundLaunchEnabled();
-        String armedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
+        String baseArmedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
+        String armedHint = duplicateLockIconsDropped
+                ? (unnecessaryFgLaunch
+                        ? (baseArmedHint + "\n" + WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT)
+                        : WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT)
+                : baseArmedHint;
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
         boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
         String rawDetailHint = armed ? armedHint
                 : strictRefreshStale ? staleControlHint
                 : showsUnavailable ? WidgetConfigurationPolicy.unavailableControlHint(hasSystemConfigure, app.brand.appName)
+                : duplicateLockIconsDropped ? WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT
                 : hasReady ? "点击右侧允许后，即可通过穿戴、语音与 NFC 控车" : setupHint;
         activeAuthTone = CockpitControlBarPolicy.resolveAuthVisualTone(
-                armed, unnecessaryFgLaunch, strictRefreshStale, hasReady);
+                armed, unnecessaryFgLaunch, strictRefreshStale, hasReady, duplicateLockIconsDropped);
         if (authStateTitle != null) {
             authStateTitle.setText(CockpitControlBarPolicy.resolveAuthMasterTitle(
                     armed, strictRefreshStale, showsUnavailable, hasReady));
@@ -2968,10 +2985,13 @@ public final class MainActivity extends Activity {
         }
         controlStatus.setVisibility(View.VISIBLE);
         controlStatus.setText(CockpitControlBarPolicy.resolveAuthMasterSubtitle(
-                armed, unnecessaryFgLaunch, rawDetailHint));
+                armed, unnecessaryFgLaunch, duplicateLockIconsDropped, rawDetailHint));
         boolean tappableOptimize = armed && unnecessaryFgLaunch;
-        controlStatus.setClickable(tappableOptimize);
-        controlStatus.setOnClickListener(tappableOptimize ? v -> showControlConfirmationSettings() : null);
+        boolean tappableReconfigureLocks = !tappableOptimize && duplicateLockIconsDropped && canConfigure && card != null;
+        controlStatus.setClickable(tappableOptimize || tappableReconfigureLocks);
+        controlStatus.setOnClickListener(tappableOptimize
+                ? v -> showControlConfirmationSettings()
+                : (tappableReconfigureLocks ? v -> app.widgets.configure(this, card) : null));
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
         boolean showConfigure = CockpitControlBarPolicy.shouldShowInlinePrimaryConfigureButton(
                 armed, needsConfig, hasReady, canConfigure);
@@ -3906,7 +3926,10 @@ public final class MainActivity extends Activity {
                     .setMessage(ControlPolicy.manualDisarmConfirmMessage(app.brand.name))
                     .setPositiveButton("关闭车控", (dialog, which) -> confirmAuthorization(dialog, prompt));
         } else {
-            String intro = ControlPolicy.enableControlDialogIntro(app.brand);
+            boolean duplicateLocksDropped = app.widgets != null
+                    && prompt.target() != null
+                    && app.widgets.hasDroppedDuplicateLockIcons(prompt.target().card());
+            String intro = ControlPolicy.enableControlDialogIntro(app.brand, duplicateLocksDropped);
             String disclaimerBrand = app.brand.external() ? app.brand.name : "吉利汽车";
             builder
                     .setTitle("允许车控")
@@ -4879,6 +4902,14 @@ public final class MainActivity extends Activity {
             BrandConfig brand,
             String slot,
             Map<CarAction, BrandAdapter.Control> controls) {
+        return formatRecognizedSlotSummaryLabel(brand, slot, controls, Collections.emptySet());
+    }
+
+    static String formatRecognizedSlotSummaryLabel(
+            BrandConfig brand,
+            String slot,
+            Map<CarAction, BrandAdapter.Control> controls,
+            Set<String> droppedDuplicateLockSlots) {
         if (brand == null || slot == null || slot.isEmpty() || controls == null) {
             return "待识别";
         }
@@ -4897,6 +4928,9 @@ public final class MainActivity extends Activity {
                         : ("loading".equals(control.slotState()) ? "（同步中）" : "（待确认）");
                 return actionLabel + suffix;
             }
+        }
+        if (droppedDuplicateLockSlots != null && droppedDuplicateLockSlots.contains(slot)) {
+            return WidgetConfigurationPolicy.DUPLICATE_LOCK_SLOT_SUMMARY_LABEL;
         }
         return "待识别";
     }
