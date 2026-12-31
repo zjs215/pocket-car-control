@@ -159,7 +159,7 @@ final class WearDialStudioDialog {
     private final List<Button> rearLensOffsetButtons = new ArrayList<>(3);
     private LinearLayout rearLensFineTuneBox;
     private final List<Button> rearSlotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
-    private final List<CarAction> draftRearSlots = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
+    private final List<XiaomiRearScreenModel.RearSlotOption> draftRearSlots = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
     private boolean draftRearEnabled;
     private boolean draftRearPreviewPage;
     private boolean draftRearDoubleTap = true;
@@ -314,7 +314,7 @@ final class WearDialStudioDialog {
             this.draftRearLensRingMode = rearCfg.lensRingMode();
             this.draftRearLensRingScale = rearCfg.lensRingScale();
             this.draftRearLensRingOffset = rearCfg.lensRingOffset();
-            this.draftRearSlots.addAll(rearCfg.preferredSlots());
+            this.draftRearSlots.addAll(rearCfg.preferredSlotOptions());
         }
         this.draftCarMode = profile.carMode();
         if (this.draftCarMode == WearDialConfig.CarMode.CUSTOM && !hasSavedCustomImage()) {
@@ -2817,36 +2817,54 @@ final class WearDialStudioDialog {
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
         PhoneCockpitCard.Model liveModel = rearCtrl == null ? null : rearCtrl.compileCurrentCockpitModel();
         if (liveModel != null && liveModel.tiles() != null && !liveModel.tiles().isEmpty()) {
-            return XiaomiRearScreenModel.resolveDisplaySlots(app.brand, liveModel, draftRearSlots);
+            return XiaomiRearScreenModel.resolveDisplaySlotOptions(app.brand, liveModel, draftRearSlots);
         }
         if (app.brand.readOnly()) {
             return List.of();
         }
-        List<CarAction> pool = new ArrayList<>();
-        for (CarAction pref : draftRearSlots) {
-            if (pref != null && app.brand.vehicleType().allowsAction(pref) && !pool.contains(pref)) {
+        List<XiaomiRearScreenModel.RearSlotOption> pool = new ArrayList<>();
+        for (XiaomiRearScreenModel.RearSlotOption pref : draftRearSlots) {
+            if (pref == null || pool.contains(pref)) continue;
+            if (pref.refresh()) {
+                pool.add(pref);
+            } else if (pref.carAction() != null && app.brand.vehicleType().allowsAction(pref.carAction())) {
                 pool.add(pref);
             }
         }
         for (CarAction cand : draftOrder) {
-            if (cand != null && !draftHidden.contains(cand.id) && !pool.contains(cand)) {
-                pool.add(cand);
+            if (cand != null && !draftHidden.contains(cand.id)) {
+                XiaomiRearScreenModel.RearSlotOption opt = XiaomiRearScreenModel.RearSlotOption.ofAction(cand);
+                if (opt != null && !pool.contains(opt)) {
+                    pool.add(opt);
+                }
             }
         }
         if (pool.isEmpty()) {
             for (CarAction fb : List.of(CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK, CarAction.FIND)) {
                 if (app.brand.vehicleType().allowsAction(fb)) {
-                    pool.add(fb);
+                    XiaomiRearScreenModel.RearSlotOption opt = XiaomiRearScreenModel.RearSlotOption.ofAction(fb);
+                    if (opt != null && !pool.contains(opt)) {
+                        pool.add(opt);
+                    }
                 }
             }
         }
+        if (!pool.isEmpty() && pool.size() < XiaomiRearScreenModel.MAX_QUICK_SLOTS
+                && !pool.contains(XiaomiRearScreenModel.RearSlotOption.REFRESH)) {
+            pool.add(XiaomiRearScreenModel.RearSlotOption.REFRESH);
+        }
         List<PhoneCockpitCard.TileModel> synthetic = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
         for (int i = 0; i < Math.min(XiaomiRearScreenModel.MAX_QUICK_SLOTS, pool.size()); i++) {
-            CarAction act = pool.get(i);
-            String lbl = WearDialStudioModel.resolveBaseActionLabel(app.brand, act, liveControls);
-            synthetic.add(new PhoneCockpitCard.TileModel(
-                    act, act, lbl, act == CarAction.LOCK ? "已上锁" : "",
-                    true, act == CarAction.LOCK, false, ""));
+            XiaomiRearScreenModel.RearSlotOption opt = pool.get(i);
+            if (opt.refresh()) {
+                synthetic.add(XiaomiRearScreenModel.createRefreshTile(true));
+            } else {
+                CarAction act = opt.carAction();
+                String lbl = WearDialStudioModel.resolveBaseActionLabel(app.brand, act, liveControls);
+                synthetic.add(new PhoneCockpitCard.TileModel(
+                        act, act, lbl, act == CarAction.LOCK ? "已上锁" : "",
+                        true, act == CarAction.LOCK, false, ""));
+            }
         }
         return synthetic;
     }
@@ -2856,35 +2874,23 @@ final class WearDialStudioDialog {
         if (!rearScreenSupported || ctrl == null || app.brand.readOnly()) {
             return;
         }
-        List<CarAction> candidates = ctrl.selectableActionsForCurrentVehicle();
+        List<XiaomiRearScreenModel.RearSlotOption> candidates = ctrl.selectableSlotOptionsForCurrentVehicle();
         if (candidates.isEmpty()) {
             toast.accept("当前小组件暂无可分配的车控按键");
             return;
         }
         String[] labels = new String[candidates.size()];
         for (int i = 0; i < candidates.size(); i++) {
-            CarAction a = candidates.get(i);
-            labels[i] = app.brand.isTwoWheel()
-                    ? VehicleType.TWO_WHEEL.sanitizeActionLabel(a, a.label)
-                    : WearDialStudioModel.resolveBaseActionLabel(app.brand, a, liveControls);
+            labels[i] = XiaomiRearScreenModel.resolveSlotOptionPickerLabel(
+                    app.brand, candidates.get(i), liveControls);
         }
         dialogs.builder()
                 .setTitle("选择背屏快捷槽位 " + (slotIndex + 1))
                 .setItems(labels, (d, which) -> {
-                    CarAction picked = candidates.get(which);
+                    XiaomiRearScreenModel.RearSlotOption picked = candidates.get(which);
                     List<PhoneCockpitCard.TileModel> current = resolveDraftRearDisplaySlots();
-                    List<CarAction> nextOrder = new ArrayList<>();
-                    for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
-                        if (i == slotIndex) {
-                            nextOrder.add(picked);
-                        } else if (i < current.size() && current.get(i).slotAction() != picked) {
-                            nextOrder.add(current.get(i).slotAction());
-                        }
-                    }
-                    for (CarAction cand : candidates) {
-                        if (nextOrder.size() >= XiaomiRearScreenModel.MAX_QUICK_SLOTS) break;
-                        if (!nextOrder.contains(cand)) nextOrder.add(cand);
-                    }
+                    List<XiaomiRearScreenModel.RearSlotOption> nextOrder =
+                            XiaomiRearScreenModel.assignSlotAtIndex(current, slotIndex, picked, candidates);
                     draftRearSlots.clear();
                     draftRearSlots.addAll(nextOrder);
                     refreshUiState();
