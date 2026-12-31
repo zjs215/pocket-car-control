@@ -111,9 +111,11 @@ final class ProximityMonitorRuntime {
         charging.start(context, onChargingChange);
         network.start(context, onNetworkChange);
         peerEncryption.start(context, main);
+        ShizukuVolumeKeyController.onRuntimeStarted(context, this);
     }
 
     void stopEnvironmentObservers(Context context) {
+        ShizukuVolumeKeyController.onRuntimeStopped(this);
         charging.stop(context);
         network.stop(context);
         stopCarAudio(context);
@@ -300,6 +302,7 @@ final class ProximityMonitorRuntime {
         if (rssi > farDbm + 3) {
             lastBleNearAtElapsedMs = Math.max(lastBleNearAtElapsedMs, sampleAtElapsedMs);
             if (!skippedVisit) carAudioDepartureLatched = false;
+            ShizukuVolumeKeyController.onNearBleSample(this, rssi, farDbm, sampleAtElapsedMs);
         }
         if (departure != null && bleReturned(departure, sampleAtElapsedMs) && onDepartureChanged != null) {
             onDepartureChanged.run();
