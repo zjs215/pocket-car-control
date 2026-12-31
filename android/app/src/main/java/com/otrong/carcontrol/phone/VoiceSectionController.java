@@ -967,6 +967,19 @@ final class VoiceSectionController {
         }
     }
 
+    static final String VOICE_CONFIRM_DISABLE_HINT =
+            "可在「车控授权 → 授权确认」关闭该动作的米家确认";
+
+    static String formatVoiceConfirmationMessage(String brandName, String vehicleName, String pendingTitle) {
+        String safeBrand = brandName == null ? "" : brandName;
+        String safeVehicle = vehicleName == null ? "" : vehicleName.trim();
+        String safeTitle = pendingTitle == null ? "" : pendingTitle;
+        return safeBrand
+                + (safeVehicle.isEmpty() ? "" : " · " + safeVehicle)
+                + " · " + safeTitle
+                + "\n" + VOICE_CONFIRM_DISABLE_HINT;
+    }
+
     void showVoiceConfirmation(String id) {
         ConfirmationCoordinator.VoiceConfirmation pending = app.actions.confirmations.pendingMiHome();
         if (pending == null || (id != null && !id.equals(pending.id()))) {
@@ -976,7 +989,7 @@ final class VoiceSectionController {
         if (voiceConfirmationDialog != null) voiceConfirmationDialog.dismiss();
         String vehicle = app.brand.controls == null ? "" : app.widgets.liVehicle();
         voiceConfirmationDialog = dialogs.builder().setTitle("确认米家语音操作")
-                .setMessage(app.brand.name + (vehicle.isEmpty() ? "" : " · " + vehicle) + " · " + pending.title())
+                .setMessage(formatVoiceConfirmationMessage(app.brand.name, vehicle, pending.title()))
                 .setNegativeButton("取消指令", (dialog, which) ->
                         app.actions.respondToVoiceConfirmation(pending, false, host::isControlScreenReady))
                 .setPositiveButton("确认执行", (dialog, which) ->

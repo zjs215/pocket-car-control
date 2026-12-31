@@ -12,7 +12,7 @@ interface VoiceAdapter {
                     long postedAt) {
         String directionBlock(ControlDirection current) {
             return direction == null || direction == current
-                    ? "" : MiHomeVoice.formatDirectionBlockMessage(namespace, action, direction, label);
+                    ? "" : MiHomeVoice.formatDirectionBlockMessage(namespace, action, direction, label, current);
         }
     }
 

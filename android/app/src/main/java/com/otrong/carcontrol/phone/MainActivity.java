@@ -285,7 +285,51 @@ public final class MainActivity extends Activity {
 
     private void initControllers() {
         runtimeLogs = new RuntimeLogSectionController(this, app, dialogs, ui,
-                probeSandbox, EXPORT_DIAGNOSTICS_REQUEST, () -> resumed, this::toast);
+                probeSandbox, EXPORT_DIAGNOSTICS_REQUEST, () -> resumed, this::toast,
+                new RuntimeLogSectionController.SettingsRouter() {
+                    @Override public void openControlConfirmationSettings() {
+                        if (settingsOpen) setSettingsOpen(false);
+                        openConfirmationSettingsFromAutomation();
+                    }
+                    @Override public void switchToCockpit() {
+                        if (settingsOpen) setSettingsOpen(false);
+                        if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                            selectHomeTab(HomeLayoutMode.Tab.COCKPIT, false, true);
+                        } else if (homeScroll != null) {
+                            homeScroll.smoothScrollTo(0, 0);
+                        }
+                    }
+                    @Override public void switchToSeamlessQuickTiles() {
+                        if (settingsOpen) setSettingsOpen(false);
+                        View tilesPanel = homeFeaturePanels.get(HomeFeature.QUICK_TILES);
+                        if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                            selectHomeTab(HomeLayoutMode.Tab.SEAMLESS, false, true);
+                            if (seamlessTabScroll != null && tilesPanel != null) {
+                                seamlessTabScroll.post(() ->
+                                        seamlessTabScroll.smoothScrollTo(0, Math.max(0, tilesPanel.getTop())));
+                            }
+                        } else {
+                            if (!settingsController.showsHomeFeature(HomeFeature.QUICK_TILES)) {
+                                homeDisplay.edit().putBoolean(HomeFeature.QUICK_TILES.key, true).apply();
+                                updateHomeFeature(HomeFeature.QUICK_TILES);
+                            }
+                            if (homeScroll != null && tilesPanel != null) {
+                                homeScroll.post(() -> {
+                                    int y = tilesPanel.getTop()
+                                            + (homeFeatures == null ? 0 : homeFeatures.getTop())
+                                            + (classicFeaturesHost == null ? 0 : classicFeaturesHost.getTop());
+                                    homeScroll.smoothScrollTo(0, Math.max(0, y));
+                                });
+                            }
+                        }
+                    }
+                    @Override public void openOverlayPermissionSettings() {
+                        ForegroundLaunchPolicy.openOverlayPermissionSettings(MainActivity.this, MainActivity.this::toast);
+                    }
+                    @Override public void openNotificationAccessSettings() {
+                        runtimeLogs.openNotificationAccess();
+                    }
+                });
         nfcSection = new NfcSectionController(this, app, dialogs, ui, this::openConfirmationSettingsFromAutomation);
         quickTilesSection = new QuickTilesSectionController(this, app, dialogs, ui);
         voiceSection = new VoiceSectionController(this, app, dialogs, ui,
@@ -4684,7 +4728,9 @@ public final class MainActivity extends Activity {
         boolean usable = selected != null && selected.target() != null
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
-            toast(tile.blockedReason().isEmpty() ? "该车控按钮当前不可用，请刷新车况" : tile.blockedReason());
+            String blockedHint = PhoneCockpitCard.resolveBlockedTileClickHint(tile, selected, stateCheck);
+            app.note("座舱车控未执行 · " + tile.label(), blockedHint, true);
+            toast(blockedHint);
             return;
         }
         BrandConfig brand = app.brand;
