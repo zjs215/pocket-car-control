@@ -87,10 +87,41 @@ final class WidgetReadings {
         return ch == '-' || ch == '−';
     }
 
+    static String normalizeTimestampWhitespace(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder out = null;
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            if (c == '\u200b' || c == '\ufeff') {
+                if (out == null) {
+                    out = new StringBuilder(len);
+                    out.append(raw, 0, i);
+                }
+                continue;
+            }
+            char mapped = (c == '\u00a0' || c == '\u2007' || c == '\u202f' || c == '\u3000') ? ' ' : c;
+            if (mapped != c && out == null) {
+                out = new StringBuilder(len);
+                out.append(raw, 0, i);
+            }
+            if (out != null) {
+                out.append(mapped);
+            }
+        }
+        return (out == null ? raw : out.toString()).trim();
+    }
+
     static long parseTimestamp(String updateLabel, long receivedAt, ZoneId zone) {
+        return parseTimestamp(updateLabel, receivedAt, zone, FUTURE_CLOCK_SKEW_TOLERANCE_MS);
+    }
+
+    static long parseTimestamp(String updateLabel, long receivedAt, ZoneId zone, long futureSkewToleranceMs) {
         if (updateLabel == null) return 0;
-        Matcher time = UPDATED.matcher(updateLabel.trim());
-        return time.find() ? parseTime(time, receivedAt, zone) : 0;
+        String cleaned = normalizeTimestampWhitespace(updateLabel);
+        if (cleaned.isEmpty()) return 0;
+        Matcher time = UPDATED.matcher(cleaned);
+        return time.find() ? parseTime(time, receivedAt, zone, futureSkewToleranceMs) : 0;
     }
 
     static VehicleStatus parse(Distance total, Energy electric, Energy fuel, String motion,
@@ -98,9 +129,15 @@ final class WidgetReadings {
         return parse(BrandConfig.GALAXY, total, electric, fuel, motion, updateLabel, receivedAt, zone);
     }
 
+    static VehicleStatus parse(Distance total, Energy electric, Energy fuel, String motion,
+                               String updateLabel, long receivedAt, ZoneId zone, long futureSkewToleranceMs) {
+        return parse(BrandConfig.GALAXY, total, electric, fuel, motion, updateLabel, receivedAt, zone,
+                false, futureSkewToleranceMs);
+    }
+
     static boolean isKnownTemplateTimestampLabel(String raw) {
         if (raw == null) return false;
-        String trimmed = raw.trim();
+        String trimmed = normalizeTimestampWhitespace(raw);
         return "03-15 12:00".equals(trimmed)
                 || "05-12 12:45".equals(trimmed)
                 || "更新于03/15 12:00".equals(trimmed);
@@ -114,8 +151,15 @@ final class WidgetReadings {
     static VehicleStatus parse(BrandConfig config, Distance total, Energy electric, Energy fuel, String motion,
                                String updateLabel, long receivedAt, ZoneId zone,
                                boolean allowBoundNeutralTelemetry) {
-        String label = updateLabel.trim();
-        long updatedAt = parseTimestamp(label, receivedAt, zone);
+        return parse(config, total, electric, fuel, motion, updateLabel, receivedAt, zone,
+                allowBoundNeutralTelemetry, FUTURE_CLOCK_SKEW_TOLERANCE_MS);
+    }
+
+    static VehicleStatus parse(BrandConfig config, Distance total, Energy electric, Energy fuel, String motion,
+                               String updateLabel, long receivedAt, ZoneId zone,
+                               boolean allowBoundNeutralTelemetry, long futureSkewToleranceMs) {
+        String label = normalizeTimestampWhitespace(updateLabel);
+        long updatedAt = parseTimestamp(label, receivedAt, zone, futureSkewToleranceMs);
         if (updatedAt == 0) return VehicleStatus.EMPTY;
 
         Integer totalKm = total.kilometers();
@@ -147,20 +191,54 @@ final class WidgetReadings {
                 motion.trim(), updatedAt, label);
     }
 
-    private static long parseTime(Matcher time, long now, ZoneId zone) {
+    private static long parseTime(Matcher time, long now, ZoneId zone, long futureSkewToleranceMs) {
         LocalDateTime current = LocalDateTime.ofInstant(Instant.ofEpochMilli(now), zone);
         int month = Integer.parseInt(time.group(2));
-        int year = time.group(1) != null ? Integer.parseInt(time.group(1))
-                : current.getYear() - (current.getMonthValue() == 1 && month == 12 ? 1 : 0);
+        int day = Integer.parseInt(time.group(3));
         int hour = adjustHour(Integer.parseInt(time.group(5)), time.group(4), time.group(7));
-        try {
-            LocalDateTime value = LocalDateTime.of(year, month, Integer.parseInt(time.group(3)),
-                    hour, Integer.parseInt(time.group(6)));
-            long epoch = value.atZone(zone).toInstant().toEpochMilli();
-            return epoch > 0 && epoch <= now + FUTURE_CLOCK_SKEW_TOLERANCE_MS ? epoch : 0;
-        } catch (DateTimeException invalid) {
+        int minute = Integer.parseInt(time.group(6));
+        long maxAllowedEpoch = now + Math.max(0L, futureSkewToleranceMs);
+        if (time.group(1) != null) {
+            long explicitEpoch = tryToEpochMilli(Integer.parseInt(time.group(1)), month, day, hour, minute, zone);
+            return explicitEpoch > 0 && explicitEpoch <= maxAllowedEpoch ? explicitEpoch : 0;
+        }
+        int currentYear = current.getYear();
+        if (current.getMonthValue() == 12 && month == 1 && day == 1) {
+            long nextYearEpoch = tryToEpochMilli(currentYear + 1, month, day, hour, minute, zone);
+            if (nextYearEpoch > 0 && nextYearEpoch <= maxAllowedEpoch) {
+                return nextYearEpoch;
+            }
+        }
+        LocalDateTime currentYearCandidate = tryLocalDateTime(currentYear, month, day, hour, minute);
+        if (currentYearCandidate != null) {
+            long epoch = currentYearCandidate.atZone(zone).toInstant().toEpochMilli();
+            if (epoch > 0 && epoch <= maxAllowedEpoch) {
+                return epoch;
+            }
+            if (currentYearCandidate.toLocalDate().isAfter(current.toLocalDate())) {
+                long prevYearEpoch = tryToEpochMilli(currentYear - 1, month, day, hour, minute, zone);
+                return prevYearEpoch > 0 && prevYearEpoch <= maxAllowedEpoch ? prevYearEpoch : 0;
+            }
             return 0;
         }
+        if (month == 2 && day == 29) {
+            long prevLeapEpoch = tryToEpochMilli(currentYear - 1, month, day, hour, minute, zone);
+            return prevLeapEpoch > 0 && prevLeapEpoch <= maxAllowedEpoch ? prevLeapEpoch : 0;
+        }
+        return 0;
+    }
+
+    private static LocalDateTime tryLocalDateTime(int year, int month, int day, int hour, int minute) {
+        try {
+            return LocalDateTime.of(year, month, day, hour, minute);
+        } catch (DateTimeException invalid) {
+            return null;
+        }
+    }
+
+    private static long tryToEpochMilli(int year, int month, int day, int hour, int minute, ZoneId zone) {
+        LocalDateTime dt = tryLocalDateTime(year, month, day, hour, minute);
+        return dt == null ? 0 : dt.atZone(zone).toInstant().toEpochMilli();
     }
 
     static int adjustHour(int rawHour, String cnPeriod, String amPm) {

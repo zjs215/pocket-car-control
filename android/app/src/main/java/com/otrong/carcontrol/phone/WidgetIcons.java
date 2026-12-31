@@ -263,7 +263,7 @@ final class WidgetIcons {
                 catalogs.put(resources, catalog);
             }
             Match exact = uniqueMatch(bitmapDrawable.getBitmap(), catalog);
-            if (exact != null) return exact;
+            if (exact != null) return exact.action() != null ? exact : null;
         }
         if (allowsRenderedFallback(config)) {
             boolean allowRasterAlpha = config.hasCollectionSlots()
@@ -1322,6 +1322,11 @@ final class WidgetIcons {
                 }
             }
         }
+        for (String dis : brandDisabledCandidates(config.id)) {
+            if (!config.controls.icons().containsKey(dis) && seenDisabled.add(dis)) {
+                addRenderedControlIcon(icons, resources, dis, DISABLED, width, height);
+            }
+        }
         return icons;
     }
 
@@ -1361,6 +1366,29 @@ final class WidgetIcons {
             candidates.add("remote_start_on");
         }
         return candidates;
+    }
+
+    static List<String> brandDisabledCandidates(String brandId) {
+        if ("GWM".equals(brandId)) {
+            return List.of(
+                    "engine",
+                    "engine_hight_light",
+                    "engine_high_light",
+                    "front_hood_unlock",
+                    "front_hood_unlock_open",
+                    "front_door",
+                    "front_door_hight_light",
+                    "front_door_high_light",
+                    "skylight",
+                    "skylight_high_light",
+                    "skylight_hight_light",
+                    "skylight_open",
+                    "skylight_open_high_light",
+                    "skylight_open_hight_light",
+                    "window_status_not_learn",
+                    "function_config");
+        }
+        return List.of();
     }
 
     @SuppressLint("DiscouragedApi")
@@ -1753,6 +1781,11 @@ final class WidgetIcons {
         if (config.controls != null) {
             for (var entry : config.controls.icons().entrySet()) {
                 add(icons, resources, entry.getValue(), entry.getKey());
+            }
+            for (String dis : brandDisabledCandidates(config.id)) {
+                if (!config.controls.icons().containsKey(dis)) {
+                    add(icons, resources, DISABLED, dis);
+                }
             }
             return icons;
         }

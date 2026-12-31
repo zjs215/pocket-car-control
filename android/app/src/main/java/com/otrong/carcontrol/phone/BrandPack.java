@@ -616,7 +616,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     }
 
     private static String extractNormalizedStampCandidate(String raw) {
-        String first = stripLeadingTimeDash(normalizeTraditionalTimeText(raw));
+        String first = stripLeadingTimeDash(WidgetReadings.normalizeTimestampWhitespace(normalizeTraditionalTimeText(raw)));
         String afterPrefix = TIME_PREFIX.matcher(first).replaceFirst("");
         String afterDash = stripLeadingTimeDash(afterPrefix);
         return TIME_SUFFIX.matcher(afterDash).replaceFirst("").trim();
@@ -741,7 +741,15 @@ record BrandPack(String id, String name, int version, String packageName, String
                             parsedDate = LocalDate.of(year - 1, month, day);
                         }
                     } catch (java.time.DateTimeException invalidDate) {
-                        return null;
+                        if (yearGroup == null && month == 2 && day == 29) {
+                            try {
+                                parsedDate = LocalDate.of(year - 1, month, day);
+                            } catch (java.time.DateTimeException notPrevLeap) {
+                                return null;
+                            }
+                        } else {
+                            return null;
+                        }
                     }
                     if (parsedDate.isAfter(currentDate)) {
                         return null;
@@ -1042,7 +1050,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && fuelDistance.kilometers() == null
                 && electricPercent == null
                 && fuelPercent == null) {
-            long parsedStamp = usedHostTime ? now : WidgetReadings.parseTimestamp(stamp, now, zone);
+            long parsedStamp = usedHostTime ? now
+                    : WidgetReadings.parseTimestamp(stamp, now, zone, WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS);
             if (parsedStamp == 0L) return VehicleStatus.EMPTY;
             long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
@@ -1062,7 +1071,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && electricPercent == null
                 && fuelPercent == null
                 && canAcceptBoundNeutralTelemetry(verifiedControlButtons, usedHostTime, firstText(text, times), status, visible)) {
-            long parsedStamp = usedHostTime ? now : WidgetReadings.parseTimestamp(stamp, now, zone);
+            long parsedStamp = usedHostTime ? now
+                    : WidgetReadings.parseTimestamp(stamp, now, zone, WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS);
             if (parsedStamp == 0L) return VehicleStatus.EMPTY;
             long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
@@ -1071,7 +1081,8 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         var reading = WidgetReadings.parse(totalDistance,
                 new WidgetReadings.Energy(electricDistance, electricPercent),
-                new WidgetReadings.Energy(fuelDistance, fuelPercent), detail, stamp, now, zone);
+                new WidgetReadings.Energy(fuelDistance, fuelPercent), detail, stamp, now, zone,
+                WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS);
         if ("05-12 12:45".equals(label.trim())
                 && Integer.valueOf(999).equals(reading.totalKm())
                 && Integer.valueOf(364).equals(reading.electricKm())
@@ -1237,7 +1248,8 @@ record BrandPack(String id, String name, int version, String packageName, String
             if (label.trim().isEmpty()) return "time_empty";
             NormalizedStamp normalized = normalizeTimestamp(label, now, zone, clock24);
             if (normalized == null) return "time_unparsed";
-            long parsedTime = WidgetReadings.parseTimestamp(normalized.stamp(), now, zone);
+            long parsedTime = WidgetReadings.parseTimestamp(
+                    normalized.stamp(), now, zone, WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS);
             if (parsedTime == 0 || parsedTime + normalized.seconds() * 1000L > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
                 return "time_unparsed";
             }

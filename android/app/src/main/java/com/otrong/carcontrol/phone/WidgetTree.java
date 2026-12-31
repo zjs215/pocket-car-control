@@ -694,7 +694,9 @@ final class WidgetTree {
             WidgetIcons.Match iconMatch = (needsIconLookup && image != null)
                     ? icons.identify(image, providerVersion, activeSlotView)
                     : null;
-            return mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+            WidgetIcons.Match merged = mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+            String guardLabel = !slotLabelText.isEmpty() ? slotLabelText : uniqueVisibleChildText(slot);
+            return isBlockedHighSensitivitySlotMatch(config, guardLabel, merged) ? null : merged;
         } catch (RuntimeException unsupportedDrawable) {
             return null;
         }
@@ -1009,6 +1011,10 @@ final class WidgetTree {
                         ? icons.identify(image, providerVersion, activeSlotView)
                         : null;
                 WidgetIcons.Match match = mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+                String guardLabel = !slotLabelText.isEmpty() ? slotLabelText : uniqueVisibleChildText(slot);
+                if (isBlockedHighSensitivitySlotMatch(config, guardLabel, match)) {
+                    match = null;
+                }
                 if (config.controls != null) {
                     if (config.controls.isIconButtons()) {
                         if (match == null) continue;
@@ -1078,6 +1084,73 @@ final class WidgetTree {
             }
         }
         return new ButtonScan(buttons, droppedDuplicateLockSlots);
+    }
+
+    private String uniqueVisibleChildText(View slot) {
+        if (slot == null) return "";
+        List<View> textNodes = visible(all(slot, view -> view instanceof TextView), slot);
+        String found = "";
+        for (View node : textNodes) {
+            String candidate = text(node);
+            if (candidate.isEmpty() || isSlotActionLoadingText(candidate)) continue;
+            if (!found.isEmpty() && !found.equals(candidate)) {
+                return "";
+            }
+            found = candidate;
+        }
+        return found;
+    }
+
+    static boolean configDeclaresControlAction(BrandConfig config, CarAction action) {
+        if (config == null || action == null || config.controls == null) return false;
+        if (config.controls.actionLabels().containsKey(action)) return true;
+        for (WidgetIcons.Match m : config.controls.icons().values()) {
+            if (m != null && m.action() == action) return true;
+        }
+        for (WidgetIcons.Match m : config.controls.textMatches().values()) {
+            if (m != null && m.action() == action) return true;
+        }
+        return false;
+    }
+
+    static boolean isHighSensitivityRemoteStartLabel(String rawLabel) {
+        if (rawLabel == null) return false;
+        String cleaned = rawLabel.replace(" ", "").trim();
+        if (cleaned.isEmpty()) return false;
+        return "远程启动".equals(cleaned)
+                || "远程点火".equals(cleaned)
+                || "远程熄火".equals(cleaned)
+                || "启动发动机".equals(cleaned)
+                || "发动机启动".equals(cleaned)
+                || "引擎启动".equals(cleaned)
+                || "一键启动".equals(cleaned)
+                || "车辆启动".equals(cleaned)
+                || "启动/熄火".equals(cleaned)
+                || "发动机".equals(cleaned)
+                || "引擎".equals(cleaned);
+    }
+
+    static boolean isBlockedFrontHoodLabel(String rawLabel) {
+        if (rawLabel == null) return false;
+        String cleaned = rawLabel.replace(" ", "").trim();
+        if (cleaned.isEmpty()) return false;
+        return cleaned.contains("前机盖")
+                || cleaned.contains("引擎盖")
+                || cleaned.contains("前舱盖")
+                || cleaned.contains("机舱盖");
+    }
+
+    static boolean isBlockedHighSensitivitySlotMatch(
+            BrandConfig config, String visibleSlotLabel, WidgetIcons.Match candidateMatch) {
+        if (candidateMatch == null || candidateMatch.action() == null) return false;
+        if (isBlockedFrontHoodLabel(visibleSlotLabel)) {
+            return true;
+        }
+        if (isHighSensitivityRemoteStartLabel(visibleSlotLabel)) {
+            return candidateMatch.action() != CarAction.ENGINE
+                    || !configDeclaresControlAction(config, CarAction.ENGINE);
+        }
+        return false;
     }
 
     static WidgetIcons.Match mergeSlotLabelAndIconMatch(
