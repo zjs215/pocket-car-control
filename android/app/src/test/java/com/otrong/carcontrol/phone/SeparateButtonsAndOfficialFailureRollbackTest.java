@@ -18,35 +18,35 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
 
         // 1. Fresh approach (UNKNOWN) allows initial proximity unlock
         assertEquals(SeparateButtonLockGuard.UnlockGate.ALLOW,
-                guard.evaluateUnlock(false, false, true, false, 1_000_000L));
+                guard.evaluateUnlock(false, false, true, 1_000_000L));
         guard.onAutoUnlockDispatched();
         assertEquals(SeparateButtonLockGuard.State.UNLOCKED, guard.state());
 
         // 2. While inside cabin with Car Audio connected (19:58:24 / 20:00:51 / 20:01:48 in FB-261224-J7GX),
         // pocket/cupholder RSSI dips must NEVER re-click UNLOCK on a SEPARATE_BUTTONS widget
         assertEquals(SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN,
-                guard.evaluateUnlock(false, true, true, false, 1_054_000L));
+                guard.evaluateUnlock(false, true, true, 1_054_000L));
         assertEquals(SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN,
-                guard.evaluateUnlock(false, true, false, false, 1_201_000L));
+                guard.evaluateUnlock(false, true, false, 1_201_000L));
 
         // 3. Even without Car Audio connected, when auto-lock is active and no lock or 25s absence occurred,
         // standing near the unlocked car across multipath fluctuations skips redundant UNLOCK clicks
         assertEquals(SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED,
-                guard.evaluateUnlock(false, false, true, false, 1_258_000L));
+                guard.evaluateUnlock(false, false, true, 1_258_000L));
 
         // 4. When auto-lock is disabled/inactive and Car Audio is disconnected, open-lot manual fob lock
         // without a 25s BLE gap still permits return unlock
         assertEquals(SeparateButtonLockGuard.UnlockGate.ALLOW,
-                guard.evaluateUnlock(false, false, false, false, 1_300_000L));
+                guard.evaluateUnlock(false, false, false, 1_300_000L));
 
         // 5. Remote-AC pre-conditioning after >= 25s BLE absence (engineInferredLocked=true) promotes state
         // back to LOCKED even if Car Audio already auto-connected to the woken head unit, allowing ONE arrival unlock
         assertEquals(SeparateButtonLockGuard.UnlockGate.ALLOW,
-                guard.evaluateUnlock(true, true, true, false, 2_000_000L));
+                guard.evaluateUnlock(true, true, true, 2_000_000L));
         assertEquals(SeparateButtonLockGuard.State.LOCKED, guard.state());
         guard.onAutoUnlockDispatched();
         assertEquals(SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN,
-                guard.evaluateUnlock(false, true, true, false, 2_030_000L));
+                guard.evaluateUnlock(false, true, true, 2_030_000L));
     }
 
     @Test
@@ -59,11 +59,11 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
 
         // Multipath bounce 15s later (19:55:14, T = 115_000) is held in WAIT_POST_LOCK_STABILIZE instead of unlocking
         assertEquals(SeparateButtonLockGuard.UnlockGate.WAIT_POST_LOCK_STABILIZE,
-                guard.evaluateUnlock(true, false, true, false, 115_000L));
+                guard.evaluateUnlock(true, false, true, 115_000L));
 
         // Genuine return after 20s stabilization window (T = 120_500) unlocks cleanly
         assertEquals(SeparateButtonLockGuard.UnlockGate.ALLOW,
-                guard.evaluateUnlock(true, false, true, false, 120_500L));
+                guard.evaluateUnlock(true, false, true, 120_500L));
 
         // 2. Manual unlock immediately clears post-lock hold and latches UNLOCKED
         guard.onAutoLockDispatched(200_000L, true);
@@ -71,7 +71,7 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
         assertEquals(SeparateButtonLockGuard.State.UNLOCKED, guard.state());
         assertEquals(0L, guard.lastAutoLockDispatchedWallMs());
         assertEquals(SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN,
-                guard.evaluateUnlock(false, true, true, false, 205_000L));
+                guard.evaluateUnlock(false, true, true, 205_000L));
 
         // 3. Departure auto-lock rejected 2s later by official widget ("指令执行失败" at 19:55:51 / 19:57:22 / 20:03:29)
         // rolls state back to UNLOCKED and clears post-lock hold
@@ -82,10 +82,10 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
         assertEquals(0L, guard.lastAutoLockDispatchedWallMs());
         // Walking back to close the ajar door does not spam UNLOCK on an already-unlocked car
         assertEquals(SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED,
-                guard.evaluateUnlock(false, false, true, false, 308_000L));
+                guard.evaluateUnlock(false, false, true, 308_000L));
         // Leaving for >= 25s afterwards re-arms LOCKED via engineInferredLocked
         assertEquals(SeparateButtonLockGuard.UnlockGate.ALLOW,
-                guard.evaluateUnlock(true, false, true, false, 345_000L));
+                guard.evaluateUnlock(true, false, true, 345_000L));
 
         // 4. Official unlock failure rolls UNLOCKED back to LOCKED so retry/re-approach is not blocked
         guard.onAutoUnlockDispatched();
@@ -93,7 +93,7 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
         guard.onOfficialControlFailure(ControlDirection.UNLOCK);
         assertEquals(SeparateButtonLockGuard.State.LOCKED, guard.state());
         assertEquals(SeparateButtonLockGuard.UnlockGate.ALLOW,
-                guard.evaluateUnlock(false, false, true, false, 360_000L));
+                guard.evaluateUnlock(false, false, true, 360_000L));
     }
 
     @Test

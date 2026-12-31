@@ -58,7 +58,6 @@ final class VehicleProfileStore {
     private static final String NETWORK_SUPPRESSION_ENABLED = "bluetoothKey.networkSuppressionEnabled";
     private static final String NETWORK_SUPPRESSION_SSIDS = "bluetoothKey.networkSuppressionSsids";
     private static final String NETWORK_SUPPRESSION_MIN_DBM = "bluetoothKey.networkSuppressionMinDbm";
-    private static final String QUICK_RELOCK = "bluetoothKey.quickRelock";
 
     private enum KeyType { STRING, BOOLEAN, INT }
     private record PrefKey(String name, KeyType type) {}
@@ -70,8 +69,7 @@ final class VehicleProfileStore {
             new PrefKey(SMART_NETWORK, KeyType.BOOLEAN),
             new PrefKey(NETWORK_SUPPRESSION_ENABLED, KeyType.BOOLEAN),
             new PrefKey(NETWORK_SUPPRESSION_SSIDS, KeyType.STRING),
-            new PrefKey(NETWORK_SUPPRESSION_MIN_DBM, KeyType.INT),
-            new PrefKey(QUICK_RELOCK, KeyType.BOOLEAN));
+            new PrefKey(NETWORK_SUPPRESSION_MIN_DBM, KeyType.INT));
 
     private static final List<PrefKey> GALAXY_KEY_PREFS = List.of(
             new PrefKey("galaxyProximity.card", KeyType.INT),

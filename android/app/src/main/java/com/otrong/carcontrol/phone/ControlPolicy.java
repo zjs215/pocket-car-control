@@ -206,13 +206,13 @@ final class ControlPolicy {
                                          boolean anyWearableConfirmOn,
                                          boolean unnecessaryFgLaunch) {
         if (unnecessaryFgLaunch && anyWearableConfirmOn) {
-            return "车控已授权 · 当前开启了穿戴二次确认与非必需「允许跳转官方 App 执行」（锁屏需解锁手机），可在下方「授权确认」按需关闭或点「一键设为无感直控」";
+            return "车控已授权 · 当前开启了穿戴二次确认与非必需「允许跳转官方 App 执行」（锁屏需解锁手机），可在下方「授权确认」按需关闭";
         }
         if (unnecessaryFgLaunch) {
-            return "车控已授权 · 纯后台车型误开了「允许跳转官方 App 执行」（锁屏控车需解锁手机确认），可在下方「授权确认」关闭或点「一键设为无感直控」";
+            return "车控已授权 · 纯后台车型误开了「允许跳转官方 App 执行」（锁屏控车需解锁手机确认），可在下方「授权确认」关闭";
         }
         if (anyWearableConfirmOn) {
-            return "车控已授权 · 手表/手环点击默认需二次确认，可在下方「授权确认」按动作关闭或点「一键设为无感直控」";
+            return "车控已授权 · 手表/手环点击默认需二次确认，可在下方「授权确认」按动作关闭";
         }
         return externalControl
                 ? "车控已授权 · 已设为免二次确认无感直控"
@@ -231,7 +231,7 @@ final class ControlPolicy {
     }
 
     static String confirmationDialogTopHint() {
-        return "手表/手环点击默认需二次确认防误触（寻车默认直发），米家语音默认直控，NFC 碰一碰与外部自动化默认仅高风险动作需确认；可按动作与通道独立开关，或点击下方「一键设为无感直控」免除弹框。";
+        return "手表/手环点击默认需二次确认防误触（寻车默认直发），米家语音默认直控，NFC 碰一碰与外部自动化默认仅高风险动作需确认；下方可按动作与通道独立开关。";
     }
 
     static String compactConfirmationTopHint() {
@@ -261,10 +261,10 @@ final class ControlPolicy {
 
     static String enableControlDialogIntro(BrandConfig brand) {
         if (brand != null && brand.ownerButtons != null) {
-            return "请确认官方小组件当前绑定车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭或一键设为无感直控。";
+            return "请确认官方小组件当前绑定车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭。";
         }
         if (brand != null && brand.controls != null) {
-            return "请确认官方小组件选中目标车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭或一键设为无感直控"
+            return "请确认官方小组件选中目标车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭"
                     + (brand.controls.isIconButtons() ? "。" : "，授权驾驶可能启动车辆。");
         }
         String brandName = brand == null ? "官方" : brand.name;

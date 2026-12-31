@@ -56,6 +56,12 @@ final class TripPolicy {
 
     static String shizukuSummary(boolean jumpEnabled, boolean quietEnabled,
                                  NetworkMode mode, boolean idleEnabled, boolean freezeEnabled) {
+        return shizukuSummary(jumpEnabled, quietEnabled, mode, idleEnabled, freezeEnabled, false);
+    }
+
+    static String shizukuSummary(boolean jumpEnabled, boolean quietEnabled,
+                                 NetworkMode mode, boolean idleEnabled, boolean freezeEnabled,
+                                 boolean blindVolumeEnabled) {
         List<String> active = new ArrayList<>();
         if (jumpEnabled) active.add("锁屏接力");
         if (jumpEnabled && quietEnabled) active.add("亮屏无打扰");
@@ -63,6 +69,7 @@ final class TripPolicy {
         else if (mode == NetworkMode.STRONG) active.add("强力弱网切换");
         if (idleEnabled) active.add("10 秒省电豁免");
         if (freezeEnabled) active.add("控后自动冻结");
+        if (blindVolumeEnabled) active.add("熄屏音量键盲操");
         if (active.isEmpty()) {
             return "锁屏/亮屏无打扰接力、弱网移动数据优先与省电豁免 · 未启用";
         }

@@ -23,19 +23,19 @@ public final class WearConfirmAuthHintsTest {
         assertTrue(ControlPolicy.shouldExpandArmedControlHint(true, true, false, false, false));
         String wearConfirmHint = ControlPolicy.armedControlStatusHint(true, true, false);
         assertTrue(wearConfirmHint.contains("授权确认"));
-        assertTrue(wearConfirmHint.contains("一键设为无感直控"));
+        assertFalse(wearConfirmHint.contains("一键设为无感直控"));
 
         // When armed with pure-background brand accidentally enabling foregroundLaunch, status expands
         assertTrue(ControlPolicy.shouldExpandArmedControlHint(true, false, true, false, false));
         String fgLaunchHint = ControlPolicy.armedControlStatusHint(true, false, true);
         assertTrue(fgLaunchHint.contains("允许跳转官方 App 执行"));
         assertTrue(fgLaunchHint.contains("授权确认"));
-        assertTrue(fgLaunchHint.contains("一键设为无感直控"));
+        assertFalse(fgLaunchHint.contains("一键设为无感直控"));
 
         // Both active simultaneously mentions both
         String combinedHint = ControlPolicy.armedControlStatusHint(true, true, true);
         assertTrue(combinedHint.contains("允许跳转官方 App 执行"));
-        assertTrue(combinedHint.contains("一键设为无感直控"));
+        assertFalse(combinedHint.contains("一键设为无感直控"));
 
         // Once all set to seamless direct control & no pending confirmations, card collapses cleanly
         assertFalse(ControlPolicy.shouldExpandArmedControlHint(true, false, false, false, false));
@@ -52,7 +52,7 @@ public final class WearConfirmAuthHintsTest {
         String topHint = ControlPolicy.confirmationDialogTopHint();
         assertTrue(topHint.contains("默认需二次确认"));
         assertTrue(topHint.contains("米家语音默认直控"));
-        assertTrue(topHint.contains("一键设为无感直控"));
+        assertFalse(topHint.contains("一键设为无感直控"));
 
         String wearDialogHint = ControlPolicy.wearTriggerModeHint(false);
         assertTrue(wearDialogHint.contains("手表/手环默认二次确认"));

@@ -150,7 +150,7 @@ public final class ShizukuVolumeKeyControllerTest {
     }
 
     @Test
-    public void tripleActionCycleAndSubtitleHelperWorkCleanly() {
+    public void tripleActionReadinessAndSettingsSubtitleHelpersWorkCleanly() {
         assertEquals(ShizukuVolumeKeyController.TripleAction.TRUNK,
                 ShizukuVolumeKeyController.TripleAction.LOCK.next());
         assertEquals(ShizukuVolumeKeyController.TripleAction.NONE,
@@ -158,14 +158,45 @@ public final class ShizukuVolumeKeyControllerTest {
         assertEquals(ShizukuVolumeKeyController.TripleAction.LOCK,
                 ShizukuVolumeKeyController.TripleAction.NONE.next());
 
-        assertEquals("均衡测距",
-                ShizukuVolumeKeyController.appendPreferencesSummaryIfEnabled("均衡测距", false));
-        assertEquals("均衡测距 · 熄屏音量键盲操",
-                ShizukuVolumeKeyController.appendPreferencesSummaryIfEnabled("均衡测距", true));
+        assertEquals("闭锁车辆", ShizukuVolumeKeyController.TripleAction.LOCK.shortPillLabel);
+        assertEquals("开启后备箱", ShizukuVolumeKeyController.TripleAction.TRUNK.shortPillLabel);
+        assertEquals("停用三击", ShizukuVolumeKeyController.TripleAction.NONE.shortPillLabel);
+
+        // Readiness progression
+        assertEquals(ShizukuVolumeKeyController.ReadinessState.SHIZUKU_NOT_RUNNING,
+                ShizukuVolumeKeyController.resolveReadinessState(false, false, true, true));
+        assertEquals(ShizukuVolumeKeyController.ReadinessState.SHIZUKU_PERMISSION_NEEDED,
+                ShizukuVolumeKeyController.resolveReadinessState(true, false, true, true));
+        assertEquals(ShizukuVolumeKeyController.ReadinessState.CONTROL_NOT_ARMED,
+                ShizukuVolumeKeyController.resolveReadinessState(true, true, false, true));
+        assertEquals(ShizukuVolumeKeyController.ReadinessState.KEY_MONITORING_OFF,
+                ShizukuVolumeKeyController.resolveReadinessState(true, true, true, false));
+        assertEquals(ShizukuVolumeKeyController.ReadinessState.READY,
+                ShizukuVolumeKeyController.resolveReadinessState(true, true, true, true));
+
+        // Row subtitle variations
+        assertEquals("未开启 · 需授权 Shizuku，近场熄屏按音量下键控车",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        false, false, true, ShizukuVolumeKeyController.TripleAction.LOCK));
+        assertEquals("已就绪 · 熄屏近场 双击解锁 / 三击锁车",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, true, ShizukuVolumeKeyController.TripleAction.LOCK));
+        assertEquals("已就绪 · 熄屏近场 双击解锁 / 三击开后备箱",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, true, ShizukuVolumeKeyController.TripleAction.TRUNK));
+        assertEquals("已就绪 · 熄屏近场 仅双击解锁（三击已停用）",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, true, ShizukuVolumeKeyController.TripleAction.NONE));
+        assertEquals("已开启（待开无感钥匙监测） · 双击解锁 / 三击锁车",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, false, ShizukuVolumeKeyController.TripleAction.LOCK));
+
+        assertEquals("已启用：熄屏音量键盲操",
+                TripPolicy.shizukuSummary(false, false, TripPolicy.NetworkMode.OFF, false, false, true));
     }
 
     @Test
-    public void sourceGuardsVerifyZeroEviocgrabZeroUinputAndRuntimeIntegration() throws Exception {
+    public void sourceGuardsVerifyVisualGestureSettingsDualEntriesAndRemovedButtons() throws Exception {
         Path phoneDir = locatePhoneSourceDir();
         String svcSrc = new String(
                 Files.readAllBytes(phoneDir.resolve("VolumeKeyMonitorService.java")),
@@ -176,6 +207,18 @@ public final class ShizukuVolumeKeyControllerTest {
         String dialogSrc = new String(
                 Files.readAllBytes(phoneDir.resolve("GalaxyUnlockProfileDialogs.java")),
                 StandardCharsets.UTF_8);
+        String volDialogSrc = new String(
+                Files.readAllBytes(phoneDir.resolve("ShizukuVolumeKeySettingsDialog.java")),
+                StandardCharsets.UTF_8);
+        String keyPanelSrc = new String(
+                Files.readAllBytes(phoneDir.resolve("BluetoothKeyPanelController.java")),
+                StandardCharsets.UTF_8);
+        String tripSettingsSrc = new String(
+                Files.readAllBytes(phoneDir.resolve("TripSettings.java")),
+                StandardCharsets.UTF_8);
+        String mainSrc = new String(
+                Files.readAllBytes(phoneDir.resolve("MainActivity.java")),
+                StandardCharsets.UTF_8);
 
         // Must never grab input device or inject virtual keys
         assertFalse(svcSrc.contains("EVIOCGRAB"));
@@ -184,7 +227,19 @@ public final class ShizukuVolumeKeyControllerTest {
 
         assertTrue(runtimeSrc.contains("ShizukuVolumeKeyController.onRuntimeStarted("));
         assertTrue(runtimeSrc.contains("ShizukuVolumeKeyController.onNearBleSample("));
-        assertTrue(dialogSrc.contains("揣兜熄屏音量下键盲操"));
+
+        // Visual gesture mapping card & dual direct entries (无感钥匙 card + Shizuku 增强 + 测距与反馈)
+        assertTrue(volDialogSrc.contains("揣兜熄屏音量下键盲操"));
+        assertTrue(volDialogSrc.contains("连按 2 下「音量－」"));
+        assertTrue(volDialogSrc.contains("连按 3 下「音量－」"));
+        assertTrue(keyPanelSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));
+        assertTrue(tripSettingsSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));
+        assertTrue(dialogSrc.contains("ShizukuVolumeKeySettingsDialog.populateInteractiveBody("));
+
+        // Verify removed UI controls ("一键设为无感直控" & "短离车快速回解") are absent
+        assertFalse(mainSrc.contains("一键设为无感直控"));
+        assertFalse(mainSrc.contains("一键无感直控"));
+        assertFalse(dialogSrc.contains("短离车快速回解"));
     }
 
     private static byte[] buildInputEventFrame(boolean is64Bit, int type, int code, int value) {
