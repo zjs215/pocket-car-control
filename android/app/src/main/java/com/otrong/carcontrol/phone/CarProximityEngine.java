@@ -719,6 +719,30 @@ final class CarProximityEngine {
         return unlockPolicy.unlockedThisVisit();
     }
 
+    boolean hasUnlockActivityThisVisit() {
+        return unlockPathChosenThisApproach() || unlockedThisVisit() || unlockConsumedForVisit;
+    }
+
+    /**
+     * Records an automatic RSSI-departure LOCK outcome.
+     *
+     * <p>Latches the visit and suppresses pocket/late-connection unlock when a lock command was
+     * actually dispatched, an unlock/wake occurred during this visit, or an in-cabin car-audio
+     * departure was pending. When the official card merely reports {@code satisfied} ("卡片当前已锁")
+     * during an approach where no unlock or cabin visit ever occurred, marks {@code inferredLocked}
+     * without latching {@code unlockConsumedForVisit} or {@code pocketSuppressed}.
+     */
+    boolean recordAutoLockOutcome(boolean delivered, boolean carAudioDeparturePending, long nowElapsedMs) {
+        if (delivered || carAudioDeparturePending || hasUnlockActivityThisVisit()) {
+            suppressPocketVisit(nowElapsedMs);
+            onLocalLockTriggered();
+            return true;
+        }
+        inferredLocked = true;
+        recordTransition("ENGINE", "ALREADY_LOCKED", "inferredLocked=true, keep_approach_armed");
+        return false;
+    }
+
     boolean tryRelockRecovery(boolean confirmedLocked, long lockObservedWallMs, long unlockDispatchedWallMs,
                               long wallNow, long nowElapsedMs) {
         if (unlockPolicy.tryRelockRecovery(confirmedLocked, lockObservedWallMs, unlockDispatchedWallMs,
