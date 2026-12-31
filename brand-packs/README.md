@@ -63,6 +63,7 @@
 - [林肯之道 v1](lincoln-v1.brandpack)
 - [奔达 v1](benda-v1.brandpack)（两轮燃油摩托 · 需跳官方App执行）
 - [FREELANDER神行者 v1](freelander-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [新大洲本田 v1](sundirohonda-v1.brandpack)（两轮燃油摩托/电动车 · 后台静默直控）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -462,3 +463,9 @@
 - 对应官方 App：`FREELANDER神行者` `1.3.1`（`versionCode=1111241028`，`com.chery.app.fr`，开发者与运营主体：奇瑞捷豹路虎汽车销售有限公司，备案号 `苏ICP备2026001256号-3A`），签名证书 SHA-256：`056bef899675929db084771e5938d3ec878fd77afbb937016b6bb5b7ffa02d2f`。
 - 目标组件：`com.chery.ldk.plugin.widget.view.WidgetProviderM`（4×2 快捷车控布局 `widget_layout_m`，兼容 4×4 `widget_layout_l`；请勿绑定无控车按钮的 2×2 `WidgetProviderS` / `widget_layout_s`）。
 - 试装适配（`minPhoneVersionCode: 203`，基于奇瑞 LDK 组件架构与真机快照 `FB-261229-24FR` 实证 `redirectedToOfficialApp: true` 标记 `foregroundLaunch: true`）：支持车型名称（`car_name`）、综合续航（`car_number` + `car_unit`）、插混/纯电/燃油车型的油电分项续航与双进度条百分比（`car_oil` + `progress_oil`、`car_electric` + `progress_electric`）、充电状态（`charging`）、锁态告警（`car_warning`）、实车图（`iv_car`）及更新时间（`car_time` / `ll_update`）同步，未登录/未绑车层（`ll_nocar`）可见时自动拦截。底部四自定义槽位 `icon_buttons`（`car_action1..4` + `car_pb1..4`，前缀 `ctl_`，并内置真机快照 `digest16` 渲染指纹兜底）支持车锁（`ctl_lock_off` 闭锁态点击解锁 / `ctl_lock_on` 开锁态点击上锁）、空调、后备箱/尾门、前备箱、车窗与寻车六项车控，接入米家语音（`FREELANDER_EXTERNAL` 共 14 条指令）、OPPO 小布确认页与系统快捷磁贴。
+
+## 新大洲本田 v1（`sundirohonda-v1.brandpack`，两轮燃油摩托与电动车）
+
+- 对应官方 App：`新大洲本田` `2.0.1`（`versionCode=26122901`，兼容 `2.0.0` `26122701`+，`com.sundirohonda.app`，开发者与运营主体：新大洲本田摩托有限公司，备案号 `沪ICP备08017521号-5A`），签名证书 SHA-256：`9f5518da973cf1bf3d333afcc051884f985ee1a6ed490e0fa3b4372d3c33de75`。
+- 目标组件：`com.sundirohonda.app.widget.VehicleWidgetProviderMedium`（推荐 4×2 车控布局 `widget_vehicle_medium`，同时兼容 2×2 `widget_vehicle_small` 及未登录/未绑车空状态层 `widget_vehicle_medium_empty` / `widget_vehicle_small_empty`）。
+- 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 263`，官方 APK `classes3.dex` 核实控车按钮通过 `PendingIntent.getBroadcast` 触发 `VehicleWidgetActionReceiver` + OkHttp 后台接口执行且 `K5BH` / `LBAG` / `GT3G` 真机快照确认 `redirectedToOfficialApp: false`，保持 `foregroundLaunch: false` 后台静默直控）：支持同包油电双动力车况识别（`dualPowertrain: true`：燃油踏板/跨骑按 `tv_fuel_val` + `tv_fuel_total` 分数油格如 `2` + `/6` 精确折算油量百分比并在 `-/-` 无效态拒绝伪造读数；电动车型同步 `tv_mileage_val` 续航里程及充电态 `tv_charging_percent` + `tv_charging_text`）、车型昵称（`tv_vehicle_name`）、实车图（`iv_vehicle_image`）及多格式更新时间（`tv_update_time`，完整兼容当日 `更新于 HH:mm`、跨天 `更新于 M月d日` 与长期停放 `<N>天未点火`，并自动识别控车后 5 秒橙色瞬态回执与 Vivo `执行中…` 加载态）；显式剔除 `tv_location_text` 街道定位地址与 `btn_action_nav`「投屏」纯跳页入口以严守隐私与动作边界。底部车控槽位支持电源/电门锁（`power_on` -> `ENGINE`「电源」：`解锁` -> `确认解锁` 3 秒窗口内按 `450ms..2400ms` 方向级自动二次点按确认，`上锁` 单次直发）、设防撤防（`lock` -> `LOCK`「车锁」：`撤防` 已设防待解防 / `设防` 未设防待设防，油摩隐藏该槽时自动收敛）与寻车鸣笛（`find` -> `FIND`「寻车」），接入米家语音（`SUNDIROHONDA_EXTERNAL`）与系统快捷磁贴。

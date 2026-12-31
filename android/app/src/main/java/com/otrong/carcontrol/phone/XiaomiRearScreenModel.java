@@ -710,7 +710,7 @@ final class XiaomiRearScreenModel {
                 if (bar == null || !bar.hasPercent()) continue;
                 if (!bar.fuel() && elecPct == null) {
                     elecPct = sanitizePercent(bar.percent());
-                } else if (bar.fuel() && !twoWheel && fuelPct == null) {
+                } else if (bar.fuel() && fuelPct == null) {
                     fuelPct = sanitizePercent(bar.percent());
                 }
             }

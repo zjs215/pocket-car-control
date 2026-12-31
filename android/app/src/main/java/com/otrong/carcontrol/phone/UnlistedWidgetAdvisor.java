@@ -103,7 +103,7 @@ final class UnlistedWidgetAdvisor {
             "car", "cars", "carwidget", "caranywhere", "auto", "vehicle", "motor", "moto",
             "iov", "tsp", "telematics", "onstar", "shanghaionstar", "bmw", "audi", "audisuper",
             "volkswagen", "vw", "dsso", "dssomobile", "unyx", "toyota", "fawtoyota",
-            "honda", "hondaiov", "sundiro", "nissan", "nissaniov", "ford", "lincoln",
+            "honda", "hondaiov", "sundiro", "sundirohonda", "nissan", "nissaniov", "ford", "lincoln",
             "hyundai", "bluelink", "kia", "uvo", "mazda", "subaru", "peugeot", "citroen",
             "porsche", "lexus", "jaguar", "landrover", "lotus", "polestar", "smart",
             "rox", "roxmotor", "aito", "seres", "changan", "chery", "geely", "zeekr",

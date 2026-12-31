@@ -1,0 +1,110 @@
+{
+  "schema": 2,
+  "id": "SUNDIROHONDA",
+  "name": "新大洲本田",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 267,
+  "officialVersionName": "2.0.1",
+  "packageName": "com.sundirohonda.app",
+  "provider": "com.sundirohonda.app.widget.VehicleWidgetProviderMedium",
+  "officialVersion": 26122901,
+  "certificate": "9f5518da973cf1bf3d333afcc051884f985ee1a6ed490e0fa3b4372d3c33de75",
+  "layout": "widget_vehicle_medium",
+  "icon": {
+    "path": "sundirohonda/v1/icon.webp",
+    "sha256": "378cd0fddab16d870bd9051040e69e9368ca4f81f1d18fc63b36c4b74c81334a"
+  },
+  "changeNotes": "新增新大洲本田 2.0.1 4x2/2x2 桌面车控小组件（两轮燃油摩托与电动车官方 App，兼容 2.0.0+，后台静默直控）：支持油摩格数油表折算、电摩续航与充电百分比、车型图及跨天日期/未点火天数同步，支持电源解闭锁（解锁自动二次确认）、设防撤防与寻车鸣笛。",
+  "fields": {
+    "dualPowertrain": true,
+    "vehicleName": "tv_vehicle_name",
+    "vehicleImage": "iv_vehicle_image",
+    "login": "btn_empty_action",
+    "electric": "tv_mileage_val",
+    "battery": "tv_charging_percent",
+    "fuelPercent": "tv_fuel_val",
+    "fuelTotal": "tv_fuel_total",
+    "motion": "tv_charging_text",
+    "time": "tv_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": false,
+    "vehicleContainer": "widget_root",
+    "alternateLayout": [
+      "widget_vehicle_small",
+      "widget_vehicle_medium_empty",
+      "widget_vehicle_small_empty"
+    ],
+    "refresh": "tv_update_time",
+    "iconPrefix": "widget_ic_",
+    "timePrecision": "minute",
+    "doubleTapConfirm": {
+      "actions": [
+        "power_on:open"
+      ],
+      "minDelayMs": 450,
+      "timeoutMs": 2400
+    },
+    "slots": [
+      {
+        "container": "btn_action_unlock",
+        "icon": "iv_unlock_icon",
+        "progress": "iv_unlock_loading",
+        "label": "tv_unlock_text"
+      },
+      {
+        "container": "btn_action_fortify",
+        "icon": "iv_fortify_icon",
+        "progress": "iv_fortify_loading",
+        "label": "tv_fortify_text"
+      },
+      {
+        "container": "btn_action_find",
+        "icon": "iv_find_icon",
+        "progress": "iv_find_loading",
+        "label": "tv_find_text"
+      },
+      {
+        "container": "fl_action_btn",
+        "icon": "iv_action_icon",
+        "progress": "iv_action_loading",
+        "label": "tv_action_text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "power_on",
+        "label": "电源",
+        "openLabels": [
+          "解锁",
+          "确认解锁"
+        ],
+        "closeLabels": [
+          "上锁"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlockLabels": [
+          "撤防"
+        ],
+        "lockLabels": [
+          "设防"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find"
+        ],
+        "tapLabels": [
+          "寻车"
+        ]
+      }
+    ]
+  }
+}

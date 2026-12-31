@@ -288,7 +288,7 @@ final class VehicleGarageController {
                     && liveActiveReading != null && liveActiveReading.updatedAt() > 0L)
                     ? liveActiveReading
                     : (cachedReadingLookup != null ? cachedReadingLookup.apply(v.vehicleId()) : VehicleStatus.EMPTY);
-            String telemetry = formatTelemetryLine(st, v.vehicleType(), b.isPureFuelTwoWheel());
+            String telemetry = formatTelemetryLine(st, v.vehicleType(), b.usesFuelTwoWheelPresentation(st));
             VehicleIdentityAnchor.ProtectionDescriptor prot = protectionLookup != null
                     ? protectionLookup.apply(v)
                     : VehicleIdentityAnchor.describeProtection(
