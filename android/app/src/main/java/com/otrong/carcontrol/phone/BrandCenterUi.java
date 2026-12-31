@@ -155,6 +155,7 @@ final class BrandCenterUi {
     private final ExecutorService previewExecutor = Executors.newFixedThreadPool(2);
     private final ExecutorService closeExecutor = Executors.newSingleThreadExecutor();
     private final Set<String> previewInFlight = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final List<PendingPreviewSlot> pendingPreviewSlots = new ArrayList<>();
     private final Set<String> expandedFeatures = new HashSet<>();
     private final Set<String> collapsedGroups = new HashSet<>();
     private final BrandResourceCenter.TaskTracker tracker = new BrandResourceCenter.TaskTracker();
@@ -219,7 +220,10 @@ final class BrandCenterUi {
         pageScroll.setFillViewport(true);
         pageScroll.setVerticalScrollBarEnabled(false);
         pageScroll.setClipToPadding(false);
-        pageScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncHeaderScroll());
+        pageScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            syncHeaderScroll();
+            dispatchVisiblePreviewLogos();
+        });
         pageBody = column();
         pageBody.setPadding(horizontal, dp(122), horizontal, dp(28));
         pageScroll.addView(pageBody, new ScrollView.LayoutParams(
@@ -822,6 +826,7 @@ final class BrandCenterUi {
     private void render() {
         if (!pageOpen) return;
         updateHeaderBar();
+        pendingPreviewSlots.clear();
         pageBody.removeAllViews();
 
         List<BrandConfig> installedExternal = new ArrayList<>();
@@ -877,6 +882,9 @@ final class BrandCenterUi {
         addActiveTaskOrNoticeBanner();
         addGroupedDirectorySections(directory, filteredCatalog);
         addLocalImportCard();
+        if (!pendingPreviewSlots.isEmpty()) {
+            pageScroll.post(this::dispatchVisiblePreviewLogos);
+        }
     }
 
     private static int countExternalUnion(List<BrandCatalog.Entry> catalogEntries, List<BrandConfig> installedExternal) {
@@ -1801,6 +1809,8 @@ final class BrandCenterUi {
         add(pageBody, probeCard, 8);
     }
 
+    private record PendingPreviewSlot(BrandCatalog.Entry entry, ImageView targetView, String rowIconTag) {}
+
     private Drawable resolveOnlineRowIcon(BrandCatalog.Entry entry, BrandConfig installed,
                                           File verifiedInstalledIcon, ImageView targetView, String rowIconTag) {
         if (verifiedInstalledIcon != null) {
@@ -1812,12 +1822,61 @@ final class BrandCenterUi {
             Drawable drawable = decodeIconFile(cachedPreview);
             if (drawable != null) return drawable;
         }
-        if (snapshot != null && snapshot.online()) {
-            requestPreviewLogo(entry, targetView, rowIconTag);
-        }
         String pkg = installed != null ? installed.packageName : entry.androidPackage();
         Drawable fallback = officialIcon(pkg);
-        return fallback != null ? fallback : letterIcon(entry.name());
+        if (fallback != null) {
+            // Native official App is already installed on device; display its local icon with zero network traffic.
+            return fallback;
+        }
+        if (snapshot != null && snapshot.online()) {
+            pendingPreviewSlots.add(new PendingPreviewSlot(entry, targetView, rowIconTag));
+        }
+        return letterIcon(entry.name());
+    }
+
+    private void dispatchVisiblePreviewLogos() {
+        if (!pageOpen || pendingPreviewSlots.isEmpty()) return;
+        int viewportHeight = pageScroll.getHeight();
+        if (viewportHeight <= 0) {
+            // Layout not measured yet: cap initial batch to first 6 visible slots and wait for scroll/layout.
+            int cap = Math.min(6, pendingPreviewSlots.size());
+            for (int i = 0; i < cap; i++) {
+                PendingPreviewSlot slot = pendingPreviewSlots.remove(0);
+                requestPreviewLogo(slot.entry(), slot.targetView(), slot.rowIconTag());
+            }
+            return;
+        }
+        int scrollY = pageScroll.getScrollY();
+        int prefetchMargin = dp(240);
+        int visibleTop = scrollY - prefetchMargin;
+        int visibleBottom = scrollY + viewportHeight + prefetchMargin;
+        for (int i = 0; i < pendingPreviewSlots.size(); ) {
+            PendingPreviewSlot slot = pendingPreviewSlots.get(i);
+            ImageView view = slot.targetView();
+            if (!view.isAttachedToWindow()) {
+                pendingPreviewSlots.remove(i);
+                continue;
+            }
+            int topInScroll = computeTopRelativeToScroll(view);
+            int bottomInScroll = topInScroll + Math.max(dp(44), view.getHeight());
+            if (bottomInScroll >= visibleTop && topInScroll <= visibleBottom) {
+                pendingPreviewSlots.remove(i);
+                requestPreviewLogo(slot.entry(), view, slot.rowIconTag());
+            } else {
+                i++;
+            }
+        }
+    }
+
+    private int computeTopRelativeToScroll(View view) {
+        int y = 0;
+        View cur = view;
+        while (cur != null && cur != pageScroll) {
+            y += cur.getTop();
+            if (!(cur.getParent() instanceof View parent)) break;
+            cur = parent;
+        }
+        return y;
     }
 
     private void requestPreviewLogo(BrandCatalog.Entry entry, ImageView targetView, String rowIconTag) {

@@ -23,9 +23,9 @@ import java.util.Locale;
 final class BrandIcons {
     static final int MAX_BYTES = 128 * 1024;
     static final int MAX_DIMENSION = 512;
-    static final long PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000L;
-    static final int PREVIEW_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
-    static final int PREVIEW_MAX_ENTRIES = 48;
+    static final long PREVIEW_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000L;
+    static final int PREVIEW_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+    static final int PREVIEW_MAX_ENTRIES = 160;
     private static final Object PREVIEW_LOCK = new Object();
     private static final int MAX_MEMORY_BITMAPS = 12;
     private static final Object MEMORY_BITMAP_LOCK = new Object();
@@ -45,6 +45,7 @@ final class BrandIcons {
     }
 
     record ImageInfo(String mimeType, int width, int height) {}
+    record VerifiedPreviewBundle(byte[] envelope, byte[] iconBytes) {}
 
     private BrandIcons() {}
 
@@ -149,7 +150,7 @@ final class BrandIcons {
         return new ImageInfo("image/webp", width, height);
     }
 
-    private static File installedRoot(Context context) {
+    static File installedRoot(Context context) {
         return new File(context.getFilesDir(), "brand-icons");
     }
 
@@ -249,6 +250,49 @@ final class BrandIcons {
 
     static File verifiedPreviewCached(Context context, BrandCatalog.Entry entry) {
         return verifiedPreviewCached(previewRoot(context), entry, System.currentTimeMillis(), BrandIcons::inspect);
+    }
+
+    static VerifiedPreviewBundle readVerifiedPreviewBundle(File previewDir, BrandCatalog.Entry entry,
+                                                           long nowMs, ImageVerifier verifier) {
+        if (previewDir == null || entry == null || !previewDir.isDirectory()) return null;
+        String prefix = previewPrefix(entry);
+        if (prefix == null) return null;
+        synchronized (PREVIEW_LOCK) {
+            File packFile = new File(previewDir, prefix + ".brandpack");
+            if (!packFile.isFile() || packFile.length() == 0 || packFile.length() > BrandPackStore.MAX_BYTES) {
+                return null;
+            }
+            if (isPreviewExpired(packFile, nowMs)) {
+                deletePreviewEntry(previewDir, prefix);
+                return null;
+            }
+            try {
+                byte[] envelope = Files.readAllBytes(packFile.toPath());
+                BrandResourceCenter.PreviewPack preview = BrandResourceCenter.verifyPreviewPack(envelope, entry);
+                String ext = extension(preview.icon().path());
+                if (ext.isEmpty()) return null;
+                File iconFile = new File(previewDir, prefix + "-" + preview.icon().sha256() + "." + ext);
+                if (!iconFile.isFile() || iconFile.length() == 0 || iconFile.length() > MAX_BYTES) return null;
+                if (isPreviewExpired(iconFile, nowMs)) {
+                    deletePreviewEntry(previewDir, prefix);
+                    return null;
+                }
+                byte[] iconBytes = Files.readAllBytes(iconFile.toPath());
+                if (!sha256(iconBytes).equals(preview.icon().sha256())) {
+                    iconFile.delete();
+                    return null;
+                }
+                ImageInfo info = verifier.verify(iconBytes);
+                if (!ext.equals(extension(info.mimeType()))) {
+                    iconFile.delete();
+                    return null;
+                }
+                return new VerifiedPreviewBundle(envelope, iconBytes);
+            } catch (IOException invalid) {
+                deletePreviewEntry(previewDir, prefix);
+                return null;
+            }
+        }
     }
 
     static File verifiedPreviewCached(File previewDir, BrandCatalog.Entry entry, long nowMs, ImageVerifier verifier) {

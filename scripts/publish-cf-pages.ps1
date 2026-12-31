@@ -10,6 +10,8 @@
     [string[]]$PreviewTags = @(),
     [string]$InstallerPreviewTag = '',
     [bool]$PreviewActive = $true,
+    [string]$OcrSourceDir = '',
+    [switch]$RequireOcr,
     [int64]$MaxAssetBytes = 25690112 # 24.5 MiB (safety margin under Cloudflare Pages 25 MiB limit)
 )
 
@@ -583,6 +585,118 @@ $installerPreviewPayload = [ordered]@{
 [IO.File]::WriteAllText((Join-Path $installerManifestDir 'preview.json'),
     ($installerPreviewPayload | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
 
+# --- Offline Parking OCR Engine Mirror (car.otrong.com/ocr/latest.json + .ocrpack) ---
+$resolvedOcrDir = $OcrSourceDir
+if ([string]::IsNullOrWhiteSpace($resolvedOcrDir)) {
+    foreach ($candidateOcrDir in @(
+        (Join-Path $ArtifactsDir 'ocr'),
+        (Join-Path (Split-Path -Parent $project) 'pocket-car-control-website\public\ocr')
+    )) {
+        if (Test-Path -LiteralPath (Join-Path $candidateOcrDir 'latest.json') -PathType Leaf) {
+            $resolvedOcrDir = $candidateOcrDir
+            break
+        }
+    }
+}
+
+$ocrMirroredCount = 0
+if (![string]::IsNullOrWhiteSpace($resolvedOcrDir) -and (Test-Path -LiteralPath (Join-Path $resolvedOcrDir 'latest.json') -PathType Leaf)) {
+    $ocrRawManifest = Get-Content -LiteralPath (Join-Path $resolvedOcrDir 'latest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([int]$ocrRawManifest.schema -ne 1) {
+        throw "Invalid OCR manifest schema in $resolvedOcrDir/latest.json: $($ocrRawManifest.schema)"
+    }
+    $ocrPackages = if ($null -ne $ocrRawManifest.packages) { @($ocrRawManifest.packages) } else { @($ocrRawManifest) }
+    if ($ocrPackages.Count -lt 1 -or $ocrPackages.Count -gt 16) {
+        throw "Invalid OCR package count in $resolvedOcrDir/latest.json: $($ocrPackages.Count)"
+    }
+    $ocrOutRoot = Join-Path $OutputDir 'ocr'
+    New-Item -ItemType Directory -Path $ocrOutRoot -Force | Out-Null
+    $mirroredOcrItems = @()
+    foreach ($ocrPkg in $ocrPackages) {
+        $ocrEngineId = [string]$ocrPkg.engineId
+        $ocrVersion = [string]$ocrPkg.version
+        $ocrAbi = [string]$ocrPkg.abi
+        $ocrMinPhone = [int]$ocrPkg.minPhoneVersionCode
+        $ocrExpectedSize = [int64]$ocrPkg.size
+        $ocrExpectedSha = ([string]$ocrPkg.sha256).Trim().ToLowerInvariant()
+        $ocrEntryClass = [string]$ocrPkg.entryClass
+        if ($ocrEngineId -notmatch '^[a-z0-9][a-z0-9._-]{1,31}$') { throw "Invalid OCR engineId: $ocrEngineId" }
+        if ($ocrVersion -notmatch '^\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw "Invalid OCR version: $ocrVersion" }
+        if ($ocrAbi -ne 'arm64-v8a') { throw "Unsupported OCR ABI: $ocrAbi" }
+        if ($ocrMinPhone -lt 1) { throw "Invalid OCR minPhoneVersionCode: $ocrMinPhone" }
+        if ($ocrExpectedSha -notmatch '^[0-9a-f]{64}$') { throw "Invalid OCR sha256: $ocrExpectedSha" }
+        if ($ocrEntryClass -ne 'com.otrong.carcontrol.ocr.OcrPackEntry') { throw "Unexpected OCR entryClass: $ocrEntryClass" }
+
+        $ocrPackName = "parking-ocr-$ocrAbi.ocrpack"
+        $nestedOcrFile = Join-Path (Join-Path $resolvedOcrDir "v$ocrVersion") $ocrPackName
+        $flatOcrFile = Join-Path $resolvedOcrDir $ocrPackName
+        $ocrSrcFile = if (Test-Path -LiteralPath $nestedOcrFile -PathType Leaf) {
+            Get-Item -LiteralPath $nestedOcrFile
+        } elseif (Test-Path -LiteralPath $flatOcrFile -PathType Leaf) {
+            Get-Item -LiteralPath $flatOcrFile
+        } else {
+            throw "Missing OCR pack binary for v$ocrVersion ($ocrPackName) under $resolvedOcrDir"
+        }
+
+        if ([int64]$ocrSrcFile.Length -le 0 -or [int64]$ocrSrcFile.Length -gt $MaxAssetBytes) {
+            throw "OCR pack $($ocrSrcFile.FullName) exceeds Cloudflare Pages size limit ($($ocrSrcFile.Length) > $MaxAssetBytes)."
+        }
+        if ([int64]$ocrSrcFile.Length -ne $ocrExpectedSize) {
+            throw "OCR pack size mismatch for $ocrPackName: expected $ocrExpectedSize, got $($ocrSrcFile.Length)."
+        }
+        $ocrMagic = New-Object byte[] 4
+        $ocrStream = [IO.File]::OpenRead($ocrSrcFile.FullName)
+        try {
+            if ($ocrStream.Read($ocrMagic, 0, 4) -ne 4 -or
+                $ocrMagic[0] -ne 0x50 -or $ocrMagic[1] -ne 0x4B -or $ocrMagic[2] -ne 0x03 -or $ocrMagic[3] -ne 0x04) {
+                throw "OCR pack $ocrPackName is not a valid ZIP archive."
+            }
+        } finally {
+            $ocrStream.Dispose()
+        }
+        $ocrActualSha = (Get-FileHash -LiteralPath $ocrSrcFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ocrActualSha -ne $ocrExpectedSha) {
+            throw "OCR pack SHA-256 mismatch for $ocrPackName: expected $ocrExpectedSha, got $ocrActualSha."
+        }
+
+        $ocrVerDir = Join-Path $ocrOutRoot "v$ocrVersion"
+        New-Item -ItemType Directory -Path $ocrVerDir -Force | Out-Null
+        Copy-Item -LiteralPath $ocrSrcFile.FullName -Destination (Join-Path $ocrVerDir $ocrPackName) -Force
+
+        $mirroredOcrItems += [ordered]@{
+            schema = 1
+            engineId = $ocrEngineId
+            version = $ocrVersion
+            minPhoneVersionCode = $ocrMinPhone
+            abi = $ocrAbi
+            size = $ocrExpectedSize
+            sha256 = $ocrExpectedSha
+            downloadUrl = "$base/ocr/v$ocrVersion/$ocrPackName"
+            entryClass = $ocrEntryClass
+        }
+        $ocrMirroredCount++
+    }
+
+    $ocrOutPayload = if ($null -ne $ocrRawManifest.packages) {
+        [ordered]@{
+            schema = 1
+            packages = @($mirroredOcrItems | ForEach-Object {
+                $item = [ordered]@{}
+                foreach ($k in $_.Keys) {
+                    if ($k -ne 'schema') { $item[$k] = $_[$k] }
+                }
+                $item
+            })
+        }
+    } else {
+        $mirroredOcrItems[0]
+    }
+    [IO.File]::WriteAllText((Join-Path $ocrOutRoot 'latest.json'),
+        ($ocrOutPayload | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+} elseif ($RequireOcr) {
+    throw "Required OCR source directory is missing latest.json (searched OcrSourceDir='$OcrSourceDir', resolved='$resolvedOcrDir')."
+}
+
 $cfHeaders = @"
 /latest.json
   Cache-Control: no-cache, must-revalidate
@@ -594,11 +708,20 @@ $cfHeaders = @"
   Cache-Control: no-cache, must-revalidate
 /installer/preview.json
   Cache-Control: no-cache, must-revalidate
+/ocr/latest.json
+  Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=86400
+  Content-Type: application/json; charset=utf-8
+/ocr/v:version/*.ocrpack
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/octet-stream
+  X-Content-Type-Options: nosniff
 "@
 [IO.File]::WriteAllText((Join-Path $OutputDir '_headers'), $cfHeaders.Trim() + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
 # Hard zero-leakage post-check on all stable surfaces
-foreach ($stableSurface in @('latest.json', 'updates/latest.json', 'installer/latest.json', 'index.html')) {
+$stableSurfaces = @('latest.json', 'updates/latest.json', 'installer/latest.json', 'index.html')
+if ($ocrMirroredCount -gt 0) { $stableSurfaces += 'ocr/latest.json' }
+foreach ($stableSurface in $stableSurfaces) {
     $surfaceContent = Get-Content -LiteralPath (Join-Path $OutputDir $stableSurface) -Raw -Encoding UTF8
     if ($surfaceContent -match '-rc\.\d+') {
         throw "Preview RC tag leaked into stable surface: $stableSurface"

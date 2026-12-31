@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 
 import javax.net.ssl.SSLException;
 
@@ -39,6 +40,8 @@ import javax.net.ssl.SSLException;
 final class BrandCatalog {
     static final int MAX_BYTES = 256 * 1024;
     static final int MAX_BRANDS = 128;
+    static final long CATALOG_TTL_MS = 6L * 60L * 60L * 1000L;
+    private static final int MAX_META_BYTES = 4 * 1024;
     /** Direct Quark Netdisk share folder (not behind Cloudflare), containing 「在线品牌适配包」. */
     static final String QUARK_SHARE_URL = "https://pan.quark.cn/s/d3dd8ef1cf7a";
     static final String QUARK_BRAND_PACK_FOLDER = "在线品牌适配包";
@@ -57,6 +60,31 @@ final class BrandCatalog {
     @FunctionalInterface
     interface CatalogFetcher {
         byte[] fetch(boolean forceNoCache) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface ConditionalCatalogFetcher {
+        ConditionalFetchResult fetch(String ifNoneMatch, boolean forceNoCache) throws IOException;
+    }
+
+    record ConditionalFetchResult(int statusCode, byte[] body, String etag) {
+        ConditionalFetchResult {
+            body = body == null ? new byte[0] : body;
+            etag = sanitizeEtag(etag);
+        }
+    }
+
+    record CacheMeta(String etag, long verifiedAtMs) {
+        static final CacheMeta EMPTY = new CacheMeta("", 0L);
+
+        CacheMeta {
+            etag = sanitizeEtag(etag);
+            verifiedAtMs = Math.max(0L, verifiedAtMs);
+        }
+
+        boolean isFreshAt(long nowMs, long ttlMs) {
+            return verifiedAtMs > 0L && ttlMs > 0L && nowMs >= verifiedAtMs && (nowMs - verifiedAtMs) < ttlMs;
+        }
     }
 
     record Entry(String id, String name, int version, int minPhoneVersionCode, String officialVersionName,
@@ -107,8 +135,57 @@ final class BrandCatalog {
     static Snapshot load(Context context, URL catalogUrl, boolean forceRefresh,
                          BooleanSupplier cancelled, Consumer<Closeable> streamHook) {
         File cache = context == null ? null : cacheFile(context);
-        return loadWithFetcher(cache, forceRefresh,
-                noCache -> fetch(catalogUrl, MAX_BYTES, catalogUrl, cancelled, noCache, streamHook));
+        return loadWithConditionalFetcher(cache, forceRefresh, System.currentTimeMillis(),
+                (ifNoneMatch, noCache) -> fetchCatalogConditional(
+                        catalogUrl, MAX_BYTES, catalogUrl, cancelled, ifNoneMatch, noCache, streamHook));
+    }
+
+    static Snapshot loadWithConditionalFetcher(File cacheFile, boolean forceRefresh, long nowMs,
+                                               ConditionalCatalogFetcher fetcher) {
+        List<Entry> cached = readCachedEntries(cacheFile);
+        CacheMeta meta = readCacheMeta(cacheFile);
+        if (!forceRefresh && !cached.isEmpty() && meta.isFreshAt(nowMs, CATALOG_TTL_MS)) {
+            return new Snapshot(cached, true, true, "", "");
+        }
+        try {
+            String ifNoneMatch = (!forceRefresh && !cached.isEmpty()) ? meta.etag() : "";
+            ConditionalFetchResult result = fetcher.fetch(ifNoneMatch, forceRefresh);
+            if (!forceRefresh && result.statusCode() == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                if (!cached.isEmpty()) {
+                    String nextEtag = result.etag().isEmpty() ? meta.etag() : result.etag();
+                    if (cacheFile != null) {
+                        writeCacheMeta(cacheFile, new CacheMeta(nextEtag, nowMs));
+                    }
+                    return new Snapshot(cached, true, true, "", "");
+                }
+                result = fetcher.fetch("", true);
+            }
+            if (result.statusCode() != HttpURLConnection.HTTP_OK) {
+                throw new IOException("下载失败（HTTP " + result.statusCode() + "）");
+            }
+            List<Entry> entries = parse(result.body());
+            if (cacheFile != null) {
+                writeCacheFile(cacheFile, result.body());
+                writeCacheMeta(cacheFile, new CacheMeta(result.etag(), nowMs));
+            }
+            return new Snapshot(entries, true, false, "", "");
+        } catch (IOException | JSONException failure) {
+            String reason = describeNetworkFailure(failure);
+            if (!cached.isEmpty()) {
+                return new Snapshot(
+                        cached,
+                        false,
+                        true,
+                        "在线品牌目录拉取失败（" + reason + "），当前显示本地缓存目录",
+                        reason);
+            }
+            return new Snapshot(
+                    List.of(),
+                    false,
+                    false,
+                    "无法拉取在线品牌目录（" + reason + "）",
+                    reason);
+        }
     }
 
     static Snapshot loadWithFetcher(File cacheFile, boolean forceRefresh, CatalogFetcher fetcher) {
@@ -293,11 +370,46 @@ final class BrandCatalog {
         return fetch(url, maxBytes, allowedBase, cancelled, false, null);
     }
 
+    static boolean shouldRequestGzip(URL url) {
+        if (url == null) return false;
+        String path = url.getPath();
+        return path != null && path.toLowerCase(Locale.ROOT).endsWith(".json");
+    }
+
+    static boolean isGzipContentEncoding(String contentEncoding) {
+        if (contentEncoding == null || contentEncoding.isEmpty()) return false;
+        String[] parts = contentEncoding.split(",");
+        for (String part : parts) {
+            if ("gzip".equalsIgnoreCase(part.trim())) return true;
+        }
+        return false;
+    }
+
+    private static String sanitizeEtag(String rawEtag) {
+        if (rawEtag == null) return "";
+        String cleaned = rawEtag.replace('\r', ' ').replace('\n', ' ').trim();
+        return cleaned.length() > 256 ? "" : cleaned;
+    }
+
     static byte[] fetch(URL url, int maxBytes, URL allowedBase, BooleanSupplier cancelled,
                         boolean forceNoCache, Consumer<Closeable> streamHook) throws IOException {
+        return executeHttpFetch(url, maxBytes, allowedBase, cancelled, "", false, forceNoCache, streamHook).body();
+    }
+
+    static ConditionalFetchResult fetchCatalogConditional(
+            URL url, int maxBytes, URL allowedBase, BooleanSupplier cancelled,
+            String ifNoneMatch, boolean forceNoCache, Consumer<Closeable> streamHook) throws IOException {
+        return executeHttpFetch(url, maxBytes, allowedBase, cancelled, ifNoneMatch, true, forceNoCache, streamHook);
+    }
+
+    private static ConditionalFetchResult executeHttpFetch(
+            URL url, int maxBytes, URL allowedBase, BooleanSupplier cancelled,
+            String ifNoneMatch, boolean allowNotModified,
+            boolean forceNoCache, Consumer<Closeable> streamHook) throws IOException {
         if (!allowed(url) || !sameOrigin(allowedBase, url)) throw new IOException("不安全的资源地址");
         if (cancelled != null && cancelled.getAsBoolean()) throw new InterruptedIOException("请求已取消");
         AtomicBoolean aborted = new AtomicBoolean(false);
+        boolean requestGzip = shouldRequestGzip(url);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         if (streamHook != null) {
             // Never close HttpURLConnection's InputStream from a foreign cancellation thread:
@@ -314,25 +426,41 @@ final class BrandCatalog {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(10000);
-            connection.setRequestProperty("Accept-Encoding", "identity");
+            // Request gzip ONLY for .json catalog endpoints; keep identity for .brandpack and binary .webp/.png
+            // icons so binary payloads are never altered or passed through GZIPInputStream.
+            connection.setRequestProperty("Accept-Encoding", requestGzip ? "gzip" : "identity");
             connection.setRequestProperty("User-Agent", "PocketCarControl");
             if (forceNoCache) {
                 connection.setUseCaches(false);
                 connection.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
                 connection.setRequestProperty("Pragma", "no-cache");
+            } else if (allowNotModified && ifNoneMatch != null && !ifNoneMatch.isEmpty()) {
+                connection.setRequestProperty("If-None-Match", ifNoneMatch);
             }
             int status = connection.getResponseCode();
             if (aborted.get() || (cancelled != null && cancelled.getAsBoolean())) {
                 throw new InterruptedIOException("请求已取消");
             }
+            String responseEtag = sanitizeEtag(connection.getHeaderField("ETag"));
+            if (allowNotModified && !forceNoCache && status == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                return new ConditionalFetchResult(HttpURLConnection.HTTP_NOT_MODIFIED, new byte[0], responseEtag);
+            }
             if (status >= 300 && status < 400) throw new IOException("下载地址发生跳转");
             if (status != 200) throw new IOException("下载失败（HTTP " + status + "）");
             long contentLength = connection.getContentLengthLong();
             if (contentLength > maxBytes) throw new IOException("文件超过大小限制");
-            try (InputStream input = connection.getInputStream()) {
-                return readBounded(input, maxBytes, () -> aborted.get()
-                        || (cancelled != null && cancelled.getAsBoolean()));
+            // When Accept-Encoding: gzip is set explicitly, Android's OkHttp HttpURLConnection disables
+            // transparentGzip and leaves Content-Encoding: gzip on the response; if a stack already
+            // transparently decompressed and stripped Content-Encoding, gzipEncoded is false (no double-gunzip).
+            boolean gzipEncoded = requestGzip && isGzipContentEncoding(connection.getContentEncoding());
+            BooleanSupplier stopSignal = () -> aborted.get() || (cancelled != null && cancelled.getAsBoolean());
+            byte[] body;
+            try (InputStream rawInput = connection.getInputStream();
+                 InputStream decodedInput = gzipEncoded ? new GZIPInputStream(rawInput) : rawInput) {
+                // maxBytes is strictly enforced against the decompressed byte stream.
+                body = readBounded(decodedInput, maxBytes, stopSignal);
             }
+            return new ConditionalFetchResult(HttpURLConnection.HTTP_OK, body, responseEtag);
         } catch (RuntimeException unexpected) {
             if (aborted.get() || (cancelled != null && cancelled.getAsBoolean())) {
                 InterruptedIOException interrupted = new InterruptedIOException("请求已取消");
@@ -419,6 +547,38 @@ final class BrandCatalog {
 
     static File cacheFile(Context context) {
         return new File(context.getFilesDir(), "brand-catalog.json");
+    }
+
+    static File cacheMetaFile(File cache) {
+        if (cache == null) return null;
+        return new File(cache.getParentFile(), cache.getName() + ".meta.json");
+    }
+
+    static CacheMeta readCacheMeta(File cache) {
+        File metaFile = cacheMetaFile(cache);
+        if (metaFile == null || !metaFile.isFile()) return CacheMeta.EMPTY;
+        long len = metaFile.length();
+        if (len <= 0L || len > MAX_META_BYTES) return CacheMeta.EMPTY;
+        try {
+            JSONObject obj = new JSONObject(new String(Files.readAllBytes(metaFile.toPath()), StandardCharsets.UTF_8));
+            String etag = obj.optString("etag", "");
+            long verifiedAtMs = obj.optLong("verifiedAtMs", 0L);
+            return new CacheMeta(etag, verifiedAtMs);
+        } catch (IOException | JSONException ignored) {
+            return CacheMeta.EMPTY;
+        }
+    }
+
+    static void writeCacheMeta(File cache, CacheMeta meta) {
+        File metaFile = cacheMetaFile(cache);
+        if (metaFile == null || meta == null) return;
+        try {
+            JSONObject obj = new JSONObject()
+                    .put("etag", meta.etag())
+                    .put("verifiedAtMs", meta.verifiedAtMs());
+            writeCacheFile(metaFile, obj.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (JSONException ignored) {
+        }
     }
 
     static void writeCacheFile(File target, byte[] bytes) {

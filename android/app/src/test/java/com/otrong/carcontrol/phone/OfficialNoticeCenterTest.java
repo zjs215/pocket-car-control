@@ -315,11 +315,11 @@ public class OfficialNoticeCenterTest {
     }
 
     @Test
-    public void seqZeroEmptyManifestUsesShortFiveMinuteBackoffInsteadOfSixHourLockout()
+    public void seqZeroEmptyManifestUsesTwoHourForegroundIntervalWhilePanelOpenRefreshesImmediately()
             throws Exception {
-        assertEquals(30L * 60L * 1000L, OfficialNoticeCenter.FOREGROUND_FETCH_INTERVAL_MS);
-        assertEquals(5L * 60L * 1000L, OfficialNoticeCenter.EMPTY_MANIFEST_FETCH_INTERVAL_MS);
-        assertEquals(60L * 1000L, OfficialNoticeCenter.FAILURE_RETRY_INTERVAL_MS);
+        assertEquals(2L * 60L * 60L * 1000L, OfficialNoticeCenter.FOREGROUND_FETCH_INTERVAL_MS);
+        assertEquals(2L * 60L * 60L * 1000L, OfficialNoticeCenter.EMPTY_MANIFEST_FETCH_INTERVAL_MS);
+        assertEquals(10L * 60L * 1000L, OfficialNoticeCenter.FAILURE_RETRY_INTERVAL_MS);
 
         SharedPreferences prefs = createMemoryPrefs();
         EphemeralSigner signer = new EphemeralSigner();
@@ -347,12 +347,19 @@ public class OfficialNoticeCenterTest {
         assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
                 prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), fourMinLater));
 
-        // At 5 minutes: foreground onResume wakes up (previously blocked for 6 hours!)
-        long fiveMinLater = t0 + 5L * 60L * 1000L;
-        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
-                prefs, fiveMinLater, false, signer.trustedMap));
+        // At 30 minutes: background onResume stays throttled (>= 2h), while opening empty panel still auto-fetches!
+        long thirtyMinLater = t0 + 30L * 60L * 1000L;
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, thirtyMinLater, false, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), thirtyMinLater));
 
-        // Once seq=1 signed active manifest is cached, foreground throttle relaxes to 30 minutes
+        // At 2 hours: foreground onResume conditional ETag check wakes up
+        long twoHoursLater = t0 + 2L * 60L * 60L * 1000L;
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, twoHoursLater, false, signer.trustedMap));
+
+        // Once seq=1 signed active manifest is cached, foreground throttle remains 2 hours
         JSONObject p1 = makeNotice("20261231-active", 1, "P1",
                 "2026-12-30T23:30:00Z", "2027-01-30T23:30:00Z");
         byte[] seqOneSigned = signer.signManifest(makeBaseManifest(1, new JSONArray().put(p1)));
@@ -377,11 +384,17 @@ public class OfficialNoticeCenterTest {
         assertFalse(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
                 prefs, active, t1 + 10L * 60L * 1000L, signer.trustedMap));
 
-        // Expired at +30m -> both foreground fetch and panel-open auto-refresh trigger
-        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
+        // Still fresh at +30m -> throttled until 2h
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(
                 prefs, t1 + 30L * 60L * 1000L, false, signer.trustedMap));
-        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+        assertFalse(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
                 prefs, active, t1 + 30L * 60L * 1000L, signer.trustedMap));
+
+        // Expired at +2h -> both foreground conditional ETag fetch and panel-open auto-refresh trigger
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(
+                prefs, t1 + 2L * 60L * 60L * 1000L, false, signer.trustedMap));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, active, t1 + 2L * 60L * 60L * 1000L, signer.trustedMap));
     }
 
     @Test
@@ -440,9 +453,9 @@ public class OfficialNoticeCenterTest {
         assertEquals("上次公告同步失败 · 点击刷新重试",
                 OfficialNoticeCenter.formatSettingsRowSubtitle(prefs, 0, 0));
 
-        // Failure backoff allows foreground retry after 60s
-        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(prefs, failAtMs + 30_000L, false));
-        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(prefs, failAtMs + 60_000L, false));
+        // Failure backoff throttles automatic onResume retries for 10m (panel open still forces immediate retry)
+        assertFalse(OfficialNoticeCenter.shouldFetchInForeground(prefs, failAtMs + 60_000L, false));
+        assertTrue(OfficialNoticeCenter.shouldFetchInForeground(prefs, failAtMs + 10L * 60_000L, false));
 
         // 3. Forced refresh truly penetrates cache (bypassCache=true & empty If-None-Match)
         //    and when seq=0 empty manifest genuinely succeeds, transitions to EMPTY_NO_NOTICES with sync time.
@@ -491,8 +504,8 @@ public class OfficialNoticeCenterTest {
         long installMs = Instant.parse("2026-12-30T02:00:00Z").toEpochMilli();
         OfficialNoticeCenter.ensureFirstInstallBaseline(prefs, installMs);
 
-        // Earlier at 07:25 CST (23:25Z), app had cached bootstrap seq=0 empty manifest
-        long prePublishMs = Instant.parse("2026-12-30T23:25:00Z").toEpochMilli();
+        // Earlier at 05:25 CST (21:25Z), app had cached bootstrap seq=0 empty manifest
+        long prePublishMs = Instant.parse("2026-12-30T21:25:00Z").toEpochMilli();
         byte[] bootstrapEmpty = makeBaseManifest(0, new JSONArray())
                 .toString().getBytes(StandardCharsets.UTF_8);
         assertTrue(OfficialNoticeCenter.applyVerifiedRawBytes(
@@ -502,6 +515,8 @@ public class OfficialNoticeCenterTest {
         // User checks at 2026-12-31 08:08 CST (2026-12-31T00:08:00Z) on Galaxy 星耀8, formal phone v1.1.6 (vc 267)
         long checkAtMs = Instant.parse("2026-12-31T00:08:00Z").toEpochMilli();
         assertTrue(OfficialNoticeCenter.shouldFetchInForeground(prefs, checkAtMs, false));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, Collections.<OfficialNoticeCenter.Notice>emptyList(), prePublishMs + 10L * 60_000L));
 
         final byte[] liveBytes = LIVE_ACTIVE_JSON_SEQ1.getBytes(StandardCharsets.UTF_8);
         OfficialNoticeCenter.SyncResult syncRes = OfficialNoticeCenter.syncWithTransport(
@@ -555,12 +570,39 @@ public class OfficialNoticeCenterTest {
         assertEquals(OfficialNoticeCenter.PanelStateKind.HAS_NOTICES, activeVm.kind());
         assertEquals("上次同步：2026-12-31 08:08 (UTC+8)", activeVm.syncMetaLine());
         assertFalse(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
-                prefs, matched, checkAtMs + 10L * 60L * 1000L));
-        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
                 prefs, matched, checkAtMs + 30L * 60L * 1000L));
+        assertTrue(OfficialNoticeCenter.shouldAutoRefreshOnPanelOpen(
+                prefs, matched, checkAtMs + 2L * 60L * 60L * 1000L));
+
+        // Conditional foreground refresh after 2h sends If-None-Match and completes on HTTP 304 (0-byte body, no mirror hit)
+        final List<String> conditionalUrls = new ArrayList<String>();
+        final List<String> conditionalIfNoneMatch = new ArrayList<String>();
+        long recheckAt2hMs = checkAtMs + 2L * 60L * 60L * 1000L;
+        OfficialNoticeCenter.SyncResult notModifiedRes = OfficialNoticeCenter.syncWithTransport(
+                prefs,
+                false,
+                recheckAt2hMs,
+                OfficialNoticeCenter.defaultTrustedKeys(),
+                new OfficialNoticeCenter.EndpointTransport() {
+                    @Override
+                    public OfficialNoticeCenter.EndpointResponse get(
+                            String urlStr, String ifNoneMatch, boolean bypassCache) {
+                        conditionalUrls.add(urlStr);
+                        conditionalIfNoneMatch.add(ifNoneMatch);
+                        assertFalse(bypassCache);
+                        return new OfficialNoticeCenter.EndpointResponse(
+                                304, "", "\"777186472b25ab5923fae749c542edb8\"", new byte[0]);
+                    }
+                });
+        assertTrue(notModifiedRes.succeeded());
+        assertEquals(OfficialNoticeCenter.SyncOutcomeKind.NOT_MODIFIED, notModifiedRes.kind());
+        assertEquals(1, conditionalUrls.size());
+        assertEquals(OfficialNoticeCenter.PRIMARY_MANIFEST_URL, conditionalUrls.get(0));
+        assertEquals("\"777186472b25ab5923fae749c542edb8\"", conditionalIfNoneMatch.get(0));
+        assertEquals(recheckAt2hMs, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
 
         // If a subsequent refresh fails offline, cached seq=1 notice stays visible and meta surfaces both error & last sync!
-        long offlineTryMs = Instant.parse("2026-12-31T01:15:00Z").toEpochMilli();
+        long offlineTryMs = Instant.parse("2026-12-31T03:15:00Z").toEpochMilli();
         OfficialNoticeCenter.SyncResult offlineFail = OfficialNoticeCenter.syncWithTransport(
                 prefs,
                 true,
@@ -574,12 +616,12 @@ public class OfficialNoticeCenterTest {
                     }
                 });
         assertFalse(offlineFail.succeeded());
-        assertEquals(checkAtMs, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
+        assertEquals(recheckAt2hMs, OfficialNoticeCenter.getLastSyncTimeMs(prefs));
         OfficialNoticeCenter.PanelViewModel cachedWithErrVm =
                 OfficialNoticeCenter.buildPanelViewModel(prefs, matched, false);
         assertEquals(OfficialNoticeCenter.PanelStateKind.HAS_NOTICES, cachedWithErrVm.kind());
         assertTrue(cachedWithErrVm.syncMetaLine().contains("最近刷新失败（无法解析服务器地址，请检查网络）"));
-        assertTrue(cachedWithErrVm.syncMetaLine().contains("上次同步：2026-12-31 08:08 (UTC+8)"));
+        assertTrue(cachedWithErrVm.syncMetaLine().contains("上次同步：2026-12-31 10:08 (UTC+8)"));
     }
 
     @Test
