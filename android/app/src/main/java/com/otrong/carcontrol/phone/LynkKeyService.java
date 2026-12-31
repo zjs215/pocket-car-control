@@ -1399,9 +1399,11 @@ public final class LynkKeyService extends Service {
             }
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
-            engine.suppressPocketVisit(SystemClock.elapsedRealtime());
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
-            engine.onLocalLockTriggered();
+            long lockElapsed = SystemClock.elapsedRealtime();
+            boolean hadCarAudioDeparture = runtime.hasPendingCarAudioDeparture() || runtime.carAudioConnected();
+            if (engine.recordAutoLockOutcome(delivered, hadCarAudioDeparture, lockElapsed)) {
+                runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), lockElapsed);
+            }
             runtime.clearCarAudioDeparture();
         }
         reportAction(action, result);

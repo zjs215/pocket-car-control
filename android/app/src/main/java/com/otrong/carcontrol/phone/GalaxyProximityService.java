@@ -2105,10 +2105,11 @@ public final class GalaxyProximityService extends Service {
         }
         long noticePostedAt = app.actions.consumeLastNotificationLockPostedAt();
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
+            boolean hadCarAudioDeparture = runtime.hasPendingCarAudioDeparture() || runtime.carAudioConnected();
             runtime.clearCarAudioDeparture();
-            engine.suppressPocketVisit(postDispatchElapsedMs);
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
-            engine.onLocalLockTriggered();
+            if (engine.recordAutoLockOutcome(delivered, hadCarAudioDeparture, postDispatchElapsedMs)) {
+                runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
+            }
         }
         if (delivered) {
             if (direction == ControlDirection.UNLOCK) {

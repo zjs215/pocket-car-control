@@ -1329,11 +1329,13 @@ public final class GenericKeyService extends Service {
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
             long lockWall = System.currentTimeMillis();
-            engine.suppressPocketVisit(SystemClock.elapsedRealtime());
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, SystemClock.elapsedRealtime());
-            engine.onLocalLockTriggered();
+            long lockElapsed = SystemClock.elapsedRealtime();
+            boolean hadCarAudioDeparture = runtime.hasPendingCarAudioDeparture() || runtime.carAudioConnected();
+            if (engine.recordAutoLockOutcome(delivered, hadCarAudioDeparture, lockElapsed)) {
+                runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, lockElapsed);
+                runtime.latchCarAudioDepartureAttempt();
+            }
             if (!stateful) separateLockGuard.onAutoLockDispatched(lockWall, delivered);
-            runtime.latchCarAudioDepartureAttempt();
             runtime.clearCarAudioDeparture();
         }
         reportAction(action, result);
