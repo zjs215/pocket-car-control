@@ -67,7 +67,9 @@ final class TripSettings {
         TripPolicy.NetworkMode mode = app.trip.networkMode();
         boolean idleOn = app.trip.enabled(SYSTEM) && app.trip.enabled(IDLE);
         boolean freezeOn = app.trip.enabled(SYSTEM) && app.trip.enabled(FREEZE);
-        return TripPolicy.shizukuSummary(jumpOn, quietOn, mode, idleOn, freezeOn);
+        boolean blindVolOn = ShizukuVolumeKeyController.isEnabled(app)
+                && ShizukuVolumeKeyController.isShizukuReady();
+        return TripPolicy.shizukuSummary(jumpOn, quietOn, mode, idleOn, freezeOn, blindVolOn);
     }
 
     static String compactPrereqBannerSummary(ShizukuJump.PrereqSnapshot snap,
@@ -376,6 +378,25 @@ final class TripSettings {
             syncPrepareRow.run();
         };
         refreshNetworkSection();
+
+        // Section 3: Pocket Screen-Off Physical Volume Key Blind Control (synced with 无感钥匙)
+        sectionHeading("熄屏实体键盲操");
+        TextView[] blindVolRowRef = new TextView[1];
+        Runnable syncBlindVolRow = () -> {
+            if (blindVolRowRef[0] != null) {
+                blindVolRowRef[0].setText(ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        ShizukuVolumeKeyController.isEnabled(app),
+                        ShizukuVolumeKeyController.isShizukuReady(),
+                        ShizukuVolumeKeySettingsDialog.isProximityMonitoringActive(app),
+                        ShizukuVolumeKeyController.getTripleAction(app)));
+            }
+        };
+        blindVolRowRef[0] = ui.addSettingsRow(
+                content,
+                ShizukuVolumeKeyController.SETTINGS_ROW_TITLE,
+                "",
+                () -> ShizukuVolumeKeySettingsDialog.show(activity, app, dialogs, syncBlindVolRow, null));
+        syncBlindVolRow.run();
 
         LinearLayout footerRow = ui.row();
         footerRow.addView(ui.text("Android 14+ · 随时可在 Shizuku 撤销授权", 12, PhoneUiKit.MUTED, false),

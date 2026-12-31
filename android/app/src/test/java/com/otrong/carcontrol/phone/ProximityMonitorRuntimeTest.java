@@ -188,8 +188,7 @@ public final class ProximityMonitorRuntimeTest {
         var proposal = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, 75_000L);
         coordinator.startOrAdoptProposalRefresh(proposal, 75_000L, approachWall, reconciled.state(), reconciled.observedWallMs());
         assertTrue(coordinator.canFallbackAfterRefresh(proposal, 75_000L));
-        assertTrue(coordinator.canFallbackToStaleState(
-                ControlDirection.UNLOCK, false, true, false, engine.isInferredLocked(), t1921_00 + 90_000L));
+        assertTrue(coordinator.canFallbackToStaleState(ControlDirection.UNLOCK, true, false, engine.isInferredLocked(), t1921_00 + 90_000L));
 
         // 4. Conversely, a genuine live UNLOCKED push at 19:22:20 clears inferredLocked and blocks toggle click
         long genuineUnlockWall = t1921_00 + 80_000L;

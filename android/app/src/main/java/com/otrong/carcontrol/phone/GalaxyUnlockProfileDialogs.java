@@ -242,18 +242,6 @@ final class GalaxyUnlockProfileDialogs {
             onChanged.run();
         });
         addWashSettings(guardCard, app);
-        if (galaxy) {
-            Switch quickRelock = addActionToggleWithInfo(
-                    guardCard,
-                    "短离车快速回解",
-                    "刚落锁短暂走开又折返车旁时允许快速回解",
-                    app.quickRelockEnabled(),
-                    null);
-            quickRelock.setOnCheckedChangeListener((view, enabled) -> {
-                app.setQuickRelockEnabled(enabled);
-                onChanged.run();
-            });
-        }
         add(content, guardCard, 8);
 
         // Group 3: Unlock Confirmation Feedback
@@ -275,38 +263,13 @@ final class GalaxyUnlockProfileDialogs {
             add(content, feedbackCard, 8);
         }
 
-        // Group 4: Pocket Screen-Off Volume Key Blind Control (Shizuku F6)
-        add(content, heading("熄屏实体键盲操（实验性）"), 18);
-        LinearLayout blindCard = surface();
-        boolean szVolReady = ShizukuVolumeKeyController.isShizukuReady();
-        boolean volEnabled = szVolReady && ShizukuVolumeKeyController.isEnabled(app);
-        Switch blindVolToggle = addActionToggle(blindCard, "揣兜熄屏音量下键盲操", volEnabled);
-        blindVolToggle.setEnabled(szVolReady);
-        add(blindCard, label(szVolReady
-                ? "仅在熄屏、近场探测到爱车蓝牙信号、无音乐/通话且非洗车/充电/驻留抑制时生效：双击音量下键解锁并回震（只读被动监听，绝不触碰电源键与紧急呼叫，5 秒冷却）。"
-                : "需先启动并授权 Shizuku，方可启用熄屏近场音量下键盲操控车。"), 2);
-        Button tripleModeBtn = button(
-                "三击音量下键：" + ShizukuVolumeKeyController.getTripleAction(app).label, null);
-        tripleModeBtn.setEnabled(szVolReady && volEnabled);
-        add(blindCard, tripleModeBtn, 6);
-        tripleModeBtn.setOnClickListener(v -> {
-            ShizukuVolumeKeyController.TripleAction next =
-                    ShizukuVolumeKeyController.getTripleAction(app).next();
-            ShizukuVolumeKeyController.setTripleAction(app, next);
-            tripleModeBtn.setText("三击音量下键：" + next.label);
-            onChanged.run();
-        });
-        blindVolToggle.setOnCheckedChangeListener((view, enabled) -> {
-            ShizukuVolumeKeyController.setEnabled(app, enabled);
-            tripleModeBtn.setEnabled(szVolReady && enabled);
-            onChanged.run();
-        });
-        if (!szVolReady && openShizukuSettings != null) {
-            Button authShizukuBtn = button("前往「Shizuku 增强」查看授权状态", null);
-            add(blindCard, authShizukuBtn, 6);
-            authShizukuBtn.setOnClickListener(v -> openShizukuSettings.run());
-        }
-        add(content, blindCard, 8);
+        // Group 4: Pocket Screen-Off Volume Key Blind Control (Shizuku F6 - visual gesture mapping)
+        add(content, heading("揣兜熄屏音量键盲操"), 18);
+        LinearLayout blindSection = group();
+        Runnable[] refreshBlindRef = new Runnable[1];
+        ShizukuVolumeKeySettingsDialog.populateInteractiveBody(
+                activity, app, dialogs, blindSection, true, onChanged, openShizukuSettings, null, refreshBlindRef);
+        add(content, blindSection, 8);
 
         ScrollView scroll = scroll(content);
         AlertDialog dialog = planDialog(PREFERENCES_DIALOG_TITLE + " · " + app.vehicleName())

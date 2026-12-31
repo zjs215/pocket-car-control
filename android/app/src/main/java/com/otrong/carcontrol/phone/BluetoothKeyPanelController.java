@@ -166,15 +166,20 @@ final class BluetoothKeyPanelController {
     private String currentPreferencesSubtitle() {
         boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
         boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
-        String base = TripPolicy.keyPreferencesSummary(
+        return TripPolicy.keyPreferencesSummary(
                 app.lockedApproachPriority(),
                 app.networkSuppressionEnabled(),
                 app.smartNetworkSuppression(),
                 prepareActive,
                 vibrateOn);
-        boolean volActive = ShizukuVolumeKeyController.isEnabled(app)
-                && ShizukuVolumeKeyController.isShizukuReady();
-        return ShizukuVolumeKeyController.appendPreferencesSummaryIfEnabled(base, volActive);
+    }
+
+    private String currentBlindVolumeSubtitle() {
+        return ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                ShizukuVolumeKeyController.isEnabled(app),
+                ShizukuVolumeKeyController.isShizukuReady(),
+                monitorRunning(),
+                ShizukuVolumeKeyController.getTripleAction(app));
     }
 
     MainActivity.KeyStep keyStep(GalaxyProximity galaxy) {
@@ -481,6 +486,8 @@ final class BluetoothKeyPanelController {
         ui.addSettingsRow(switches, "自动车锁方案", "默认距离、地点围栏与生效时段", () -> showUnlockProfiles(backend, proximity));
         TextView preferencesSummary = ui.addSettingsRow(switches, GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE,
                 currentPreferencesSubtitle(), () -> showKeyPreferences(backend, proximity));
+        TextView blindVolumeSummary = ui.addSettingsRow(switches, ShizukuVolumeKeyController.SETTINGS_ROW_TITLE,
+                currentBlindVolumeSubtitle(), this::showBlindVolumeKeySettings);
         ui.add(card, switches, 2);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -615,7 +622,10 @@ final class BluetoothKeyPanelController {
             }
             quickToggleRow.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
-            if (bound) updateKeyText(preferencesSummary, currentPreferencesSubtitle());
+            if (bound) {
+                updateKeyText(preferencesSummary, currentPreferencesSubtitle());
+                updateKeyText(blindVolumeSummary, currentBlindVolumeSubtitle());
+            }
             utilityRow.setVisibility(shouldShowUtilityFooter(bound) ? View.VISIBLE : View.GONE);
             int switchesTopMargin = ui.dp(2);
             if (switchesBounds.topMargin != switchesTopMargin) {
@@ -1290,6 +1300,15 @@ final class BluetoothKeyPanelController {
         if (built == null) return;
         unlockProfileDialogs = built;
         unlockProfileDialogs.show();
+    }
+
+    private void showBlindVolumeKeySettings() {
+        ShizukuVolumeKeySettingsDialog.show(
+                activity,
+                app,
+                dialogs,
+                this::renderIfReady,
+                () -> new TripSettings(activity, app, dialogs, ui).show(null, null, this::renderIfReady));
     }
 
     private void showKeyPreferences(Backend backend, GalaxyProximity proximity) {

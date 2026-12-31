@@ -599,7 +599,6 @@ final class CarProximityEngine {
 
     boolean blocksUnlockProposal(GalaxyProximityPolicy.Proposal proposal) {
         return unlockPathChosenThisApproach()
-                && !(proposal.quickRelock() && unlockPath == UnlockPath.REGULAR_UNLOCK)
                 && !(proposal.source() == GalaxyProximityPolicy.ProposalSource.LATE_CONNECTION && officialWakeChosen());
     }
 
@@ -716,16 +715,14 @@ final class CarProximityEngine {
     }
 
     boolean tryRelockRecovery(boolean confirmedLocked, long lockObservedWallMs, long unlockDispatchedWallMs,
-                              long wallNow, long nowElapsedMs, boolean quickRelockEnabled) {
+                              long wallNow, long nowElapsedMs) {
         if (unlockPolicy.tryRelockRecovery(confirmedLocked, lockObservedWallMs, unlockDispatchedWallMs,
-                wallNow, nowElapsedMs, quickRelockEnabled)) {
+                wallNow, nowElapsedMs)) {
             recordTransition("UNLOCK:NEAR", "UNLOCK:WAITING", "relock_recovery");
             return true;
         }
         return false;
     }
-
-    void cancelQuickRelock() { unlockPolicy.cancelQuickRelock(); }
 
     void setAclConnected(boolean connected, long at) {
         // A connection event timestamps the end of the wait, even before the next range sample.
@@ -908,7 +905,7 @@ final class CarProximityEngine {
                 }
                 GalaxyProximityPolicy.Proposal proposal = unlockPolicy.pending(now);
                 approachFallback = proposal != null && proposal.approachFallback();
-                if (approachFallback || proposal != null && proposal.quickRelock()
+                if (approachFallback
                         || (prevUnlockVisit == GalaxyProximityPolicy.Visit.AWAY
                         && unlockPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR)) {
                     // A returning owner can meet the unlock threshold during the old departure run.
@@ -1081,7 +1078,6 @@ final class CarProximityEngine {
     void suppressPocketVisit(long now) {
         clearPriorityRanging();
         if (!pocketSuppressed && journey != null) journey.suppressed();
-        cancelQuickRelock();
         clearConnectionApproaches();
         var proposal = unlockPolicy.pending(now);
         if (proposal != null && proposal.lateConnection()) {
@@ -1244,7 +1240,7 @@ final class CarProximityEngine {
         }
         if (optimisticProposal != null) return optimisticProposal;
         if (unlock != null && unlock.direction() == ControlDirection.UNLOCK
-                && (!unlockConsumedForVisit || unlock.quickRelock())) return unlock;
+                && !unlockConsumedForVisit) return unlock;
         return pocketPlan != null && !pocketSuppressed && !unlockPathChosenThisApproach() && !unlockConsumedForVisit
                 ? pocketApproach.pending(nowElapsedMs, tuning.requestAgeMs()) : null;
     }
@@ -1334,9 +1330,6 @@ final class CarProximityEngine {
         observed = next;
         clearWaitState();
         if (next != null && next.direction() == ControlDirection.UNLOCK) unlockEndReason = "";
-        if (next != null && next.quickRelock()) {
-            recordTransition("UNLOCK:NEAR", "UNLOCK:QUICK_RELOCK_RETURN", "确认短离车后重新靠近");
-        }
         return cancelledReason;
     }
 
@@ -1395,7 +1388,6 @@ final class CarProximityEngine {
         return revision == currentRevision
                 && (!proposal.reconnectedReturn() || boundLink == GattState.PRESENT
                     && policy.stableNearFor(upcoming, nowElapsedMs))
-                && (!proposal.quickRelock() || policy.stableNearFor(upcoming, nowElapsedMs))
                 && policy.pending(nowElapsedMs) == proposal
                 && (direction == ControlDirection.LOCK || policy.sensitivity().activeAt(wallClockNow));
     }

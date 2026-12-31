@@ -146,10 +146,9 @@ final class SeparateButtonLockGuard {
     UnlockGate evaluateUnlock(boolean engineInferredLocked,
                               boolean carAudioConnected,
                               boolean autoLockActive,
-                              boolean quickRelock,
                               long nowWallMs) {
         observeConfirmedAbsence(engineInferredLocked);
-        if (state == State.UNLOCKED && !quickRelock) {
+        if (state == State.UNLOCKED) {
             if (carAudioConnected) {
                 return UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN;
             }

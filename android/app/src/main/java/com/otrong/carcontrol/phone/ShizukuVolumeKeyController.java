@@ -47,6 +47,7 @@ final class ShizukuVolumeKeyController {
     static final String PREFS_NAME = "garage";
     static final String KEY_ENABLED = "shizuku.screenOffVolumeControl.enabled";
     static final String KEY_TRIPLE_ACTION = "shizuku.screenOffVolumeControl.tripleAction";
+    static final String SETTINGS_ROW_TITLE = "揣兜熄屏音量键盲操";
 
     static final long MIN_DEBOUNCE_GAP_MS = 45L;
     static final long MAX_INTER_PRESS_GAP_MS = 400L;
@@ -62,16 +63,20 @@ final class ShizukuVolumeKeyController {
     }
 
     enum TripleAction {
-        LOCK("lock", "闭锁车辆（默认）"),
-        TRUNK("trunk", "开启后备箱"),
-        NONE("none", "停用三击（仅双击解锁）");
+        LOCK("lock", "闭锁车辆（默认）", "闭锁车辆", "三击锁车"),
+        TRUNK("trunk", "开启后备箱", "开启后备箱", "三击开后备箱"),
+        NONE("none", "停用三击（仅双击解锁）", "停用三击", "仅双击解锁");
 
         final String id;
         final String label;
+        final String shortPillLabel;
+        final String summaryBadge;
 
-        TripleAction(String id, String label) {
+        TripleAction(String id, String label, String shortPillLabel, String summaryBadge) {
             this.id = id;
             this.label = label;
+            this.shortPillLabel = shortPillLabel;
+            this.summaryBadge = summaryBadge;
         }
 
         static TripleAction fromId(String raw) {
@@ -223,6 +228,65 @@ final class ShizukuVolumeKeyController {
     }
 
     private ShizukuVolumeKeyController() {}
+
+    enum ReadinessState {
+        SHIZUKU_NOT_RUNNING("待启动 Shizuku", "请先打开 Shizuku 应用启动服务，随后即可一键授权启用。", "打开 Shizuku"),
+        SHIZUKU_PERMISSION_NEEDED("待授权 Shizuku", "Shizuku 已在后台运行，点击右侧按钮允许授权即可。", "一键授权"),
+        CONTROL_NOT_ARMED("待开启允许车控", "Shizuku 已授权；请在首页「车控授权」开启允许车控。", ""),
+        KEY_MONITORING_OFF("待开启无感钥匙监测", "Shizuku 已授权；开启无感钥匙监测后，走到车旁才激活盲操围栏。", ""),
+        READY("环境已就绪", "熄屏走到爱车旁自动激活监听，离开车辆自动休眠零耗电。", "");
+
+        final String badgeTitle;
+        final String detailText;
+        final String actionLabel;
+
+        ReadinessState(String badgeTitle, String detailText, String actionLabel) {
+            this.badgeTitle = badgeTitle;
+            this.detailText = detailText;
+            this.actionLabel = actionLabel;
+        }
+    }
+
+    static ReadinessState resolveReadinessState(boolean shizukuBinderAlive,
+                                                boolean shizukuGranted,
+                                                boolean controlArmed,
+                                                boolean keyMonitoringActive) {
+        if (!shizukuBinderAlive) return ReadinessState.SHIZUKU_NOT_RUNNING;
+        if (!shizukuGranted) return ReadinessState.SHIZUKU_PERMISSION_NEEDED;
+        if (!controlArmed) return ReadinessState.CONTROL_NOT_ARMED;
+        if (!keyMonitoringActive) return ReadinessState.KEY_MONITORING_OFF;
+        return ReadinessState.READY;
+    }
+
+    static String formatSettingsRowSubtitle(boolean featureEnabled,
+                                            boolean shizukuReady,
+                                            boolean monitoringActive,
+                                            TripleAction tripleAction) {
+        if (!featureEnabled) {
+            return shizukuReady
+                    ? "未开启 · 近场熄屏双击解锁、三击锁车或开后备箱"
+                    : "未开启 · 需授权 Shizuku，近场熄屏按音量下键控车";
+        }
+        if (!shizukuReady) {
+            return "待授权 Shizuku · 启动并授权后近场自动生效";
+        }
+        TripleAction safe = tripleAction == null ? TripleAction.LOCK : tripleAction;
+        String gestureSummary = safe == TripleAction.NONE
+                ? "仅双击解锁（三击已停用）"
+                : ("双击解锁 / " + safe.summaryBadge);
+        if (!monitoringActive) {
+            return "已开启（待开无感钥匙监测） · " + gestureSummary;
+        }
+        return "已就绪 · 熄屏近场 " + gestureSummary;
+    }
+
+    static boolean isShizukuBinderAlive() {
+        try {
+            return Shizuku.pingBinder();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     static boolean isShizukuReady() {
         try {

@@ -94,17 +94,11 @@ final class KeyLockRefreshCoordinator {
     }
 
     /** Evaluates whether unlock fallback is allowed once refresh fails or reaches the 2s budget. */
-    boolean canFallbackToStaleState(ControlDirection action, boolean isQuickRelock,
+    boolean canFallbackToStaleState(ControlDirection action,
                                     boolean widgetIsToggleButton, boolean notifExplicitlyUnlocked,
                                     boolean inferredLocked, long nowWallMs) {
         if (action != ControlDirection.UNLOCK || notifExplicitlyUnlocked) return false;
         if (freshUnlockedDuringApproach(nowWallMs)) return false;
-        if (isQuickRelock) {
-            return preRefreshLockState == LockState.LOCKED
-                    && preRefreshLockStateAtMs > 0L
-                    && nowWallMs >= preRefreshLockStateAtMs
-                    && (nowWallMs - preRefreshLockStateAtMs) <= MAX_STALE_LOCK_AGE_MS;
-        }
         if (widgetIsToggleButton) {
             return preRefreshLockState == LockState.LOCKED || inferredLocked;
         }
@@ -114,7 +108,7 @@ final class KeyLockRefreshCoordinator {
     boolean rejectedExpiredFallback(GalaxyProximityPolicy.Proposal proposal, long nowMs,
                                     long wallNow, long observedWall) {
         if (!canFallbackAfterRefresh(proposal, nowMs) || observedWall <= 0L
-                || canFallbackToStaleState(proposal.direction(), !proposal.quickRelock(), wallNow, observedWall)
+                || canFallbackToStaleState(proposal.direction(), true, wallNow, observedWall)
                 || rejectedExpiredProposal == proposal) return false;
         rejectedExpiredProposal = proposal;
         return true;

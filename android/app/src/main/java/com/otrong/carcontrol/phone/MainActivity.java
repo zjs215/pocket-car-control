@@ -3102,7 +3102,6 @@ public final class MainActivity extends Activity {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
 
         List<ConfirmationDraft> drafts = new ArrayList<>();
-        Runnable[] seamlessActionRef = new Runnable[1];
 
         LinearLayout topIntroRow = row();
         TextView topIntroText = text(ControlPolicy.compactConfirmationTopHint(), 12, MUTED, false);
@@ -3115,13 +3114,8 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("知道了", null)
                 .show());
         LinearLayout.LayoutParams infoBadgeLp = new LinearLayout.LayoutParams(-2, -2);
-        infoBadgeLp.setMarginStart(dp(4));
-        infoBadgeLp.setMarginEnd(dp(6));
+        infoBadgeLp.setMarginStart(dp(6));
         topIntroRow.addView(topInfoBadge, infoBadgeLp);
-        TextView seamlessTopChip = ui.actionCapsule("一键无感直控", () -> {
-            if (seamlessActionRef[0] != null) seamlessActionRef[0].run();
-        });
-        topIntroRow.addView(seamlessTopChip, new LinearLayout.LayoutParams(-2, -2));
         add(fields, topIntroRow, 0);
 
         PhoneUiKit.HealthStatusBanner matrixRelayBanner = ui.healthStatusBanner(
@@ -3293,29 +3287,7 @@ public final class MainActivity extends Activity {
 
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
-        android.app.AlertDialog[] dialogRef = new android.app.AlertDialog[1];
-        seamlessActionRef[0] = () -> {
-            for (ConfirmationDraft draft : drafts) {
-                draft.wearable().setChecked(false);
-                if (draft.voice() != null) draft.voice().setChecked(false);
-                draft.automation().setChecked(false);
-            }
-            ExternalAutomationManager.setForceConfirmAll(
-                    app.getSharedPreferences("garage", MODE_PRIVATE), false);
-            if (nfcSection != null) nfcSection.refreshSummary();
-            if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
-            if (finalStrictRefresh != null) finalStrictRefresh.setChecked(false);
-            if (finalForegroundLaunch != null && app.brand.controls != null
-                    && ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(app.brand.controls.foregroundLaunch())) {
-                finalForegroundLaunch.setChecked(false);
-            }
-            saveConfirmationSettings(
-                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
-            updateScreen();
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
-            toast("已设为无感直控并立即生效");
-        };
-        dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
+        dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
                         drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
     }

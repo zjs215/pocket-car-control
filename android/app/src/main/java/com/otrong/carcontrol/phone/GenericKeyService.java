@@ -1195,7 +1195,6 @@ public final class GenericKeyService extends Service {
                     engine.isInferredLocked(),
                     runtime.carAudioConnected(),
                     run.lock() && lockChoiceStillMatches(),
-                    proposal.quickRelock(),
                     dispatchWall);
             if (gate == SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN) {
                 refreshCoordinator.resetAll();
@@ -1220,7 +1219,7 @@ public final class GenericKeyService extends Service {
         boolean currentWidgetLocked = snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED
                 || refreshCoordinator.preRefreshLockState() == KeyLockRefreshCoordinator.LockState.LOCKED;
         boolean immediateUnlock = stateful && GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                app.actions.confirmations.switchStateCheckEnabled(), direction, proposal.quickRelock(), false,
+                app.actions.confirmations.switchStateCheckEnabled(), direction, false,
                 currentWidgetLocked, engine.isInferredLocked(),
                 refreshCoordinator.freshUnlockedDuringApproach(dispatchWall));
         if (stateful && !immediateUnlock && refreshCoordinator.shouldWaitWhileRefreshing(proposal, now)) {
@@ -1228,12 +1227,12 @@ public final class GenericKeyService extends Service {
             engine.markWaitingForLockReadback();
             return;
         }
-        boolean allowStale = stateful && !proposal.quickRelock()
+        boolean allowStale = stateful
                 && (immediateUnlock || refreshCoordinator.canFallbackAfterRefresh(proposal, now));
         boolean widgetStaleAllowed = stateful && allowStale && refreshCoordinator.canFallbackToStaleState(
-                direction, proposal.quickRelock(), true, false, engine.isInferredLocked(), dispatchWall);
+                direction, true, false, engine.isInferredLocked(), dispatchWall);
         boolean allowInferredStaleUnlock = widgetStaleAllowed && engine.isInferredLocked();
-        if (stateful && direction == ControlDirection.UNLOCK && !proposal.quickRelock()
+        if (stateful && direction == ControlDirection.UNLOCK
                 && refreshCoordinator.freshUnlockedDuringApproach(dispatchWall)) {
             refreshCoordinator.resetAll();
             engine.recordUnlockEnd(proposal, "本次接近期间小组件已显示解锁");
@@ -1373,7 +1372,7 @@ public final class GenericKeyService extends Service {
         boolean currentLocked = snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED
                 || refreshCoordinator.preRefreshLockState() == KeyLockRefreshCoordinator.LockState.LOCKED;
         if (!quickNoticeApproaching && GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
-                app.actions.confirmations.switchStateCheckEnabled(), ControlDirection.UNLOCK, false, !stateful,
+                app.actions.confirmations.switchStateCheckEnabled(), ControlDirection.UNLOCK, !stateful,
                 currentLocked, engine.isInferredLocked(), refreshCoordinator.freshUnlockedDuringApproach(nowWall))) {
             return;
         }
