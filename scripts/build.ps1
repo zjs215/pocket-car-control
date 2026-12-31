@@ -43,7 +43,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Vela build failed.' }
     & npm.cmd run build:lite
     if ($LASTEXITCODE -ne 0) { throw 'Vela lite build failed.' }
-    & node --test test/garage.test.cjs test/garage-lite.test.cjs test/lynkco-regression.test.cjs test/protocol-contract.test.cjs
+    & node --test (Get-ChildItem -Path 'test/*.test.cjs' -File).FullName
     if ($LASTEXITCODE -ne 0) { throw 'Vela protocol or control tests failed.' }
 } finally {
     Pop-Location
@@ -53,7 +53,7 @@ $vivoWatchDir = Join-Path $project 'vivo\watch'
 if (Test-Path -LiteralPath (Join-Path $vivoWatchDir 'package.json')) {
     Push-Location $vivoWatchDir
     try {
-        & node --test test/runtime-guards.test.mjs test/frames-and-vectors.test.mjs test/ble-server.test.mjs test/garage-controller.test.mjs test/lite-build.test.mjs test/protocol-contract.test.mjs test/car-image-cache.test.mjs
+    & node --test (Get-ChildItem -Path 'test/*.test.mjs' -File).FullName
         if ($LASTEXITCODE -ne 0) { throw 'BlueOS watch protocol or UI controller tests failed.' }
     } finally {
         Pop-Location
@@ -64,7 +64,7 @@ $zeppDir = Join-Path $project 'zepp'
 if (Test-Path -LiteralPath (Join-Path $zeppDir 'package.json')) {
     Push-Location $zeppDir
     try {
-        & node --test test/side-bridge.test.mjs test/zepp-garage-controller.test.mjs test/protocol-contract.test.mjs
+    & node --test (Get-ChildItem -Path 'test/*.test.mjs' -File).FullName
         if ($LASTEXITCODE -ne 0) { throw 'Zepp OS watch protocol or UI controller tests failed.' }
     } finally {
         Pop-Location

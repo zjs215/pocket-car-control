@@ -46,7 +46,7 @@ if ($LASTEXITCODE -ne 0) { throw '蓝河共享会话核心未同步，请先运�
 
 Push-Location $watchDir
 try {
-    & $testNode --test 'test/runtime-guards.test.mjs' 'test/frames-and-vectors.test.mjs' 'test/ble-server.test.mjs' 'test/garage-controller.test.mjs' 'test/lite-build.test.mjs' 'test/protocol-contract.test.mjs'
+    & $testNode --test (Get-ChildItem -Path 'test/*.test.mjs' -File).FullName
     if ($LASTEXITCODE -ne 0) { throw '蓝河手表端单元测试未通过。' }
 } finally {
     Pop-Location
@@ -65,9 +65,9 @@ try {
         & $testNode (Join-Path $watchDir 'scripts\stage-lite.mjs') --dest $stageDir
         if ($LASTEXITCODE -ne 0) { throw '蓝河 Lite 目录裁剪失败。' }
     } else {
-        New-Item -ItemType Directory -Force -Path (Join-Path $stageDir 'src') | Out-Null
+        New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
         Copy-Item -LiteralPath (Join-Path $watchDir 'package.json') -Destination $stageDir
-        Copy-Item -LiteralPath (Join-Path $watchDir 'src\*') -Destination (Join-Path $stageDir 'src') -Recurse
+        Copy-Item -LiteralPath (Join-Path $watchDir 'src') -Destination $stageDir -Recurse
         if (Test-Path -LiteralPath (Join-Path $watchDir 'sign')) {
             Copy-Item -LiteralPath (Join-Path $watchDir 'sign') -Destination $stageDir -Recurse
         }
