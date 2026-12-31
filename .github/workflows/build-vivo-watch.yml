@@ -9,6 +9,7 @@ on:
       - '.github/workflows/build-vivo-watch.yml'
 jobs:
   build:
+    name: build-vivo-watch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

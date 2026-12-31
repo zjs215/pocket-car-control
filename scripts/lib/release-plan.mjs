@@ -413,6 +413,27 @@ function isGithubActionsCheckRun(checkRun) {
   return !slug || slug === 'github-actions';
 }
 
+/**
+ * Deduplicate check-runs for a given status context by `check_suite.id` (keeping
+ * the highest check-run `id` within each suite so in-place reruns supersede failed
+ * attempts, while distinct workflow runs / check-suites with the same context name
+ * are all preserved and evaluated independently).
+ */
+function dedupeLatestCheckRunsBySuite(candidates = []) {
+  const bySuite = new Map();
+  candidates.forEach((cr, idx) => {
+    const suiteId = cr?.check_suite?.id;
+    const key = suiteId !== undefined && suiteId !== null && String(suiteId) !== ''
+      ? `suite:${suiteId}`
+      : `cr:${cr?.id ?? idx}`;
+    const prev = bySuite.get(key);
+    if (!prev || Number(cr?.id || 0) > Number(prev?.id || 0)) {
+      bySuite.set(key, cr);
+    }
+  });
+  return Array.from(bySuite.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+}
+
 function matchesCommitSha(candidateSha, targetSha) {
   const a = String(candidateSha ?? '').trim().toLowerCase();
   const b = String(targetSha ?? '').trim().toLowerCase();
@@ -445,21 +466,27 @@ export function decideReleasePrCiAction({
 
   const requiredSet = new Set(requiredContexts);
   const matchingChecks = ghaChecks.filter((cr) => requiredSet.has(cr?.name));
+  const requiredByCtx = requiredContexts.map((ctx) => ({
+    ctx,
+    suites: dedupeLatestCheckRunsBySuite(matchingChecks.filter((cr) => cr?.name === ctx)),
+  }));
 
-  const allRequiredPassed = requiredContexts.length > 0 && requiredContexts.every((ctx) =>
-    matchingChecks.some((cr) => cr?.name === ctx && cr?.status === 'completed' && cr?.conclusion === 'success'),
-  );
-  if (allRequiredPassed) {
-    return { action: 'none', reason: 'required_checks_already_passed', runId: null };
-  }
-
-  const activeCheck = matchingChecks.find((cr) => cr?.status && cr.status !== 'completed');
+  const activeCheck = requiredByCtx
+    .flatMap((entry) => entry.suites)
+    .find((cr) => cr?.status && cr.status !== 'completed');
   if (activeCheck) {
     return {
       action: 'none',
       reason: `required_check_active:${activeCheck.name}(${activeCheck.status})`,
       runId: null,
     };
+  }
+
+  const allRequiredPassed = requiredByCtx.length > 0 && requiredByCtx.every(({ suites }) =>
+    suites.length > 0 && suites.every((cr) => cr?.status === 'completed' && cr?.conclusion === 'success'),
+  );
+  if (allRequiredPassed) {
+    return { action: 'none', reason: 'required_checks_already_passed', runId: null };
   }
 
   const activeWorkflowRun = shaRuns.find((run) => run?.status && run.status !== 'completed');
@@ -553,33 +580,10 @@ export function evaluateReleasePrChecks({
   );
 
   for (const ctx of requiredContexts) {
-    const candidates = ghaChecks
+    const rawCandidates = ghaChecks
       .filter((cr) => cr?.name === ctx)
       .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
-
-    const passedRun = candidates.find(
-      (cr) => cr.status === 'completed' && cr.conclusion === 'success',
-    );
-    if (passedRun) {
-      contexts.push({
-        name: ctx,
-        state: 'passed',
-        detail: 'completed/success',
-        url: passedRun.html_url || passedRun.details_url || '',
-      });
-      continue;
-    }
-
-    const activeRun = candidates.find((cr) => cr.status !== 'completed');
-    if (activeRun) {
-      contexts.push({
-        name: ctx,
-        state: 'pending',
-        detail: `${activeRun.status}`,
-        url: activeRun.html_url || activeRun.details_url || '',
-      });
-      continue;
-    }
+    const candidates = dedupeLatestCheckRunsBySuite(rawCandidates);
 
     if (candidates.length === 0) {
       if (trackedFailed) {
@@ -607,7 +611,19 @@ export function evaluateReleasePrChecks({
       continue;
     }
 
-    // All existing candidates completed without 'success'.
+    const activeRun = candidates.find((cr) => cr.status !== 'completed');
+    if (activeRun) {
+      const completedCount = candidates.filter((cr) => cr.status === 'completed').length;
+      const multiNote = candidates.length > 1 ? `(${completedCount}/${candidates.length})` : '';
+      contexts.push({
+        name: ctx,
+        state: 'pending',
+        detail: `${activeRun.status}${multiNote}`,
+        url: activeRun.html_url || activeRun.details_url || '',
+      });
+      continue;
+    }
+
     if (trackedActive) {
       contexts.push({
         name: ctx,
@@ -618,12 +634,25 @@ export function evaluateReleasePrChecks({
       continue;
     }
 
-    const latest = candidates[0];
+    const failedRun = candidates.find((cr) => cr.conclusion !== 'success');
+    if (failedRun) {
+      contexts.push({
+        name: ctx,
+        state: 'failed',
+        detail: `completed/${failedRun.conclusion || 'unknown'}`,
+        url: failedRun.html_url || failedRun.details_url || '',
+      });
+      continue;
+    }
+
+    const passedRun = candidates[0];
     contexts.push({
       name: ctx,
-      state: 'failed',
-      detail: `completed/${latest.conclusion || 'unknown'}`,
-      url: latest.html_url || latest.details_url || '',
+      state: 'passed',
+      detail: candidates.length > 1
+        ? `completed/success(${candidates.length}/${candidates.length})`
+        : 'completed/success',
+      url: passedRun.html_url || passedRun.details_url || '',
     });
   }
 
@@ -1032,14 +1061,21 @@ export function verifyManifestIsolationAndFreshness({
   }
 
   let note = 'OK';
-  const raw = String(rawText ?? '');
+  // Strip human prose release-note bodies (`body`) before scanning structural
+  // fields (tags, release titles, asset filenames, download URLs, flags) so
+  // historical notes like v1.0.8 ("完整版、圆表 Lite 与 vivo 不受此回归影响") never
+  // trigger false-positive channel-leak alerts while real tag/asset leaks fail.
+  const PROSE_NOTE_KEYS = new Set(['body']);
+  const structuralRaw = parsed !== null && typeof parsed === 'object'
+    ? JSON.stringify(parsed, (key, value) => (PROSE_NOTE_KEYS.has(key) ? undefined : value))
+    : String(rawText ?? '');
   if (forbidLeak) {
-    const lower = raw.toLowerCase();
+    const lower = structuralRaw.toLowerCase();
     const leaks = [];
     if (lower.includes('vivo')) leaks.push('vivo');
     if (lower.includes('.brandpack')) leaks.push('.brandpack');
     if (lower.includes('.zab') || lower.includes('zepp-v')) leaks.push('zepp');
-    if (/-rc\.\d+/i.test(raw)) leaks.push('-rc.');
+    if (/-rc\.\d+/i.test(structuralRaw)) leaks.push('-rc.');
     const hasPrereleaseFlag = parsed?.prerelease === true
       || (Array.isArray(parsed?.releases) && parsed.releases.some((r) => r?.prerelease === true));
     if (hasPrereleaseFlag) leaks.push('prerelease');
@@ -1065,7 +1101,7 @@ export function verifyManifestIsolationAndFreshness({
   }
 
   if ((name === 'main latest.json' || name === 'updates latest.json') && targetVersion) {
-    if (!raw.includes(targetVersion)) {
+    if (!structuralRaw.includes(targetVersion)) {
       errors.push(`${name} 版本不新鲜：未包含目标版本 ${targetVersion}`);
       note = `版本不新鲜（目标 ${targetVersion}）`;
     } else {
