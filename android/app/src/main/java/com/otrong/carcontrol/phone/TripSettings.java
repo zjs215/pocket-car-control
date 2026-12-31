@@ -24,7 +24,8 @@ import static com.otrong.carcontrol.phone.TripPolicy.Feature.*;
 
 /**
  * Unified Shizuku booster settings dialog consolidating screen relay (locked offscreen & quiet bright-screen)
- * and network/background acceleration (weak Wi-Fi cellular routing, 10s idle exemption, approach prewarm).
+ * and network/background acceleration (weak Wi-Fi cellular routing, 10s idle exemption, post-control auto-freeze,
+ * approach prewarm).
  */
 final class TripSettings {
     static final String DIALOG_TITLE = "Shizuku 增强";
@@ -65,7 +66,8 @@ final class TripSettings {
         boolean quietOn = app.trip.enabled(QUIET);
         TripPolicy.NetworkMode mode = app.trip.networkMode();
         boolean idleOn = app.trip.enabled(SYSTEM) && app.trip.enabled(IDLE);
-        return TripPolicy.shizukuSummary(jumpOn, quietOn, mode, idleOn);
+        boolean freezeOn = app.trip.enabled(SYSTEM) && app.trip.enabled(FREEZE);
+        return TripPolicy.shizukuSummary(jumpOn, quietOn, mode, idleOn, freezeOn);
     }
 
     void show() {
@@ -114,16 +116,14 @@ final class TripSettings {
         ShizukuJump jump = app.actions.jump;
         hint("依赖 Android 14 及以上与 ADB 模式 Shizuku 授权。各功能按需独立开启，随时可在 Shizuku 撤销权限。");
 
-        if (trip.bridge.pending()) {
+        if (trip.bridge.pending() || trip.bridge.hasFrozenJournal()) {
             button("检查并恢复上次系统设置", () -> dialogs.builder()
-                    .setTitle("恢复网络设置")
-                    .setMessage("请先确认没有自行接管。将撤销本应用登记的移动数据偏好或尝试恢复 Wi-Fi。")
+                    .setTitle("恢复系统设置与解冻应用")
+                    .setMessage("将撤销本应用登记的移动数据偏好、恢复 Wi-Fi，并将已自动冻结的官方车控应用恢复为正常启用状态。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("恢复", (d, w) -> {
                         trip.finish();
-                        if (trip.bridge.pending()) {
-                            trip.bridge.recover(ok -> toast(ok ? "已请求恢复" : "请核对系统设置"));
-                        }
+                        trip.bridge.recover(ok -> toast(ok ? "已请求恢复并解冻官方应用" : "请核对系统设置与应用状态"));
                     })
                     .show());
         }
@@ -256,6 +256,13 @@ final class TripSettings {
                 "车控或刷新时为官方应用申请最长 10 秒后台联网豁免。",
                 initialSystemOn && trip.enabled(IDLE));
 
+        Switch freezeSwitch = null;
+        if (app.brand.controls != null && !app.brand.packageName.isBlank()) {
+            freezeSwitch = option(content, FREEZE, "控后自动冻结官方应用",
+                    "控车或刷新完成 15 秒后自动冻结本车官方应用切断待机耗电，下次控车或靠近预热前自动解冻（启用官方钥匙通知直控或前台使用中自动跳过）。",
+                    initialSystemOn && trip.enabled(FREEZE));
+        }
+
         LinearLayout prepareRow = ui.row();
         prepareRow.setGravity(Gravity.CENTER_VERTICAL);
         prepareRow.setMinimumHeight(ui.dp(49));
@@ -273,15 +280,20 @@ final class TripSettings {
         TextView prepareHint = ui.text("", 13, PhoneUiKit.MUTED, false);
         ui.add(content, prepareHint, 2);
 
+        final Switch freezeToggleRef = freezeSwitch;
         Runnable syncPrepareRow = () -> {
-            boolean accelReady = mode != TripPolicy.NetworkMode.OFF || idleSwitch.isChecked();
+            boolean freezeChecked = freezeToggleRef != null && freezeToggleRef.isChecked();
+            boolean accelReady = mode != TripPolicy.NetworkMode.OFF || idleSwitch.isChecked() || freezeChecked;
             prepareSwitch.setEnabled(accelReady);
             prepareRow.setAlpha(accelReady ? 1f : 0.55f);
             prepareHint.setText(accelReady
-                    ? "无感钥匙识别持续靠近或收到手表准备请求时提前预热网络，不执行解锁（与无感钥匙设置同步）。"
-                    : "请先开启上方「弱网路由模式」或「控车短时省电豁免」。");
+                    ? "无感钥匙识别持续靠近或收到手表准备请求时提前预热网络并解冻官方应用，不执行解锁（与无感钥匙设置同步）。"
+                    : "请先开启上方「弱网路由模式」、「控车短时省电豁免」或「控后自动冻结官方应用」。");
         };
         idleSwitch.setOnCheckedChangeListener((btn, checked) -> syncPrepareRow.run());
+        if (freezeToggleRef != null) {
+            freezeToggleRef.setOnCheckedChangeListener((btn, checked) -> syncPrepareRow.run());
+        }
 
         Runnable originalRefresh = () -> {
             networkSummary.setText(mode.label + " · " + mode.detail);
@@ -408,7 +420,8 @@ final class TripSettings {
         if (id == PREFER) return mode == TripPolicy.NetworkMode.SMART;
         if (id == DISCONNECT) return mode == TripPolicy.NetworkMode.STRONG;
         if (id == SYSTEM) {
-            return TripPolicy.hasSystemAcceleration(checked(PREFER), checked(DISCONNECT), checked(IDLE));
+            return TripPolicy.hasSystemAcceleration(
+                    checked(PREFER), checked(DISCONNECT), checked(IDLE), checked(FREEZE));
         }
         Switch s = switches.get(id);
         return s != null && s.isEnabled() && s.isChecked();
@@ -430,11 +443,13 @@ final class TripSettings {
     private boolean save(Consumer<Boolean> syncForegroundLaunchDraft, Runnable onSaved) {
         if (!valid()) return false;
         boolean systemOn = checked(SYSTEM);
+        boolean freezeOn = systemOn && checked(FREEZE);
         var edit = trip.prefs.edit();
         edit.putBoolean(trip.key(SYSTEM.name()), systemOn)
                 .putBoolean(trip.key(PREFER.name()), checked(PREFER))
                 .putBoolean(trip.key(DISCONNECT.name()), checked(DISCONNECT))
                 .putBoolean(trip.key(IDLE.name()), checked(IDLE))
+                .putBoolean(trip.key(FREEZE.name()), freezeOn)
                 .putBoolean(trip.key(PREPARE.name()), systemOn && checked(PREPARE))
                 .putString(trip.key("wifi"), wifi);
         if (switches.containsKey(QUIET)) {
@@ -442,6 +457,9 @@ final class TripSettings {
         }
         edit.apply();
 
+        if (!freezeOn && trip.bridge.hasFrozenJournal()) {
+            trip.bridge.unfreezeJournaledIfAny(null);
+        }
         if (!systemOn || !checked(PREPARE) || mode != null) {
             trip.stopResources();
         }

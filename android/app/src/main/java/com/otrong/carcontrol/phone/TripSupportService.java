@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.app.usage.UsageStatsManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -12,6 +13,7 @@ import android.os.Binder;
 import android.os.Process;
 import android.os.SystemClock;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 @SuppressLint({"PrivateApi", "SoonBlockedPrivateApi", "MissingPermission", "WifiManagerPotentialLeak"})
 public final class TripSupportService extends ITripSupport.Stub {
     static final int CELL = 1, WIFI = 2, IDLE = 4, EXISTING = 8, DENIED = 16;
+    static final int FREEZE_CHANGED = 1, FREEZE_ALREADY = 2, FREEZE_SKIPPED_FOREGROUND = 4, FREEZE_DENIED = 16;
     private static final String KEY = "mobile_data_preferred_uids";
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private ScheduledFuture<?> expiry;
@@ -66,7 +69,8 @@ public final class TripSupportService extends ITripSupport.Stub {
     }
 
     private static boolean valid(Context c, String pkg, int uid) throws Exception {
-        if (uid < 10000 || uid >= 20000 || pkg == null || pkg.equals(BuildConfig.APPLICATION_ID)) return false;
+        if (uid < 10000 || uid >= 20000 || pkg == null || pkg.equals(BuildConfig.APPLICATION_ID)
+                || "android".equals(pkg) || pkg.startsWith("com.android.")) return false;
         PackageManager pm = c.getPackageManager();
         String[] names = pm.getPackagesForUid(uid);
         return names != null && names.length == 1 && pkg.equals(names[0]) && pm.getPackageUid(pkg, 0) == uid;
@@ -78,6 +82,64 @@ public final class TripSupportService extends ITripSupport.Stub {
             return (int) UsageStatsManager.class.getMethod("getAppStandbyBucket", String.class)
                     .invoke(c.getSystemService(UsageStatsManager.class), pkg);
         }, -1);
+    }
+
+    private static boolean isTargetForegroundVisible(Context c, String pkg) {
+        try {
+            ActivityManager am = c.getSystemService(ActivityManager.class);
+            if (am == null) return false;
+            List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+            if (procs == null) return false;
+            for (ActivityManager.RunningAppProcessInfo info : procs) {
+                if (info == null || info.pkgList == null) continue;
+                if (info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+                    for (String p : info.pkgList) {
+                        if (pkg.equals(p)) return true;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
+    private static boolean cmdPackageEnableState(String pkg, boolean freeze) throws Exception {
+        ProcessBuilder builder = new ProcessBuilder(
+                "/system/bin/cmd", "package", freeze ? "disable-user" : "enable", "--user", "0", pkg);
+        java.lang.Process proc = builder.redirectErrorStream(true).start();
+        try {
+            return proc.waitFor(2000, TimeUnit.MILLISECONDS) && proc.exitValue() == 0;
+        } finally {
+            if (proc.isAlive()) proc.destroyForcibly();
+            proc.getInputStream().close();
+        }
+    }
+
+    @Override public int setPackageFrozen(String pkg, int uid, boolean freeze) {
+        return run(c -> {
+            if (!valid(c, pkg, uid)) return FREEZE_DENIED;
+            PackageManager pm = c.getPackageManager();
+            int current = pm.getApplicationEnabledSetting(pkg);
+            if (!TripPolicy.shouldMutateFreezeState(current, freeze)) {
+                return FREEZE_ALREADY;
+            }
+            if (freeze && isTargetForegroundVisible(c, pkg)) {
+                return FREEZE_SKIPPED_FOREGROUND;
+            }
+            int desired = freeze
+                    ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                    : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+            boolean applied = false;
+            try {
+                pm.setApplicationEnabledSetting(pkg, desired, 0);
+                applied = true;
+            } catch (SecurityException | IllegalArgumentException fallbackToCmd) {
+                applied = cmdPackageEnableState(pkg, freeze);
+            }
+            if (!applied) return FREEZE_DENIED;
+            int after = pm.getApplicationEnabledSetting(pkg);
+            return (TripPolicy.isPackageDisabledState(after) == freeze) ? FREEZE_CHANGED : FREEZE_DENIED;
+        }, FREEZE_DENIED);
     }
 
     // ADB UserService has no Application. Use the system settings command with fixed argv,

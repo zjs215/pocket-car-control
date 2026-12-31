@@ -28,7 +28,9 @@ final class TripAssist {
     private final LinkedHashMap<String, int[]> vehicleStats = new LinkedHashMap<>();
     private String owner = "";
     private long epoch, lastClick;
-    private final Runnable expireClick = this::finish;
+    private final Runnable expireClick = this::onClickLeaseExpired;
+    private final Runnable deferredFreezeTask = this::executeDeferredAutoFreeze;
+
     TripAssist(GarageApp app, Handler main) {
         this.app = app;
         this.main = main;
@@ -45,7 +47,8 @@ final class TripAssist {
 
     boolean hasSystemAcceleration() {
         return current() && enabled(SYSTEM)
-                && TripPolicy.hasSystemAcceleration(enabled(PREFER), enabled(DISCONNECT), enabled(IDLE));
+                && TripPolicy.hasSystemAcceleration(
+                        enabled(PREFER), enabled(DISCONNECT), enabled(IDLE), enabled(FREEZE));
     }
 
     boolean isPrepareEffective() {
@@ -80,15 +83,23 @@ final class TripAssist {
     }
 
     void reload() {
+        main.removeCallbacks(deferredFreezeTask);
         owner = app.activeVehicleId();
         options.clear();
         if (current()) for (TripPolicy.Feature feature : TripPolicy.Feature.values()) {
             if (prefs.getBoolean(key(feature.name()), false)) options.add(feature);
         }
+        if (!enabled(FREEZE) && bridge.hasFrozenJournal()) {
+            bridge.unfreezeJournaledIfAny(null);
+        }
         disconnectNotice.watch(app.actions.jump.enabled() || hasSystemAcceleration());
     }
 
     void reset() {
+        main.removeCallbacks(deferredFreezeTask);
+        if (bridge.hasFrozenJournal()) {
+            bridge.unfreezeJournaledIfAny(null);
+        }
         finish();
         approach.reset();
         options.clear();
@@ -99,8 +110,14 @@ final class TripAssist {
     private final Runnable reload = this::reload;
 
     void stopResources() {
+        main.removeCallbacks(deferredFreezeTask);
         approach.reset();
         finish();
+    }
+
+    private void onClickLeaseExpired() {
+        finish();
+        scheduleAutoFreezeIfEligible();
     }
 
     void finish() {
@@ -111,8 +128,46 @@ final class TripAssist {
         bridge.release();
     }
 
+    private boolean hasDirectOfficialKeyReady() {
+        var galaxy = app.loadedCarKey();
+        return galaxy != null && galaxy.binding() != null
+                && app.actions != null && app.actions.canDirectUnlockViaNotification(galaxy.binding());
+    }
+
+    private void scheduleAutoFreezeIfEligible() {
+        main.removeCallbacks(deferredFreezeTask);
+        if (!current() || !enabled(SYSTEM) || !enabled(FREEZE)) return;
+        TripPolicy.FreezeExemption exemption = TripPolicy.evaluateFreezeExemption(
+                app.brand == null ? "" : app.brand.packageName,
+                BuildConfig.APPLICATION_ID,
+                app.brand != null && app.brand.controls == null,
+                hasDirectOfficialKeyReady(),
+                false);
+        if (exemption != TripPolicy.FreezeExemption.NONE) return;
+        main.postDelayed(deferredFreezeTask, TripPolicy.AUTO_FREEZE_DELAY_MS);
+    }
+
+    private void executeDeferredAutoFreeze() {
+        if (!current() || !enabled(SYSTEM) || !enabled(FREEZE) || lastClick != 0) return;
+        if (app.actions != null && app.actions.hasPendingWidgetObservation()) {
+            main.postDelayed(deferredFreezeTask, 4_000L);
+            return;
+        }
+        TripPolicy.FreezeExemption exemption = TripPolicy.evaluateFreezeExemption(
+                app.brand == null ? "" : app.brand.packageName,
+                BuildConfig.APPLICATION_ID,
+                app.brand != null && app.brand.controls == null,
+                hasDirectOfficialKeyReady(),
+                false);
+        if (exemption == TripPolicy.FreezeExemption.NONE) {
+            bridge.freezeAfterIdle(app.brand.packageName);
+        }
+    }
+
     void log(String line) {
-        if (!options.isEmpty() || bridge.pending()) app.note("Shizuku 网络", line, false);
+        if (!options.isEmpty() || bridge.pending() || bridge.hasFrozenJournal()) {
+            app.note("Shizuku 网络", line, false);
+        }
     }
 
     boolean safeCard() {
@@ -125,11 +180,12 @@ final class TripAssist {
         if (!approach.sample(source, dbm, near, at, now, allowed && !app.washMode.blocked())
                 || !safeCard() || !app.isArmed() || !app.evaluateActiveAntiCrossover().allowRemoteControl()) return;
         log("已识别持续靠近，本次仅做准备");
-        var galaxy = app.loadedCarKey();
-        if (galaxy != null && galaxy.binding() != null && app.actions.canDirectUnlockViaNotification(galaxy.binding())) {
+        if (hasDirectOfficialKeyReady()) {
             log("本车官方钥匙通知已就绪，跳过网络准备");
             return;
         }
+        main.removeCallbacks(deferredFreezeTask);
+        bridge.ensureUnfrozen(app.brand.packageName, false);
         if (app.widgets.inspectOfficialPackageState().forceStopped()) log("官方应用已停止，请手动打开核对钥匙");
         // No component click, launch, BLE connection or change of authorization during approach.
         if (begin(false, false, true)) {
@@ -138,8 +194,12 @@ final class TripAssist {
     }
 
     void prepareWear() {
-        if (enabled(PREPARE) && app.isArmed() && safeCard() && begin(false, false, true)) {
-            recordPrewarm(owner, true);
+        if (enabled(PREPARE) && app.isArmed() && safeCard()) {
+            main.removeCallbacks(deferredFreezeTask);
+            bridge.ensureUnfrozen(app.brand.packageName, false);
+            if (begin(false, false, true)) {
+                recordPrewarm(owner, true);
+            }
         }
     }
 
@@ -156,13 +216,21 @@ final class TripAssist {
         if (departure) return false;
         if (prewarm && !enabled(PREPARE)) return false;
         if (!options.contains(IDLE) && !options.contains(PREFER)
-                && !options.contains(DISCONNECT)) return false;
+                && !options.contains(DISCONNECT) && !options.contains(FREEZE)) return false;
+        if (!options.contains(IDLE) && !options.contains(PREFER) && !options.contains(DISCONNECT)) {
+            return true;
+        }
         bridge.request(app.brand.packageName, TripPolicy.Route.KEEP, enabled(IDLE) && !prewarm, true);
         network.begin(options, text("wifi"), allowForce);
         return true;
     }
 
     void beforeClick(long wall, ControlDirection direction, boolean automatic) {
+        main.removeCallbacks(deferredFreezeTask);
+        if (current() && app.brand != null && !app.brand.packageName.isBlank()
+                && (enabled(FREEZE) || bridge.hasFrozenJournal())) {
+            bridge.ensureUnfrozen(app.brand.packageName, true);
+        }
         if (options.isEmpty()) return;
         try {
             if (!safeCard()) return;
@@ -177,7 +245,10 @@ final class TripAssist {
     }
 
     void failedClick() {
-        if (!options.isEmpty()) finish();
+        if (!options.isEmpty()) {
+            finish();
+            scheduleAutoFreezeIfEligible();
+        }
     }
 
     void result(String vehicle, long wall, boolean confirmed, boolean failed, ControlDirection direction) {
@@ -191,19 +262,31 @@ final class TripAssist {
             if (stats != null) stats[1]++;
             app.keyJourneys.unlockVibrated(vehicle);
         }
+        scheduleAutoFreezeIfEligible();
     }
 
     void refresh(GalaxyWidgets.DetailedRefreshResult callback,
                  Consumer<GalaxyWidgets.DetailedRefreshResult> send) {
+        main.removeCallbacks(deferredFreezeTask);
+        if (current() && app.brand != null && !app.brand.packageName.isBlank()
+                && (enabled(FREEZE) || bridge.hasFrozenJournal())) {
+            bridge.ensureUnfrozen(app.brand.packageName, true);
+        }
         if (!enabled(SYSTEM) || !safeCard() || lastClick != 0) {
-            send.accept(callback);
+            send.accept((state, note, evidence) -> {
+                callback.accept(state, note, evidence);
+                if (lastClick == 0) scheduleAutoFreezeIfEligible();
+            });
             return;
         }
         // Periodic reads may use the app preference, never switch off whole-device Wi-Fi.
         begin(false, false, false);
         long ticket = ++epoch;
         send.accept((state, note, evidence) -> {
-            if (ticket == epoch && lastClick == 0) finish();
+            if (ticket == epoch && lastClick == 0) {
+                finish();
+                scheduleAutoFreezeIfEligible();
+            }
             callback.accept(state, note, evidence);
         });
     }
@@ -224,9 +307,11 @@ final class TripAssist {
                 : wifi.weakSignal(app.networkSuppressionMinDbm()) ? "Wi-Fi 信号偏弱" : "Wi-Fi 已验证";
         String card = !safeCard() ? "卡片待核对" : !app.isArmed() ? "未授权车控"
                 : app.widgets.inspectOfficialPackageState().forceStopped() ? "官方应用已停止" : "已授权卡片";
+        String freezeTag = bridge.hasFrozenJournal() ? " · 官方包已静默冻结待命" : "";
         String data = card + " · " + networkState
                 + (app.wantsAnyKeyMonitoring() ? " · 已配置钥匙监测" : " · 未配置钥匙监测")
                 + " · " + (snap.isReady() ? "Shizuku 就绪" : snap.readinessError())
+                + freezeTag
                 + (jump.cleanupBlocked() ? " · 临时屏回收异常，本次开机已停用临时屏" : "")
                 + (audit != null && audit.hasAnyConfirmedBlocker() ? " · 检测到权限限制" : "");
         String stage = jump.lastStageSummary();
