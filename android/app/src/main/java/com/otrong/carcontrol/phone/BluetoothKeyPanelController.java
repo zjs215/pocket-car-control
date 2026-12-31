@@ -8,9 +8,13 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageButton;
@@ -21,6 +25,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.handheld.HandheldMotion;
+import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -38,8 +44,11 @@ final class BluetoothKeyPanelController {
     private static final String LYNK_KEY_INFO_COLLAPSED = "lynkKeyInfoCollapsed";
     private static final String GENERIC_KEY_INFO_COLLAPSED = "genericKeyInfoCollapsed";
     static final String CARD_TITLE = "无感钥匙";
+    static final String WALKUP_GUIDE_BUTTON_LABEL = "实测与引导";
     static final String REHEARSAL_BUTTON_LABEL = "无感钥匙演练";
     static final String REHEARSAL_DIALOG_TITLE = "无感钥匙演练";
+    static final String RUNTIME_STATS_BUTTON_LABEL = "运行与耗电";
+    static final String RUNTIME_STATS_DIALOG_TITLE = "运行与耗电";
     static final String JOURNEY_BUTTON_LABEL = "行程复盘";
     static final String POWER_STATS_BUTTON_LABEL = "耗电统计";
     static final String POWER_STATS_DIALOG_TITLE = "耗电统计 · 无感钥匙运行明细";
@@ -493,21 +502,14 @@ final class BluetoothKeyPanelController {
         ui.add(card, washQuickBtn, 4);
 
         LinearLayout utilityRow = ui.row();
-        Button rehearsalBtn = buildUtilityFooterPill(REHEARSAL_BUTTON_LABEL, () -> showRehearsal(backend, proximity));
-        Button journeyBtn = buildUtilityFooterPill(JOURNEY_BUTTON_LABEL, () -> showJourney(backend, proximity));
-        Button historyBtn = buildUtilityFooterPill(POWER_STATS_BUTTON_LABEL, () -> dialogs.builder()
-                .setTitle(POWER_STATS_DIALOG_TITLE)
-                .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
-                        android.os.SystemClock.elapsedRealtime()))
-                .setPositiveButton("关闭", null).show());
+        Button guideBtn = buildUtilityFooterPill(WALKUP_GUIDE_BUTTON_LABEL, () -> showWalkupGuide(backend, proximity));
+        Button runtimeStatsBtn = buildUtilityFooterPill(RUNTIME_STATS_BUTTON_LABEL,
+                () -> showRuntimeAndPowerStats(backend, proximity, source, 0));
         LinearLayout.LayoutParams utilLp1 = new LinearLayout.LayoutParams(0, -2, 1f);
         LinearLayout.LayoutParams utilLp2 = new LinearLayout.LayoutParams(0, -2, 1f);
-        utilLp2.setMarginStart(ui.dp(5));
-        LinearLayout.LayoutParams utilLp3 = new LinearLayout.LayoutParams(0, -2, 1f);
-        utilLp3.setMarginStart(ui.dp(5));
-        utilityRow.addView(rehearsalBtn, utilLp1);
-        utilityRow.addView(journeyBtn, utilLp2);
-        utilityRow.addView(historyBtn, utilLp3);
+        utilLp2.setMarginStart(ui.dp(6));
+        utilityRow.addView(guideBtn, utilLp1);
+        utilityRow.addView(runtimeStatsBtn, utilLp2);
         ui.add(card, utilityRow, 4);
 
         masterSwitch.setOnCheckedChangeListener((button, checked) -> {
@@ -668,29 +670,155 @@ final class BluetoothKeyPanelController {
             "ⓘ 切后台即自动结束"
     };
 
-    private void showRehearsal(Backend backend, GalaxyProximity galaxy) {
+    private void showWalkupGuide(Backend backend, GalaxyProximity galaxy) {
         String owner = app.activeVehicleId();
-        if (monitorRunning()) {
-            dialogs.builder().setTitle("请先停止自动监测")
-                    .setMessage("请先关闭右上角自动监测开关再启动只读演练，避免走近时触发真实开锁或上锁。")
-                    .setPositiveButton("知道了", null).show();
-            return;
-        }
-        LinearLayout body = ui.column();
-        body.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(4));
-        ui.add(body, ui.text("从车外远处停留几秒，走到车旁再离开以观测信号轨迹：", 13, PhoneUiKit.INK, false), 0);
-        ui.add(body, ui.scopeTagGroup(REHEARSAL_SCOPE_TAGS), 8);
-        ui.add(body, ui.text("注：仅连接后才可读取信号的加密钥匙在只读广播模式下可能无读数。", 12, PhoneUiKit.MUTED, false), 8);
+        GalaxyUnlockProfiles targetProfiles = switch (backend) {
+            case GALAXY -> galaxy.unlockProfiles();
+            case LYNK -> app.lynkKey.unlockProfiles();
+            case GENERIC -> app.genericKey.unlockProfiles();
+        };
+        new PocketWalkupGuideDialog(activity, dialogs, ui, app.vehicleName(), new PocketWalkupGuideDialog.Bridge() {
+            @Override
+            public boolean isControlArmed() {
+                return app.isArmed();
+            }
 
-        dialogs.builder().setTitle(REHEARSAL_DIALOG_TITLE)
-                .setView(body)
-                .setNegativeButton("取消", null)
-                .setNeutralButton("示例回放", (dialog, which) -> {
-                    var demo = BleKeyRehearsal.example();
-                    dialogs.builder().setTitle("示例回放 · 合成信号").setMessage(demo.summary(30000))
-                            .setPositiveButton("关闭", null).show();
-                })
-                .setPositiveButton("开始现场演练", (dialog, which) -> startRehearsal(backend, galaxy, owner)).show();
+            @Override
+            public boolean isMonitoringActive() {
+                return monitorRunning();
+            }
+
+            @Override
+            public boolean isUnlockEnabled() {
+                return directionEnabled(backend, galaxy, true);
+            }
+
+            @Override
+            public boolean isWashPaused() {
+                return app.washMode != null && app.washMode.active();
+            }
+
+            @Override
+            public boolean isChargingPaused() {
+                if (!app.pauseKeyWhileCharging()) return false;
+                android.os.BatteryManager bm = activity.getSystemService(android.os.BatteryManager.class);
+                return (bm != null && bm.isCharging()) || currentStatusText().contains("充电");
+            }
+
+            @Override
+            public boolean isWifiSuppressed() {
+                String st = currentStatusText();
+                return st.contains("家庭网络抑制") || st.contains("网络规则暂停") || st.contains("智能互斥 · Wi-Fi");
+            }
+
+            @Override
+            public boolean isForegroundRelayMissing() {
+                return backend == Backend.GENERIC && app.genericKey.blockedByForegroundLaunch();
+            }
+
+            @Override
+            public boolean isKeepAliveRestricted() {
+                LockscreenExpectationAndSelfTest.DualSubjectHealth h =
+                        LockscreenExpectationAndSelfTest.diagnoseDualSubjects(activity, app.brand, app.hideFromRecents());
+                return !h.pocketBatteryExempt() || h.officialBatteryRestricted()
+                        || h.xiaomiBgStartState() == LockscreenExpectationAndSelfTest.ProbeTriState.DENIED;
+            }
+
+            @Override
+            public GalaxyUnlockProfiles unlockProfiles() {
+                return targetProfiles;
+            }
+
+            @Override
+            public GalaxyProximity.ScanState currentScanState() {
+                return switch (backend) {
+                    case GALAXY -> galaxy.scanState();
+                    case LYNK -> app.lynkKey.scanState();
+                    case GENERIC -> app.genericKey.scanState();
+                };
+            }
+
+            @Override
+            public GalaxyProximity.Signal currentSignal() {
+                return switch (backend) {
+                    case GALAXY -> galaxy.signal();
+                    case LYNK -> app.lynkKey.signal();
+                    case GENERIC -> app.genericKey.signal();
+                };
+            }
+
+            @Override
+            public String currentStatusText() {
+                String s = switch (backend) {
+                    case GALAXY -> galaxy.monitoringSummary();
+                    case LYNK -> app.lynkKey.status();
+                    case GENERIC -> app.genericKey.status();
+                };
+                return s == null ? "" : s;
+            }
+
+            @Override
+            public String currentJourneyText() {
+                return app.keyJourneys.describe(app.activeVehicleId());
+            }
+
+            @Override
+            public void requestControlArm() {
+                host.requestControlAuthorization();
+            }
+
+            @Override
+            public void enableMonitorAndUnlock() {
+                setProximityDirectionEnabled(backend, galaxy, ControlDirection.UNLOCK, true);
+                renderIfReady();
+                if (!monitorRunning()) {
+                    ensureDefaultActionsAndStartMonitoring(backend, galaxy);
+                }
+            }
+
+            @Override
+            public void pauseMonitorForRehearsal() {
+                switch (backend) {
+                    case LYNK -> app.lynkKey.stop();
+                    case GALAXY -> { if (galaxy != null && app.loadedCarKey() == galaxy) galaxy.stop(); }
+                    case GENERIC -> app.genericKey.stop();
+                }
+                renderIfReady();
+            }
+
+            @Override
+            public void openKeyPreferences() {
+                showKeyPreferences(backend, galaxy);
+            }
+
+            @Override
+            public void openKeepAliveSelfTest() {
+                LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(activity, app, dialogs, ui, null);
+            }
+
+            @Override
+            public void openShizukuSettings() {
+                new TripSettings(activity, app, dialogs, ui).show(null, null, BluetoothKeyPanelController.this::renderIfReady);
+            }
+
+            @Override
+            public void startBrightScreenRehearsal() {
+                startRehearsal(backend, galaxy, owner);
+            }
+
+            @Override
+            public void notifySettingsChanged() {
+                switch (backend) {
+                    case GALAXY -> {
+                        if (galaxy != null) galaxy.recheckMonitoring();
+                        app.galaxyProximityChanged();
+                    }
+                    case LYNK -> app.lynkKey.recheckMonitoring();
+                    case GENERIC -> app.genericKey.recheckMonitoring();
+                }
+                renderIfReady();
+            }
+        }).show();
     }
 
     private void startRehearsal(Backend backend, GalaxyProximity galaxy, String owner) {
@@ -708,7 +836,7 @@ final class BluetoothKeyPanelController {
             return;
         }
         if (!requestKeyPermissions(GalaxyKeyScan.missingPermissions(activity), () -> {
-            if (owner.equals(app.activeVehicleId())) showRehearsal(backend, galaxy);
+            if (owner.equals(app.activeVehicleId())) showWalkupGuide(backend, galaxy);
         })) return;
         GalaxyUnlockProfiles profiles = switch (backend) {
             case GALAXY -> galaxy.unlockProfiles();
@@ -853,18 +981,117 @@ final class BluetoothKeyPanelController {
         return btn;
     }
 
-    private void showJourney(Backend backend, GalaxyProximity proximity) {
+    private void showRuntimeAndPowerStats(Backend backend,
+                                          GalaxyProximity proximity,
+                                          Supplier<MainActivity.KeyCardContent> source,
+                                          int initialTab) {
         String vid = app.activeVehicleId();
-        boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
-        boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
-        int prewarms = app.trip == null ? 0 : app.trip.prewarmCount(vid);
-        int vibrates = app.trip == null ? 0 : app.trip.unlockVibrateCount(vid);
-        String header = TripPolicy.formatJourneyAssistHeader(
-                app.lockedApproachPriority(), prepareActive, vibrateOn, prewarms, vibrates);
-        dialogs.builder().setTitle("行程复盘 · " + app.vehicleName())
-                .setMessage(header + "\n\n" + app.keyJourneys.describe(vid))
-                .setNeutralButton("测距与反馈设置", (dialog, which) -> showKeyPreferences(backend, proximity))
-                .setPositiveButton("关闭", null).show();
+        LinearLayout root = ui.column();
+        root.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(12));
+
+        LinearLayout tabRow = ui.row();
+        Button journeyTab = buildSegmentedDialogTabPill(JOURNEY_BUTTON_LABEL);
+        Button powerTab = buildSegmentedDialogTabPill(POWER_STATS_BUTTON_LABEL);
+        LinearLayout.LayoutParams lp0 = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp1.setMarginStart(ui.dp(6));
+        tabRow.addView(journeyTab, lp0);
+        tabRow.addView(powerTab, lp1);
+        ui.add(root, tabRow, 0);
+
+        PhoneUiKit.HealthStatusBanner topBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO, "", "测距偏好 ›", () -> showKeyPreferences(backend, proximity));
+        ui.add(root, topBanner.root, 10);
+
+        TextView detailText = ui.text("", 12, PhoneUiKit.INK, false);
+        detailText.setLineSpacing(ui.dp(3), 1f);
+        ui.add(root, detailText, 10);
+
+        int[] activeTab = new int[]{initialTab == 1 ? 1 : 0};
+        Runnable renderTab = () -> {
+            boolean showJourney = activeTab[0] == 0;
+            styleSegmentedDialogTabPill(journeyTab, showJourney);
+            styleSegmentedDialogTabPill(powerTab, !showJourney);
+            if (showJourney) {
+                boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
+                boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
+                int prewarms = app.trip == null ? 0 : app.trip.prewarmCount(vid);
+                int vibrates = app.trip == null ? 0 : app.trip.unlockVibrateCount(vid);
+                String header = TripPolicy.formatJourneyAssistHeader(
+                        app.lockedApproachPriority(), prepareActive, vibrateOn, prewarms, vibrates);
+                topBanner.update(
+                        monitorRunning() ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.INFO,
+                        (app.lockedApproachPriority() ? "锁屏靠近优先" : "均衡省电测距")
+                                + " · 本轮预热 " + prewarms + " 次 / 轻震 " + vibrates + " 次",
+                        "测距偏好 ›",
+                        () -> showKeyPreferences(backend, proximity));
+                detailText.setText(header + "\n\n" + app.keyJourneys.describe(vid));
+            } else {
+                String scanLabel = source.get().scan().label;
+                topBanner.update(
+                        monitorRunning() ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.INFO,
+                        "当前档位 · " + scanLabel + "（近 24 小时全车运行统计）",
+                        "测距偏好 ›",
+                        () -> showKeyPreferences(backend, proximity));
+                detailText.setText(KeyRuntimeHistory.INSTANCE.describe(scanLabel, SystemClock.elapsedRealtime()));
+            }
+        };
+        journeyTab.setOnClickListener(v -> {
+            activeTab[0] = 0;
+            renderTab.run();
+        });
+        powerTab.setOnClickListener(v -> {
+            activeTab[0] = 1;
+            renderTab.run();
+        });
+        renderTab.run();
+
+        ScrollView scroll = new ScrollView(dialogs.context());
+        scroll.setClipToPadding(false);
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+
+        String vehicle = app.vehicleName();
+        String dialogTitle = (vehicle == null || vehicle.trim().isEmpty())
+                ? RUNTIME_STATS_DIALOG_TITLE
+                : (RUNTIME_STATS_DIALOG_TITLE + " · " + vehicle.trim());
+        dialogs.builder()
+                .setTitle(dialogTitle)
+                .setView(scroll)
+                .setPositiveButton("关闭", null)
+                .show();
+    }
+
+    private Button buildSegmentedDialogTabPill(String label) {
+        Button b = new Button(dialogs.context());
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(13f);
+        b.setSingleLine(true);
+        b.setGravity(Gravity.CENTER);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(ui.dp(36));
+        b.setMinimumHeight(ui.dp(36));
+        b.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+        b.setStateListAnimator(null);
+        b.setElevation(0f);
+        HandheldMotion.attachSpringPress(b);
+        return b;
+    }
+
+    private void styleSegmentedDialogTabPill(Button btn, boolean selected) {
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        float density = activity.getResources().getDisplayMetrics().density;
+        float radiusPx = 12f * density;
+        int fill = selected ? dialogs.palette().accent() : (day ? 0x0D0F172A : 0x16FFFFFF);
+        int stroke = selected ? 0 : (day ? 0x140F172A : 0x24FFFFFF);
+        int textColor = selected ? Color.WHITE : dialogs.palette().ink();
+        int ripple = day ? 0x1F0F172A : 0x2EFFFFFF;
+        btn.setTextColor(textColor);
+        btn.setTypeface(Typeface.create("sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
+        SquircleDrawable bg = new SquircleDrawable(fill, stroke, stroke == 0 ? 0f : Math.max(1f, density), radiusPx);
+        SquircleDrawable mask = new SquircleDrawable(Color.WHITE, 0, 0f, radiusPx);
+        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), bg, mask));
     }
 
     private void runKeyAction(Backend backend, GalaxyProximity galaxy) {
