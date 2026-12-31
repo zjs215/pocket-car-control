@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -21,6 +23,12 @@ import static org.junit.Assert.assertTrue;
  * and Wear OS / HarmonyOS watch SoftAP helper guidance.
  */
 public final class InstallerShizukuBridgeTest {
+
+    private static final int MIN_SHIZUKU_INSTALLER_VERSION_CODE = 108;
+    private static final Pattern VERSION_CODE_PATTERN =
+            Pattern.compile("(?m)^\\s*versionCode\\s+(\\d+)\\b");
+    private static final Pattern VERSION_NAME_PATTERN =
+            Pattern.compile("(?m)^\\s*versionName\\s+['\"](\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}(?:-[0-9A-Za-z.-]+)?)['\"]");
 
     @Test
     public void buildStreamingPmInstallCommandDeclaresComAndroidShellInstallerForHyperOs() {
@@ -124,8 +132,8 @@ public final class InstallerShizukuBridgeTest {
                 StandardCharsets.UTF_8);
 
         assertTrue(buildGradle.contains("dev.rikka.shizuku:api:13.1.5"));
-        assertTrue(buildGradle.contains("versionCode 108"));
-        assertTrue(buildGradle.contains("versionName '1.0.4'"));
+        assertTrue("installer/build.gradle must declare valid monotonic versionCode/versionName",
+                hasValidInstallerVersionDeclaration(buildGradle));
 
         // Must preserve original purple adaptive launcher icon and declare ShizukuProvider
         assertTrue(manifest.contains("android:icon=\"@mipmap/ic_installer\""));
@@ -135,6 +143,39 @@ public final class InstallerShizukuBridgeTest {
 
         assertTrue(releaseCtrl.contains("InstallerShizukuBridge.trySilentInstallApk("));
         assertTrue(watchCtrl.contains("InstallerShizukuBridge.tryStartWifiHotspotViaShizuku()"));
+    }
+
+    @Test
+    public void versionDeclarationGuardAcceptsPreviewAndReleaseBumpsWhileRejectingDowngrade() {
+        assertTrue(hasValidInstallerVersionDeclaration(
+                "    defaultConfig {\n        versionCode 108\n        versionName '1.0.4'\n    }\n"));
+        assertTrue(hasValidInstallerVersionDeclaration(
+                "    defaultConfig {\n        versionCode 109\n        versionName '1.0.5'\n    }\n"));
+        assertTrue(hasValidInstallerVersionDeclaration(
+                "    defaultConfig {\n        versionCode 120\n        versionName '1.2.0-rc.1'\n    }\n"));
+
+        assertFalse(hasValidInstallerVersionDeclaration(
+                "    defaultConfig {\n        versionCode 107\n        versionName '1.0.3'\n    }\n"));
+        assertFalse(hasValidInstallerVersionDeclaration(
+                "    defaultConfig {\n        versionCode 109\n        versionName ''\n    }\n"));
+    }
+
+    private static boolean hasValidInstallerVersionDeclaration(String buildGradle) {
+        Matcher codeMatcher = VERSION_CODE_PATTERN.matcher(buildGradle);
+        if (!codeMatcher.find()) {
+            return false;
+        }
+        int code;
+        try {
+            code = Integer.parseInt(codeMatcher.group(1));
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+        if (code < MIN_SHIZUKU_INSTALLER_VERSION_CODE) {
+            return false;
+        }
+        Matcher nameMatcher = VERSION_NAME_PATTERN.matcher(buildGradle);
+        return nameMatcher.find();
     }
 
     private static Path locateInstallerRoot() {
