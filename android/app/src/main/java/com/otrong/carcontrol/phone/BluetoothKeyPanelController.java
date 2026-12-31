@@ -166,12 +166,15 @@ final class BluetoothKeyPanelController {
     private String currentPreferencesSubtitle() {
         boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
         boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
-        return TripPolicy.keyPreferencesSummary(
+        String base = TripPolicy.keyPreferencesSummary(
                 app.lockedApproachPriority(),
                 app.networkSuppressionEnabled(),
                 app.smartNetworkSuppression(),
                 prepareActive,
                 vibrateOn);
+        boolean volActive = ShizukuVolumeKeyController.isEnabled(app)
+                && ShizukuVolumeKeyController.isShizukuReady();
+        return ShizukuVolumeKeyController.appendPreferencesSummaryIfEnabled(base, volActive);
     }
 
     MainActivity.KeyStep keyStep(GalaxyProximity galaxy) {
