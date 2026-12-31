@@ -39,7 +39,7 @@ if (fs.existsSync(distDir)) {
 }
 
 execSync('npm test', { cwd: zeppDir, stdio: 'inherit' })
-execSync('npx zeus build --target round,square', { cwd: zeppDir, stdio: 'inherit' })
+execSync('npm run build', { cwd: zeppDir, stdio: 'inherit' })
 
 if (fs.existsSync(distDir)) {
   const files = fs.readdirSync(distDir).filter((f) => f.endsWith('.zab') || f.endsWith('.zpk'))

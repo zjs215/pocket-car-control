@@ -30,6 +30,7 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.appearance.ControlIconContrast;
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
@@ -2239,8 +2240,8 @@ final class WatchDashboardViews {
     private static void applyIconColorFilter(ImageView image, ThemeStyles.Palette palette) {
         Object tag = image.getTag();
         boolean day = palette == ThemeStyles.DAY;
-        if (tag instanceof WatchIconContrast.Profile) {
-            Integer tint = ((WatchIconContrast.Profile) tag).targetInkArgb(day, ThemeStyles.DAY.ink());
+        if (tag instanceof ControlIconContrast contrast) {
+            Integer tint = WatchIconContrast.targetInkArgb(contrast, day, ThemeStyles.DAY.ink());
             if (tint != null) {
                 image.setColorFilter(tint.intValue(), PorterDuff.Mode.SRC_IN);
             } else {

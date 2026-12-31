@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readPageStyles } from './helpers/page-styles.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -31,7 +32,7 @@ function dirBytes(root) {
 
 test('Garage/lite.ux eliminates gradients, rgba alpha blending, wallpapers, and settings lists', () => {
   const liteUx = fs.readFileSync(path.join(srcRoot, 'Garage/lite.ux'), 'utf8')
-  const styleBlock = liteUx.split('<style>')[1].split('</style>')[0]
+  const styleBlock = readPageStyles(path.join(srcRoot, 'Garage/lite.ux'))
   const unsupportedCss = [/\bflex\s*:/, /\bflex-grow\s*:/, /\bflex-shrink\s*:/, /\bmin-height\s*:/, /\bmax-width\s*:/]
   for (const rule of unsupportedCss) {
     assert.equal(rule.test(styleBlock), false, `Garage/lite.ux style contains unsupported BlueOS CSS ${rule}`)
@@ -75,6 +76,11 @@ test('stageVivoLiteBuild strips ~450 KB of wallpaper/day assets while preserving
 
     assert.equal(fs.existsSync(path.join(stageDir, 'src/Garage/index.ux')), true)
     assert.equal(fs.existsSync(path.join(stageDir, 'src/Garage/lite.ux')), false)
+    const stagedStyle = readPageStyles(path.join(stageDir, 'src/Garage/index.ux'))
+    assert.equal(stagedStyle, readPageStyles(path.join(srcRoot, 'Garage/lite.ux')))
+    assert.match(stagedStyle, /\.bezel-ring-underlay\s*\{/)
+    assert.match(stagedStyle, /\.sq-perim-underlay\s*\{/)
+
     assert.equal(
       fs.readFileSync(path.join(stageDir, 'src/Garage/index.ux'), 'utf8'),
       fs.readFileSync(path.join(srcRoot, 'Garage/lite.ux'), 'utf8')

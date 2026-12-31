@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readPageStyles } from './helpers/page-styles.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -173,6 +174,6 @@ test('BlueOS watch-square controller projects squareDial state and Garage/{index
   assert.match(liteUx, /squareHaloClass/)
   assert.match(liteUx, /isSquareHudLayout/)
 
-  const liteStyle = liteUx.split('<style>')[1].split('</style>')[0]
+  const liteStyle = readPageStyles(path.join(srcRoot, 'Garage/lite.ux'))
   assert.equal(/rgba\s*\(/i.test(liteStyle), false)
 })

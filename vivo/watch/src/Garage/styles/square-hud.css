@@ -1,0 +1,116 @@
+.sq-halo-ev { border-color: #34d399; }
+.sq-halo-fuel { border-color: #60a5fa; }
+.sq-halo-charging { border-color: #10b981; }
+.sq-halo-low { border-color: #f59e0b; }
+.sq-halo-critical { border-color: #f97066; }
+.sq-halo-ev-day { border-color: #0d9488; }
+.sq-halo-fuel-day { border-color: #2563eb; }
+.sq-halo-charging-day { border-color: #059669; }
+.sq-halo-low-day { border-color: #d97706; }
+.sq-halo-critical-day { border-color: #dc2626; }
+
+.sq-fill-ev { background-color: #34d399; }
+.sq-fill-fuel { background-color: #60a5fa; }
+.sq-fill-charging { background-color: #10b981; }
+.sq-fill-low { background-color: #f59e0b; }
+.sq-fill-critical { background-color: #f97066; }
+.sq-fill-ev-day { background-color: #0d9488; }
+.sq-fill-fuel-day { background-color: #2563eb; }
+.sq-fill-charging-day { background-color: #059669; }
+.sq-fill-low-day { background-color: #d97706; }
+.sq-fill-critical-day { background-color: #dc2626; }
+
+.sq-badge-ev { color: #34d399; }
+.sq-badge-fuel { color: #60a5fa; }
+.sq-badge-charging { color: #10b981; }
+.sq-badge-low { color: #f59e0b; }
+.sq-badge-critical { color: #f97066; }
+.sq-badge-dual { color: #b8cde0; }
+.sq-badge-ev-day { color: #0d9488; }
+.sq-badge-fuel-day { color: #2563eb; }
+.sq-badge-charging-day { color: #059669; }
+.sq-badge-low-day { color: #b45309; }
+.sq-badge-critical-day { color: #dc2626; }
+.sq-badge-dual-day { color: #365068; }
+
+.sq-rail-strip {
+  width: 410px;
+  height: 22px;
+  margin-bottom: 4px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sq-rail-full {
+  width: 320px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-rail-half {
+  width: 198px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-rail-fill {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.sq-rail-badge {
+  width: 82px;
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-align: right;
+}
+
+.square-tile-bento {
+  border-radius: 24px;
+}
+
+.square-hero-hud {
+  height: 138px;
+}
+
+.square-hud-dock {
+  width: 418px;
+  height: 92px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 28px;
+  background-color: #131f2c;
+  flex-direction: row;
+  justify-content: space-around;
+  align-items: center;
+}
+
+.square-hud-pill {
+  width: 94px;
+  height: 76px;
+  border-radius: 22px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.square-hud-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.square-hud-label {
+  width: 82px;
+  margin-top: 4px;
+  color: #eaf3fa;
+  font-size: 16px;
+  lines: 1;
+  text-align: center;
+  text-overflow: ellipsis;
+}
