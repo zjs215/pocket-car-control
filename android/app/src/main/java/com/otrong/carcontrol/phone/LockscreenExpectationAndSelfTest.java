@@ -324,6 +324,38 @@ final class LockscreenExpectationAndSelfTest {
                 && (brand.controls.foregroundLaunch() || brand.controls.hasActionLevelForegroundRules());
     }
 
+    /**
+     * Suppresses repetitive per-row {@code · 需解锁接力} suffixes in the confirmation matrix when
+     * every action on the brand uniformly shares the same global foreground-launch relay rule
+     * (represented once by the matrix top status banner instead), while preserving per-row badges
+     * on mixed-tier brands (such as Xiaomi or fine-grained {@code foregroundLaunchActions}).
+     */
+    static String decorateMatrixRowLabel(BrandConfig brand,
+                                         CarAction action,
+                                         BrandAdapter.Target target,
+                                         String baseLabel,
+                                         boolean harmonyNextContainer) {
+        if (harmonyNextContainer || brand == null) {
+            return baseLabel;
+        }
+        if ("XIAOMI".equals(brand.id)
+                || (brand.controls != null && !brand.controls.foregroundLaunch()
+                        && brand.controls.hasActionLevelForegroundRules())) {
+            return decorateConfirmationActionLabel(brand, action, target, baseLabel, false);
+        }
+        return baseLabel;
+    }
+
+    static String compactEntrySummary(BrandConfig brand) {
+        if (isHarmonyNextContainer()) {
+            return "当前容器环境暂不支持桌面小组件宿主";
+        }
+        if (brand != null && brand.controls != null && brand.controls.foregroundLaunch()) {
+            return "核对双端后台权限，或进行 15 秒零控车息屏唤醒演练";
+        }
+        return "查看各动作锁屏直控预期与 15 秒息屏唤醒自测";
+    }
+
     static String decorateConfirmationActionLabel(BrandConfig brand,
                                                   CarAction action,
                                                   BrandAdapter.Target target,
@@ -494,68 +526,92 @@ final class LockscreenExpectationAndSelfTest {
 
         Map<CarAction, BrandAdapter.Control> resolved = app.widgets == null ? Map.of() : app.widgets.resolve();
         ui.add(root, ui.text(buildBrandActionMatrixSummary(brand, resolved, health.harmonyNextContainer()),
-                13, PhoneUiKit.INK, false), 0);
+                12, PhoneUiKit.MUTED, false), 0);
 
-        ui.add(root, ui.text("一、双主体权限核对（ROM：" + VendorKeepAlive.vendorDisplayName(health.rom()) + "）",
+        ui.add(root, ui.text("双端权限体检 · " + VendorKeepAlive.vendorDisplayName(health.rom()),
                 14, PhoneUiKit.INK, true), 10);
-        TextView pocketLine = ui.text("1. 口袋车控：" + health.pocketSummaryLine(), 13, PhoneUiKit.MUTED, false);
-        ui.add(root, pocketLine, 4);
 
-        Button pocketOverlayBtn = ui.button("开启口袋车控「悬浮窗 / 后台弹出界面」", () -> {
-            if (!ForegroundLaunchPolicy.canDrawOverlays(activity)) {
-                ForegroundLaunchPolicy.openOverlayPermissionSettings(activity,
-                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-            } else if (health.rom() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
-                VendorKeepAlive.openXiaomiPermissionsEditor(activity,
-                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-            } else {
-                VendorKeepAlive.openVendorAutoStart(activity, health.rom(),
-                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-            }
-        });
-        ui.add(root, pocketOverlayBtn, 6);
+        boolean pocketHealthy = health.overlayGranted()
+                && health.pocketBatteryExempt()
+                && health.xiaomiBgStartState() != ProbeTriState.DENIED
+                && health.xiaomiLockscreenShowState() != ProbeTriState.DENIED
+                && !health.colorOsHideRecentsConflict();
+        String pocketShort = pocketHealthy
+                ? "口袋车控：悬浮窗与省电无限制已就绪"
+                : ("口袋车控：" + (!health.overlayGranted() ? "未开悬浮窗"
+                        : !health.pocketBatteryExempt() ? "省电受限"
+                        : health.colorOsHideRecentsConflict() ? "已开隐藏最近任务（建议关闭）"
+                        : "后台弹出或锁屏显示未允许"));
+        PhoneUiKit.HealthStatusBanner pocketBanner = ui.healthStatusBanner(
+                pocketHealthy ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
+                pocketShort,
+                pocketHealthy ? "核对 ›" : "去开启 ›",
+                () -> {
+                    if (!ForegroundLaunchPolicy.canDrawOverlays(activity)) {
+                        ForegroundLaunchPolicy.openOverlayPermissionSettings(activity,
+                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+                    } else if (health.rom() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
+                        VendorKeepAlive.openXiaomiPermissionsEditor(activity,
+                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+                    } else {
+                        VendorKeepAlive.openVendorAutoStart(activity, health.rom(),
+                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+                    }
+                });
+        ui.add(root, pocketBanner.root, 6);
 
         String safeOfficialName = (brand == null || brand.appName.isBlank()) ? "官方车控 App" : brand.appName;
-        TextView officialLine = ui.text("2. " + safeOfficialName + "：" + health.officialAppSummaryLine(),
-                13, PhoneUiKit.MUTED, false);
-        ui.add(root, officialLine, 8);
+        boolean hasOfficialPkg = brand != null && !brand.packageName.isBlank();
+        boolean officialHealthy = !health.officialBatteryRestricted();
+        String officialShort = officialHealthy
+                ? (safeOfficialName + "：电池未受限，请保持允许自启动")
+                : (safeOfficialName + "：省电策略受限，锁屏易发包失败");
+        Runnable openOfficialPerm = !hasOfficialPkg ? null : () -> {
+            if (health.rom() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
+                VendorKeepAlive.openXiaomiPermissionsEditorForPackage(activity, brand.packageName, safeOfficialName,
+                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+            } else {
+                VendorKeepAlive.openPackageApplicationDetails(activity, brand.packageName, safeOfficialName,
+                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+                Toast.makeText(activity, "请在应用信息中将省电策略设为「无限制」并允许自启动/关联启动",
+                        Toast.LENGTH_LONG).show();
+            }
+        };
+        PhoneUiKit.HealthStatusBanner officialBanner = ui.healthStatusBanner(
+                officialHealthy ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
+                officialShort,
+                hasOfficialPkg ? (officialHealthy ? "核对 ›" : "去配置 ›") : "",
+                openOfficialPerm);
+        ui.add(root, officialBanner.root, 6);
 
-        if (brand != null && !brand.packageName.isBlank()) {
-            Button officialPermBtn = ui.button("配置「" + safeOfficialName + "」省电与自启动/关联启动", () -> {
-                if (health.rom() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
-                    VendorKeepAlive.openXiaomiPermissionsEditorForPackage(activity, brand.packageName, safeOfficialName,
-                            msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                } else {
-                    VendorKeepAlive.openPackageApplicationDetails(activity, brand.packageName, safeOfficialName,
-                            msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    Toast.makeText(activity, "请在应用信息中将省电策略设为「无限制」并允许自启动/关联启动",
-                            Toast.LENGTH_LONG).show();
-                }
-            });
-            ui.add(root, officialPermBtn, 6);
-        }
+        ui.add(root, ui.collapsibleDetailRow(
+                "查看完整体检明细与手动路径 ▾",
+                "收起完整体检明细 ▴",
+                "• 口袋车控：" + health.pocketSummaryLine()
+                        + "\n• " + safeOfficialName + "：" + health.officialAppSummaryLine()), 4);
 
         if (openQuickTilesPicker != null && !health.harmonyNextContainer()) {
-            ui.add(root, ui.text("二、手机端锁屏推荐通道（免悬浮窗）", 14, PhoneUiKit.INK, true), 12);
-            ui.add(root, ui.text("系统锁屏下拉「控制中心快捷开关」拥有系统级解锁收起豁免，不受后台弹窗限制。",
-                    13, PhoneUiKit.MUTED, false), 2);
-            Button addTileBtn = ui.button("一键添加系统锁屏快捷磁贴", () -> {
-                if (!app.quickTilesEnabled()) {
-                    app.setQuickTilesEnabled(true);
-                }
-                openQuickTilesPicker.run();
-            });
-            ui.add(root, addTileBtn, 6);
+            PhoneUiKit.HealthStatusBanner tileBanner = ui.healthStatusBanner(
+                    PhoneUiKit.StatusTone.INFO,
+                    "锁屏下拉「控制中心磁贴」自带系统豁免，免悬浮窗直控",
+                    "添加磁贴 ›",
+                    () -> {
+                        if (!app.quickTilesEnabled()) {
+                            app.setQuickTilesEnabled(true);
+                        }
+                        openQuickTilesPicker.run();
+                    });
+            ui.add(root, tileBanner.root, 10);
         }
 
         if (!health.harmonyNextContainer()) {
-            ui.add(root, ui.text("三、15 秒锁屏接力真机自测（零控车演练）", 14, PhoneUiKit.INK, true), 12);
+            ui.add(root, ui.text("15 秒锁屏唤醒演练（零车控指令）", 14, PhoneUiKit.INK, true), 12);
             TextView dryRunStatus = ui.text(
-                    "点击下方按钮后，在 8 秒内按手机电源键锁屏：系统将在息屏后实测能否自动亮屏拉起解锁界面（全程物理隔离车控组件，100% 不发送任何车控指令）。",
-                    13, PhoneUiKit.MUTED, false);
-            ui.add(root, dryRunStatus, 4);
+                    "点击开始后 8 秒内按电源键锁屏，实测息屏能否自动亮屏唤醒（物理隔离小组件，不发任何车控）。",
+                    12, PhoneUiKit.MUTED, false);
+            ui.add(root, dryRunStatus, 3);
 
-            Button startDryRunBtn = ui.button("开始 15 秒锁屏接力自测（不发车控）", () ->
+            Button startDryRunBtn = ui.button("开始 15 秒锁屏接力自测", () ->
                     startLiveDryRun(activity, dialogs, health.rom(), dryRunStatus));
             ui.add(root, startDryRunBtn, 6);
         }
