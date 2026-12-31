@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.Objects;
 
@@ -93,6 +94,7 @@ final class GenericKeyAutomation {
     private GalaxyProximity.ScanState scanState = GalaxyProximity.ScanState.STOPPED;
     private Runnable monitorObserver;
     private OfficialFailureObserver officialFailureObserver;
+    private BooleanSupplier carAudioConnectedObserver;
     private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
     private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
     private UnverifiedCandidateHint lastUnverifiedCandidate;
@@ -108,16 +110,83 @@ final class GenericKeyAutomation {
     }
 
     boolean supportedForCurrentBrand() {
-        return !app.needsBrandSelection() && GenericKeyEligibility.supportsBrand(app.brand);
+        return !app.needsBrandSelection() && GenericKeyEligibility.supportsBrand(app.brand, true);
+    }
+
+    boolean requiresShizukuRelay() {
+        return !app.needsBrandSelection() && GenericKeyEligibility.requiresShizukuRelay(app.brand);
+    }
+
+    boolean isShizukuRelayLiveReady() {
+        if (!requiresShizukuRelay()) return true;
+        if (app.actions == null) return false;
+        return GenericKeyEligibility.isShizukuRelayLiveReady(
+                app.actions.confirmations.foregroundLaunchEnabled(),
+                app.actions.jump.enabled(),
+                app.actions.jump.prereqSnapshot());
     }
 
     boolean blockedByForegroundLaunch() {
+        if (app.actions == null) {
+            return GenericKeyEligibility.blockedByForegroundLaunch(app.brand, false);
+        }
+        boolean fgEnabled = app.actions.confirmations.foregroundLaunchEnabled();
+        boolean jumpEnabled = app.actions.jump.enabled();
+        ShizukuJump.PrereqSnapshot snap = GenericKeyEligibility.requiresShizukuRelay(app.brand)
+                ? app.actions.jump.prereqSnapshot() : null;
         return GenericKeyEligibility.blockedByForegroundLaunch(
-                app.brand, app.actions == null ? null : app.actions.confirmations);
+                app.brand, fgEnabled, jumpEnabled, snap, profileConfigured());
+    }
+
+    String shizukuRuntimeStandbyHint() {
+        if (!requiresShizukuRelay() || app.actions == null) return "";
+        return GenericKeyEligibility.shizukuRuntimeStandbyHint(
+                app.brand,
+                app.actions.confirmations.foregroundLaunchEnabled(),
+                app.actions.jump.enabled(),
+                app.actions.jump.prereqSnapshot());
+    }
+
+    String foregroundBlockGuidance() {
+        if (!requiresShizukuRelay() || app.actions == null) {
+            return CardState.FOREGROUND_BLOCKED.hint;
+        }
+        return GenericKeyEligibility.formatShizukuRelaySetupGuidance(
+                app.brand,
+                app.actions.confirmations.foregroundLaunchEnabled(),
+                app.actions.jump.enabled(),
+                app.actions.jump.prereqSnapshot(),
+                profileConfigured(),
+                savedKeyLabel());
+    }
+
+    boolean needsShizukuRelayWatch() {
+        return requiresShizukuRelay()
+                && (run != null
+                        || prefs.getBoolean(KEY_MONITORING, false)
+                        || profileConfigured());
+    }
+
+    void onShizukuConnectionChanged() {
+        if (!requiresShizukuRelay()) return;
+        if (run == null && wantsMonitoring()) {
+            resumeMonitoring();
+        } else {
+            recheckMonitoring();
+        }
+    }
+
+    void setCarAudioConnectedObserver(BooleanSupplier observer) {
+        carAudioConnectedObserver = observer;
+    }
+
+    boolean isCarAudioConnectedNow() {
+        BooleanSupplier obs = carAudioConnectedObserver;
+        return obs != null && obs.getAsBoolean();
     }
 
     GenericKeyEligibility.LockMode lockMode() {
-        GenericKeyEligibility.LockMode base = GenericKeyEligibility.lockMode(app.brand);
+        GenericKeyEligibility.LockMode base = GenericKeyEligibility.widgetLockMode(app.brand);
         if (base == GenericKeyEligibility.LockMode.STATEFUL_SINGLE
                 && app.widgets != null && app.widgets.usesSeparateLockControls()) {
             return GenericKeyEligibility.LockMode.SEPARATE_BUTTONS;
@@ -621,6 +690,7 @@ final class GenericKeyAutomation {
         status = updatedProfile.hasScreenOffHardwareFilter()
                 ? "已保存无感钥匙与当前车卡绑定"
                 : "已保存前缀规则；请在车旁打开官方 App 连接一次或在钥匙配置中点选绑定本车设备";
+        if (app.trip != null) app.trip.syncShizukuObservers();
         app.changed();
         return true;
     }
@@ -656,7 +726,11 @@ final class GenericKeyAutomation {
             return "请在当前品牌无感钥匙卡片开启监测";
         }
         if (blockedByForegroundLaunch()) {
-            return CardState.FOREGROUND_BLOCKED.hint;
+            return foregroundBlockGuidance();
+        }
+        if (requiresShizukuRelay() && !isShizukuRelayLiveReady()) {
+            String standby = shizukuRuntimeStandbyHint();
+            return standby.isEmpty() ? "请先启动并授权 Shizuku 后再开启无感钥匙监测" : standby;
         }
         if (!profileConfigured()) {
             return "请先配置并绑定无感钥匙";
@@ -722,6 +796,7 @@ final class GenericKeyAutomation {
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
         try {
             app.startForegroundService(new Intent(app, GenericKeyService.class).putExtra(RUN_ID, selected.id()));
+            if (app.trip != null) app.trip.syncShizukuObservers();
             app.updateWidgetListening();
             app.changed();
             return "";
@@ -788,6 +863,7 @@ final class GenericKeyAutomation {
             GalaxyKeyBridge.unbindKeepAlive(app);
         }
         GalaxyLiveIsland.cancel(app);
+        if (app.trip != null) app.trip.syncShizukuObservers();
         app.updateWidgetListening();
         app.changed();
     }

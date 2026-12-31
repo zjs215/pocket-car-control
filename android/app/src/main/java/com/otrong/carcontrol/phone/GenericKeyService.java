@@ -341,6 +341,7 @@ public final class GenericKeyService extends Service {
             runtime.startEnvironmentObservers(this, main, this::tick, () -> main.post(this::scheduleNow));
             app.genericKey.setMonitorObserver(this::scheduleNow);
             app.genericKey.setOfficialFailureObserver(this::onOfficialControlFailure);
+            app.genericKey.setCarAudioConnectedObserver(runtime::carAudioConnected);
             syncAuxiliaryMonitors(now);
         } catch (SecurityException | IllegalStateException unavailable) {
             stop("请检查附近设备权限后重新启动监测");
@@ -1421,11 +1422,17 @@ public final class GenericKeyService extends Service {
         var time = LocalDateTime.now();
         var lockPlan = chooseLockProfile(engine, time, chooseUnlockProfile(time));
         runtime.armKeyDisconnect(app, engine, lockPlan, now);
+        if (lockPlan != null && app.actions != null) {
+            app.actions.prewarmProximityJumpIfNeeded();
+        }
     }
 
     private void evaluateDepartureAssist(long now) {
         PowerOffDepartureGuard guard = runtime.departure();
         if (guard == null) return;
+        if (run.lock() && app.actions != null) {
+            app.actions.prewarmProximityJumpIfNeeded();
+        }
         switch (runtime.evaluateDeparture(app, engine, now)) {
             case NONE, WAIT_FOR_GRACE, WAIT_WALK_AWAY, DEFERRED_DOOR_AJAR, ABANDON -> { return; }
             case HANDOFF_TO_BLE_NEAR -> {
@@ -1551,6 +1558,10 @@ public final class GenericKeyService extends Service {
             status = "洗车已结束 · 确认远离后恢复靠近解锁";
         } else if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) {
             status = runtime.arbiter.status();
+        }
+        String shizukuStandby = app.genericKey.shizukuRuntimeStandbyHint();
+        if (!shizukuStandby.isEmpty()) {
+            status = shizukuStandby + (status == null || status.isEmpty() ? "" : "\n" + status);
         }
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, run.unlock(), profiles,
                 choice, runtime.location(), this, time);
@@ -1908,6 +1919,8 @@ public final class GenericKeyService extends Service {
             engine.onLocalLockFailed();
             runtime.arbiter.lockFailed();
             runtime.latchCarAudioDepartureAttempt();
+        } else if (direction == ControlDirection.UNLOCK) {
+            engine.onLocalUnlockFailed();
         }
         separateLockGuard.onOfficialControlFailure(direction, System.currentTimeMillis());
         scheduleNow();
@@ -1920,6 +1933,7 @@ public final class GenericKeyService extends Service {
         if (app != null && app.genericKey != null) {
             app.genericKey.setMonitorObserver(null);
             app.genericKey.setOfficialFailureObserver(null);
+            app.genericKey.setCarAudioConnectedObserver(null);
         }
         separateLockGuard.reset();
         windowAlarm = ProximityMonitorRuntime.cancelWindowAlarm(this, windowAlarm);

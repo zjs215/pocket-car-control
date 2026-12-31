@@ -565,6 +565,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private boolean allowForegroundLaunchClick;
+    private boolean suppressDirectActivityClick;
     private volatile boolean sawActivityIntentSender;
     private volatile boolean observedActivityRedirectInSession;
     private volatile ForegroundLaunchPolicy.ClickTargetKind lastClickTargetKind =
@@ -635,6 +636,9 @@ class GalaxyWidgets implements BrandAdapter {
                 jumpCaller.startActivity(intent, jumpOptions(null));
                 return;
             }
+            if (suppressDirectActivityClick) {
+                return;
+            }
             if (allowForegroundLaunchClick) {
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
@@ -651,6 +655,9 @@ class GalaxyWidgets implements BrandAdapter {
                 jumpCaller.startActivity(intent, jumpOptions(options));
                 return;
             }
+            if (suppressDirectActivityClick) {
+                return;
+            }
             super.startActivity(intent, allowForegroundLaunchClick
                     ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
                     : options);
@@ -659,9 +666,13 @@ class GalaxyWidgets implements BrandAdapter {
         @Override public void startIntentSender(IntentSender intent, Intent fillInIntent,
                                                 int flagsMask, int flagsValues, int extraFlags)
                 throws IntentSender.SendIntentException {
-            recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
+            ForegroundLaunchPolicy.ClickTargetKind targetKind = ForegroundLaunchPolicy.classifyIntentSender(intent);
+            recordObservedClickTarget(targetKind);
             if (jumpCaller != null) {
                 jumpCaller.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, jumpOptions(null));
+                return;
+            }
+            if (suppressDirectActivityClick && targetKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
                 return;
             }
             if (allowForegroundLaunchClick) {
@@ -678,9 +689,13 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags,
                                                 Bundle options)
                 throws IntentSender.SendIntentException {
-            recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
+            ForegroundLaunchPolicy.ClickTargetKind targetKind = ForegroundLaunchPolicy.classifyIntentSender(intent);
+            recordObservedClickTarget(targetKind);
             if (jumpCaller != null) {
                 jumpCaller.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, jumpOptions(options));
+                return;
+            }
+            if (suppressDirectActivityClick && targetKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
                 return;
             }
             super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags,
@@ -1619,7 +1634,7 @@ class GalaxyWidgets implements BrandAdapter {
             if (responding) retryLynkRefreshButton(card);
             return null;
         }
-        boolean genericKeyCard = !primaryKeyCard && card == primary() && GenericKeyEligibility.supportsBrand(config);
+        boolean genericKeyCard = !primaryKeyCard && card == primary() && GenericKeyEligibility.supportsBrand(config, true);
         String lockSignature = normal && (primaryKeyCard || genericKeyCard) ? lockReadingSignature(card) : "";
         boolean lockStateFlipped = !previousLockSignature.isEmpty() && !lockSignature.isEmpty()
                 && !lockSignature.equals(previousLockSignature);
@@ -1718,7 +1733,7 @@ class GalaxyWidgets implements BrandAdapter {
             if (!passive) {
                 if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
                     card.confirmReadingAt(receivedAt);
-                } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config)) {
+                } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config, true)) {
                     card.confirmReadingAt(readingAt);
                 }
             } else if (liveEvent) {
@@ -1770,7 +1785,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     private String lockReadingSignature(Card card) {
         StringBuilder out = new StringBuilder();
-        if (config == BrandConfig.GALAXY || GenericKeyEligibility.supportsBrand(config)) {
+        if (config == BrandConfig.GALAXY || GenericKeyEligibility.supportsBrand(config, true)) {
             for (WidgetTree.Button button : buttons(card)) {
                 if (!button.role().isEmpty() || button.match() == null) continue;
                 CarAction matchedAction = button.match().action();
@@ -2506,7 +2521,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     String genericKeyCardSignature(String identity) {
-        if (identity == null || !GenericKeyEligibility.supportsBrand(config)) return "";
+        if (identity == null || !GenericKeyEligibility.supportsBrand(config, true)) return "";
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) return "";
         if (config.external() && !config.mileageValue.isEmpty()) {
@@ -2558,7 +2573,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     boolean usesSeparateLockControls() {
-        if (GenericKeyEligibility.lockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+        if (GenericKeyEligibility.widgetLockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
             return true;
         }
         Card card = primary();
@@ -2578,7 +2593,7 @@ class GalaxyWidgets implements BrandAdapter {
                                                ControlDirection desiredDirection,
                                                ControlDirection allowStaleDirection,
                                                boolean allowInferredStaleUnlock) {
-        GenericKeyEligibility.LockMode mode = GenericKeyEligibility.lockMode(config);
+        GenericKeyEligibility.LockMode mode = GenericKeyEligibility.widgetLockMode(config);
         boolean separate = mode == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
                 || (mode == GenericKeyEligibility.LockMode.STATEFUL_SINGLE && usesSeparateLockControls());
         Card card = primary();
@@ -2760,7 +2775,7 @@ class GalaxyWidgets implements BrandAdapter {
             return controls.values().stream()
                     .anyMatch(c -> c != null && c.ready() && c.target() != null && c.target().isLynkLock());
         }
-        if (GenericKeyEligibility.lockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
+        if (GenericKeyEligibility.widgetLockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
                 || hasResolvedSeparateLockControls(controls)) {
             Control unlock = controls.get(CarAction.UNLOCK);
             Control lock = controls.get(CarAction.LOCK);
@@ -3614,9 +3629,20 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private void clickRefresh(View button) {
+        boolean backgroundProximityRefresh = refresh != null
+                && refresh.proximityRefresh
+                && !refresh.userInitiatedForeground;
+        boolean prevSuppress = suppressDirectActivityClick;
+        suppressDirectActivityClick = backgroundProximityRefresh;
+        sawActivityIntentSender = false;
         try {
             if (!button.performClick()) {
                 finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
+            } else if (backgroundProximityRefresh && sawActivityIntentSender) {
+                Card primaryCard = primary();
+                if (primaryCard == null || !requestProviderWidgetUpdate(primaryCard)) {
+                    finishRefresh("cached", config.name + "刷新需拉起页面，已跳过后台弹屏");
+                }
             } else if (config.hasCollectionSlots()) {
                 Card primaryCard = primary();
                 if (primaryCard != null) {
@@ -3625,6 +3651,8 @@ class GalaxyWidgets implements BrandAdapter {
             }
         } catch (RuntimeException unavailable) {
             finishRefresh("cached", config.name + "卡片刷新暂不可用");
+        } finally {
+            suppressDirectActivityClick = prevSuppress;
         }
     }
 

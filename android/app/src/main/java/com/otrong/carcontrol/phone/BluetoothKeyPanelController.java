@@ -250,9 +250,17 @@ final class BluetoothKeyPanelController {
         String brandLabel = app.brand == null ? "官方" : app.brand.name;
         String detail = switch (step) {
             case CARD -> KeySetupAdvisor.onboardingStepBanner(step, missingOfficialApp, brandLabel);
-            case READY -> !unlockOn && !lockOn && !quickNoticeOn
-                    ? "点击下方「启用监测」或右上角开关，将自动开启靠近解锁与离开上锁。"
-                    : "监测已暂停".equals(currentStatus) ? "" : currentStatus;
+            case READY -> {
+                if (!unlockOn && !lockOn && !quickNoticeOn) {
+                    yield "点击下方「启用监测」或右上角开关，将自动开启靠近解锁与离开上锁。";
+                }
+                String standby = backend == Backend.GENERIC ? app.genericKey.shizukuRuntimeStandbyHint() : "";
+                String cleanStatus = "监测已暂停".equals(currentStatus) ? "" : currentStatus;
+                if (!standby.isEmpty() && !cleanStatus.contains(standby)) {
+                    yield cleanStatus.isEmpty() ? standby : (standby + "\n" + cleanStatus);
+                }
+                yield cleanStatus;
+            }
             case MONITORING -> backend == Backend.GALAXY ? proximity.monitoringSummary() : currentStatus;
             case UNSUPPORTED -> "自动监测需要支持低功耗蓝牙的 Android 12 或更新版本手机。";
             case LOADING -> KeySetupAdvisor.onboardingStepBanner(step, false, brandLabel);
@@ -278,7 +286,7 @@ final class BluetoothKeyPanelController {
                 case GENERIC -> app.genericKey.blockedByForegroundLaunch()
                         ? (canSwitchToBackgroundSilentControl()
                                 ? "当前已开启「前台拉起官方 App」，点击下方按钮切回后台静默控车即可使用无感钥匙。"
-                                : GenericKeyAutomation.CardState.FOREGROUND_BLOCKED.hint)
+                                : app.genericKey.foregroundBlockGuidance())
                         : (app.genericKey.profileConfigured()
                                 ? "小组件或车辆已变化，请重新完成钥匙核对"
                                 : KeySetupAdvisor.onboardingStepBanner(step, false, brandLabel));
@@ -595,14 +603,19 @@ final class BluetoothKeyPanelController {
                     && step == MainActivity.KeyStep.KEY
                     && app.genericKey.blockedByForegroundLaunch();
             boolean canSwitchSilent = genericFgBlocked && canSwitchToBackgroundSilentControl();
+            boolean canConfigureShizukuRelay = genericFgBlocked
+                    && !canSwitchSilent
+                    && canConfigureShizukuForegroundRelay();
             String actionLabel = missingOfficialApp
                     ? officialBtnLabel
-                    : (canSwitchSilent ? "切换为后台静默控车" : step.action);
+                    : (canSwitchSilent
+                            ? "切换为后台静默控车"
+                            : (canConfigureShizukuRelay ? "配置 Shizuku 无感接力" : step.action));
             updateKeyText(next, actionLabel);
             next.setActivated(step != MainActivity.KeyStep.MONITORING);
             boolean showAction = shouldShowPrimaryActionButton(step, missingOfficialApp, genericFgBlocked);
             next.setVisibility(showAction ? View.VISIBLE : View.GONE);
-            next.setEnabled((!genericFgBlocked || canSwitchSilent)
+            next.setEnabled((!genericFgBlocked || canSwitchSilent || canConfigureShizukuRelay)
                     && (step != MainActivity.KeyStep.CARD || !host.isWidgetBindPending()));
 
             long washState = app.washMode == null ? 0L : app.washMode.state();
@@ -879,14 +892,18 @@ final class BluetoothKeyPanelController {
             }
             case AUTHORIZATION -> host.requestControlAuthorization();
             case KEY -> {
-                if (backend == Backend.GENERIC
-                        && app.genericKey.blockedByForegroundLaunch()
-                        && canSwitchToBackgroundSilentControl()) {
-                    app.actions.confirmations.setForegroundLaunchEnabled(false);
-                    app.changed();
-                    renderIfReady();
-                    host.toast("已切换为后台静默控车，请点击「绑定无感钥匙」继续");
-                    return;
+                if (backend == Backend.GENERIC && app.genericKey.blockedByForegroundLaunch()) {
+                    if (canSwitchToBackgroundSilentControl()) {
+                        app.actions.confirmations.setForegroundLaunchEnabled(false);
+                        app.changed();
+                        renderIfReady();
+                        host.toast("已切换为后台静默控车，请点击「绑定无感钥匙」继续");
+                        return;
+                    }
+                    if (canConfigureShizukuForegroundRelay()) {
+                        openShizukuRelaySettings();
+                        return;
+                    }
                 }
                 if (backend == Backend.LYNK) configureLynkKey();
                 else if (backend == Backend.GALAXY) configureGalaxyKey(galaxy);
@@ -901,10 +918,24 @@ final class BluetoothKeyPanelController {
     private boolean canSwitchToBackgroundSilentControl() {
         return app.brand != null
                 && app.brand.controls != null
-                && !app.brand.controls.foregroundLaunch()
+                && !ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand)
                 && app.actions != null
                 && app.actions.confirmations != null
                 && app.actions.confirmations.foregroundLaunchEnabled();
+    }
+
+    private boolean canConfigureShizukuForegroundRelay() {
+        if (!app.genericKey.requiresShizukuRelay() || app.actions == null) return false;
+        ShizukuJump.State st = app.actions.jump.prereqSnapshot().state();
+        return st != ShizukuJump.State.UNSUPPORTED_ANDROID
+                && st != ShizukuJump.State.CLEANUP_BLOCKED;
+    }
+
+    private void openShizukuRelaySettings() {
+        new TripSettings(activity, app, dialogs, ui).show(null, null, () -> {
+            app.changed();
+            renderIfReady();
+        });
     }
 
     private void ensureDefaultActionsAndStartMonitoring(Backend backend, GalaxyProximity galaxy) {
@@ -1068,8 +1099,11 @@ final class BluetoothKeyPanelController {
                 app.actions.confirmations.setForegroundLaunchEnabled(false);
                 app.changed();
                 renderIfReady();
+            } else if (canConfigureShizukuForegroundRelay()) {
+                openShizukuRelaySettings();
+                return;
             } else {
-                host.toast(GenericKeyAutomation.CardState.FOREGROUND_BLOCKED.hint);
+                host.toast(app.genericKey.foregroundBlockGuidance());
                 return;
             }
         }
