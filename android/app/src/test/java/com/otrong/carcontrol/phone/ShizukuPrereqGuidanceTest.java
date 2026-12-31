@@ -175,9 +175,14 @@ public final class ShizukuPrereqGuidanceTest {
 
     @Test
     public void transparentLinkagePromptsUserInsteadOfSilentEscalationAndExplainsLockedFallback() throws Exception {
-        assertTrue(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(true, false));
-        assertFalse(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(true, true));
-        assertFalse(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(false, false));
+        assertTrue(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(true, true, false));
+        assertFalse(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(true, true, true));
+        assertFalse(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(true, false, false));
+        assertFalse(ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(false, true, false));
+
+        assertFalse(ForegroundLaunchPolicy.shouldShowSilentBrandDirectControlNoticeOnJumpEnable(true, true));
+        assertTrue(ForegroundLaunchPolicy.shouldShowSilentBrandDirectControlNoticeOnJumpEnable(false, true));
+        assertFalse(ForegroundLaunchPolicy.shouldShowSilentBrandDirectControlNoticeOnJumpEnable(false, false));
 
         ShizukuJump.PrereqSnapshot notInstalled = ShizukuJump.PrereqSnapshot.evaluate(
                 36, false, false, false, null, 0L, false, false, -1, false, -1, true);
@@ -190,13 +195,19 @@ public final class ShizukuPrereqGuidanceTest {
 
         String bgBrandPrompt = ForegroundLaunchPolicy.jumpForegroundLinkagePromptMessage(
                 false, "深蓝汽车", notInstalled);
-        assertTrue(bgBrandPrompt.contains("默认支持后台直控"));
-        assertTrue(bgBrandPrompt.contains("允许跳转官方 App 执行"));
+        assertTrue(bgBrandPrompt.contains("原生支持后台静默直控"));
+        assertTrue(bgBrandPrompt.contains("无需开启跳转或临时屏接力"));
+        assertTrue(bgBrandPrompt.contains("弱网加速"));
+        assertTrue(bgBrandPrompt.contains("控后自动冻结"));
+        assertTrue(bgBrandPrompt.contains("熄屏音量键盲操"));
+        assertFalse(bgBrandPrompt.contains("允许跳转官方 App 执行"));
+        assertFalse(bgBrandPrompt.contains("是否同步勾选"));
 
         // Verify ShizukuJump.enable(true) never calls setForegroundLaunchEnabled silently in source
         String shizukuSrc = readPhoneSource("ShizukuJump.java");
         assertFalse(shizukuSrc.contains("setForegroundLaunchEnabled("));
         String tripSettingsSrc = readPhoneSource("TripSettings.java");
+        assertTrue(tripSettingsSrc.contains("ForegroundLaunchPolicy.shouldShowSilentBrandDirectControlNoticeOnJumpEnable("));
         assertTrue(tripSettingsSrc.contains("ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable("));
 
         // When both switches are ON and screen is locked, fallback note includes exact Shizuku 3-state

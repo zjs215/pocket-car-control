@@ -40,6 +40,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -112,6 +113,7 @@ class GalaxyWidgets implements BrandAdapter {
         final List<Binding> bindings;
         private Map<String, CarAction> lastMapped = Map.of();
         private Map<String, String> lastSlotLabels = Map.of();
+        private Set<String> lastDroppedDuplicateLockSlots = Collections.emptySet();
         private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private final VehiclePlugState plug = new VehiclePlugState();
@@ -1037,6 +1039,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
+            card.lastDroppedDuplicateLockSlots = Collections.emptySet();
             card.overlaySettleUntilElapsed = 0L;
             card.slotDispatchSettle.clear();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
@@ -1065,12 +1068,37 @@ class GalaxyWidgets implements BrandAdapter {
         return card == null || card.view == null || card.view.layout == null ? "" : card.view.layout;
     }
 
-    List<WidgetTree.Button> buttons(Card card) {
-        if (!hasNormalLayout(card)) return Collections.emptyList();
+    WidgetTree.ButtonScan scanButtons(Card card) {
+        if (!hasNormalLayout(card)) return WidgetTree.ButtonScan.EMPTY;
         String version = providerVersion();
-        if (version == null) return Collections.emptyList();
+        if (version == null) return WidgetTree.ButtonScan.EMPTY;
         layoutForScan(card);
-        return tree.buttons(card.view, version, card.validReading, icons);
+        WidgetTree.ButtonScan scan = tree.scanButtons(card.view, version, card.validReading, icons);
+        card.lastDroppedDuplicateLockSlots = scan.droppedDuplicateLockSlots();
+        return scan;
+    }
+
+    List<WidgetTree.Button> buttons(Card card) {
+        return scanButtons(card).buttons();
+    }
+
+    Set<String> droppedDuplicateLockSlots(Card card) {
+        if (card == null
+                || !hasNormalLayout(card)
+                || !card.validReading
+                || showsSetup(card)
+                || showsUnavailable(card)
+                || effectiveCardLoading(card)
+                || tree.confirmationVisible(card.view)) {
+            return Collections.emptySet();
+        }
+        return card.lastDroppedDuplicateLockSlots == null
+                ? Collections.emptySet()
+                : card.lastDroppedDuplicateLockSlots;
+    }
+
+    boolean hasDroppedDuplicateLockIcons(Card card) {
+        return !droppedDuplicateLockSlots(card).isEmpty();
     }
 
     boolean bindButton(Card card, WidgetTree.Button original, String action, String lockState) {
@@ -1464,6 +1492,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
+            card.lastDroppedDuplicateLockSlots = Collections.emptySet();
             card.overlaySettleUntilElapsed = 0L;
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
@@ -1806,7 +1835,8 @@ class GalaxyWidgets implements BrandAdapter {
 
         Map<CarAction, Control> live = new LinkedHashMap<>();
         Map<String, CarAction> liveSlots = new LinkedHashMap<>();
-        List<WidgetTree.Button> buttons = buttons(card);
+        WidgetTree.ButtonScan buttonScan = scanButtons(card);
+        List<WidgetTree.Button> buttons = buttonScan.buttons();
         boolean dualLockButtons = hasDualDirectionalLockButtons(config, buttons);
         boolean companionSeparateLockButtons = !dualLockButtons
                 && hasCompanionSeparateUnlockAndLockButtons(config, buttons);
@@ -2000,6 +2030,13 @@ class GalaxyWidgets implements BrandAdapter {
         }
         Map<String, Control> coldLoadingControls = resolveColdLoadingSlotControls(
                 config, coldLoadingMatches, live, buttons);
+        Set<String> coldDroppedLockSlots = collectColdLoadingDroppedDuplicateLockSlots(
+                config, coldLoadingMatches, buttons);
+        if (!coldDroppedLockSlots.isEmpty()) {
+            Set<String> mergedDropped = new LinkedHashSet<>(buttonScan.droppedDuplicateLockSlots());
+            mergedDropped.addAll(coldDroppedLockSlots);
+            card.lastDroppedDuplicateLockSlots = Collections.unmodifiableSet(mergedDropped);
+        }
         Map<String, CarAction> mapped = new LinkedHashMap<>();
         Map<String, String> slotLabels = new LinkedHashMap<>();
         for (String slot : config.slots) {
@@ -2068,6 +2105,58 @@ class GalaxyWidgets implements BrandAdapter {
         CarAction resolved = resolveSlotAction(config, baseAction, dir, match.variantLabel(), combined);
         return (resolved != null && config.vehicleType().allowsAction(resolved) && !combined.containsKey(resolved))
                 ? resolved : null;
+    }
+
+    static Set<String> collectColdLoadingDroppedDuplicateLockSlots(
+            BrandConfig config,
+            Map<String, WidgetIcons.Match> coldLoadingMatches,
+            List<WidgetTree.Button> liveButtons) {
+        if (config == null || coldLoadingMatches == null || coldLoadingMatches.isEmpty()) {
+            return Collections.emptySet();
+        }
+        int totalLockIcons = 0;
+        int unlockDirIcons = 0;
+        int closeDirIcons = 0;
+        if (liveButtons != null) {
+            for (WidgetTree.Button btn : liveButtons) {
+                if (btn != null && btn.role().isEmpty() && btn.match() != null && btn.match().action() == CarAction.LOCK) {
+                    totalLockIcons++;
+                    ControlDirection d = WidgetTree.effectiveLockDirection(btn.match());
+                    if (d == ControlDirection.UNLOCK) unlockDirIcons++;
+                    else if (d == ControlDirection.LOCK) closeDirIcons++;
+                }
+            }
+        }
+        for (WidgetIcons.Match m : coldLoadingMatches.values()) {
+            if (m != null && m.action() == CarAction.LOCK) {
+                totalLockIcons++;
+                ControlDirection d = WidgetTree.effectiveLockDirection(m);
+                if (d == ControlDirection.UNLOCK) unlockDirIcons++;
+                else if (d == ControlDirection.LOCK) closeDirIcons++;
+            }
+        }
+        boolean iconButtonsProfile = config.controls != null && config.controls.isIconButtons();
+        if (!WidgetTree.shouldDropDuplicateLockIcons(
+                iconButtonsProfile, totalLockIcons, unlockDirIcons, closeDirIcons)) {
+            return Collections.emptySet();
+        }
+        Set<String> dropped = new LinkedHashSet<>();
+        if (liveButtons != null) {
+            for (WidgetTree.Button btn : liveButtons) {
+                if (btn != null && btn.role().isEmpty() && btn.match() != null
+                        && btn.match().action() == CarAction.LOCK
+                        && btn.slot() != null && !btn.slot().isEmpty()) {
+                    dropped.add(btn.slot());
+                }
+            }
+        }
+        for (Map.Entry<String, WidgetIcons.Match> entry : coldLoadingMatches.entrySet()) {
+            WidgetIcons.Match m = entry.getValue();
+            if (m != null && m.action() == CarAction.LOCK && entry.getKey() != null && !entry.getKey().isEmpty()) {
+                dropped.add(entry.getKey());
+            }
+        }
+        return dropped.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(dropped);
     }
 
     static Map<String, Control> resolveColdLoadingSlotControls(

@@ -43,20 +43,37 @@ final class CockpitControlBarPolicy {
             boolean incompleteRecognitionVisible,
             boolean showingNativeCockpit,
             boolean hasRecognizedItems) {
+        return shouldShowRecognizedSlotSummary(
+                strictRefreshStale, incompleteRecognitionVisible, false, showingNativeCockpit, hasRecognizedItems);
+    }
+
+    static boolean shouldShowRecognizedSlotSummary(
+            boolean strictRefreshStale,
+            boolean incompleteRecognitionVisible,
+            boolean duplicateLockIconsDropped,
+            boolean showingNativeCockpit,
+            boolean hasRecognizedItems) {
         if (strictRefreshStale) return true;
         if (!hasRecognizedItems) return false;
-        return incompleteRecognitionVisible || !showingNativeCockpit;
+        return incompleteRecognitionVisible || duplicateLockIconsDropped || !showingNativeCockpit;
     }
 
     /**
      * Keeps the armed state compact unless an actionable warning such as accidental
-     * foreground-launch on a background-capable brand requires detailed explanation,
-     * while preserving full guidance whenever disarmed.
+     * foreground-launch on a background-capable brand or dropped duplicate lock icons
+     * requires detailed explanation, while preserving full guidance whenever disarmed.
      */
     static boolean shouldShowInlineControlHint(
             boolean armed,
             boolean unnecessaryFgLaunch) {
-        return !armed || unnecessaryFgLaunch;
+        return shouldShowInlineControlHint(armed, unnecessaryFgLaunch, false);
+    }
+
+    static boolean shouldShowInlineControlHint(
+            boolean armed,
+            boolean unnecessaryFgLaunch,
+            boolean duplicateLockIconsDropped) {
+        return !armed || unnecessaryFgLaunch || duplicateLockIconsDropped;
     }
 
     static AuthVisualTone resolveAuthVisualTone(
@@ -64,11 +81,24 @@ final class CockpitControlBarPolicy {
             boolean unnecessaryFgLaunch,
             boolean strictRefreshStale,
             boolean hasReady) {
+        return resolveAuthVisualTone(armed, unnecessaryFgLaunch, strictRefreshStale, hasReady, false);
+    }
+
+    static AuthVisualTone resolveAuthVisualTone(
+            boolean armed,
+            boolean unnecessaryFgLaunch,
+            boolean strictRefreshStale,
+            boolean hasReady,
+            boolean duplicateLockIconsDropped) {
         if (armed) {
-            return unnecessaryFgLaunch ? AuthVisualTone.WARNING : AuthVisualTone.ARMED;
+            return (unnecessaryFgLaunch || duplicateLockIconsDropped)
+                    ? AuthVisualTone.WARNING : AuthVisualTone.ARMED;
         }
         if (strictRefreshStale || !hasReady) {
             return AuthVisualTone.DISARMED_BLOCKED;
+        }
+        if (duplicateLockIconsDropped) {
+            return AuthVisualTone.WARNING;
         }
         return AuthVisualTone.DISARMED_READY;
     }
@@ -89,8 +119,16 @@ final class CockpitControlBarPolicy {
             boolean armed,
             boolean unnecessaryFgLaunch,
             String detailedHint) {
+        return resolveAuthMasterSubtitle(armed, unnecessaryFgLaunch, false, detailedHint);
+    }
+
+    static String resolveAuthMasterSubtitle(
+            boolean armed,
+            boolean unnecessaryFgLaunch,
+            boolean duplicateLockIconsDropped,
+            String detailedHint) {
         String safeDetail = detailedHint == null ? "" : detailedHint.trim();
-        if (armed && !unnecessaryFgLaunch) {
+        if (armed && !unnecessaryFgLaunch && !duplicateLockIconsDropped) {
             return ARMED_CONCISE_SUBTITLE;
         }
         return safeDetail.isEmpty() ? ARMED_CONCISE_SUBTITLE : safeDetail;

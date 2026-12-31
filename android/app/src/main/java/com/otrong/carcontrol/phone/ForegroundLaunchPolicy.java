@@ -234,12 +234,42 @@ final class ForegroundLaunchPolicy {
 
     /**
      * Explicit, non-silent UI linkage check when the user turns on "Shizuku 增强模式" while
-     * "允许跳转官方 App 执行" is currently unchecked. We never silently mutate storage; instead,
-     * the UI presents a transparent confirmation dialog explaining the dual-switch prerequisite.
+     * "允许跳转官方 App 执行" is currently unchecked. Pure background-broadcast brands (such as
+     * BYD, Arcfox, Changan UNI, Deepal, and Geely Galaxy) must never be induced to link-enable
+     * foreground launch; instead they receive an explicit background silent direct-control notice.
      */
-    static boolean shouldPromptForegroundLinkageOnJumpEnable(boolean jumpSwitchChecked,
+    static boolean shouldPromptForegroundLinkageOnJumpEnable(BrandConfig brand,
+                                                             boolean jumpSwitchChecked,
                                                              boolean foregroundSwitchChecked) {
-        return jumpSwitchChecked && !foregroundSwitchChecked;
+        return shouldPromptForegroundLinkageOnJumpEnable(
+                brandRequiresForegroundJump(brand), jumpSwitchChecked, foregroundSwitchChecked);
+    }
+
+    static boolean shouldPromptForegroundLinkageOnJumpEnable(boolean brandRequiresForeground,
+                                                             boolean jumpSwitchChecked,
+                                                             boolean foregroundSwitchChecked) {
+        return brandRequiresForeground && jumpSwitchChecked && !foregroundSwitchChecked;
+    }
+
+    static boolean shouldShowSilentBrandDirectControlNoticeOnJumpEnable(BrandConfig brand,
+                                                                        boolean jumpSwitchChecked) {
+        return shouldShowSilentBrandDirectControlNoticeOnJumpEnable(
+                brandRequiresForegroundJump(brand), jumpSwitchChecked);
+    }
+
+    static boolean shouldShowSilentBrandDirectControlNoticeOnJumpEnable(boolean brandRequiresForeground,
+                                                                        boolean jumpSwitchChecked) {
+        return !brandRequiresForeground && jumpSwitchChecked;
+    }
+
+    static String silentBrandDirectControlNoticeTitle() {
+        return "当前车型原生支持后台静默直控";
+    }
+
+    static String silentBrandDirectControlNoticeMessage(String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "当前车型" : appName.trim();
+        return "「" + name + "」当前车型原生支持后台静默直控，无需开启跳转或临时屏接力（保持关闭即可在锁屏、穿戴与语音场景静默直控）。\n\n"
+                + "下方弱网加速、控后自动冻结与熄屏音量键盲操仍可独立开启使用。";
     }
 
     static String jumpForegroundLinkagePromptTitle() {
@@ -249,15 +279,13 @@ final class ForegroundLaunchPolicy {
     static String jumpForegroundLinkagePromptMessage(boolean brandRequiresForeground,
                                                      String appName,
                                                      ShizukuJump.PrereqSnapshot shizuku) {
+        if (!brandRequiresForeground) {
+            return silentBrandDirectControlNoticeMessage(appName);
+        }
         String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
         String shizukuSummary = shizuku == null
                 ? "待检查"
                 : (shizuku.state().shortLabel() + "（" + shizuku.state().actionHint() + "）");
-        if (!brandRequiresForeground) {
-            return "当前品牌默认支持后台直控，通常无需开启跳转或 Shizuku 增强模式（开启跳转后锁屏控车反而需要走跳转/解锁流程）。\n\n"
-                    + "当前 Shizuku 状态：" + shizukuSummary + "\n\n"
-                    + "若您确认需要测试跳转模式，必须同步开启「允许跳转官方 App 执行」（点击授权确认页「保存」后生效，不保存任何密码）。是否同步勾选？";
-        }
         return "Shizuku 增强模式仅在允许跳转「" + name + "」的前提下生效，用于锁屏息屏时通过临时屏幕转交指令（保留原有确认，不保存任何密码）。\n\n"
                 + "当前 Shizuku 状态：" + shizukuSummary + "\n\n"
                 + "完整前置步骤：\n"

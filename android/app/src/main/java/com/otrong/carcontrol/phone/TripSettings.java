@@ -267,8 +267,17 @@ final class TripSettings {
 
             jumpToggle.setOnCheckedChangeListener((btn, isChecked) -> {
                 syncJumpSection.run();
+                if (ForegroundLaunchPolicy.shouldShowSilentBrandDirectControlNoticeOnJumpEnable(
+                        app.brand, isChecked)) {
+                    jumpToggle.setChecked(false);
+                    syncJumpSection.run();
+                    showInfoDialog(
+                            ForegroundLaunchPolicy.silentBrandDirectControlNoticeTitle(),
+                            ForegroundLaunchPolicy.silentBrandDirectControlNoticeMessage(app.brand.appName));
+                    return;
+                }
                 if (ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(
-                        isChecked, pendingForegroundLaunchEnable)) {
+                        app.brand, isChecked, pendingForegroundLaunchEnable)) {
                     dialogs.builder()
                             .setTitle(ForegroundLaunchPolicy.jumpForegroundLinkagePromptTitle())
                             .setMessage(ForegroundLaunchPolicy.jumpForegroundLinkagePromptMessage(
@@ -292,7 +301,7 @@ final class TripSettings {
                 }
             });
         } else {
-            hint("当前车型支持后台静默直控，无需开启临时屏接力；下方弱网加速可独立启用。");
+            hint("当前车型原生支持后台静默直控，无需开启跳转或临时屏接力；下方弱网加速与熄屏音量键盲操仍可独立开启使用。");
             syncTopBanner.run();
         }
 
