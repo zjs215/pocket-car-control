@@ -149,7 +149,9 @@ final class WearDialStudioDialog {
     private Switch rearButtonLabelSwitch;
     private Switch rearQuietShadeSwitch;
     private LinearLayout rearQuietShadeRow;
+    private LinearLayout rearWakePresentationBox;
     private final List<Button> rearCarrierModeButtons = new ArrayList<>(2);
+    private final List<Button> rearWakePresentationButtons = new ArrayList<>(2);
     private final List<Button> rearConfirmModeButtons = new ArrayList<>(3);
     private final List<Button> rearBgButtons = new ArrayList<>(3);
     private final List<Button> rearLensModeButtons = new ArrayList<>(3);
@@ -167,6 +169,8 @@ final class WearDialStudioDialog {
     private boolean draftRearQuietShade = false;
     private XiaomiRearEnhancementPolicy.CarrierMode draftRearCarrierMode =
             XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
+    private XiaomiRearEnhancementPolicy.WakePresentation draftRearWakePresentation =
+            XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED;
     private XiaomiRearEnhancementPolicy.ConfirmMode draftRearConfirmMode =
             XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP;
     private XiaomiRearScreenModel.BackgroundStyle draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
@@ -296,6 +300,7 @@ final class WearDialStudioDialog {
             this.draftRearPreviewPage = rearCfg.previewPageEnabled();
             XiaomiRearEnhancementPolicy.EnhancementOptions rearEnh = rearCtrl.currentEnhancementOptions();
             this.draftRearCarrierMode = rearEnh.carrierMode();
+            this.draftRearWakePresentation = rearEnh.wakePresentation();
             this.draftRearConfirmMode = rearEnh.confirmMode();
             this.draftRearDoubleTap = rearEnh.confirmMode() != XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP;
             this.draftRearAllowLocked = rearCfg.allowWhileLocked();
@@ -660,6 +665,26 @@ final class WearDialStudioDialog {
             rearCarrierModeButtons.add(pill);
         }
         ui.add(rearScreenCard, rearCarrierRow, 6);
+
+        rearWakePresentationBox = ui.column();
+        ui.add(rearWakePresentationBox, ui.text("点亮默认呼出形态（类应用卡底部上滑 / 点亮直显）", 12, PhoneUiKit.MUTED, false), 6);
+        LinearLayout rearWakeRow = ui.row();
+        XiaomiRearEnhancementPolicy.WakePresentation[] wakeModes =
+                XiaomiRearEnhancementPolicy.WakePresentation.values();
+        for (int i = 0; i < wakeModes.length; i++) {
+            XiaomiRearEnhancementPolicy.WakePresentation wm = wakeModes[i];
+            Button pill = compactPillButton(wm.label, () -> {
+                draftRearWakePresentation = wm;
+                toast.accept(wm.subtitle);
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            rearWakeRow.addView(pill, lp);
+            rearWakePresentationButtons.add(pill);
+        }
+        ui.add(rearWakePresentationBox, rearWakeRow, 5);
+        ui.add(rearScreenCard, rearWakePresentationBox, 2);
 
         rearQuietShadeSwitch = ui.styledSwitch("弱化主屏通知栏存在感");
         rearQuietShadeRow = buildInlineSwitchRow(
@@ -1648,6 +1673,7 @@ final class WearDialStudioDialog {
         draftClearCustomImage = false;
         if (rearScreenSupported) {
             draftRearCarrierMode = XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
+            draftRearWakePresentation = XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED;
             draftRearConfirmMode = XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP;
             draftRearDoubleTap = true;
             draftRearAllowLocked = false;
@@ -1712,6 +1738,7 @@ final class WearDialStudioDialog {
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
         if (rearScreenSupported && rearCtrl != null) {
             rearCtrl.setPreviewPageEnabled(draftRearPreviewPage);
+            rearCtrl.setWakePresentation(draftRearWakePresentation);
             rearCtrl.setCarrierMode(draftRearCarrierMode);
             rearCtrl.setConfirmMode(draftRearConfirmMode);
             rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
@@ -2161,6 +2188,7 @@ final class WearDialStudioDialog {
         if (neutralResetButton == null) return;
         boolean rearAtDefault = !rearScreenSupported
                 || (draftRearCarrierMode == XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD
+                && draftRearWakePresentation == XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED
                 && draftRearConfirmMode == XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP
                 && draftRearDoubleTap
                 && !draftRearAllowLocked
@@ -2307,9 +2335,18 @@ final class WearDialStudioDialog {
                 rearQuietShadeRow.setVisibility(
                         draftRearCarrierMode.requiresOngoingNotification() ? View.VISIBLE : View.GONE);
             }
+            if (rearWakePresentationBox != null) {
+                rearWakePresentationBox.setVisibility(
+                        draftRearCarrierMode.usesDirectRearOverlay() ? View.VISIBLE : View.GONE);
+            }
             XiaomiRearEnhancementPolicy.CarrierMode[] cModes = XiaomiRearEnhancementPolicy.CarrierMode.values();
             for (int i = 0; i < rearCarrierModeButtons.size() && i < cModes.length; i++) {
                 rearCarrierModeButtons.get(i).setActivated(cModes[i] == draftRearCarrierMode);
+            }
+            XiaomiRearEnhancementPolicy.WakePresentation[] wModes =
+                    XiaomiRearEnhancementPolicy.WakePresentation.values();
+            for (int i = 0; i < rearWakePresentationButtons.size() && i < wModes.length; i++) {
+                rearWakePresentationButtons.get(i).setActivated(wModes[i] == draftRearWakePresentation);
             }
             XiaomiRearEnhancementPolicy.ConfirmMode[] fModes = XiaomiRearEnhancementPolicy.ConfirmMode.values();
             for (int i = 0; i < rearConfirmModeButtons.size() && i < fModes.length; i++) {

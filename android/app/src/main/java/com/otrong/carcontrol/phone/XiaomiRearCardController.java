@@ -6,8 +6,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -138,6 +140,29 @@ final class XiaomiRearCardController {
             XiaomiRearEnhancementPolicy.ExecutionStage.IDLE;
     private String lastObservedTelemetryTimestamp = "";
     private boolean lastRearInteractiveObserved;
+    private boolean unlockReceiverRegistered;
+    private boolean notificationWithdrawnCleanly;
+
+    private final BroadcastReceiver unlockAndScreenStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String act = intent.getAction();
+            if (Intent.ACTION_USER_PRESENT.equals(act)) {
+                if (directOverlayController != null) {
+                    directOverlayController.onDeviceUnlocked();
+                }
+                if (isEnabled()) {
+                    // Pre-park Shizuku rear host onto Display 1 while unlocked (or silently refresh native card)
+                    syncNow(false);
+                }
+            } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                if (directOverlayController != null && !displayHelper.isRearDisplayInteractive()) {
+                    directOverlayController.onRearDisplayTurnedOff();
+                }
+            }
+        }
+    };
 
     XiaomiRearOverlayController peekOverlayController() {
         return directOverlayController;
@@ -183,7 +208,7 @@ final class XiaomiRearCardController {
                     && !metricsSig.equals(lastObservedDisplayMetricsSignature);
             lastObservedDisplayMetricsSignature = metricsSig;
             if (metricsChanged || nowInteractive) {
-                syncNow(metricsChanged || currentEnhancementOptions().carrierMode().usesDirectRearOverlay());
+                syncNow(metricsChanged);
             }
         });
         this.lastObservedDisplayMetricsSignature = this.displayHelper.displayMetricsSignature();
@@ -191,6 +216,7 @@ final class XiaomiRearCardController {
             XiaomiRearScreenModel.migrateLegacyPreviewPrefIfNeeded(this.rearPrefs, true);
             ensureNotificationChannel(app);
             this.displayHelper.startListening();
+            registerUnlockReceiverIfNeeded();
         } else {
             withdrawNotification();
         }
@@ -316,6 +342,7 @@ final class XiaomiRearCardController {
         if (effective) {
             ensureNotificationChannel(app);
             displayHelper.startListening();
+            registerUnlockReceiverIfNeeded();
             lastPostedKey = null;
             notificationPosted = false;
             syncNow(true);
@@ -417,6 +444,38 @@ final class XiaomiRearCardController {
             }
             lastPostedKey = null;
             notificationPosted = false;
+        }
+        syncNow(true);
+        app.changed();
+    }
+
+    private void registerUnlockReceiverIfNeeded() {
+        if (unlockReceiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_USER_PRESENT);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.registerReceiver(unlockAndScreenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                app.registerReceiver(unlockAndScreenStateReceiver, filter);
+            }
+            unlockReceiverRegistered = true;
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    boolean isDeviceCurrentlyLocked() {
+        KeyguardManager km = app.getSystemService(KeyguardManager.class);
+        return km != null && (km.isKeyguardLocked() || km.isDeviceLocked());
+    }
+
+    void setWakePresentation(XiaomiRearEnhancementPolicy.WakePresentation mode) {
+        XiaomiRearEnhancementPolicy.WakePresentation safe = mode == null
+                ? XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED : mode;
+        XiaomiRearEnhancementPolicy.saveWakePresentation(rearPrefs, safe);
+        if (directOverlayController != null) {
+            directOverlayController.setWakePresentation(safe);
         }
         syncNow(true);
         app.changed();
@@ -790,10 +849,12 @@ final class XiaomiRearCardController {
                 && !curUpdated.equals(lastObservedTelemetryTimestamp);
         lastObservedTelemetryTimestamp = curUpdated;
 
+        boolean deviceLocked = isDeviceCurrentlyLocked();
         String scope = currentVehicleScope();
         if (useDirectOverlay) {
             withdrawNotificationOnly();
-            renderAndSyncDirectOverlay(model, liveControls, cfgForSync(), enhOpts, nowRearInteractive, scope);
+            renderAndSyncDirectOverlay(
+                    model, liveControls, cfgForSync(), enhOpts, nowRearInteractive, deviceLocked, scope);
             return;
         }
         if (directOverlayController != null && directOverlayController.isAttached()) {
@@ -871,8 +932,9 @@ final class XiaomiRearCardController {
         String ringsKey = ringsSpec.isVisible() ? (lensGeo.signature() + "|" + ringsSpec.signature()) : "off";
 
         boolean needsCleanPayloadReset = !rearPrefs.getBoolean(
-                XiaomiRearScreenModel.KEY_CLEAN_PAYLOAD_MIGRATED_V3, false);
-        boolean urgent = forceUrgent || needsCleanPayloadReset || pendingConfirm != null || !transientFeedback.isEmpty();
+                XiaomiRearScreenModel.KEY_CLEAN_PAYLOAD_MIGRATED_V4, false)
+                && (!deviceLocked || !notificationPosted);
+        boolean interactiveUrgent = pendingConfirm != null || !transientFeedback.isEmpty();
 
         XiaomiRearScreenModel.CardSnapshotKey nextKey = new XiaomiRearScreenModel.CardSnapshotKey(
                 scope,
@@ -883,11 +945,11 @@ final class XiaomiRearCardController {
                 thumbKey,
                 cfg.backgroundStyle(),
                 ringsKey,
-                urgent);
+                interactiveUrgent);
 
         boolean rearInteractive = displayHelper.isRearDisplayInteractive();
         if (!needsCleanPayloadReset && notificationPosted && !XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
-                lastPostedKey, nextKey, rearInteractive)) {
+                lastPostedKey, nextKey, rearInteractive, deviceLocked)) {
             return;
         }
 
@@ -900,7 +962,10 @@ final class XiaomiRearCardController {
                     nm.cancel(NOTIFICATION_ID);
                 } catch (RuntimeException ignored) {
                 }
-                rearPrefs.edit().putBoolean(XiaomiRearScreenModel.KEY_CLEAN_PAYLOAD_MIGRATED_V3, true).apply();
+                rearPrefs.edit()
+                        .putBoolean(XiaomiRearScreenModel.KEY_CLEAN_PAYLOAD_MIGRATED_V3, true)
+                        .putBoolean(XiaomiRearScreenModel.KEY_CLEAN_PAYLOAD_MIGRATED_V4, true)
+                        .apply();
             }
 
             Bitmap bgBitmap = resolveBackgroundFrame(cfg.backgroundStyle(), cachedDominantColor);
@@ -963,6 +1028,8 @@ final class XiaomiRearCardController {
                     .setDeleteIntent(piDismiss)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
+                    .setGroup("xiaomi_rear_cockpit_resident")
+                    .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
                     .setShowWhen(false)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .addExtras(rearExtras);
@@ -973,6 +1040,7 @@ final class XiaomiRearCardController {
             nm.notify(NOTIFICATION_ID, notification);
             lastPostedKey = nextKey;
             notificationPosted = true;
+            notificationWithdrawnCleanly = false;
         } catch (RuntimeException ignored) {
         }
     }
@@ -987,13 +1055,26 @@ final class XiaomiRearCardController {
             XiaomiRearScreenModel.Config cfg,
             XiaomiRearEnhancementPolicy.EnhancementOptions enhOpts,
             boolean rearInteractive,
+            boolean deviceLocked,
             String scope) {
         List<PhoneCockpitCard.TileModel> slots = XiaomiRearScreenModel.resolveDisplaySlots(
                 app.brand, model, cfg.preferredSlots());
         this.lastResolvedSlots = slots;
-        if (!rearInteractive || !displayHelper.hasHardwareRearDisplay()) {
+        boolean hasHwRear = displayHelper.hasHardwareRearDisplay();
+        boolean preParkAllowed = XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY,
+                hasHwRear,
+                XiaomiRearOverlayController.isShizukuReadyForRearHost(),
+                deviceLocked);
+        if (!hasHwRear) {
             if (directOverlayController != null) {
                 directOverlayController.detachWindow();
+            }
+            return;
+        }
+        if (!rearInteractive && !preParkAllowed) {
+            if (directOverlayController != null) {
+                directOverlayController.onRearDisplayTurnedOff();
             }
             return;
         }
@@ -1035,7 +1116,9 @@ final class XiaomiRearCardController {
         }
         overlayController().syncOverlay(
                 displayHelper.rearDisplayId(),
-                true,
+                rearInteractive,
+                deviceLocked,
+                enhOpts.wakePresentation(),
                 title,
                 heroLine,
                 subtitleLine,
@@ -1053,12 +1136,15 @@ final class XiaomiRearCardController {
     }
 
     private void withdrawNotificationOnly() {
+        boolean shouldCancel = notificationPosted || !notificationWithdrawnCleanly;
         notificationPosted = false;
         lastPostedKey = null;
+        if (!shouldCancel) return;
         try {
             NotificationManager nm = app.getSystemService(NotificationManager.class);
             if (nm != null) {
                 nm.cancel(NOTIFICATION_ID);
+                notificationWithdrawnCleanly = true;
             }
         } catch (RuntimeException ignored) {
         }

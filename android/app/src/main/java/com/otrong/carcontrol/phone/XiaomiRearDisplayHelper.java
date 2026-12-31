@@ -359,21 +359,27 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             Display.Mode mode = rearDisplay.getMode();
             int modeW = mode == null ? 0 : mode.getPhysicalWidth();
             int modeH = mode == null ? 0 : mode.getPhysicalHeight();
+            int displayCtxDpi = 0;
+            try {
+                Context rearCtx = appContext.createDisplayContext(rearDisplay);
+                if (rearCtx != null && rearCtx.getResources() != null) {
+                    displayCtxDpi = rearCtx.getResources().getDisplayMetrics().densityDpi;
+                }
+            } catch (RuntimeException ignoredDisplayCtx) {
+            }
             DisplayMetrics realMetrics = new DisplayMetrics();
             rearDisplay.getRealMetrics(realMetrics);
-            if (realMetrics.densityDpi > 0) {
+            if (displayCtxDpi > 0) {
+                matchedRearDensityDpi = displayCtxDpi;
+            } else if (realMetrics.densityDpi > 0) {
                 matchedRearDensityDpi = realMetrics.densityDpi;
             }
-            int rawW = (realMetrics.widthPixels > 0 && realMetrics.heightPixels > 0)
-                    ? realMetrics.widthPixels
-                    : modeW;
-            int rawH = (realMetrics.widthPixels > 0 && realMetrics.heightPixels > 0)
-                    ? realMetrics.heightPixels
-                    : modeH;
-            if (rawW > 0 && rawH > 0) {
-                matchedRearWidthPx = Math.max(rawW, rawH);
-                matchedRearHeightPx = Math.min(rawW, rawH);
-            }
+            int[] resolvedDims = XiaomiRearScreenModel.resolveAuthoritativeRearDisplayDimensionsPx(
+                    modeW, modeH, realMetrics.widthPixels, realMetrics.heightPixels);
+            matchedRearWidthPx = resolvedDims[0];
+            matchedRearHeightPx = resolvedDims[1];
+            int rawW = modeW > 0 ? modeW : matchedRearWidthPx;
+            int rawH = modeH > 0 ? modeH : matchedRearHeightPx;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 DisplayCutout cutout = rearDisplay.getCutout();
                 if (cutout != null) {
@@ -855,13 +861,18 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         compLp.topMargin = ui.dp(3);
         statusCard.addView(compTv, compLp);
 
-        XiaomiRearEnhancementPolicy.CarrierMode reqMode = ctrl.currentEnhancementOptions().carrierMode();
+        XiaomiRearEnhancementPolicy.EnhancementOptions enhOpts = ctrl.currentEnhancementOptions();
+        XiaomiRearEnhancementPolicy.CarrierMode reqMode = enhOpts.carrierMode();
         XiaomiRearEnhancementPolicy.CarrierMode effMode = ctrl.effectiveCarrierMode();
+        boolean hostParked = ctrl.peekOverlayController() != null
+                && ctrl.peekOverlayController().isHostParkedOnRearDisplay();
         String cardStateLine;
         if (!ctrl.isEnabled()) {
             cardStateLine = "背屏状态：开关未开启";
         } else if (effMode.usesDirectRearOverlay()) {
-            cardStateLine = "背屏状态：无通知直显已就绪（Shizuku 副屏宿主驱动，点亮背屏即显 ✓）";
+            cardStateLine = "背屏状态：无通知直显已就绪（"
+                    + (hostParked ? "副屏栈已预驻留 ✓" : "Shizuku 副屏宿主驱动 ✓")
+                    + " · 呼出形态：" + enhOpts.wakePresentation().label + "）";
         } else if (reqMode.usesDirectRearOverlay()) {
             cardStateLine = "背屏状态：无通知直显待启动 Shizuku · 当前已自动回退原生卡片保底"
                     + (activeInShade ? " ✓" : "");
@@ -894,8 +905,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 "2. 开启系统「妙享 / 百变背屏」常亮显示与通知开关",
                 "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」，确认已开启「背屏常亮显示（息屏显示）」与「背屏通知 / 动态通知」总开关，并在应用列表中勾选「口袋车控」。");
         appendGuideStep(root, ui,
-                "3. 按电源键锁死主屏后反扣 + 在时钟页滑动切页",
-                "主屏亮屏未锁屏时，系统防误触会将背屏锁定在默认时钟或息屏状态。请先确认主屏下拉通知栏已有口袋车控常驻通知，再按电源键锁屏、反扣手机点亮背屏，并在默认时钟界面左右或上下滑动切换到动态卡片页。");
+                "3. 锁屏反扣查看与类应用卡「底部上滑」呼出",
+                "若使用「无通知直显（Shizuku）」模式：解锁态下已自动将车控宿主预驻留至副屏栈，锁屏点亮背屏零通知横幅弹窗；可选「点亮直显」或「底部上滑」（底部灵动条不遮挡时钟与原生应用卡，上滑展开、下滑收起）。若使用「原生卡片」模式：按电源键锁屏后反扣点亮背屏，在默认时钟页滑动即可切到车控卡片。");
         appendGuideStep(root, ui,
                 "4. 小米 17 Pro 系统与「背屏中心」版本要求",
                 XiaomiRearScreenModel.buildStep4VersionGuideBody());

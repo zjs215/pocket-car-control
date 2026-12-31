@@ -416,4 +416,92 @@ public final class XiaomiRearEnhancementTest {
         assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(readyEvenWithVirtualDisplayCleanupBlock, true)
                 .contains("自动回退「原生卡片」"));
     }
+
+    @Test
+    public void wakePresentationSwipeUpGestureAndUnlockedPreParkPolicyDeliverLockscreenAppCardExperience() throws Exception {
+        SharedPreferences prefs = createInMemoryPrefs();
+        assertEquals(
+                XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED,
+                XiaomiRearEnhancementPolicy.loadOptions(prefs).wakePresentation());
+        assertFalse(XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED.startsCollapsed());
+        assertTrue(XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE.startsCollapsed());
+
+        XiaomiRearEnhancementPolicy.saveWakePresentation(
+                prefs, XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE);
+        XiaomiRearEnhancementPolicy.EnhancementOptions loaded =
+                XiaomiRearEnhancementPolicy.loadOptions(prefs);
+        assertEquals(
+                XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE,
+                loaded.wakePresentation());
+        assertFalse(loaded.isAtDefault());
+        assertEquals(
+                XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED,
+                loaded.wakePresentation().next());
+
+        // Unlocked pre-park policy: pre-parks onto physical Display 1 ONLY when WINDOW_OVERLAY + hardware rear + Shizuku ready + unlocked
+        assertTrue(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true, true));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, true, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, false, false));
+
+        // Swipe-up / tap expand from bottom capsule & swipe-down collapse from expanded cockpit
+        assertEquals(
+                XiaomiRearEnhancementPolicy.OverlayGesture.EXPAND,
+                XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(true, 2f, -38f, 16f));
+        assertEquals(
+                XiaomiRearEnhancementPolicy.OverlayGesture.EXPAND,
+                XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(true, 3f, -2f, 16f));
+        assertEquals(
+                XiaomiRearEnhancementPolicy.OverlayGesture.NONE,
+                XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(true, 54f, -4f, 16f));
+
+        assertEquals(
+                XiaomiRearEnhancementPolicy.OverlayGesture.COLLAPSE,
+                XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(false, 4f, 48f, 16f));
+        assertEquals(
+                XiaomiRearEnhancementPolicy.OverlayGesture.TAP,
+                XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(false, 3f, 3f, 16f));
+        assertEquals(
+                XiaomiRearEnhancementPolicy.OverlayGesture.NONE,
+                XiaomiRearEnhancementPolicy.classifyOverlayVerticalGesture(false, 2f, -48f, 16f));
+
+        assertEquals(
+                "▴ 车控 · 514 km",
+                XiaomiRearEnhancementPolicy.formatSwipeHandleSummary("G7Ultra", "514 km · 82%"));
+        assertEquals(
+                "▴ 车控 · 185 km",
+                XiaomiRearEnhancementPolicy.formatSwipeHandleSummary("领克大宝贝", "185 km · 电53% 油54%"));
+        assertEquals(
+                "▴ 小鹏 · 上滑控车",
+                XiaomiRearEnhancementPolicy.formatSwipeHandleSummary("小鹏", "--"));
+
+        // Source guards verifying parked sleep lifecycle, lockscreen task restoration, and wake presentation wiring
+        String hostSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearHostActivity.java");
+        assertTrue(hostSrc.contains("enterRearSleepState()"));
+        assertTrue(hostSrc.contains("wakeFromRearSleepState()"));
+        assertTrue(hostSrc.contains("configureCollapsedSwipeHandleBounds("));
+        assertFalse("Pre-parking must never turn on rear screen prematurely",
+                hostSrc.contains("FLAG_TURN_SCREEN_ON"));
+
+        String overlaySrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearOverlayController.java");
+        assertTrue(overlaySrc.contains("restoreTaskToFrontOnDisplayViaShizukuBinder("));
+        assertTrue(overlaySrc.contains("addPowerSaveWhitelistApp"));
+        assertTrue(overlaySrc.contains("restoreTaskOnDisplay("));
+
+        String cardSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
+        assertTrue(cardSrc.contains("Intent.ACTION_USER_PRESENT"));
+        assertTrue(cardSrc.contains("setWakePresentation("));
+
+        String stageSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
+        assertTrue(stageSrc.contains("setWakePresentation("));
+
+        String studioSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        assertTrue(studioSrc.contains("draftRearWakePresentation"));
+    }
 }

@@ -6,6 +6,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.os.Binder;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
 import android.view.Display;
@@ -17,9 +18,10 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Self-scoped Shizuku UserService (UID 2000 / 0) strictly limited to placing or migrating our own
- * {@link XiaomiRearHostActivity} onto Xiaomi 17 Pro / 18 Pro's built-in secondary rear display
- * ({@code Display.FLAG_OWN_CONTENT_ONLY}). Accepts zero third-party packages or arbitrary commands.
+ * Self-scoped Shizuku UserService (UID 2000 / 0) strictly limited to placing, migrating, or
+ * bringing to front our own pre-parked {@link XiaomiRearHostActivity} onto Xiaomi 17 Pro / 18 Pro's
+ * built-in secondary rear display ({@code Display.FLAG_OWN_CONTENT_ONLY}). Accepts zero third-party
+ * packages or arbitrary commands.
  */
 @SuppressLint({"PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi", "NewApi"})
 public final class XiaomiRearHostShellService extends IRearHostShell.Stub {
@@ -123,6 +125,32 @@ public final class XiaomiRearHostShellService extends IRearHostShell.Stub {
         }
     }
 
+    @Override
+    public boolean restoreTaskOnDisplay(int taskId, int targetDisplayId) {
+        if (!isPrivilegedShellOrRootUid()
+                || taskId <= 0
+                || targetDisplayId <= Display.DEFAULT_DISPLAY) {
+            return false;
+        }
+        touchIdleWatchdog();
+        int callerUid = Binder.getCallingUid();
+        long token = Binder.clearCallingIdentity();
+        try {
+            verifyCallerAndObtainShell(callerUid);
+            boolean moved = invokeAtmMoveRootTask(taskId, targetDisplayId);
+            boolean focused = invokeAtmFocusAndFront(taskId, targetDisplayId);
+            if (moved || focused) {
+                return true;
+            }
+            return runFixedMoveStackCommand("/system/bin/cmd", "activity", "display", "move-stack",
+                    String.valueOf(taskId), String.valueOf(targetDisplayId));
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
     private static boolean invokeAtmMoveRootTask(int taskId, int targetDisplayId) {
         try {
             Class<?> smCls = Class.forName("android.os.ServiceManager");
@@ -144,6 +172,51 @@ public final class XiaomiRearHostShellService extends IRearHostShell.Stub {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static boolean invokeAtmFocusAndFront(int taskId, int targetDisplayId) {
+        boolean any = false;
+        try {
+            Class<?> smCls = Class.forName("android.os.ServiceManager");
+            IBinder atmRaw = (IBinder) smCls.getMethod("getService", String.class)
+                    .invoke(null, "activity_task");
+            if (atmRaw != null) {
+                Class<?> atmStub = Class.forName("android.app.IActivityTaskManager$Stub");
+                Object atm = atmStub.getMethod("asInterface", IBinder.class).invoke(null, atmRaw);
+                if (atm != null) {
+                    try {
+                        Method setFocus = atm.getClass().getMethod("setFocusedRootTask", int.class);
+                        setFocus.invoke(atm, taskId);
+                        any = true;
+                    } catch (Throwable ignoredFocus) {
+                    }
+                }
+            }
+            IBinder amRaw = (IBinder) smCls.getMethod("getService", String.class)
+                    .invoke(null, "activity");
+            if (amRaw != null) {
+                Class<?> amStub = Class.forName("android.app.IActivityManager$Stub");
+                Object am = amStub.getMethod("asInterface", IBinder.class).invoke(null, amRaw);
+                if (am != null) {
+                    Class<?> appThreadCls = Class.forName("android.app.IApplicationThread");
+                    Method moveFront = am.getClass().getMethod(
+                            "moveTaskToFront",
+                            appThreadCls,
+                            String.class,
+                            int.class,
+                            int.class,
+                            Bundle.class);
+                    String shellPkg = Process.myUid() == 0 ? "root" : "com.android.shell";
+                    Bundle opts = ActivityOptions.makeBasic()
+                            .setLaunchDisplayId(targetDisplayId)
+                            .toBundle();
+                    moveFront.invoke(am, null, shellPkg, taskId, 0, opts);
+                    any = true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return any;
     }
 
     private static boolean runFixedMoveStackCommand(String... argv) {
