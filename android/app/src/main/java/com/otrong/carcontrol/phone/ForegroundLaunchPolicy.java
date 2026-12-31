@@ -105,6 +105,21 @@ final class ForegroundLaunchPolicy {
         return new ExecutionDecision(declared, officialConfirm, effectiveFg, manualGlobalOverride);
     }
 
+    static boolean brandRequiresForegroundJump(BrandConfig brand) {
+        return brand != null
+                && brand.controls != null
+                && (brand.controls.foregroundLaunch()
+                        || brand.controls.hasActionLevelForegroundRules());
+    }
+
+    static boolean shouldWarnMissingForegroundLaunchOnSave(BrandConfig brand,
+                                                           boolean jumpSwitchEnabled,
+                                                           boolean foregroundLaunchEnabled) {
+        return jumpSwitchEnabled
+                && !foregroundLaunchEnabled
+                && brandRequiresForegroundJump(brand);
+    }
+
     static boolean brandRequiresForegroundForLockOrUnlock(BrandConfig brand) {
         if (brand == null || brand.controls == null) return false;
         if (brand.controls.foregroundLaunch()) return true;

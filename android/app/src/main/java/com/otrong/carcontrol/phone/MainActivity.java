@@ -3350,8 +3350,10 @@ public final class MainActivity extends Activity {
             app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.QUIET.name()), false).apply();
             app.trip.reload();
         }
-        if (saved && app.actions.jump.enabled()
-                && foregroundLaunch != null && !foregroundLaunch.isChecked()) {
+        if (saved && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
+                app.brand,
+                app.actions.jump.enabled(),
+                foregroundLaunch != null && foregroundLaunch.isChecked())) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
