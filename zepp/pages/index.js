@@ -1,11 +1,28 @@
-import { createWidget, deleteWidget, widget, align, text_style, event, setStatusBarVisible } from '@zos/ui'
+import {
+  createWidget,
+  deleteWidget,
+  widget,
+  align,
+  text_style,
+  event,
+  prop,
+  setStatusBarVisible,
+  getTextLayout
+} from '@zos/ui'
 import { getDeviceInfo, SCREEN_SHAPE_ROUND } from '@zos/device'
 import { localStorage } from '@zos/storage'
 import { Vibrator, VIBRATOR_SCENE_SHORT_LIGHT } from '@zos/sensor'
 import { setPageBrightTime, resetPageBrightTime } from '@zos/display'
 import { px } from '@zos/utils'
 import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
-import { computeOrbitalButtonCenters, createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
+import {
+  formatHeroFooterStatus,
+  themeSwatchById
+} from '../shared/appearance.mjs'
+import {
+  computeOrbitalButtonCenters,
+  createZeppGarageController
+} from '../shared/zepp-garage-controller.mjs'
 
 function safeDeviceInfo() {
   try {
@@ -62,6 +79,28 @@ function createBrightnessAdapter() {
   }
 }
 
+function estimateTextWidth(text, fontSize) {
+  const str = String(text || '')
+  if (!str) return 0
+  if (typeof getTextLayout === 'function') {
+    try {
+      const measured = getTextLayout(str, { text_size: fontSize, text_width: 0, wrapped: 0 })
+      if (measured && typeof measured.width === 'number' && measured.width > 0) {
+        return Math.ceil(measured.width)
+      }
+    } catch (_e) {}
+  }
+  let width = 0
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    if (code === 32) width += fontSize * 0.30
+    else if (code >= 48 && code <= 57) width += fontSize * 0.60
+    else if (code < 128) width += fontSize * 0.56
+    else width += fontSize * 1.0
+  }
+  return Math.ceil(width)
+}
+
 function buildEnergySummaryText(energyItems) {
   const list = Array.isArray(energyItems) ? energyItems : []
   if (list.length === 0) return ''
@@ -73,6 +112,37 @@ function buildEnergySummaryText(energyItems) {
     }
   }
   return parts.join(' · ')
+}
+
+function compactSingleEnergyChannelText(item) {
+  if (!item || typeof item.text !== 'string') return ''
+  return item.text.trim().replace(/\s+km\b/g, 'km')
+}
+
+function compactSlotHint(rawHint, isOnline) {
+  const hint = typeof rawHint === 'string' ? rawHint.trim() : ''
+  if (!hint) return ''
+  if (!isOnline && hint === '未连接') return '离线'
+  return hint
+    .replace(/^当前已锁$/, '已上锁')
+    .replace(/^当前未锁$/, '未上锁')
+    .replace(/^当前已开$/, '已开启')
+}
+
+function updateRectFill(rectWidget, spec, color) {
+  if (!rectWidget || typeof rectWidget.setProperty !== 'function' || !prop || prop.MORE === undefined) {
+    return
+  }
+  try {
+    rectWidget.setProperty(prop.MORE, {
+      x: spec.x,
+      y: spec.y,
+      w: spec.w,
+      h: spec.h,
+      radius: spec.radius || 0,
+      color: color
+    })
+  } catch (_e) {}
 }
 
 Page({
@@ -120,8 +190,8 @@ Page({
 
     this.state.controller = createZeppGarageController({
       isRound: isRound,
-      appVersion: typeof versionObj.name === 'string' && versionObj.name ? versionObj.name : '0.2.0',
-      appVersionCode: typeof versionObj.code === 'number' ? versionObj.code : 2,
+      appVersion: typeof versionObj.name === 'string' && versionObj.name ? versionObj.name : '1.0.0',
+      appVersionCode: typeof versionObj.code === 'number' ? versionObj.code : 8,
       deviceName: info.deviceName || info.productName || 'Amazfit 手表',
       deviceSource: typeof info.deviceSource === 'number' ? info.deviceSource : 0,
       bridge: {
@@ -211,6 +281,36 @@ Page({
     return w
   },
 
+  bindTapWithPress(rectWidget, rectSpec, normalColor, pressColor, targets, onTap) {
+    let pressed = false
+    const downFn = function () {
+      pressed = true
+      updateRectFill(rectWidget, rectSpec, pressColor)
+    }
+    const upFn = function () {
+      if (pressed) {
+        pressed = false
+        updateRectFill(rectWidget, rectSpec, normalColor)
+      }
+      if (typeof onTap === 'function') onTap()
+    }
+    const cancelFn = function () {
+      if (pressed) {
+        pressed = false
+        updateRectFill(rectWidget, rectSpec, normalColor)
+      }
+    }
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i]
+      if (!target || typeof target.addEventListener !== 'function') continue
+      target.addEventListener(event.CLICK_DOWN, downFn)
+      target.addEventListener(event.CLICK_UP, upFn)
+      if (event.CLICK_OUT !== undefined) {
+        target.addEventListener(event.CLICK_OUT, cancelFn)
+      }
+    }
+  },
+
   renderView(v) {
     this.state.lastView = v
     this.clearWidgets()
@@ -222,21 +322,26 @@ Page({
     if (!ctrl) return
 
     const outerRing = (isRound && v.outerRing && v.outerRing.enabled) ? v.outerRing : null
-    const orbitalDock = !!(isRound && v.outerRing && v.outerRing.roundLayout === 'orbital_dock')
+    const roundLayout = (isRound && v.outerRing && v.outerRing.roundLayout) ? v.outerRing.roundLayout : 'classic_stack'
+    const orbitalDock = !!(isRound && roundLayout === 'orbital_dock')
     const squareDial = (!isRound && v.squareDial && v.squareDial.enabled) ? v.squareDial : null
     const squarePerimeter = !!(squareDial && squareDial.perimeterEnabled)
     const squareLayout = squareDial ? squareDial.sqLayout : 'classic'
-    const sidePad = isRound ? (outerRing ? px(52) : px(44)) : (squarePerimeter ? px(24) : px(20))
+
+    // Zepp OS safe margins:
+    // - Square (390x450, physical corner radius R=86px..96px): body cards use 18..22px horizontal margin,
+    //   while top header & bottom controls inset inside the safe rounded-bezel chord.
+    // - Round (480x480, R=240px): body cards use chord-safe margins inside circular outer ring.
+    const sidePad = isRound ? (outerRing ? px(56) : px(48)) : (squarePerimeter ? px(22) : px(18))
     const contentW = W - sidePad * 2
-    const topPad = isRound ? (outerRing ? px(38) : px(32)) : (squarePerimeter ? px(18) : px(14))
+    const topPad = isRound ? (outerRing ? px(36) : px(30)) : (squarePerimeter ? px(22) : px(20))
 
     const isOverlay = !!(v.confirmVisible || v.vehiclePickerOpen || v.themeEditorOpen || v.settingsOpen)
-    // Pure-text single-screen main view fills exact screen height with no scrolling.
     this.track(createWidget(widget.FILL_RECT, {
       x: 0,
       y: 0,
       w: W,
-      h: isOverlay ? Math.max(H, px(760)) : H,
+      h: isOverlay ? Math.max(H, px(780)) : H,
       color: p.bg
     }))
 
@@ -271,207 +376,551 @@ Page({
       return
     }
 
-    // Main pure-text single-screen layout (no image widgets or car-photo alignment)
-    const fontScale = v.textScale === 'S' ? 0.90 : (v.textScale === 'L' ? 1.10 : 1.0)
+    const fontScale = v.textScale === 'S' ? 0.92 : (v.textScale === 'L' ? 1.08 : 1.0)
     const showGear = v.showSettings !== false || v.needsPairingCard
+    const showTitleLine = v.showTitle !== false || v.canSwitchVehicles
+    const iconDir = v.themeDay ? 'day-icons/' : 'icons/'
 
-    // 1. Header: vehicle title + connection text
-    const headerX = isRound ? Math.floor((W - px(264)) / 2) : sidePad
-    const headerW = isRound ? px(264) : (showGear ? contentW - px(82) : contentW)
-    const headerAlign = isRound ? align.CENTER_H : align.LEFT
+    // 1. Top Header (strictly inside R=86..96px square corners & R=240px round chord)
+    const connDotColor = v.connectionOnline
+      ? p.success
+      : ((v.bridgeState === 'pair_pending' || v.bridgeState === 'checking') ? p.warning : p.muted)
+    const connLine = (v.connectionText || '连接中')
+      + (v.holdingAction ? (' · 蓄力 ' + v.holdProgress + '%') : '')
+    const connTextColor = v.holdingAction ? p.accent : (v.connectionOnline ? p.subInk : p.muted)
 
-    if (v.showTitle !== false || v.canSwitchVehicles) {
-      const titleWidget = this.track(createWidget(widget.TEXT, {
-        x: headerX,
-        y: topPad,
-        w: headerW,
-        h: px(28),
-        text: v.vehicleTitleDisplay || v.vehicleName,
-        text_size: px(Math.round(22 * fontScale)),
-        color: p.ink,
-        align_h: headerAlign,
+    let cursorY = topPad
+    if (isRound) {
+      const roundTitleW = px(224)
+      const roundTitleX = Math.floor((W - roundTitleW) / 2)
+      if (showTitleLine) {
+        const titleWidget = this.track(createWidget(widget.TEXT, {
+          x: roundTitleX,
+          y: topPad,
+          w: roundTitleW,
+          h: px(34),
+          text: String(v.vehicleTitleDisplay || v.vehicleName || '').replace(/\s*\u25be$/, ' ›'),
+          text_size: px(Math.round(25 * fontScale)),
+          color: p.ink,
+          align_h: align.CENTER_H,
+          align_v: align.CENTER_V,
+          text_style: text_style.ELLIPSIS
+        }))
+        this.bindVehicleTitleEvents(titleWidget, v.canSwitchVehicles, ctrl)
+      }
+      const statusY = showTitleLine ? (topPad + px(33)) : (topPad + px(10))
+      const statusTextW = Math.min(px(268), estimateTextWidth(connLine, px(20)) + px(8))
+      const dotSize = px(8)
+      const totalStatusW = dotSize + px(6) + statusTextW
+      const statusStartX = Math.floor((W - totalStatusW) / 2)
+      this.track(createWidget(widget.FILL_RECT, {
+        x: statusStartX,
+        y: statusY + px(9),
+        w: dotSize,
+        h: dotSize,
+        radius: Math.floor(dotSize / 2),
+        color: connDotColor
+      }))
+      this.track(createWidget(widget.TEXT, {
+        x: statusStartX + dotSize + px(6),
+        y: statusY,
+        w: statusTextW,
+        h: px(26),
+        text: connLine,
+        text_size: px(20),
+        color: connTextColor,
+        align_h: align.LEFT,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
-      if (v.canSwitchVehicles) {
-        let titleDownAt = 0
-        titleWidget.addEventListener(event.CLICK_DOWN, function () {
-          titleDownAt = Date.now()
-        })
-        titleWidget.addEventListener(event.CLICK_UP, function () {
-          const heldMs = titleDownAt > 0 ? (Date.now() - titleDownAt) : 0
-          titleDownAt = 0
-          if (heldMs >= 520) ctrl.cycleNextVehicle()
-          else ctrl.openVehiclePicker()
+      cursorY = showTitleLine ? (topPad + px(64)) : (topPad + px(42))
+    } else {
+      // Square screen safe-area header:
+      // Top-left starts at x=px(44), y=px(20) -> 16px inside R=86px corner arc (zero "X" clipping!)
+      // Top-right circular 44x44 settings icon pill sits concentrically inside top-right R=86px corner.
+      const headerLeftX = px(44)
+      const gearSize = px(44)
+      const gearX = W - px(28) - gearSize
+      const gearY = topPad + px(2)
+      const headerW = showGear ? (gearX - headerLeftX - px(10)) : (W - headerLeftX * 2)
+
+      if (showTitleLine) {
+        const titleWidget = this.track(createWidget(widget.TEXT, {
+          x: headerLeftX,
+          y: topPad - px(2),
+          w: headerW,
+          h: px(32),
+          text: String(v.vehicleTitleDisplay || v.vehicleName || '').replace(/\s*\u25be$/, ' ›'),
+          text_size: px(Math.round(25 * fontScale)),
+          color: p.ink,
+          align_h: align.LEFT,
+          align_v: align.CENTER_V,
+          text_style: text_style.ELLIPSIS
+        }))
+        this.bindVehicleTitleEvents(titleWidget, v.canSwitchVehicles, ctrl)
+      }
+
+      const sqStatusY = showTitleLine ? (topPad + px(30)) : (topPad + px(10))
+      const dotSize = px(8)
+      this.track(createWidget(widget.FILL_RECT, {
+        x: headerLeftX,
+        y: sqStatusY + px(8),
+        w: dotSize,
+        h: dotSize,
+        radius: Math.floor(dotSize / 2),
+        color: connDotColor
+      }))
+      this.track(createWidget(widget.TEXT, {
+        x: headerLeftX + dotSize + px(6),
+        y: sqStatusY,
+        w: headerW - dotSize - px(6),
+        h: px(24),
+        text: connLine,
+        text_size: px(19),
+        color: connTextColor,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+
+      if (showGear) {
+        const gearSpec = { x: gearX, y: gearY, w: gearSize, h: gearSize, radius: Math.floor(gearSize / 2) }
+        const gearBg = this.track(createWidget(widget.FILL_RECT, {
+          x: gearSpec.x,
+          y: gearSpec.y,
+          w: gearSpec.w,
+          h: gearSpec.h,
+          radius: gearSpec.radius,
+          color: p.cardBg
+        }))
+        const gearIconSize = px(22)
+        const gearIcon = this.track(createWidget(widget.IMG, {
+          x: gearX + Math.floor((gearSize - gearIconSize) / 2),
+          y: gearY + Math.floor((gearSize - gearIconSize) / 2),
+          w: gearIconSize,
+          h: gearIconSize,
+          auto_scale: true,
+          src: iconDir + 'settings.png'
+        }))
+        this.bindTapWithPress(gearBg, gearSpec, p.cardBg, p.cardPress, [gearBg, gearIcon], function () {
+          ctrl.openSettings()
         })
       }
+      cursorY = topPad + px(62)
     }
-
-    const connColor = v.connectionOnline ? p.success : (v.bridgeState === 'pair_pending' ? p.warning : p.muted)
-    const connLine = (v.connectionText || '连接中')
-      + (v.holdingAction ? (' · 蓄力 ' + v.holdProgress + '%') : '')
-    this.track(createWidget(widget.TEXT, {
-      x: isRound ? Math.floor((W - px(292)) / 2) : sidePad,
-      y: topPad + px(28),
-      w: isRound ? px(292) : headerW,
-      h: px(22),
-      text: connLine,
-      text_size: px(16),
-      color: connColor,
-      align_h: headerAlign,
-      align_v: align.CENTER_V,
-      text_style: text_style.ELLIPSIS
-    }))
-
-    // Square screen keeps compact top-right text Settings button
-    if (!isRound && showGear) {
-      this.track(createWidget(widget.BUTTON, {
-        x: sidePad + contentW - px(74),
-        y: topPad + px(6),
-        w: px(74),
-        h: px(38),
-        radius: px(19),
-        text: '设置',
-        text_size: px(17),
-        color: p.ink,
-        normal_color: p.cardBg,
-        press_color: p.cardPress,
-        click_func: function () { ctrl.openSettings() }
-      }))
-    }
-
-    let cursorY = topPad + (isRound ? px(56) : px(56))
 
     // Pairing card if unpaired / waiting approval / unreachable without cached data
     if (v.needsPairingCard) {
-      cursorY = this.renderPairingCard(v, sidePad, contentW, cursorY, isRound, p, ctrl)
-      this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear)
+      this.renderPairingCard(v, sidePad, contentW, cursorY, H, isRound, p, ctrl)
+      if (isRound && showGear) {
+        this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear, H - px(68), true, false)
+      }
       return
     }
 
     // Paired & connected to phone, but no vehicle data or mapped controls configured yet
     if (v.needsSetupCard) {
-      cursorY = this.renderSetupCard(v, sidePad, contentW, cursorY, isRound, p, ctrl)
-      this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear)
+      this.renderSetupCard(v, sidePad, contentW, cursorY, H, isRound, p, ctrl)
+      if (isRound && showGear) {
+        this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear, H - px(68), true, false)
+      }
       return
     }
 
-    // 2. Pure-text Status Echo Box (vehicle range/motion + energy summary + command/refresh echo)
-    const statusBoxX = isRound ? (outerRing ? px(66) : px(58)) : sidePad
-    const statusBoxW = isRound ? (W - (outerRing ? px(132) : px(116))) : contentW
-    const statusBoxH = isRound ? (orbitalDock ? px(88) : px(82)) : px(84)
-    cursorY = this.renderStatusEchoBox(v, statusBoxX, statusBoxW, cursorY, statusBoxH, isRound, p, ctrl, fontScale)
-
-    // 3. Control Action Buttons (Orbital lower-arc circular dock when roundLayout === 'orbital_dock', otherwise standard grid)
+    // 2. Hero Telemetry Instrument Card (large display numeral + unit + energy bar + inline refresh)
+    const rowCount = Array.isArray(v.slotRows) ? v.slotRows.length : 0
     const hasNotchBadge = !!(outerRing && outerRing.badgeText)
     const hasSquareBadge = !!(squarePerimeter && squareDial.badgeText)
-    const bottomBarY = isRound
-      ? (hasNotchBadge ? (H - px(74)) : (outerRing ? (H - px(64)) : (H - px(58))))
-      : (hasSquareBadge ? (H - px(60)) : (H - px(50)))
-    if (orbitalDock && Array.isArray(v.slots) && v.slots.length > 0) {
-      this.renderOrbitalControlButtons(v, W, H, cursorY, bottomBarY, p, ctrl, fontScale)
-    } else if (!isRound && squareLayout === 'hud_dock' && Array.isArray(v.slots) && v.slots.length > 0) {
-      this.renderSquareHudControlButtons(v, sidePad, contentW, cursorY, bottomBarY, p, ctrl, fontScale)
+    const isHudDock = !isRound && squareLayout === 'hud_dock' && Array.isArray(v.slots) && v.slots.length > 0
+    const showBottomBar = isRound || rowCount <= 1 || isHudDock
+
+    const statusBoxX = isRound ? (outerRing ? px(58) : px(50)) : sidePad
+    const statusBoxW = isRound ? (W - statusBoxX * 2) : contentW
+    let statusBoxH
+    if (isRound) {
+      statusBoxH = orbitalDock ? px(106) : (rowCount <= 1 ? px(112) : px(98))
+    } else if (isHudDock) {
+      statusBoxH = px(136)
     } else {
-      const controlsMaxH = Math.max(px(112), bottomBarY - cursorY - px(10))
-      const controlsX = isRound ? (outerRing ? px(52) : px(44)) : sidePad
-      const controlsW = isRound ? (W - (outerRing ? px(104) : px(88))) : contentW
-      this.renderControlTextButtons(v, controlsX, controlsW, cursorY, controlsMaxH, p, ctrl, fontScale, !isRound && squareLayout === 'bento_2x2')
+      statusBoxH = rowCount <= 1 ? px(118) : px(108)
     }
 
-    // 4. Bottom pure-text action bar (`刷新` / `设置`)
-    this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear, bottomBarY)
+    cursorY = this.renderStatusEchoBox(
+      v,
+      statusBoxX,
+      statusBoxW,
+      cursorY,
+      statusBoxH,
+      isRound,
+      p,
+      ctrl,
+      fontScale,
+      roundLayout === 'chrono_numeral'
+    )
+
+    // 3. Control Action Bento Grid / Orbital Dock / HUD Dock
+    const bottomBarY = isRound
+      ? (hasNotchBadge ? (H - px(82)) : (outerRing ? (H - px(72)) : (H - px(68))))
+      : (hasSquareBadge ? (H - px(72)) : (H - px(60)))
+    const gridBottomLimit = showBottomBar
+      ? (bottomBarY - px(10))
+      : (H - (hasSquareBadge ? px(46) : px(36)))
+
+    if (orbitalDock && Array.isArray(v.slots) && v.slots.length > 0) {
+      this.renderOrbitalControlButtons(v, W, H, cursorY, bottomBarY, p, ctrl, fontScale)
+    } else if (isHudDock) {
+      this.renderSquareHudControlButtons(v, sidePad, contentW, cursorY, bottomBarY, p, ctrl, fontScale)
+    } else {
+      const controlsMaxH = Math.max(px(108), gridBottomLimit - cursorY)
+      const controlsX = isRound ? (outerRing ? px(56) : px(48)) : sidePad
+      const controlsW = isRound ? (W - controlsX * 2) : contentW
+      this.renderControlTextButtons(
+        v,
+        controlsX,
+        controlsW,
+        cursorY,
+        controlsMaxH,
+        p,
+        ctrl,
+        fontScale,
+        !isRound && squareLayout === 'bento_2x2',
+        isRound
+      )
+    }
+
+    // 4. Bottom Action Capsule(s) (centered safely inside bezel curvature)
+    if (showBottomBar) {
+      this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear, bottomBarY, false, hasNotchBadge)
+    }
   },
 
-  renderStatusEchoBox(v, x, w, startY, boxH, isRound, p, ctrl, fontScale) {
-    const hasToast = !!(v.toastText && v.toastText.trim())
+  bindVehicleTitleEvents(titleWidget, canSwitchVehicles, ctrl) {
+    if (!titleWidget || !canSwitchVehicles) return
+    let titleDownAt = 0
+    titleWidget.addEventListener(event.CLICK_DOWN, function () {
+      titleDownAt = Date.now()
+    })
+    titleWidget.addEventListener(event.CLICK_UP, function () {
+      const heldMs = titleDownAt > 0 ? (Date.now() - titleDownAt) : 0
+      titleDownAt = 0
+      if (heldMs >= 520) ctrl.cycleNextVehicle()
+      else ctrl.openVehiclePicker()
+    })
+  },
+
+  renderStatusEchoBox(v, x, w, startY, boxH, isRound, p, ctrl, fontScale, isChrono) {
+    const iconDir = v.themeDay ? 'day-icons/' : 'icons/'
+    const radius = isRound ? px(28) : px(26)
+    const cardSpec = { x: x, y: startY, w: w, h: boxH, radius: radius }
     const bgRect = this.track(createWidget(widget.FILL_RECT, {
-      x: x,
-      y: startY,
-      w: w,
-      h: boxH,
-      radius: px(18),
+      x: cardSpec.x,
+      y: cardSpec.y,
+      w: cardSpec.w,
+      h: cardSpec.h,
+      radius: cardSpec.radius,
       color: p.heroBg
     }))
 
-    const heroDisplay = v.heroUnit ? (v.heroValue + ' ' + v.heroUnit) : v.heroValue
-    const primaryStatus = v.motion ? (heroDisplay + ' · ' + v.motion) : heroDisplay
-    const alignH = isRound ? align.CENTER_H : align.LEFT
-    const textX = x + px(14)
-    const textW = w - px(28)
-
-    const primaryWidget = this.track(createWidget(widget.TEXT, {
-      x: textX,
-      y: startY + px(6),
-      w: textW,
-      h: px(30),
-      text: primaryStatus,
-      text_size: px(Math.round(24 * fontScale)),
-      color: p.ink,
-      align_h: alignH,
-      align_v: align.CENTER_V,
-      text_style: text_style.ELLIPSIS
+    const padX = px(16)
+    const refreshSize = px(36)
+    const refreshX = x + w - padX - refreshSize
+    const refreshY = startY + px(12)
+    const refreshBg = this.track(createWidget(widget.FILL_RECT, {
+      x: refreshX,
+      y: refreshY,
+      w: refreshSize,
+      h: refreshSize,
+      radius: Math.floor(refreshSize / 2),
+      color: v.refreshing ? (p.badgeActiveBg || p.cardActive) : (p.badgeBg || p.cardBg)
+    }))
+    const refreshIconSize = px(20)
+    const refreshIcon = this.track(createWidget(widget.IMG, {
+      x: refreshX + Math.floor((refreshSize - refreshIconSize) / 2),
+      y: refreshY + Math.floor((refreshSize - refreshIconSize) / 2),
+      w: refreshIconSize,
+      h: refreshIconSize,
+      auto_scale: true,
+      src: iconDir + 'refresh.png'
     }))
 
-    const energyText = buildEnergySummaryText(v.energyItems)
-    const energyWidget = this.track(createWidget(widget.TEXT, {
-      x: textX,
-      y: startY + px(36),
-      w: textW,
-      h: px(20),
-      text: energyText || (v.isCached ? '当前为离线缓存车况' : '暂无分项能源信息'),
-      text_size: px(15),
-      color: energyText ? p.ink : p.muted,
-      align_h: alignH,
-      align_v: align.CENTER_V,
-      text_style: text_style.ELLIPSIS
-    }))
+    const rawNum = String(v.heroValue || '—')
+    const rawUnit = typeof v.heroUnit === 'string' ? v.heroUnit.trim() : ''
+    const baseNumPx = isChrono ? 48 : (boxH >= px(112) ? 46 : 42)
+    const numSize = px(Math.round(baseNumPx * fontScale))
+    const unitSize = px(Math.round(21 * Math.min(1.06, fontScale)))
 
-    const echoText = hasToast
-      ? v.toastText.trim()
-      : (v.refreshing ? '正在刷新车况…' : ((v.updatedText || '待刷新') + ' · 点此刷新'))
-    const echoColor = hasToast ? p.accent : (v.refreshing ? p.accent : p.muted)
-    const echoWidget = this.track(createWidget(widget.TEXT, {
-      x: textX,
-      y: startY + px(56),
-      w: textW,
-      h: px(20),
-      text: echoText,
-      text_size: px(15),
-      color: echoColor,
-      align_h: alignH,
-      align_v: align.CENTER_V,
-      text_style: text_style.ELLIPSIS
-    }))
+    const clickable = [bgRect, refreshBg, refreshIcon]
 
-    const onTapRefresh = function () { ctrl.tapRefresh() }
-    bgRect.addEventListener(event.CLICK_UP, onTapRefresh)
-    primaryWidget.addEventListener(event.CLICK_UP, onTapRefresh)
-    energyWidget.addEventListener(event.CLICK_UP, onTapRefresh)
-    echoWidget.addEventListener(event.CLICK_UP, onTapRefresh)
+    if (isRound) {
+      // Centered hero numeral + baseline unit for round watch dials
+      const numW = Math.min(w - px(120), estimateTextWidth(rawNum, numSize) + px(6))
+      const unitW = rawUnit ? (estimateTextWidth(rawUnit, unitSize) + px(6)) : 0
+      const pairGap = rawUnit ? px(6) : 0
+      const totalPairW = numW + pairGap + unitW
+      const pairStartX = x + Math.max(padX, Math.floor((w - totalPairW) / 2))
 
-    return startY + boxH + px(12)
+      const numWidget = this.track(createWidget(widget.TEXT, {
+        x: pairStartX,
+        y: startY + px(6),
+        w: numW,
+        h: px(48),
+        text: rawNum,
+        text_size: numSize,
+        color: p.ink,
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      clickable.push(numWidget)
+
+      if (rawUnit) {
+        const unitWidget = this.track(createWidget(widget.TEXT, {
+          x: pairStartX + numW + pairGap,
+          y: startY + px(19),
+          w: unitW + px(6),
+          h: px(28),
+          text: rawUnit,
+          text_size: unitSize,
+          color: p.subInk || p.muted,
+          align_h: align.LEFT,
+          align_v: align.CENTER_V
+        }))
+        clickable.push(unitWidget)
+      }
+    } else {
+      // Left-aligned hero numeral + baseline unit + right-side motion pill for square watch cards
+      const maxHeroSpan = refreshX - (x + padX) - px(8)
+      const unitW = rawUnit ? (estimateTextWidth(rawUnit, unitSize) + px(6)) : 0
+      const numW = Math.min(maxHeroSpan - unitW - px(6), estimateTextWidth(rawNum, numSize) + px(6))
+      const numWidget = this.track(createWidget(widget.TEXT, {
+        x: x + padX,
+        y: startY + px(8),
+        w: Math.max(px(44), numW),
+        h: px(50),
+        text: rawNum,
+        text_size: numSize,
+        color: p.ink,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      clickable.push(numWidget)
+
+      let afterHeroX = x + padX + Math.max(px(44), numW)
+      if (rawUnit) {
+        const unitWidget = this.track(createWidget(widget.TEXT, {
+          x: afterHeroX + px(4),
+          y: startY + px(21),
+          w: unitW + px(6),
+          h: px(30),
+          text: rawUnit,
+          text_size: unitSize,
+          color: p.subInk || p.muted,
+          align_h: align.LEFT,
+          align_v: align.CENTER_V
+        }))
+        clickable.push(unitWidget)
+        afterHeroX += unitW + px(12)
+      }
+
+      const motionTag = (v.motion && v.motion.trim())
+        ? v.motion.trim()
+        : ((v.parkingSpot && !v.isCached) ? ('P ' + v.parkingSpot) : '')
+      const availMotionW = refreshX - afterHeroX - px(8)
+      if (motionTag && availMotionW >= px(58)) {
+        const mTextW = Math.min(availMotionW - px(14), estimateTextWidth(motionTag, px(19)) + px(4))
+        const mRight = refreshX - px(10)
+        const mTextX = mRight - mTextW
+        this.track(createWidget(widget.FILL_RECT, {
+          x: mTextX - px(13),
+          y: startY + px(26),
+          w: px(8),
+          h: px(8),
+          radius: px(4),
+          color: v.motion ? v.motionDotColor : p.accent
+        }))
+        const motionWidget = this.track(createWidget(widget.TEXT, {
+          x: mTextX,
+          y: startY + px(17),
+          w: mTextW,
+          h: px(26),
+          text: motionTag,
+          text_size: px(19),
+          color: p.subInk || p.ink,
+          align_h: align.RIGHT,
+          align_v: align.CENTER_V,
+          text_style: text_style.ELLIPSIS
+        }))
+        clickable.push(motionWidget)
+      }
+    }
+
+    // Middle visual progress bar(s)
+    const energyList = Array.isArray(v.energyItems) ? v.energyItems : []
+    const barX = x + padX
+    const barW = w - padX * 2
+    const barY = startY + boxH - px(41)
+    const trackColor = p.trackBg || p.cardDisabled
+    const dualGap = px(12)
+    const dualHalfW = Math.floor((barW - dualGap) / 2)
+
+    if (energyList.length >= 2) {
+      for (let i = 0; i < 2; i++) {
+        const item = energyList[i]
+        const segX = barX + i * (dualHalfW + dualGap)
+        this.track(createWidget(widget.FILL_RECT, {
+          x: segX,
+          y: barY,
+          w: dualHalfW,
+          h: px(6),
+          radius: px(3),
+          color: trackColor
+        }))
+        const pct = (item && typeof item.percent === 'number') ? Math.max(0, Math.min(100, item.percent)) : 0
+        if (pct > 0) {
+          const fillW = Math.max(px(8), Math.round((dualHalfW * pct) / 100))
+          this.track(createWidget(widget.FILL_RECT, {
+            x: segX,
+            y: barY,
+            w: fillW,
+            h: px(6),
+            radius: px(3),
+            color: (item && item.id === 'fuel') ? p.accent : p.success
+          }))
+        }
+      }
+    } else if (energyList.length === 1 && energyList[0] && energyList[0].hasBar) {
+      const single = energyList[0]
+      this.track(createWidget(widget.FILL_RECT, {
+        x: barX,
+        y: barY,
+        w: barW,
+        h: px(6),
+        radius: px(3),
+        color: trackColor
+      }))
+      const pct = typeof single.percent === 'number' ? Math.max(0, Math.min(100, single.percent)) : 0
+      if (pct > 0) {
+        const fillW = Math.max(px(10), Math.round((barW * pct) / 100))
+        this.track(createWidget(widget.FILL_RECT, {
+          x: barX,
+          y: barY,
+          w: fillW,
+          h: px(6),
+          radius: px(3),
+          color: single.id === 'fuel' ? p.accent : p.success
+        }))
+      }
+    } else {
+      this.track(createWidget(widget.FILL_RECT, {
+        x: barX,
+        y: barY + px(2),
+        w: barW,
+        h: px(3),
+        radius: px(2),
+        color: trackColor
+      }))
+      if (v.refreshing || v.connectionOnline) {
+        this.track(createWidget(widget.FILL_RECT, {
+          x: barX,
+          y: barY + px(2),
+          w: v.refreshing ? Math.floor(barW * 0.45) : Math.floor(barW * 0.28),
+          h: px(3),
+          radius: px(2),
+          color: v.refreshing ? p.accent : p.success
+        }))
+      }
+    }
+
+    // Footer metadata line:
+    // - When dual energy (EV + Fuel) is active without transient toast/refresh, align each label 1:1 beneath its own bar!
+    const footer = formatHeroFooterStatus(v)
+    if (!footer.highlight && energyList.length >= 2) {
+      const leftLabel = compactSingleEnergyChannelText(energyList[0])
+      const rightLabel = compactSingleEnergyChannelText(energyList[1])
+      const leftW = this.track(createWidget(widget.TEXT, {
+        x: barX,
+        y: startY + boxH - px(31),
+        w: dualHalfW,
+        h: px(24),
+        text: leftLabel,
+        text_size: px(18),
+        color: p.subInk || p.ink,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      const rightW = this.track(createWidget(widget.TEXT, {
+        x: barX + dualHalfW + dualGap,
+        y: startY + boxH - px(31),
+        w: dualHalfW,
+        h: px(24),
+        text: rightLabel,
+        text_size: px(18),
+        color: p.subInk || p.ink,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      clickable.push(leftW, rightW)
+    } else {
+      const energySummary = buildEnergySummaryText(energyList)
+      let footerText = footer.text
+      let footerColor = footer.highlight ? p.accent : p.muted
+
+      if (!footer.highlight && energySummary) {
+        if (isRound && v.motion) {
+          footerText = v.motion + ' · ' + energySummary
+        } else {
+          footerText = energySummary + (v.isCached ? ' · 离线' : '')
+        }
+        footerColor = p.subInk || p.ink
+      } else if (!footer.highlight && isRound && v.motion) {
+        footerText = v.motion + ' · ' + footer.text
+      }
+
+      const footerWidget = this.track(createWidget(widget.TEXT, {
+        x: barX,
+        y: startY + boxH - px(32),
+        w: barW,
+        h: px(25),
+        text: footerText,
+        text_size: px(19),
+        color: footerColor,
+        align_h: isRound ? align.CENTER_H : align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      clickable.push(footerWidget)
+    }
+
+    this.bindTapWithPress(bgRect, cardSpec, p.heroBg, p.cardPress, clickable, function () {
+      ctrl.tapRefresh()
+    })
+
+    return startY + boxH + px(10)
   },
 
-  renderControlTextButtons(v, x, w, startY, maxH, p, ctrl, fontScale, bentoMode) {
+  renderControlTextButtons(v, x, w, startY, maxH, p, ctrl, fontScale, bentoMode, isRound) {
     const rows = Array.isArray(v.slotRows) ? v.slotRows : []
     if (rows.length === 0) {
-      const emptyH = Math.min(maxH, px(128))
+      const emptyH = Math.min(maxH, px(132))
+      const emptySpec = { x: x, y: startY, w: w, h: emptyH, radius: px(24) }
       const emptyBg = this.track(createWidget(widget.FILL_RECT, {
-        x: x,
-        y: startY,
-        w: w,
-        h: emptyH,
-        radius: px(18),
+        x: emptySpec.x,
+        y: emptySpec.y,
+        w: emptySpec.w,
+        h: emptySpec.h,
+        radius: emptySpec.radius,
         color: p.cardBg
       }))
       const emptyText = this.track(createWidget(widget.TEXT, {
         x: x + px(16),
         y: startY + px(14),
         w: w - px(32),
-        h: px(60),
+        h: px(64),
         text: v.emptyText || '暂无可用控车操作',
-        text_size: px(18),
+        text_size: px(21),
         color: p.ink,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
@@ -479,102 +928,329 @@ Page({
       }))
       const emptySub = this.track(createWidget(widget.TEXT, {
         x: x + px(16),
-        y: startY + emptyH - px(36),
+        y: startY + emptyH - px(40),
         w: w - px(32),
-        h: px(24),
-        text: v.toastText || v.emptySubText || '点此在手机打开或刷新',
-        text_size: px(15),
+        h: px(26),
+        text: v.toastText || v.emptySubText || '轻点在手机打开或同步',
+        text_size: px(19),
         color: p.accent,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
-      const onTapEmpty = function () { ctrl.tapOpenPhone() }
-      emptyBg.addEventListener(event.CLICK_UP, onTapEmpty)
-      emptyText.addEventListener(event.CLICK_UP, onTapEmpty)
-      emptySub.addEventListener(event.CLICK_UP, onTapEmpty)
+      this.bindTapWithPress(emptyBg, emptySpec, p.cardBg, p.cardPress, [emptyBg, emptyText, emptySub], function () {
+        ctrl.tapOpenPhone()
+      })
       return startY + emptyH
     }
 
     const rowCount = rows.length
-    const gap = rowCount >= 3 ? px(8) : px(10)
+    const gap = isRound ? px(10) : px(12)
     const rawTileH = Math.floor((maxH - gap * (rowCount - 1)) / rowCount)
-    const tileH = Math.max(px(52), Math.min(rowCount === 1 ? px(100) : px(90), rawTileH))
-    const totalH = tileH * rowCount + gap * (rowCount - 1)
-    let y = startY + (rowCount === 1 ? Math.max(0, Math.floor((maxH - totalH) / 2)) : 0)
+    const maxSingleRowH = isRound ? px(116) : px(146)
+    const maxMultiRowH = isRound ? px(82) : px(100)
+    const tileH = Math.max(px(64), Math.min(rowCount === 1 ? maxSingleRowH : maxMultiRowH, rawTileH))
+    const totalGridH = tileH * rowCount + gap * (rowCount - 1)
+    const extraTop = (!isRound && rowCount === 1 && maxH > totalGridH + px(8))
+      ? Math.min(px(12), Math.floor((maxH - totalGridH) / 2))
+      : 0
+    let y = startY + extraTop
 
     for (let r = 0; r < rowCount; r++) {
       const row = rows[r]
       const cols = row.tiles.length
-      const tileW = Math.floor((w - gap * (cols - 1)) / cols)
+      // On circular watches, narrow the lower row to follow the circular chord without bezel clipping
+      const rowInset = (isRound && rowCount >= 2 && r === rowCount - 1) ? px(22) : 0
+      const rowX = x + rowInset
+      const rowW = w - rowInset * 2
+      const tileW = Math.floor((rowW - gap * (cols - 1)) / cols)
 
       for (let c = 0; c < cols; c++) {
         const slot = row.tiles[c]
-        const tileX = x + c * (tileW + gap)
+        const tileX = rowX + c * (tileW + gap)
         const isHolding = v.holdingAction === slot.id
         const bgColor = isHolding
           ? p.accent
           : (slot.active ? p.cardActive : (slot.ready ? p.cardBg : p.cardDisabled))
+        const badgeColor = isHolding
+          ? (p.badgeActiveBg || p.cardActive)
+          : (slot.active ? (p.badgeActiveBg || p.cardPress) : (slot.ready ? (p.badgeBg || p.cardPress) : (p.badgeDisabledBg || p.heroBg)))
+        const tileRadius = bentoMode ? px(28) : (tileH >= px(96) ? px(26) : px(24))
+        const tileSpec = { x: tileX, y: y, w: tileW, h: tileH, radius: tileRadius }
 
         const rect = this.track(createWidget(widget.FILL_RECT, {
-          x: tileX,
-          y: y,
-          w: tileW,
-          h: tileH,
-          radius: bentoMode ? px(24) : px(18),
+          x: tileSpec.x,
+          y: tileSpec.y,
+          w: tileSpec.w,
+          h: tileSpec.h,
+          radius: tileSpec.radius,
           color: bgColor
         }))
 
         const statusHint = isHolding
           ? ('蓄力 ' + v.holdProgress + '%')
-          : (typeof slot.hint === 'string' ? slot.hint.trim() : '')
-        const labelSize = Math.round((cols >= 3 ? 18 : 21) * fontScale)
-        const labelColor = isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : p.muted)
+          : compactSlotHint(slot.hint, v.connectionOnline)
+        const labelColor = isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : (p.subInk || p.muted))
+        const hintColor = isHolding ? 0xffffff : (slot.active ? p.accent : p.muted)
+        const iconAlpha = isHolding || slot.ready || slot.loading ? 255 : 145
+        const iconSrc = slot.icon || (v.themeDay ? 'day-icons/settings.png' : 'icons/settings.png')
 
-        let labelWidget = null
-        let hintWidget = null
-        if (statusHint && tileH >= px(64)) {
-          labelWidget = this.track(createWidget(widget.TEXT, {
-            x: tileX + px(8),
-            y: y + Math.floor(tileH * 0.16),
-            w: tileW - px(16),
-            h: px(28),
-            text: slot.label,
-            text_size: px(labelSize),
-            color: labelColor,
-            align_h: align.CENTER_H,
-            align_v: align.CENTER_V,
-            text_style: text_style.ELLIPSIS
+        const slotTargets = [rect]
+
+        if (cols >= 3) {
+          // Compact 3-column vertical icon + label tile (for 5-6 mapped actions)
+          const badgeD = px(34)
+          const badgeX = tileX + Math.floor((tileW - badgeD) / 2)
+          const badgeY = y + px(10)
+          const badge = this.track(createWidget(widget.FILL_RECT, {
+            x: badgeX,
+            y: badgeY,
+            w: badgeD,
+            h: badgeD,
+            radius: Math.floor(badgeD / 2),
+            color: badgeColor
           }))
-          hintWidget = this.track(createWidget(widget.TEXT, {
-            x: tileX + px(8),
-            y: y + Math.floor(tileH * 0.56),
-            w: tileW - px(16),
-            h: px(22),
-            text: statusHint,
-            text_size: px(15),
-            color: isHolding ? 0xffffff : (slot.active ? p.accent : p.muted),
-            align_h: align.CENTER_H,
-            align_v: align.CENTER_V,
-            text_style: text_style.ELLIPSIS
+          const icoD = px(20)
+          const ico = this.track(createWidget(widget.IMG, {
+            x: badgeX + Math.floor((badgeD - icoD) / 2),
+            y: badgeY + Math.floor((badgeD - icoD) / 2),
+            w: icoD,
+            h: icoD,
+            alpha: iconAlpha,
+            auto_scale: true,
+            src: iconSrc
           }))
-        } else {
-          const singleText = statusHint ? (slot.label + '·' + statusHint) : slot.label
-          labelWidget = this.track(createWidget(widget.TEXT, {
+          const lbl = this.track(createWidget(widget.TEXT, {
             x: tileX + px(6),
-            y: y + px(4),
+            y: y + tileH - px(38),
             w: tileW - px(12),
-            h: tileH - px(8),
-            text: singleText,
-            text_size: px(labelSize),
+            h: px(28),
+            text: isHolding ? (v.holdProgress + '%') : slot.label,
+            text_size: px(Math.round(20 * fontScale)),
             color: labelColor,
             align_h: align.CENTER_H,
             align_v: align.CENTER_V,
             text_style: text_style.ELLIPSIS
           }))
+          slotTargets.push(badge, ico, lbl)
+        } else if (cols === 1 || tileH < px(88)) {
+          // Horizontal icon-left + text-right pill (1-col wide card or circular watch 2-row chord pill)
+          const badgeD = px(38)
+          const badgeX = tileX + px(12)
+          const badgeY = y + Math.floor((tileH - badgeD) / 2)
+          const badge = this.track(createWidget(widget.FILL_RECT, {
+            x: badgeX,
+            y: badgeY,
+            w: badgeD,
+            h: badgeD,
+            radius: Math.floor(badgeD / 2),
+            color: badgeColor
+          }))
+          const icoD = px(22)
+          const ico = this.track(createWidget(widget.IMG, {
+            x: badgeX + Math.floor((badgeD - icoD) / 2),
+            y: badgeY + Math.floor((badgeD - icoD) / 2),
+            w: icoD,
+            h: icoD,
+            alpha: iconAlpha,
+            auto_scale: true,
+            src: iconSrc
+          }))
+          slotTargets.push(badge, ico)
+
+          const textLeft = badgeX + badgeD + px(10)
+          const textW = tileW - (textLeft - tileX) - px(12)
+          if (cols === 1 && statusHint) {
+            const hintW = Math.min(px(92), estimateTextWidth(statusHint, px(19)) + px(8))
+            const lbl = this.track(createWidget(widget.TEXT, {
+              x: textLeft,
+              y: y + Math.floor((tileH - px(30)) / 2),
+              w: textW - hintW - px(6),
+              h: px(30),
+              text: slot.label,
+              text_size: px(Math.round(24 * fontScale)),
+              color: labelColor,
+              align_h: align.LEFT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            const hnt = this.track(createWidget(widget.TEXT, {
+              x: tileX + tileW - hintW - px(14),
+              y: y + Math.floor((tileH - px(26)) / 2),
+              w: hintW,
+              h: px(26),
+              text: statusHint,
+              text_size: px(19),
+              color: hintColor,
+              align_h: align.RIGHT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            slotTargets.push(lbl, hnt)
+          } else if (statusHint) {
+            const topY = Math.max(y + px(8), y + Math.floor((tileH - px(48)) / 2))
+            const lbl = this.track(createWidget(widget.TEXT, {
+              x: textLeft,
+              y: topY,
+              w: textW,
+              h: px(26),
+              text: slot.label,
+              text_size: px(Math.round(22 * fontScale)),
+              color: labelColor,
+              align_h: align.LEFT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            const hnt = this.track(createWidget(widget.TEXT, {
+              x: textLeft,
+              y: topY + px(26),
+              w: textW,
+              h: px(22),
+              text: statusHint,
+              text_size: px(18),
+              color: hintColor,
+              align_h: align.LEFT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            slotTargets.push(lbl, hnt)
+          } else {
+            const lbl = this.track(createWidget(widget.TEXT, {
+              x: textLeft,
+              y: y + Math.floor((tileH - px(30)) / 2),
+              w: textW,
+              h: px(30),
+              text: slot.label,
+              text_size: px(Math.round(23 * fontScale)),
+              color: labelColor,
+              align_h: align.LEFT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            slotTargets.push(lbl)
+          }
+        } else if (tileH >= px(110)) {
+          // Tall 2-column Bento Card (1-row 2-action layout, e.g. Lock + Trunk)
+          const badgeD = px(44)
+          const badgeX = tileX + px(14)
+          const badgeY = y + px(14)
+          const badge = this.track(createWidget(widget.FILL_RECT, {
+            x: badgeX,
+            y: badgeY,
+            w: badgeD,
+            h: badgeD,
+            radius: Math.floor(badgeD / 2),
+            color: badgeColor
+          }))
+          const icoD = px(24)
+          const ico = this.track(createWidget(widget.IMG, {
+            x: badgeX + Math.floor((badgeD - icoD) / 2),
+            y: badgeY + Math.floor((badgeD - icoD) / 2),
+            w: icoD,
+            h: icoD,
+            alpha: iconAlpha,
+            auto_scale: true,
+            src: iconSrc
+          }))
+          slotTargets.push(badge, ico)
+
+          if (slot.active || isHolding) {
+            this.track(createWidget(widget.FILL_RECT, {
+              x: tileX + tileW - px(22),
+              y: y + px(20),
+              w: px(8),
+              h: px(8),
+              radius: px(4),
+              color: isHolding ? 0xffffff : p.accent
+            }))
+          }
+
+          const lbl = this.track(createWidget(widget.TEXT, {
+            x: tileX + px(14),
+            y: y + tileH - (statusHint ? px(64) : px(44)),
+            w: tileW - px(28),
+            h: px(30),
+            text: slot.label,
+            text_size: px(Math.round(24 * fontScale)),
+            color: labelColor,
+            align_h: align.LEFT,
+            align_v: align.CENTER_V,
+            text_style: text_style.ELLIPSIS
+          }))
+          slotTargets.push(lbl)
+
+          if (statusHint) {
+            const hnt = this.track(createWidget(widget.TEXT, {
+              x: tileX + px(14),
+              y: y + tileH - px(34),
+              w: tileW - px(28),
+              h: px(24),
+              text: statusHint,
+              text_size: px(19),
+              color: hintColor,
+              align_h: align.LEFT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            slotTargets.push(hnt)
+          }
+        } else {
+          // Standard 2x2 Bento Card (top-left icon badge + top-right state hint + full-width bottom label)
+          const badgeD = px(38)
+          const badgeX = tileX + px(14)
+          const badgeY = y + px(12)
+          const badge = this.track(createWidget(widget.FILL_RECT, {
+            x: badgeX,
+            y: badgeY,
+            w: badgeD,
+            h: badgeD,
+            radius: Math.floor(badgeD / 2),
+            color: badgeColor
+          }))
+          const icoD = px(22)
+          const ico = this.track(createWidget(widget.IMG, {
+            x: badgeX + Math.floor((badgeD - icoD) / 2),
+            y: badgeY + Math.floor((badgeD - icoD) / 2),
+            w: icoD,
+            h: icoD,
+            alpha: iconAlpha,
+            auto_scale: true,
+            src: iconSrc
+          }))
+          slotTargets.push(badge, ico)
+
+          if (statusHint) {
+            const hnt = this.track(createWidget(widget.TEXT, {
+              x: badgeX + badgeD + px(6),
+              y: badgeY + px(6),
+              w: tileW - (badgeD + px(34)),
+              h: px(24),
+              text: statusHint,
+              text_size: px(18),
+              color: hintColor,
+              align_h: align.RIGHT,
+              align_v: align.CENTER_V,
+              text_style: text_style.ELLIPSIS
+            }))
+            slotTargets.push(hnt)
+          }
+
+          const lbl = this.track(createWidget(widget.TEXT, {
+            x: tileX + px(14),
+            y: y + tileH - px(40),
+            w: tileW - px(28),
+            h: px(30),
+            text: slot.label,
+            text_size: px(Math.round(23 * fontScale)),
+            color: labelColor,
+            align_h: align.LEFT,
+            align_v: align.CENTER_V,
+            text_style: text_style.ELLIPSIS
+          }))
+          slotTargets.push(lbl)
         }
 
-        this.bindSlotEvents([rect, labelWidget, hintWidget], slot.id, v.longPressEnabled, ctrl)
+        this.bindSlotEvents(rect, tileSpec, bgColor, p.cardPress, slotTargets, slot.id, v.longPressEnabled, ctrl)
       }
 
       y += tileH + gap
@@ -619,7 +1295,6 @@ Page({
         }))
       }
     } else if (ring.style === 'dual_split') {
-      // Left EV flank (114°..246° clockwise upward) + Right Fuel flank (294°..426° upward from 426°)
       this.track(createWidget(widget.ARC, {
         x: arcX,
         y: arcY,
@@ -693,12 +1368,12 @@ Page({
 
     if (ring.badgeText) {
       this.track(createWidget(widget.TEXT, {
-        x: Math.floor((W - px(184)) / 2),
-        y: H - px(28),
-        w: px(184),
-        h: px(20),
+        x: Math.floor((W - px(180)) / 2),
+        y: H - px(36),
+        w: px(180),
+        h: px(22),
         text: ring.badgeText,
-        text_size: px(14),
+        text_size: px(17),
         color: ring.style === 'dual_split' ? 0xb8cde0 : ring.primaryColor,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
@@ -711,6 +1386,8 @@ Page({
     const slots = Array.isArray(v.slots) ? v.slots : []
     const dockSlots = slots.slice(0, 4)
     const centers = computeOrbitalButtonCenters(W, H, dockSlots.length)
+    const iconDir = v.themeDay ? 'day-icons/' : 'icons/'
+
     for (let i = 0; i < dockSlots.length && i < centers.length; i++) {
       const slot = dockSlots[i]
       const c = centers[i]
@@ -721,47 +1398,60 @@ Page({
       const bgColor = isHolding
         ? p.accent
         : (slot.active ? p.cardActive : (slot.ready ? p.cardBg : p.cardDisabled))
+      const orbSpec = { x: bx, y: by, w: d, h: d, radius: Math.floor(d / 2) }
 
       const orb = this.track(createWidget(widget.FILL_RECT, {
-        x: bx,
-        y: by,
-        w: d,
-        h: d,
-        radius: Math.floor(d / 2),
+        x: orbSpec.x,
+        y: orbSpec.y,
+        w: orbSpec.w,
+        h: orbSpec.h,
+        radius: orbSpec.radius,
         color: bgColor
+      }))
+      const icoD = px(26)
+      const ico = this.track(createWidget(widget.IMG, {
+        x: bx + Math.floor((d - icoD) / 2),
+        y: by + px(13),
+        w: icoD,
+        h: icoD,
+        alpha: isHolding || slot.ready || slot.loading ? 255 : 145,
+        auto_scale: true,
+        src: slot.icon || (iconDir + 'settings.png')
       }))
       const shortLabel = isHolding
         ? (v.holdProgress + '%')
         : (slot.label.length > 3 ? slot.label.slice(0, 3) : slot.label)
       const lbl = this.track(createWidget(widget.TEXT, {
         x: bx + px(6),
-        y: by + Math.floor(d * 0.24),
+        y: by + d - px(36),
         w: d - px(12),
-        h: Math.floor(d * 0.52),
+        h: px(24),
         text: shortLabel,
-        text_size: px(Math.round(18 * Math.min(1.06, fontScale))),
+        text_size: px(Math.round(19 * Math.min(1.06, fontScale))),
         color: isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : p.muted),
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
-      this.bindSlotEvents([orb, lbl], slot.id, v.longPressEnabled, ctrl)
+      this.bindSlotEvents(orb, orbSpec, bgColor, p.cardPress, [orb, ico, lbl], slot.id, v.longPressEnabled, ctrl)
     }
 
     if (slots.length >= 5) {
       const extra = slots[4]
-      const pillW = px(116)
-      const pillH = px(38)
+      const pillW = px(124)
+      const pillH = px(40)
       const px0 = Math.floor((W - pillW) / 2)
-      const py0 = Math.max(startY, bottomBarY - px(136))
+      const py0 = Math.max(startY, bottomBarY - px(138))
       const isHolding = v.holdingAction === extra.id
+      const bgColor = isHolding ? p.accent : (extra.active ? p.cardActive : (extra.ready ? p.cardBg : p.cardDisabled))
+      const pillSpec = { x: px0, y: py0, w: pillW, h: pillH, radius: px(20) }
       const bg = this.track(createWidget(widget.FILL_RECT, {
-        x: px0,
-        y: py0,
-        w: pillW,
-        h: pillH,
-        radius: px(19),
-        color: isHolding ? p.accent : (extra.active ? p.cardActive : (extra.ready ? p.cardBg : p.cardDisabled))
+        x: pillSpec.x,
+        y: pillSpec.y,
+        w: pillSpec.w,
+        h: pillSpec.h,
+        radius: pillSpec.radius,
+        color: bgColor
       }))
       const txt = this.track(createWidget(widget.TEXT, {
         x: px0 + px(8),
@@ -769,114 +1459,167 @@ Page({
         w: pillW - px(16),
         h: pillH - px(8),
         text: isHolding ? ('蓄力 ' + v.holdProgress + '%') : extra.label,
-        text_size: px(16),
+        text_size: px(19),
         color: isHolding ? 0xffffff : (extra.ready ? p.ink : p.muted),
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
-      this.bindSlotEvents([bg, txt], extra.id, v.longPressEnabled, ctrl)
+      this.bindSlotEvents(bg, pillSpec, bgColor, p.cardPress, [bg, txt], extra.id, v.longPressEnabled, ctrl)
     }
   },
 
-  renderBottomBar(v, W, H, isRound, p, ctrl, showGear, overrideBarY) {
-    const barH = px(40)
-    const barY = typeof overrideBarY === 'number' ? overrideBarY : (isRound ? (H - px(58)) : (H - px(50)))
-    const gap = px(12)
+  renderBottomBar(v, W, H, isRound, p, ctrl, showGear, overrideBarY, settingsOnly, compactNotchMode) {
+    const iconDir = v.themeDay ? 'day-icons/' : 'icons/'
+    const barH = compactNotchMode ? px(40) : px(42)
+    const barY = typeof overrideBarY === 'number'
+      ? overrideBarY
+      : (isRound ? (H - px(68)) : (H - px(60)))
 
-    if (isRound && showGear) {
-      const btnW = px(112)
-      const startX = Math.floor((W - (btnW * 2 + gap)) / 2)
-      this.track(createWidget(widget.BUTTON, {
-        x: startX,
-        y: barY,
-        w: btnW,
-        h: barH,
-        radius: px(20),
-        text: v.refreshing ? '刷新中' : '刷新',
-        text_size: px(17),
-        color: p.ink,
-        normal_color: p.cardBg,
-        press_color: p.cardPress,
-        click_func: function () { ctrl.tapRefresh() }
-      }))
-      this.track(createWidget(widget.BUTTON, {
-        x: startX + btnW + gap,
-        y: barY,
-        w: btnW,
-        h: barH,
-        radius: px(20),
-        text: '设置',
-        text_size: px(17),
-        color: p.ink,
-        normal_color: p.cardBg,
-        press_color: p.cardPress,
-        click_func: function () { ctrl.openSettings() }
-      }))
+    if (isRound && settingsOnly && showGear) {
+      const btnW = px(118)
+      const startX = Math.floor((W - btnW) / 2)
+      this.renderIconCapsuleButton(
+        startX,
+        barY,
+        btnW,
+        barH,
+        iconDir + 'settings.png',
+        '设置',
+        p,
+        function () { ctrl.openSettings() }
+      )
       return
     }
 
-    const btnW = isRound ? px(160) : (W - px(40))
+    if (isRound && showGear) {
+      const gap = px(10)
+      const btnW = compactNotchMode ? px(92) : px(98)
+      const startX = Math.floor((W - (btnW * 2 + gap)) / 2)
+      this.renderIconCapsuleButton(
+        startX,
+        barY,
+        btnW,
+        barH,
+        iconDir + 'refresh.png',
+        v.refreshing ? '同步' : '刷新',
+        p,
+        function () { ctrl.tapRefresh() }
+      )
+      this.renderIconCapsuleButton(
+        startX + btnW + gap,
+        barY,
+        btnW,
+        barH,
+        iconDir + 'settings.png',
+        '设置',
+        p,
+        function () { ctrl.openSettings() }
+      )
+      return
+    }
+
+    const btnW = isRound ? (compactNotchMode ? px(136) : px(152)) : px(184)
     const startX = Math.floor((W - btnW) / 2)
-    this.track(createWidget(widget.BUTTON, {
-      x: startX,
-      y: barY,
-      w: btnW,
-      h: barH,
-      radius: px(20),
-      text: v.refreshing ? '刷新中…' : '刷新车况',
-      text_size: px(17),
-      color: p.ink,
-      normal_color: p.cardBg,
-      press_color: p.cardPress,
-      click_func: function () { ctrl.tapRefresh() }
-    }))
+    this.renderIconCapsuleButton(
+      startX,
+      barY,
+      btnW,
+      barH,
+      iconDir + 'refresh.png',
+      v.refreshing ? '同步中…' : '刷新车况',
+      p,
+      function () { ctrl.tapRefresh() }
+    )
   },
 
-  renderPairingCard(v, sidePad, contentW, startY, isRound, p, ctrl) {
-    const cardH = isRound ? px(244) : px(256)
+  renderIconCapsuleButton(x, y, w, h, iconSrc, label, p, onTap) {
+    const spec = { x: x, y: y, w: w, h: h, radius: Math.floor(h / 2) }
+    const bg = this.track(createWidget(widget.FILL_RECT, {
+      x: spec.x,
+      y: spec.y,
+      w: spec.w,
+      h: spec.h,
+      radius: spec.radius,
+      color: p.cardBg
+    }))
+    const icoD = px(19)
+    const textSize = px(19)
+    const textW = Math.min(w - icoD - px(20), estimateTextWidth(label, textSize) + px(6))
+    const innerGap = px(5)
+    const groupW = icoD + innerGap + textW
+    const gx = x + Math.max(px(10), Math.floor((w - groupW) / 2))
+
+    const ico = this.track(createWidget(widget.IMG, {
+      x: gx,
+      y: y + Math.floor((h - icoD) / 2),
+      w: icoD,
+      h: icoD,
+      auto_scale: true,
+      src: iconSrc
+    }))
+    const txt = this.track(createWidget(widget.TEXT, {
+      x: gx + icoD + innerGap,
+      y: y + px(2),
+      w: textW + px(4),
+      h: h - px(4),
+      text: label,
+      text_size: textSize,
+      color: p.ink,
+      align_h: align.LEFT,
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
+    }))
+    this.bindTapWithPress(bg, spec, p.cardBg, p.cardPress, [bg, ico, txt], onTap)
+  },
+
+  renderPairingCard(v, sidePad, contentW, startY, H, isRound, p, ctrl) {
+    const maxCardH = isRound ? (H - startY - px(72)) : (H - startY - px(42))
+    const cardH = Math.max(px(216), Math.min(isRound ? px(248) : px(266), maxCardH))
     this.track(createWidget(widget.FILL_RECT, {
       x: sidePad,
       y: startY,
       w: contentW,
       h: cardH,
-      radius: px(22),
+      radius: px(28),
       color: p.heroBg
     }))
 
     this.track(createWidget(widget.TEXT, {
       x: sidePad + px(18),
-      y: startY + px(16),
+      y: startY + px(18),
       w: contentW - px(36),
-      h: px(34),
+      h: px(36),
       text: v.pairingTitle,
-      text_size: px(23),
+      text_size: px(25),
       color: p.ink,
       align_h: align.CENTER_H,
-      align_v: align.CENTER_V
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
     }))
 
     this.track(createWidget(widget.TEXT, {
       x: sidePad + px(18),
-      y: startY + px(54),
+      y: startY + px(58),
       w: contentW - px(36),
-      h: px(108),
+      h: cardH - px(132),
       text: v.toastText || v.pairingHint,
-      text_size: px(18),
-      color: v.toastText ? p.accent : p.muted,
+      text_size: px(20),
+      color: v.toastText ? p.accent : (p.subInk || p.muted),
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
       text_style: text_style.WRAP
     }))
 
+    const btnW = contentW - px(36)
     this.track(createWidget(widget.BUTTON, {
       x: sidePad + px(18),
-      y: startY + cardH - px(64),
-      w: contentW - px(36),
-      h: px(48),
-      radius: px(24),
+      y: startY + cardH - px(66),
+      w: btnW,
+      h: px(50),
+      radius: px(25),
       text: v.pairingActionLabel,
-      text_size: px(20),
+      text_size: px(21),
       color: 0xffffff,
       normal_color: p.accent,
       press_color: p.cardActive,
@@ -886,24 +1629,25 @@ Page({
     return startY + cardH + px(12)
   },
 
-  renderSetupCard(v, sidePad, contentW, startY, isRound, p, ctrl) {
-    const cardH = isRound ? px(244) : px(256)
+  renderSetupCard(v, sidePad, contentW, startY, H, isRound, p, ctrl) {
+    const maxCardH = isRound ? (H - startY - px(72)) : (H - startY - px(42))
+    const cardH = Math.max(px(216), Math.min(isRound ? px(248) : px(266), maxCardH))
     this.track(createWidget(widget.FILL_RECT, {
       x: sidePad,
       y: startY,
       w: contentW,
       h: cardH,
-      radius: px(22),
+      radius: px(28),
       color: p.heroBg
     }))
 
     this.track(createWidget(widget.TEXT, {
       x: sidePad + px(18),
-      y: startY + px(16),
+      y: startY + px(18),
       w: contentW - px(36),
-      h: px(34),
+      h: px(36),
       text: v.setupTitle || '手机已连接 · 待绑车',
-      text_size: px(22),
+      text_size: px(24),
       color: p.ink,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
@@ -912,24 +1656,29 @@ Page({
 
     this.track(createWidget(widget.TEXT, {
       x: sidePad + px(18),
-      y: startY + px(54),
+      y: startY + px(58),
       w: contentW - px(36),
-      h: px(108),
+      h: cardH - px(132),
       text: v.toastText || v.setupHint || v.emptyText,
-      text_size: px(18),
-      color: v.toastText ? p.accent : p.muted,
+      text_size: px(20),
+      color: v.toastText ? p.accent : (p.subInk || p.muted),
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
       text_style: text_style.WRAP
     }))
 
+    const gap = px(10)
+    const innerW = contentW - px(36)
+    const primaryW = Math.floor(innerW * 0.64)
+    const secondaryW = innerW - primaryW - gap
+
     this.track(createWidget(widget.BUTTON, {
       x: sidePad + px(18),
-      y: startY + cardH - px(64),
-      w: contentW - px(36),
-      h: px(48),
-      radius: px(24),
-      text: v.setupActionLabel || '在手机上打开',
+      y: startY + cardH - px(66),
+      w: primaryW,
+      h: px(50),
+      radius: px(25),
+      text: v.setupActionLabel || '手机打开',
       text_size: px(20),
       color: 0xffffff,
       normal_color: p.accent,
@@ -937,14 +1686,28 @@ Page({
       click_func: function () { ctrl.tapOpenPhone() }
     }))
 
+    this.track(createWidget(widget.BUTTON, {
+      x: sidePad + px(18) + primaryW + gap,
+      y: startY + cardH - px(66),
+      w: secondaryW,
+      h: px(50),
+      radius: px(25),
+      text: '刷新',
+      text_size: px(20),
+      color: p.ink,
+      normal_color: p.badgeBg || p.cardBg,
+      press_color: p.cardPress,
+      click_func: function () { ctrl.tapRefresh() }
+    }))
+
     return startY + cardH + px(12)
   },
 
-  bindSlotEvents(widgetsList, actionId, longPressEnabled, ctrl) {
-    for (let i = 0; i < widgetsList.length; i++) {
-      const target = widgetsList[i]
-      if (!target) continue
-      if (longPressEnabled) {
+  bindSlotEvents(rectWidget, rectSpec, normalColor, pressColor, widgetsList, actionId, longPressEnabled, ctrl) {
+    if (longPressEnabled) {
+      for (let i = 0; i < widgetsList.length; i++) {
+        const target = widgetsList[i]
+        if (!target || typeof target.addEventListener !== 'function') continue
         target.addEventListener(event.CLICK_DOWN, function () {
           ctrl.holdStart(actionId)
         })
@@ -954,24 +1717,52 @@ Page({
             ctrl.tapSlot(actionId)
           }
         })
-      } else {
-        target.addEventListener(event.CLICK_UP, function () {
-          ctrl.tapSlot(actionId)
-        })
+        if (event.CLICK_OUT !== undefined) {
+          target.addEventListener(event.CLICK_OUT, function () {
+            if (ctrl.getState().holdingAction === actionId) {
+              ctrl.holdCancel()
+            }
+          })
+        }
       }
+      return
     }
+    this.bindTapWithPress(rectWidget, rectSpec, normalColor, pressColor, widgetsList, function () {
+      ctrl.tapSlot(actionId)
+    })
   },
 
-  renderConfirmOverlay(v, W, _H, isRound, p, ctrl) {
-    const sidePad = isRound ? px(46) : px(22)
+  renderConfirmOverlay(v, W, H, isRound, p, ctrl) {
+    const iconDir = v.themeDay ? 'day-icons/' : 'icons/'
+    const sidePad = isRound ? px(58) : px(28)
     const contentW = W - sidePad * 2
-    const topY = isRound ? px(82) : px(64)
+    const topY = isRound ? px(54) : px(40)
+
+    const badgeD = px(56)
+    const badgeX = Math.floor((W - badgeD) / 2)
+    this.track(createWidget(widget.FILL_RECT, {
+      x: badgeX,
+      y: topY,
+      w: badgeD,
+      h: badgeD,
+      radius: Math.floor(badgeD / 2),
+      color: p.badgeActiveBg || p.cardActive
+    }))
+    const icoD = px(30)
+    this.track(createWidget(widget.IMG, {
+      x: badgeX + Math.floor((badgeD - icoD) / 2),
+      y: topY + Math.floor((badgeD - icoD) / 2),
+      w: icoD,
+      h: icoD,
+      auto_scale: true,
+      src: v.confirmIcon || (iconDir + 'settings.png')
+    }))
 
     this.track(createWidget(widget.TEXT, {
       x: sidePad,
-      y: topY,
+      y: topY + px(68),
       w: contentW,
-      h: px(40),
+      h: px(38),
       text: v.confirmTitle,
       text_size: px(26),
       color: p.ink,
@@ -982,41 +1773,45 @@ Page({
 
     this.track(createWidget(widget.TEXT, {
       x: sidePad,
-      y: topY + px(48),
+      y: topY + px(112),
       w: contentW,
-      h: px(104),
+      h: px(98),
       text: v.executing ? '正在发送车控指令…' : v.confirmBody,
       text_size: px(20),
-      color: v.executing ? p.accent : p.muted,
+      color: v.executing ? p.accent : (p.subInk || p.muted),
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
       text_style: text_style.WRAP
     }))
 
+    const btnPad = isRound ? px(68) : px(32)
+    const btnAreaW = W - btnPad * 2
     const gap = px(12)
-    const btnW = Math.floor((contentW - gap) / 2)
-    const btnY = topY + px(174)
+    const btnW = Math.floor((btnAreaW - gap) / 2)
+    const btnH = px(54)
+    const btnY = isRound ? Math.min(H - px(108), topY + px(236)) : Math.min(H - px(80), topY + px(244))
+
     this.track(createWidget(widget.BUTTON, {
-      x: sidePad,
+      x: btnPad,
       y: btnY,
       w: btnW,
-      h: px(54),
-      radius: px(27),
+      h: btnH,
+      radius: Math.floor(btnH / 2),
       text: '取消',
-      text_size: px(21),
+      text_size: px(22),
       color: p.ink,
       normal_color: p.cardBg,
       press_color: p.cardPress,
       click_func: function () { ctrl.dismissConfirm() }
     }))
     this.track(createWidget(widget.BUTTON, {
-      x: sidePad + btnW + gap,
+      x: btnPad + btnW + gap,
       y: btnY,
       w: btnW,
-      h: px(54),
-      radius: px(27),
+      h: btnH,
+      radius: Math.floor(btnH / 2),
       text: v.executing ? '执行中' : '确认',
-      text_size: px(21),
+      text_size: px(22),
       color: 0xffffff,
       normal_color: p.accent,
       press_color: p.cardActive,
@@ -1024,93 +1819,126 @@ Page({
     }))
   },
 
-  renderVehiclePicker(v, W, sidePad, contentW, topPad, isRound, p, ctrl) {
-    let y = topPad
-    this.track(createWidget(widget.BUTTON, {
-      x: sidePad,
-      y: y,
-      w: px(104),
-      h: px(42),
-      radius: px(21),
-      text: '← 返回',
-      text_size: px(18),
-      color: p.ink,
-      normal_color: p.cardBg,
-      press_color: p.cardPress,
-      click_func: function () { ctrl.closeVehiclePicker() }
+  renderSubPageHeader(title, onBack, W, _sidePad, _contentW, _topPad, isRound, p, themeDay) {
+    const iconDir = themeDay ? 'day-icons/' : 'icons/'
+    const y = isRound ? px(44) : px(24)
+    const backX = isRound ? px(96) : px(34)
+    const btnSize = px(44)
+    const backSpec = { x: backX, y: y, w: btnSize, h: btnSize, radius: Math.floor(btnSize / 2) }
+    const backBg = this.track(createWidget(widget.FILL_RECT, {
+      x: backSpec.x,
+      y: backSpec.y,
+      w: backSpec.w,
+      h: backSpec.h,
+      radius: backSpec.radius,
+      color: p.cardBg
     }))
-    this.track(createWidget(widget.TEXT, {
-      x: sidePad + px(114),
-      y: y,
-      w: contentW - px(114),
-      h: px(42),
-      text: '切换车辆',
-      text_size: px(22),
-      color: p.ink,
-      align_h: align.LEFT,
-      align_v: align.CENTER_V
+    const icoD = px(22)
+    const backIco = this.track(createWidget(widget.IMG, {
+      x: backX + Math.floor((btnSize - icoD) / 2),
+      y: y + Math.floor((btnSize - icoD) / 2),
+      w: icoD,
+      h: icoD,
+      auto_scale: true,
+      src: iconDir + 'back.png'
     }))
-    y += px(50)
+    this.bindTapWithPress(backBg, backSpec, p.cardBg, p.cardPress, [backBg, backIco], onBack)
 
+    const titleX = backX + btnSize + px(14)
+    const rightLimit = isRound ? (W - px(88)) : (W - px(34))
     this.track(createWidget(widget.TEXT, {
-      x: sidePad,
-      y: y,
-      w: contentW,
-      h: px(24),
-      text: v.vehicleSwitchSummary || '',
-      text_size: px(16),
-      color: p.muted,
+      x: titleX,
+      y: y + px(2),
+      w: Math.max(px(120), rightLimit - titleX),
+      h: btnSize - px(4),
+      text: title,
+      text_size: px(25),
+      color: p.ink,
       align_h: align.LEFT,
       align_v: align.CENTER_V,
       text_style: text_style.ELLIPSIS
     }))
-    y += px(30)
+    return y + btnSize + px(14)
+  },
+
+  renderVehiclePicker(v, W, sidePad, contentW, topPad, isRound, p, ctrl) {
+    let y = this.renderSubPageHeader(
+      '切换车辆',
+      function () { ctrl.closeVehiclePicker() },
+      W,
+      sidePad,
+      contentW,
+      topPad,
+      isRound,
+      p,
+      v.themeDay
+    )
+
+    if (v.vehicleSwitchSummary) {
+      this.track(createWidget(widget.TEXT, {
+        x: sidePad + px(6),
+        y: y - px(4),
+        w: contentW - px(12),
+        h: px(26),
+        text: v.vehicleSwitchSummary,
+        text_size: px(19),
+        color: p.muted,
+        align_h: isRound ? align.CENTER_H : align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      y += px(28)
+    }
 
     const list = Array.isArray(v.vehicles) ? v.vehicles : []
+    const listGap = px(8) // Zepp OS List specification: 8px uniform item spacing
     for (let i = 0; i < list.length; i++) {
       const car = list[i]
-      const cardH = px(72)
+      const cardH = px(76)
+      const normalColor = car.active ? p.cardActive : (car.focused ? (p.badgeBg || p.cardPress) : p.cardBg)
+      const cardSpec = { x: sidePad, y: y, w: contentW, h: cardH, radius: px(22) }
       const cardBg = this.track(createWidget(widget.FILL_RECT, {
-        x: sidePad,
-        y: y,
-        w: contentW,
-        h: cardH,
-        radius: px(18),
-        color: car.active ? p.cardActive : (car.focused ? p.cardPress : p.cardBg)
+        x: cardSpec.x,
+        y: cardSpec.y,
+        w: cardSpec.w,
+        h: cardSpec.h,
+        radius: cardSpec.radius,
+        color: normalColor
       }))
-      const tagW = px(82)
+      const tagW = px(78)
       const nameWidget = this.track(createWidget(widget.TEXT, {
-        x: sidePad + px(14),
-        y: y + px(8),
-        w: contentW - tagW - px(24),
+        x: sidePad + px(16),
+        y: y + px(10),
+        w: contentW - tagW - px(32),
         h: px(28),
-        text: (car.active ? '✓ ' : (car.focused ? '→ ' : '')) + car.name,
-        text_size: px(20),
+        text: car.name,
+        text_size: px(23),
         color: p.ink,
         align_h: align.LEFT,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
+      const tagText = car.switching ? '切换中' : (car.active ? '当前' : (car.focused ? '下一辆' : '切换'))
       const tagWidget = this.track(createWidget(widget.TEXT, {
-        x: sidePad + contentW - tagW - px(12),
-        y: y + px(8),
+        x: sidePad + contentW - tagW - px(16),
+        y: y + px(10),
         w: tagW,
         h: px(28),
-        text: car.switching ? '切换中' : (car.active ? '当前' : (car.focused ? '下一辆' : '切换')),
-        text_size: px(16),
+        text: tagText,
+        text_size: px(19),
         color: (car.active || car.focused) ? p.accent : p.muted,
         align_h: align.RIGHT,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
       const subWidget = this.track(createWidget(widget.TEXT, {
-        x: sidePad + px(14),
-        y: y + px(38),
-        w: contentW - px(28),
+        x: sidePad + px(16),
+        y: y + px(42),
+        w: contentW - px(32),
         h: px(24),
         text: car.subtitle || '',
-        text_size: px(16),
-        color: p.muted,
+        text_size: px(18),
+        color: p.subInk || p.muted,
         align_h: align.LEFT,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
@@ -1118,209 +1946,378 @@ Page({
       const selectFn = (function (targetId) {
         return function () { ctrl.selectVehicle(targetId) }
       })(car.id)
-      cardBg.addEventListener(event.CLICK_UP, selectFn)
-      nameWidget.addEventListener(event.CLICK_UP, selectFn)
-      tagWidget.addEventListener(event.CLICK_UP, selectFn)
-      subWidget.addEventListener(event.CLICK_UP, selectFn)
-      y += cardH + px(10)
+      this.bindTapWithPress(cardBg, cardSpec, normalColor, p.cardPress, [cardBg, nameWidget, tagWidget, subWidget], selectFn)
+      y += cardH + listGap
     }
 
+    const btnW = isRound ? Math.min(contentW, px(240)) : contentW
+    const btnX = Math.floor((W - btnW) / 2)
     this.track(createWidget(widget.BUTTON, {
-      x: sidePad,
-      y: y + px(4),
-      w: contentW,
-      h: px(48),
-      radius: px(16),
+      x: btnX,
+      y: y + px(6),
+      w: btnW,
+      h: px(50),
+      radius: px(25),
       text: '进入设置',
-      text_size: px(19),
+      text_size: px(21),
       color: p.ink,
       normal_color: p.cardBg,
       press_color: p.cardPress,
       click_func: function () { ctrl.openSettingsFromPicker() }
     }))
-    y += px(60)
+    y += px(64)
 
     this.addBottomSpacer(y, W, isRound, p)
   },
 
   renderSettingsOverlay(v, W, sidePad, contentW, topPad, isRound, p, ctrl) {
-    let y = topPad
-    this.track(createWidget(widget.BUTTON, {
-      x: sidePad,
-      y: y,
-      w: px(104),
-      h: px(42),
-      radius: px(21),
-      text: '← 返回',
-      text_size: px(18),
-      color: p.ink,
-      normal_color: p.cardBg,
-      press_color: p.cardPress,
-      click_func: function () { ctrl.closeSettings() }
-    }))
-    this.track(createWidget(widget.TEXT, {
-      x: sidePad + px(114),
-      y: y,
-      w: contentW - px(114),
-      h: px(42),
-      text: '设置',
-      text_size: px(22),
-      color: p.ink,
-      align_h: align.LEFT,
-      align_v: align.CENTER_V
-    }))
-    y += px(54)
-
-    const items = []
-    if (v.canSwitchVehicles) {
-      items.push({
-        label: '切换车辆 · ' + v.vehicleName + '（' + v.vehicles.length + '）',
-        onClick: function () { ctrl.openVehiclePicker() }
-      })
-    }
-    items.push(
-      {
-        label: '触发方式 · ' + (v.longPressEnabled ? '长按蓄力' : '弹框确认'),
-        onClick: function () { ctrl.setLongPressEnabled(!v.longPressEnabled) }
-      },
-      {
-        label: '车控震动 · ' + (v.hapticsEnabled ? '开启' : '关闭'),
-        onClick: function () { ctrl.setHapticsEnabled(!v.hapticsEnabled) }
-      },
-      {
-        label: '配色 · ' + v.themeSummary,
-        onClick: function () { ctrl.openThemeEditor() }
-      },
-      {
-        label: v.bridgeState === 'paired' ? '解除手机配对' : '重新发起手机配对',
-        danger: v.bridgeState === 'paired',
-        onClick: function () {
-          if (v.bridgeState === 'paired') ctrl.unpairFromPhone()
-          else {
-            ctrl.closeSettings()
-            ctrl.tapPairingAction()
-          }
-        }
-      }
+    let y = this.renderSubPageHeader(
+      '设置',
+      function () { ctrl.closeSettings() },
+      W,
+      sidePad,
+      contentW,
+      topPad,
+      isRound,
+      p,
+      v.themeDay
     )
 
-    for (let i = 0; i < items.length; i++) {
-      const entry = items[i]
-      this.track(createWidget(widget.BUTTON, {
+    const listGap = px(8) // Zepp OS List specification: 8px spacing
+
+    if (v.canSwitchVehicles) {
+      y = this.renderZeppSettingRow({
         x: sidePad,
         y: y,
         w: contentW,
-        h: px(52),
-        radius: px(16),
-        text: entry.label,
-        text_size: px(19),
-        color: entry.danger ? p.danger : p.ink,
-        normal_color: p.cardBg,
-        press_color: p.cardPress,
-        click_func: entry.onClick
-      }))
-      y += px(62)
+        title: '切换车辆',
+        subtitle: v.vehicleName + '（共 ' + v.vehicles.length + ' 辆）',
+        rightType: 'chevron',
+        rightText: '切换',
+        p: p,
+        onClick: function () { ctrl.openVehiclePicker() }
+      }) + listGap
     }
 
+    y = this.renderZeppSettingRow({
+      x: sidePad,
+      y: y,
+      w: contentW,
+      title: '控车触发',
+      subtitle: v.longPressEnabled ? '长按蓄力防误触' : '点击弹窗二次确认',
+      rightType: 'pill',
+      rightText: v.longPressEnabled ? '长按' : '弹窗',
+      rightActive: v.longPressEnabled,
+      p: p,
+      onClick: function () { ctrl.setLongPressEnabled(!v.longPressEnabled) }
+    }) + listGap
+
+    y = this.renderZeppSettingRow({
+      x: sidePad,
+      y: y,
+      w: contentW,
+      title: '触感震动',
+      subtitle: v.hapticsEnabled ? '控车与蓄力短震反馈' : '已关闭腕上震动',
+      rightType: 'switch',
+      rightActive: v.hapticsEnabled,
+      p: p,
+      onClick: function () { ctrl.setHapticsEnabled(!v.hapticsEnabled) }
+    }) + listGap
+
+    y = this.renderZeppSettingRow({
+      x: sidePad,
+      y: y,
+      w: contentW,
+      title: '配色主题',
+      subtitle: v.themeSummary,
+      rightType: 'chevron',
+      rightText: '选择',
+      p: p,
+      onClick: function () { ctrl.openThemeEditor() }
+    }) + listGap
+
+    const isPaired = v.bridgeState === 'paired'
+    const pairBtnW = isRound ? Math.min(contentW, px(260)) : contentW
+    const pairBtnX = Math.floor((W - pairBtnW) / 2)
+    this.track(createWidget(widget.BUTTON, {
+      x: pairBtnX,
+      y: y + px(6),
+      w: pairBtnW,
+      h: px(52),
+      radius: px(26),
+      text: isPaired ? '解除手机配对' : '重新发起手机配对',
+      text_size: px(21),
+      color: isPaired ? p.danger : 0xffffff,
+      normal_color: isPaired ? p.cardBg : p.accent,
+      press_color: p.cardPress,
+      click_func: function () {
+        if (isPaired) ctrl.unpairFromPhone()
+        else {
+          ctrl.closeSettings()
+          ctrl.tapPairingAction()
+        }
+      }
+    }))
+    y += px(68)
+
     this.track(createWidget(widget.TEXT, {
       x: sidePad,
-      y: y + px(4),
+      y: y,
       w: contentW,
       h: px(28),
-      text: v.versionText + ' · 纯文本单屏',
-      text_size: px(15),
+      text: v.versionText,
+      text_size: px(18),
       color: p.muted,
       align_h: align.CENTER_H,
-      align_v: align.CENTER_V
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
     }))
-    this.addBottomSpacer(y + px(38), W, isRound, p)
+    this.addBottomSpacer(y + px(36), W, isRound, p)
   },
 
-  renderThemeEditor(v, W, sidePad, contentW, topPad, isRound, p, ctrl) {
-    let y = topPad
-    this.track(createWidget(widget.BUTTON, {
-      x: sidePad,
-      y: y,
-      w: px(104),
-      h: px(42),
-      radius: px(21),
-      text: '← 返回',
-      text_size: px(18),
-      color: p.ink,
-      normal_color: p.cardBg,
-      press_color: p.cardPress,
-      click_func: function () { ctrl.closeThemeEditor() }
+  renderZeppSettingRow(opts) {
+    const p = opts.p
+    const rowH = opts.subtitle ? px(74) : px(62)
+    const spec = { x: opts.x, y: opts.y, w: opts.w, h: rowH, radius: px(22) }
+    const bg = this.track(createWidget(widget.FILL_RECT, {
+      x: spec.x,
+      y: spec.y,
+      w: spec.w,
+      h: spec.h,
+      radius: spec.radius,
+      color: p.cardBg
     }))
-    this.track(createWidget(widget.TEXT, {
-      x: sidePad + px(114),
-      y: y,
-      w: contentW - px(114),
-      h: px(42),
-      text: '配色主题',
+
+    const rightReserve = opts.rightType === 'switch' ? px(78) : px(86)
+    const textW = opts.w - px(32) - rightReserve
+    const targets = [bg]
+
+    const titleW = this.track(createWidget(widget.TEXT, {
+      x: opts.x + px(16),
+      y: opts.subtitle ? (opts.y + px(10)) : (opts.y + Math.floor((rowH - px(30)) / 2)),
+      w: textW,
+      h: px(28),
+      text: opts.title,
       text_size: px(22),
       color: p.ink,
       align_h: align.LEFT,
-      align_v: align.CENTER_V
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
     }))
-    y += px(54)
+    targets.push(titleW)
 
-    this.track(createWidget(widget.BUTTON, {
+    if (opts.subtitle) {
+      const subW = this.track(createWidget(widget.TEXT, {
+        x: opts.x + px(16),
+        y: opts.y + px(40),
+        w: textW,
+        h: px(24),
+        text: opts.subtitle,
+        text_size: px(18),
+        color: p.muted,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      targets.push(subW)
+    }
+
+    // Zepp OS right-aligned Switch / Pill / Chevron control
+    if (opts.rightType === 'switch') {
+      const swW = px(60)
+      const swH = px(32)
+      const swX = opts.x + opts.w - px(16) - swW
+      const swY = opts.y + Math.floor((rowH - swH) / 2)
+      const swTrack = this.track(createWidget(widget.FILL_RECT, {
+        x: swX,
+        y: swY,
+        w: swW,
+        h: swH,
+        radius: Math.floor(swH / 2),
+        color: opts.rightActive ? p.accent : (p.trackBg || p.cardDisabled)
+      }))
+      const knobD = px(24)
+      const knob = this.track(createWidget(widget.FILL_RECT, {
+        x: opts.rightActive ? (swX + swW - knobD - px(4)) : (swX + px(4)),
+        y: swY + Math.floor((swH - knobD) / 2),
+        w: knobD,
+        h: knobD,
+        radius: Math.floor(knobD / 2),
+        color: 0xffffff
+      }))
+      targets.push(swTrack, knob)
+    } else if (opts.rightType === 'pill') {
+      const pillW = px(68)
+      const pillH = px(34)
+      const pillX = opts.x + opts.w - px(16) - pillW
+      const pillY = opts.y + Math.floor((rowH - pillH) / 2)
+      const pillBg = this.track(createWidget(widget.FILL_RECT, {
+        x: pillX,
+        y: pillY,
+        w: pillW,
+        h: pillH,
+        radius: Math.floor(pillH / 2),
+        color: opts.rightActive ? (p.badgeActiveBg || p.cardActive) : (p.badgeBg || p.heroBg)
+      }))
+      const pillTxt = this.track(createWidget(widget.TEXT, {
+        x: pillX + px(4),
+        y: pillY + px(2),
+        w: pillW - px(8),
+        h: pillH - px(4),
+        text: opts.rightText || '',
+        text_size: px(19),
+        color: opts.rightActive ? p.ink : (p.subInk || p.ink),
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V
+      }))
+      targets.push(pillBg, pillTxt)
+    } else {
+      const chev = this.track(createWidget(widget.TEXT, {
+        x: opts.x + opts.w - px(90),
+        y: opts.y + Math.floor((rowH - px(28)) / 2),
+        w: px(74),
+        h: px(28),
+        text: (opts.rightText ? (opts.rightText + ' ›') : '›'),
+        text_size: px(19),
+        color: p.accent,
+        align_h: align.RIGHT,
+        align_v: align.CENTER_V
+      }))
+      targets.push(chev)
+    }
+
+    this.bindTapWithPress(bg, spec, p.cardBg, p.cardPress, targets, opts.onClick)
+    return opts.y + rowH
+  },
+
+  renderThemeEditor(v, W, sidePad, contentW, topPad, isRound, p, ctrl) {
+    let y = this.renderSubPageHeader(
+      '配色主题',
+      function () { ctrl.closeThemeEditor() },
+      W,
+      sidePad,
+      contentW,
+      topPad,
+      isRound,
+      p,
+      v.themeDay
+    )
+
+    const listGap = px(8) // Zepp OS List specification: 8px spacing
+    y = this.renderZeppRadioRow({
       x: sidePad,
       y: y,
       w: contentW,
-      h: px(50),
-      radius: px(16),
-      text: (v.followPhoneTheme ? '✓ ' : '') + '跟随手机配色',
-      text_size: px(19),
-      color: p.ink,
-      normal_color: v.followPhoneTheme ? p.cardActive : p.cardBg,
-      press_color: p.cardPress,
-      click_func: function () { ctrl.selectThemeSource(true, '') }
-    }))
-    y += px(58)
+      label: '跟随手机配色',
+      selected: !!v.followPhoneTheme,
+      swatchColor: p.accent,
+      p: p,
+      onClick: function () { ctrl.selectThemeSource(true, '') }
+    }) + listGap
 
     for (let i = 0; i < v.themeScenes.length; i++) {
       const scene = v.themeScenes[i]
       const active = !v.followPhoneTheme && v.activeThemeId === scene.id
-      this.track(createWidget(widget.BUTTON, {
+      y = this.renderZeppRadioRow({
         x: sidePad,
         y: y,
         w: contentW,
-        h: px(48),
-        radius: px(16),
-        text: (active ? '✓ ' : '') + scene.name,
-        text_size: px(19),
-        color: p.ink,
-        normal_color: active ? p.cardActive : p.cardBg,
-        press_color: p.cardPress,
-        click_func: function () { ctrl.selectThemeSource(false, scene.id) }
-      }))
-      y += px(56)
+        label: scene.name,
+        selected: active,
+        swatchColor: themeSwatchById(scene.id, v.themeDay),
+        p: p,
+        onClick: (function (sceneId) {
+          return function () { ctrl.selectThemeSource(false, sceneId) }
+        })(scene.id)
+      }) + listGap
     }
 
     this.addBottomSpacer(y, W, isRound, p)
   },
 
+  renderZeppRadioRow(opts) {
+    const p = opts.p
+    const rowH = px(60)
+    const normalColor = opts.selected ? p.cardActive : p.cardBg
+    const spec = { x: opts.x, y: opts.y, w: opts.w, h: rowH, radius: px(20) }
+    const bg = this.track(createWidget(widget.FILL_RECT, {
+      x: spec.x,
+      y: spec.y,
+      w: spec.w,
+      h: spec.h,
+      radius: spec.radius,
+      color: normalColor
+    }))
+
+    const swatchD = px(12)
+    const swatch = this.track(createWidget(widget.FILL_RECT, {
+      x: opts.x + px(16),
+      y: opts.y + Math.floor((rowH - swatchD) / 2),
+      w: swatchD,
+      h: swatchD,
+      radius: Math.floor(swatchD / 2),
+      color: opts.swatchColor
+    }))
+
+    const radioD = px(24)
+    const radioX = opts.x + opts.w - px(16) - radioD
+    const radioY = opts.y + Math.floor((rowH - radioD) / 2)
+    const lbl = this.track(createWidget(widget.TEXT, {
+      x: opts.x + px(38),
+      y: opts.y + Math.floor((rowH - px(30)) / 2),
+      w: radioX - (opts.x + px(46)),
+      h: px(30),
+      text: opts.label,
+      text_size: px(22),
+      color: p.ink,
+      align_h: align.LEFT,
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
+    }))
+
+    // Zepp OS right-aligned Radio Button indicator
+    const radioOuter = this.track(createWidget(widget.FILL_RECT, {
+      x: radioX,
+      y: radioY,
+      w: radioD,
+      h: radioD,
+      radius: Math.floor(radioD / 2),
+      color: opts.selected ? p.accent : (p.trackBg || p.badgeBg)
+    }))
+    const innerD = opts.selected ? px(10) : px(16)
+    const radioInner = this.track(createWidget(widget.FILL_RECT, {
+      x: radioX + Math.floor((radioD - innerD) / 2),
+      y: radioY + Math.floor((radioD - innerD) / 2),
+      w: innerD,
+      h: innerD,
+      radius: Math.floor(innerD / 2),
+      color: opts.selected ? 0xffffff : normalColor
+    }))
+
+    this.bindTapWithPress(bg, spec, normalColor, p.cardPress, [bg, swatch, lbl, radioOuter, radioInner], opts.onClick)
+    return opts.y + rowH
+  },
+
   renderOverlayToast(v, W, isRound, p) {
     if (!v.toastText) return
-    const pad = isRound ? px(56) : px(24)
+    const pad = isRound ? px(64) : px(36)
     const toastW = W - pad * 2
-    const toastY = isRound ? px(24) : px(12)
+    const toastY = isRound ? px(30) : px(20)
     this.track(createWidget(widget.FILL_RECT, {
       x: pad,
       y: toastY,
       w: toastW,
-      h: px(46),
-      radius: px(23),
+      h: px(48),
+      radius: px(24),
       color: p.overlayBg
     }))
     this.track(createWidget(widget.TEXT, {
-      x: pad + px(14),
+      x: pad + px(16),
       y: toastY + px(4),
-      w: toastW - px(28),
-      h: px(38),
+      w: toastW - px(32),
+      h: px(40),
       text: v.toastText,
-      text_size: px(17),
+      text_size: px(19),
       color: p.ink,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
@@ -1333,13 +2330,13 @@ Page({
       x: 0,
       y: cursorY,
       w: W,
-      h: isRound ? px(70) : px(34),
+      h: isRound ? px(76) : px(46),
       color: p.bg
     }))
   },
 
   renderSquareOuterFrame(sq, W, H) {
-    const pad = px(4)
+    const pad = px(5)
     const lineW = px(5)
     const pPct = Math.max(0, Math.min(100, sq.primaryPct || 0))
     const sPct = Math.max(0, Math.min(100, sq.secondaryRenderPct || 0))
@@ -1347,7 +2344,8 @@ Page({
     if (sq.sqStyle === 'squircle_halo') {
       const boxW = W - pad * 2
       const boxH = H - pad * 2
-      const cornerR = px(32)
+      // Concentric corner radius matching Amazfit square watches (R=86px physical screen -> ~78px at 5px inset)
+      const cornerR = Math.min(px(78), Math.floor(Math.min(boxW, boxH) * 0.21))
       const cornerD = cornerR * 2
       const arcLen = Math.round(0.5 * Math.PI * cornerR)
       const isDual = sq.channel === 'dual' && sq.secondaryPct >= 0
@@ -1542,8 +2540,8 @@ Page({
         }
       }
     } else if (sq.sqStyle === 'dual_rail') {
-      const railY = px(56)
-      const railH = Math.max(px(120), H - px(112))
+      const railY = px(82)
+      const railH = Math.max(px(120), H - px(164))
       const leftX = pad
       const rightX = W - pad - lineW
       this.track(createWidget(widget.FILL_RECT, {
@@ -1592,12 +2590,12 @@ Page({
 
     if (sq.badgeText) {
       this.track(createWidget(widget.TEXT, {
-        x: Math.floor((W - px(210)) / 2),
-        y: H - px(22),
-        w: px(210),
-        h: px(18),
+        x: Math.floor((W - px(196)) / 2),
+        y: H - px(34),
+        w: px(196),
+        h: px(22),
         text: sq.badgeText,
-        text_size: px(13),
+        text_size: px(17),
         color: sq.sqStyle === 'dual_rail' ? 0xb8cde0 : sq.primaryColor,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
@@ -1611,8 +2609,10 @@ Page({
     const slots = Array.isArray(v.slots) ? v.slots.slice(0, 4) : []
     const count = slots.length
     if (count === 0) return
-    const dockH = px(74)
-    const dockY = Math.max(startY, bottomBarY - dockH - px(10))
+    const iconDir = v.themeDay ? 'day-icons/' : 'icons/'
+    const availH = Math.max(px(88), bottomBarY - startY - px(12))
+    const dockH = Math.min(px(108), availH)
+    const dockY = startY + Math.floor((availH - dockH) / 2)
     const gap = px(8)
     const pillW = Math.floor((w - gap * (count - 1)) / count)
 
@@ -1623,31 +2623,56 @@ Page({
       const bgColor = isHolding
         ? p.accent
         : (slot.active ? p.cardActive : (slot.ready ? p.cardBg : p.cardDisabled))
+      const badgeColor = isHolding
+        ? (p.badgeActiveBg || p.cardActive)
+        : (slot.active ? (p.badgeActiveBg || p.cardPress) : (slot.ready ? (p.badgeBg || p.cardPress) : (p.badgeDisabledBg || p.heroBg)))
+      const pillSpec = { x: px0, y: dockY, w: pillW, h: dockH, radius: px(24) }
 
       const pill = this.track(createWidget(widget.FILL_RECT, {
-        x: px0,
-        y: dockY,
-        w: pillW,
-        h: dockH,
-        radius: px(22),
+        x: pillSpec.x,
+        y: pillSpec.y,
+        w: pillSpec.w,
+        h: pillSpec.h,
+        radius: pillSpec.radius,
         color: bgColor
+      }))
+      const badgeD = px(36)
+      const badgeX = px0 + Math.floor((pillW - badgeD) / 2)
+      const badgeY = dockY + px(12)
+      const badge = this.track(createWidget(widget.FILL_RECT, {
+        x: badgeX,
+        y: badgeY,
+        w: badgeD,
+        h: badgeD,
+        radius: Math.floor(badgeD / 2),
+        color: badgeColor
+      }))
+      const icoD = px(20)
+      const ico = this.track(createWidget(widget.IMG, {
+        x: badgeX + Math.floor((badgeD - icoD) / 2),
+        y: badgeY + Math.floor((badgeD - icoD) / 2),
+        w: icoD,
+        h: icoD,
+        alpha: isHolding || slot.ready || slot.loading ? 255 : 145,
+        auto_scale: true,
+        src: slot.icon || (iconDir + 'settings.png')
       }))
       const shortText = isHolding
         ? (v.holdProgress + '%')
         : (slot.label.length > 4 ? slot.label.slice(0, 4) : slot.label)
       const lbl = this.track(createWidget(widget.TEXT, {
         x: px0 + px(4),
-        y: dockY + px(16),
+        y: dockY + dockH - px(38),
         w: pillW - px(8),
-        h: dockH - px(32),
+        h: px(26),
         text: shortText,
-        text_size: px(Math.round(18 * Math.min(1.06, fontScale))),
+        text_size: px(Math.round(19 * Math.min(1.06, fontScale))),
         color: isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : p.muted),
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
-      this.bindSlotEvents([pill, lbl], slot.id, v.longPressEnabled, ctrl)
+      this.bindSlotEvents(pill, pillSpec, bgColor, p.cardPress, [pill, badge, ico, lbl], slot.id, v.longPressEnabled, ctrl)
     }
   }
 })
