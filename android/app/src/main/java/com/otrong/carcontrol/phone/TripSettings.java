@@ -147,9 +147,7 @@ final class TripSettings {
 
     private void buildUnifiedContent(Consumer<Boolean> syncForegroundLaunchDraft) {
         ShizukuJump jump = app.actions.jump;
-        boolean brandRequiresJump = app.brand.controls != null
-                && (app.brand.controls.foregroundLaunch()
-                        || app.brand.controls.hasActionLevelForegroundRules());
+        boolean brandRequiresJump = ForegroundLaunchPolicy.brandRequiresForegroundJump(app.brand);
 
         // Unified top status & quick action banner (replaces multi-row buttons + middle jumpStatus wall)
         PhoneUiKit.HealthStatusBanner statusBanner = ui.healthStatusBanner(
@@ -569,7 +567,8 @@ final class TripSettings {
             app.actions.jump.request(activity, this::toast, false);
         }
 
-        if (jumpChecked && !pendingForegroundLaunchEnable) {
+        if (ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
+                app.brand, jumpChecked, pendingForegroundLaunchEnable)) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         } else {
             toast("已保存 Shizuku 增强设置");
