@@ -645,10 +645,12 @@ final class WearDialStudioDialog {
             XiaomiRearEnhancementPolicy.CarrierMode cm = carrierModes[i];
             Button pill = compactPillButton(cm.label, () -> {
                 draftRearCarrierMode = cm;
-                if (cm.usesDirectRearOverlay()
-                        && !XiaomiRearOverlayController.canDrawRearOverlay(activity)
-                        && !XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity)) {
-                    toast.accept("无通知直显保存后需开启「悬浮窗」与澎湃「锁屏显示」权限");
+                if (cm.usesDirectRearOverlay()) {
+                    if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
+                        XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity);
+                    } else {
+                        toast.accept("无通知直显需 Shizuku 运行并授权，未就绪时自动回退原生卡片保底");
+                    }
                 }
                 refreshUiState();
             });
@@ -1722,11 +1724,12 @@ final class WearDialStudioDialog {
             rearCtrl.setLensRingOffset(draftRearLensRingOffset);
             rearCtrl.setPreferredSlots(draftRearSlots);
             rearCtrl.setEnabled(draftRearEnabled);
-            if (draftRearEnabled
-                    && draftRearCarrierMode.usesDirectRearOverlay()
-                    && !XiaomiRearOverlayController.canDrawRearOverlay(activity)
-                    && !XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity)) {
-                ForegroundLaunchPolicy.openOverlayPermissionSettings(activity, toast);
+            if (draftRearEnabled && draftRearCarrierMode.usesDirectRearOverlay()) {
+                if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
+                    XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity);
+                } else if (app.actions != null && app.actions.jump != null) {
+                    app.actions.jump.request(activity, toast, false);
+                }
             }
         }
 

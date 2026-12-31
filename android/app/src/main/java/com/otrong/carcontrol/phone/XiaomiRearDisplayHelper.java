@@ -309,7 +309,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 hasHardwareRearDisplay(),
                 subProbe.status(),
                 Build.MODEL,
-                resolveMarketName());
+                resolveMarketName(),
+                Build.DEVICE);
     }
 
     private SubScreenPackageProbe probeSubScreenCenterPackageCached(boolean force) {
@@ -420,18 +421,21 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             int defW,
             int defH) {
         if (candidates == null) return null;
+        Display best = null;
+        int bestScore = -1;
         for (Display d : candidates) {
             if (d == null) continue;
             Display.Mode mode = d.getMode();
             int dw = mode == null ? 0 : mode.getPhysicalWidth();
             int dh = mode == null ? 0 : mode.getPhysicalHeight();
-            if (XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
-                    d.getDisplayId(), d.getName(), d.getFlags(), defName)
-                    && XiaomiRearScreenModel.isCompactRearDisplayDimensions(dw, dh, defW, defH)) {
-                return d;
+            int score = XiaomiRearScreenModel.scoreRearDisplayCandidate(
+                    d.getDisplayId(), d.getName(), d.getFlags(), dw, dh, defName, defW, defH);
+            if (score > bestScore) {
+                bestScore = score;
+                best = d;
             }
         }
-        return null;
+        return best;
     }
 
     @Override
@@ -818,9 +822,18 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         statusCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
         ui.bindSurface(statusCard, PhoneUiKit.CONTROL, 14);
 
+        boolean isXiaomi18 = XiaomiRearScreenModel.isLikelyXiaomi18Series(
+                Build.MODEL, ctrl.displayHelper().resolveMarketName(), Build.DEVICE);
+        String seriesSuffix = env.isXiaomi17Series()
+                ? " · 小米 17 Pro 系列"
+                : (isXiaomi18 ? " · 小米 18 Pro 系列" : "");
         String deviceLine = "硬件识别："
-                + (env.hasHardwareRearDisplay() ? ("已识别内置背屏 #" + env.rearDisplayId()) : "未检测到内置背屏（当前为预览模式）")
-                + (env.isXiaomi17Series() ? " · 小米 17 Pro 系列" : "");
+                + (env.hasHardwareRearDisplay()
+                        ? ("已识别内置背屏 #" + env.rearDisplayId()
+                                + " (" + ctrl.displayHelper().rearDisplayWidthPx()
+                                + "×" + ctrl.displayHelper().rearDisplayHeightPx() + ")")
+                        : "未检测到内置背屏（当前为预览模式）")
+                + seriesSuffix;
         statusCard.addView(ui.text(deviceLine, 12, PhoneUiKit.INK, true));
 
         String compLine;
@@ -842,10 +855,21 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         compLp.topMargin = ui.dp(3);
         statusCard.addView(compTv, compLp);
 
-        String cardStateLine = "常驻卡片："
-                + (!ctrl.isEnabled() ? "开关未开启"
-                : shadeDismissed ? "主屏通知已被手动划掉（请点下方「立即重推背屏卡」）"
-                : activeInShade ? "已驻留通知栏 ✓" : "等待绑定车辆小组件或通知权限");
+        XiaomiRearEnhancementPolicy.CarrierMode reqMode = ctrl.currentEnhancementOptions().carrierMode();
+        XiaomiRearEnhancementPolicy.CarrierMode effMode = ctrl.effectiveCarrierMode();
+        String cardStateLine;
+        if (!ctrl.isEnabled()) {
+            cardStateLine = "背屏状态：开关未开启";
+        } else if (effMode.usesDirectRearOverlay()) {
+            cardStateLine = "背屏状态：无通知直显已就绪（Shizuku 副屏宿主驱动，点亮背屏即显 ✓）";
+        } else if (reqMode.usesDirectRearOverlay()) {
+            cardStateLine = "背屏状态：无通知直显待启动 Shizuku · 当前已自动回退原生卡片保底"
+                    + (activeInShade ? " ✓" : "");
+        } else {
+            cardStateLine = "常驻卡片："
+                    + (shadeDismissed ? "主屏通知已被手动划掉（请点下方「立即重推背屏卡」）"
+                    : activeInShade ? "已驻留通知栏 ✓" : "等待绑定车辆小组件或通知权限");
+        }
         TextView cardStateTv = ui.text(cardStateLine, 12,
                 (ctrl.isEnabled() && activeInShade && !shadeDismissed) ? PhoneUiKit.MUTED : 0xFFF59E0B,
                 false);
@@ -867,8 +891,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 "1. 开启背屏卡片渠道「锁屏通知」（升级后必核对）",
                 "澎湃系统对新建通知渠道默认关闭锁屏显示。请点击下方「2. 背屏通知渠道」，确认「小米背屏常驻车控卡」已开启「允许通知」与「锁屏通知」，并在应用通知管理中开启焦点通知。");
         appendGuideStep(root, ui,
-                "2. 开启系统「妙享 / 百变背屏」通知开关",
-                "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知 / 动态通知」，打开总开关并在应用列表中勾选「口袋车控」。");
+                "2. 开启系统「妙享 / 百变背屏」常亮显示与通知开关",
+                "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」，确认已开启「背屏常亮显示（息屏显示）」与「背屏通知 / 动态通知」总开关，并在应用列表中勾选「口袋车控」。");
         appendGuideStep(root, ui,
                 "3. 按电源键锁死主屏后反扣 + 在时钟页滑动切页",
                 "主屏亮屏未锁屏时，系统防误触会将背屏锁定在默认时钟或息屏状态。请先确认主屏下拉通知栏已有口袋车控常驻通知，再按电源键锁屏、反扣手机点亮背屏，并在默认时钟界面左右或上下滑动切换到动态卡片页。");
