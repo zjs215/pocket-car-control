@@ -47,6 +47,7 @@ function startLite(options = {}) {
   }
 
   let clock = 0
+  let translateStyleCalls = 0
   let timerId = 0
   const timers = new Map()
   const evaluate = value => typeof value === 'function' ? value() : value
@@ -64,7 +65,10 @@ function startLite(options = {}) {
         return Array.from(items.__list__ || items).flatMap((item, index) => build(index, item))
       }
     },
-    $translateStyle$: value => value,
+    $translateStyle$(value) {
+      translateStyleCalls += 1
+      return value
+    },
     ...(options.now === undefined ? {} : {
       Date: class extends Date {
         constructor(...args) { super(...(args.length ? args : [options.now + clock])) }
@@ -119,7 +123,7 @@ function startLite(options = {}) {
     receive({ v: 1, id: sent.at(-1).data.id, type: 'reply', mode: 'live', status: 'ready',
       mapped: ['climate'], available: ['climate'], controlDirections: { climate: 'open' }, ...overrides })
   }
-  return { page, sent, routed, stored, pulses, timersCount: () => timers.size, advance, receive, hello, reply }
+  return { page, sent, routed, stored, pulses, timersCount: () => timers.size, translateStyleCalls: () => translateStyleCalls, resetTranslateStyleCalls() { translateStyleCalls = 0 }, advance, receive, hello, reply }
 }
 
 test('Lite persists a car-bound parking spot and removes it on a same-brand hello switch', () => {
@@ -1734,4 +1738,154 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
     assert.equal(fullStyles.allClasses.has('watch-shell'), true)
     assertCapsuleCascadeInvariants(fullStyles, 'Full')
   }
+})
+
+test('Issue #674: Band 8 Pro (336x480 Vela 1000) cold boot mounts zero hidden lv_arc progress nodes, polyfills Object.fromEntries for $translateStyle$, and keeps Lite bundle memory lean', () => {
+  const zlib = require('node:zlib')
+
+  // 1) Cold-boot & default single-page on Band 8 Pro (336x480 rect) and Band 9/10 (192x490 capsule)
+  for (const [deviceInfo, expectedProfile] of [
+    [{ screenWidth: 336, screenHeight: 480 }, 'rect'],
+    [{ screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' }, 'capsule']
+  ]) {
+    const link = startLite({ deviceInfo })
+    assert.equal(link.page.layoutProfile, expectedProfile)
+    assert.equal(link.page.useTwoPageShell, false)
+
+    link.resetTranslateStyleCalls()
+    const coldNodes = walk([link.page.template(link.page)])
+    assert.equal(link.translateStyleCalls(), 0, 'Cold-boot Frame 0 must not invoke $translateStyle$')
+    assert.equal(coldNodes.filter(n => n.tag === 'progress').length, 0, 'Cold-boot Frame 0 must mount 0 <progress type="arc"> nodes')
+    assert.ok(coldNodes.length <= 55, `Cold-boot Frame 0 VDOM count (${coldNodes.length}) must stay <= 55 (regression from 108)`)
+    assert.equal(coldNodes[0].classes.includes('page'), true)
+
+    // Verify 100ms hello handshake still fires with lite=true and resolved screen dimensions
+    assert.equal(link.sent.length, 1)
+    assert.equal(link.sent[0].data.type, 'hello')
+    assert.equal(link.sent[0].data.lite, true)
+    assert.equal(link.sent[0].data.screen, expectedProfile)
+
+    // Single-page live vehicle telemetry keeps 0 <progress> nodes mounted even when phone sends dial styles
+    link.hello({ bandDisplay: { twoPage: false, revision: 1 } })
+    link.reply({
+      brand: 'GALAXY',
+      vehicleName: '银河E5',
+      mapped: ['lock', 'climate', 'trunk', 'find'],
+      available: ['lock', 'climate', 'trunk', 'find'],
+      controlDirections: { lock: 'lock', climate: 'open' },
+      dial: { rev: 1, rectStyle: 'perimeter_ring', capStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 80 },
+      vehicle: { totalKm: 440, electricPercent: 80, motion: '已驻车', updatedAt: 1700002000000 }
+    })
+    const singlePageAllNodes = walk([link.page.template(link.page)])
+    assert.equal(singlePageAllNodes.filter(n => n.tag === 'progress').length, 0,
+      'Single-page mode must keep 0 <progress> nodes in the entire VDOM tree')
+  }
+
+  // 2) Round Lite cold boot also mounts 0 <progress> nodes and 0 $translateStyle$ calls when outerRing is disabled
+  const roundCold = startLiteRound({ deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' } })
+  roundCold.resetTranslateStyleCalls()
+  const roundColdNodes = walk([roundCold.page.template(roundCold.page)])
+  assert.equal(roundCold.translateStyleCalls(), 0)
+  assert.equal(roundColdNodes.filter(n => n.tag === 'progress').length, 0)
+
+  // 3) Dynamic Two-Page perimeter_ring / crown_arc on Band 8 Pro (336x480) preserves Child-0 sb-watch-underlay Z-order
+  //    below Child-1 watchSwiper while mounting only the active geometry's <progress> arcs (4 or 2, never all 10)
+  const twoPageBand8Pro = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480 } })
+  twoPageBand8Pro.hello({
+    bandDisplay: { twoPage: true, revision: 2 },
+    dial: { rev: 2, rectStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 76 }
+  })
+  twoPageBand8Pro.reply({
+    brand: 'GALAXY',
+    vehicleName: '星舰7',
+    mapped: ['lock', 'climate', 'trunk', 'find'],
+    available: ['lock', 'climate', 'trunk', 'find'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    dial: { rev: 2, rectStyle: 'perimeter_ring', ringCh: 'dual', ringPct: 76, ringSubPct: 62 },
+    vehicle: { totalKm: 920, electricKm: 130, fuelKm: 790, electricPercent: 76, fuelPercent: 62, motion: '已驻车', updatedAt: 1700002100000 }
+  })
+  assert.equal(twoPageBand8Pro.page.useTwoPageShell, true)
+  const rootP0 = twoPageBand8Pro.page.template(twoPageBand8Pro.page)
+  const watchShell = walk([rootP0]).find(n => n.classes.includes('watch-shell'))
+  const shellChildren = watchShell.children.flat(Infinity).filter(Boolean)
+  assert.equal(shellChildren[0].classes.includes('sb-watch-underlay'), true, 'sb-watch-underlay must stay permanently at Child 0')
+  assert.equal(shellChildren[0].show, true)
+  assert.equal(shellChildren[1].id, 'watchSwiper', 'watchSwiper must stay above sb-watch-underlay at Child 1')
+  assert.equal(walk([rootP0]).filter(n => n.tag === 'progress').length, 4,
+    'Rect perimeter_ring must mount only the 4 corner <progress> arcs (not capsule domes or crown arcs)')
+
+  // Swiping to Page 1 hides sb-watch-underlay via show=false without altering Child 0 / Child 1 Z-order
+  twoPageBand8Pro.page.onWatchPageChange({ index: 1 })
+  const shellP1 = walk([twoPageBand8Pro.page.template(twoPageBand8Pro.page)]).find(n => n.classes.includes('watch-shell'))
+  const childrenP1 = shellP1.children.flat(Infinity).filter(Boolean)
+  assert.equal(childrenP1[0].classes.includes('sb-watch-underlay'), true)
+  assert.equal(childrenP1[0].show, false)
+  assert.equal(childrenP1[1].id, 'watchSwiper')
+
+  // Switching to crown_arc unmounts rect perimeter corners and mounts only the 2 crown skyline arcs
+  twoPageBand8Pro.page.onWatchPageChange({ index: 0 })
+  twoPageBand8Pro.receive({
+    v: 1,
+    id: 'cfg_crown',
+    type: 'config',
+    dial: { rev: 3, rectStyle: 'crown_arc', ringCh: 'dual', ringPct: 76, ringSubPct: 62 }
+  })
+  assert.equal(walk([twoPageBand8Pro.page.template(twoPageBand8Pro.page)]).filter(n => n.tag === 'progress').length, 2)
+
+  // 4) Packaged Lite RPK app.js polyfills Object.fromEntries before global.$translateStyle$ runs on pre-ES2019 Vela 1000 engines,
+  //    contains zero leaked JS/CSS files under common/, and keeps compiled page bundles lean
+  const garageBytes = statSync(path.join(__dirname, '../build-lite/pages/garage/index.js')).size
+  const roundBytes = statSync(path.join(__dirname, '../build-lite/pages/round/index.js')).size
+  assert.ok(garageBytes < 280 * 1024, `Lite pages/garage/index.js (${garageBytes} B) must stay < 280 KB`)
+  assert.ok(roundBytes < 245 * 1024, `Lite pages/round/index.js (${roundBytes} B) must stay < 245 KB`)
+  assert.equal(compiledGarage.includes('Invalid theme chunk'), false, 'Lite bundle must strip online theme downloader')
+  assert.equal(compiledRound.includes('Invalid theme chunk'), false, 'Lite round bundle must strip online theme downloader')
+
+  const { package: appPackage } = require('../src/manifest.json')
+  const { versionName } = require('../lite-version.json')
+  const liteRpkPath = path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)
+  const zipBuf = readFileSync(liteRpkPath)
+  let eocd = -1
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  }
+  assert.ok(eocd >= 0)
+  const cdCount = zipBuf.readUInt16LE(eocd + 10)
+  let cdOffset = zipBuf.readUInt32LE(eocd + 16)
+  let appJsSource = ''
+  const entryNames = []
+  for (let n = 0; n < cdCount; n++) {
+    const method = zipBuf.readUInt16LE(cdOffset + 10)
+    const compSize = zipBuf.readUInt32LE(cdOffset + 20)
+    const nameLen = zipBuf.readUInt16LE(cdOffset + 28)
+    const extraLen = zipBuf.readUInt16LE(cdOffset + 30)
+    const commentLen = zipBuf.readUInt16LE(cdOffset + 32)
+    const localOff = zipBuf.readUInt32LE(cdOffset + 42)
+    const name = zipBuf.slice(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8')
+    entryNames.push(name)
+    if (name === 'app.js') {
+      const lNameLen = zipBuf.readUInt16LE(localOff + 26)
+      const lExtraLen = zipBuf.readUInt16LE(localOff + 28)
+      const dataStart = localOff + 30 + lNameLen + lExtraLen
+      const rawSlice = zipBuf.slice(dataStart, dataStart + compSize)
+      appJsSource = (method === 8 ? zlib.inflateRawSync(rawSlice) : rawSlice).toString('utf8')
+    }
+    cdOffset += 46 + nameLen + extraLen + commentLen
+  }
+  assert.equal(entryNames.some(name => name.startsWith('common-round/')), false, 'Staging common-round/ must never leak into Lite RPK')
+  assert.equal(entryNames.some(name => name.startsWith('common/') && (/\.js$|\.css$/).test(name)), false, 'Raw JS/CSS must not leak under common/')
+  assert.ok(appJsSource.length > 0, 'Lite RPK must contain app.js')
+
+  // Execute packaged app.js in a sandboxed VM whose Object.fromEntries is removed (simulating pre-ES2019 Vela 1000 engine)
+  const vela1000Ctx = vm.createContext({ $app_require$: () => ({}) })
+  const vela1000Global = vm.runInContext('delete Object.fromEntries; this.global = this; this.globalThis = this; this.window = this; this', vela1000Ctx)
+  assert.equal(vm.runInContext('typeof Object.fromEntries', vela1000Ctx), 'undefined')
+  const appFn = vm.runInContext('(' + appJsSource.trim().replace(/^export default /, '') + ')', vela1000Ctx)
+  const appExports = {}
+  appFn(vela1000Global, vela1000Global, vela1000Global, appExports, null)
+  assert.equal(vm.runInContext('typeof Object.fromEntries', vela1000Ctx), 'function', 'app.js must polyfill Object.fromEntries on Vela 1000')
+  assert.equal(typeof vela1000Global.$translateStyle$, 'function')
+  const translated = vela1000Global.$translateStyle$('color: #34d399; layer-color: #192b40')
+  assert.equal(translated.color, '#34d399')
+  assert.equal(translated.layerColor, '#192b40')
 })
