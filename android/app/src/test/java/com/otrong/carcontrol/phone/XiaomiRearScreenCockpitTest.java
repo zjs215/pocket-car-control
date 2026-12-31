@@ -494,14 +494,39 @@ public final class XiaomiRearScreenCockpitTest {
 
         assertTrue(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 1, "内置屏幕", 0, "内置屏幕"));
+        // HyperOS 4 Xiaomi 18 Pro (OS4.0.27 / M610BB / 2609BPN61C): Display 1 carries FLAG_OWN_CONTENT_ONLY (128)
+        // and may report distinct subscreen / built-in display names from Display 0
+        assertTrue(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                1, "副屏", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, "内置屏幕"));
+        assertTrue(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                1, "背屏", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, "Built-in Screen"));
+        assertTrue(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                1, "SubScreen", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, "Built-in Screen"));
+        assertTrue(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                1, "local:4630947134992368257", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, "内置屏幕"));
         assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 Display.DEFAULT_DISPLAY, "内置屏幕", 0, "内置屏幕"));
         assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 2, "内置屏幕", Display.FLAG_PRIVATE, "内置屏幕"));
         assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 3, "scrcpy", 0, "内置屏幕"));
+        assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                4, "Pocket Car Control", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, "内置屏幕"));
+        assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                5, "Overlay #1", 0, "内置屏幕"));
+        assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                6, "HDMI Screen", Display.FLAG_PRESENTATION, "内置屏幕"));
+
+        // Candidate scoring prefers physical displayId=1 + exact 912x596 (Xiaomi 18 Pro) over arbitrary secondary displays
+        int score18Pro = XiaomiRearScreenModel.scoreRearDisplayCandidate(
+                1, "副屏", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, 912, 596, "内置屏幕", 1220, 2670);
+        int scoreVirtual = XiaomiRearScreenModel.scoreRearDisplayCandidate(
+                3, "Pocket Car Control", XiaomiRearScreenModel.DISPLAY_FLAG_OWN_CONTENT_ONLY, 720, 1280, "内置屏幕", 1220, 2670);
+        assertTrue("Xiaomi 18 Pro Display 1 (912x596) must score strongly positive", score18Pro >= 80);
+        assertEquals(-1, scoreVirtual);
 
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(904, 572, 1220, 2656));
+        assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(912, 596, 1220, 2670));
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(976, 596, 1440, 3200));
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(596, 976, 1220, 2712));
         assertFalse(XiaomiRearScreenModel.isCompactRearDisplayDimensions(1080, 2520, 2224, 2488));
@@ -539,6 +564,20 @@ public final class XiaomiRearScreenCockpitTest {
                 true, true, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "2509FPN0BC", "Xiaomi 17 Pro"));
         assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "M1544F", "Xiaomi 18 Pro"));
+        // Retail Xiaomi 18 Pro (2609BPN61C/G/I, codename madrid) & 18 Pro Max (2611FPNFAC/G/R, codename hongkong)
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2609BPN61C", ""));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2609BPN61G", ""));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2611FPNFAC", ""));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "UNKNOWN", "", "madrid"));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "UNKNOWN", "", "hongkong"));
+        assertTrue(XiaomiRearScreenModel.isLikelyXiaomi18Series("2609BPN61C", "", "madrid"));
+        assertTrue(XiaomiRearScreenModel.isLikelyXiaomi18Series("2611FPNFAC", "Xiaomi 18 Pro Max", "hongkong"));
+        assertFalse(XiaomiRearScreenModel.isLikelyXiaomi18Series("25098PN5AC", "Xiaomi 17 Pro", "pandora"));
 
         assertFalse(XiaomiRearScreenModel.shouldShowStudioRearScope(false));
         assertTrue(XiaomiRearScreenModel.shouldShowStudioRearScope(true));
@@ -970,6 +1009,21 @@ public final class XiaomiRearScreenCockpitTest {
 
         // Portrait-reported display dimensions (596x976) must normalize identically to landscape (976x596)
         assertEquals(spec18Pro, XiaomiRearScreenModel.resolveRearPhysicalLayout(596, 976));
+
+        // 1B. Retail Xiaomi 18 Pro (912x596 physical px @ 450dpi) physical stack & portrait normalization
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec spec18ProStd =
+                XiaomiRearScreenModel.resolveRearPhysicalLayout(912, 596);
+        assertEquals(912, spec18ProStd.displayWidthPx());
+        assertEquals(596, spec18ProStd.displayHeightPx());
+        assertEquals(spec18ProStd, XiaomiRearScreenModel.resolveRearPhysicalLayout(596, 912));
+        int headerTotal18Std = spec18ProStd.titleHeightPx()
+                + spec18ProStd.heroMarginTopPx() + spec18ProStd.heroHeightPx()
+                + spec18ProStd.statusRowMarginTopPx() + spec18ProStd.statusRowHeightPx();
+        int totalStack18Std = spec18ProStd.padTopPx() + headerTotal18Std
+                + spec18ProStd.carHeightPx() + spec18ProStd.carMarginBottomPx()
+                + spec18ProStd.buttonRowHeightPx() + spec18ProStd.padBottomPx();
+        assertTrue("Screen-on vertical stack on Xiaomi 18 Pro 912x596 must never overlap (" + totalStack18Std + " <= 596)",
+                totalStack18Std <= spec18ProStd.displayHeightPx());
 
         // 2. Xiaomi 17 Pro (904x572 physical px) & fallback (0x0)
         XiaomiRearScreenModel.RearPhysicalLayoutSpec spec17Pro =

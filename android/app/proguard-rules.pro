@@ -18,3 +18,5 @@
 -keep class com.otrong.carcontrol.phone.IJump* { *; }
 -keep public class com.otrong.carcontrol.phone.TripSupportService { *; }
 -keep class com.otrong.carcontrol.phone.ITripSupport* { *; }
+-keep public class com.otrong.carcontrol.phone.XiaomiRearHostShellService { *; }
+-keep class com.otrong.carcontrol.phone.IRearHostShell* { *; }

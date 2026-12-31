@@ -139,12 +139,17 @@ final class XiaomiRearCardController {
     private String lastObservedTelemetryTimestamp = "";
     private boolean lastRearInteractiveObserved;
 
+    XiaomiRearOverlayController peekOverlayController() {
+        return directOverlayController;
+    }
+
     private XiaomiRearOverlayController overlayController() {
         if (directOverlayController == null) {
             directOverlayController = new XiaomiRearOverlayController(
                     app,
                     this::triggerRearSlot,
-                    this::triggerRearRefresh);
+                    this::triggerRearRefresh,
+                    () -> syncNow(true));
         }
         return directOverlayController;
     }
@@ -165,13 +170,20 @@ final class XiaomiRearCardController {
         this.main = main;
         this.rearPrefs = app.getSharedPreferences(XiaomiRearScreenModel.PREFS_NAME, Context.MODE_PRIVATE);
         this.displayHelper = new XiaomiRearDisplayHelper(app, main, () -> {
+            boolean nowInteractive = displayHelper().isRearDisplayInteractive();
+            if (!nowInteractive) {
+                lastRearInteractiveObserved = false;
+                if (directOverlayController != null) {
+                    directOverlayController.onRearDisplayTurnedOff();
+                }
+            }
             if (!isEnabled()) return;
             String metricsSig = displayHelper().displayMetricsSignature();
             boolean metricsChanged = !lastObservedDisplayMetricsSignature.isEmpty()
                     && !metricsSig.equals(lastObservedDisplayMetricsSignature);
             lastObservedDisplayMetricsSignature = metricsSig;
-            if (metricsChanged || displayHelper().isRearDisplayInteractive()) {
-                syncNow(metricsChanged);
+            if (metricsChanged || nowInteractive) {
+                syncNow(metricsChanged || currentEnhancementOptions().carrierMode().usesDirectRearOverlay());
             }
         });
         this.lastObservedDisplayMetricsSignature = this.displayHelper.displayMetricsSignature();
@@ -341,7 +353,10 @@ final class XiaomiRearCardController {
             lastObservedEnvReadinessSignature = sig;
 
             if (isEnabled() && !isShadeDismissedWhileEnabled()) {
-                if (currentEnhancementOptions().carrierMode().requiresOngoingNotification()) {
+                if (directOverlayController != null) {
+                    directOverlayController.resetPlacementFailureState();
+                }
+                if (effectiveCarrierMode().requiresOngoingNotification()) {
                     boolean activeNow = isNotificationCurrentlyActive();
                     if (envChanged || !activeNow) {
                         forceRepostNow();
@@ -368,13 +383,32 @@ final class XiaomiRearCardController {
         return XiaomiRearEnhancementPolicy.loadOptions(rearPrefs);
     }
 
+    XiaomiRearEnhancementPolicy.CarrierMode effectiveCarrierMode() {
+        XiaomiRearEnhancementPolicy.CarrierMode requested = currentEnhancementOptions().carrierMode();
+        boolean shizukuReady = XiaomiRearOverlayController.isShizukuReadyForRearHost();
+        boolean hostFailed = directOverlayController != null
+                && directOverlayController.isDirectHostFailedForCurrentWake();
+        return XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(requested, shizukuReady, hostFailed);
+    }
+
+    boolean isFallbackToNativeCardActive() {
+        XiaomiRearEnhancementPolicy.CarrierMode requested = currentEnhancementOptions().carrierMode();
+        boolean shizukuReady = XiaomiRearOverlayController.isShizukuReadyForRearHost();
+        boolean hostFailed = directOverlayController != null
+                && directOverlayController.isDirectHostFailedForCurrentWake();
+        return XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(requested, shizukuReady, hostFailed);
+    }
+
     void setCarrierMode(XiaomiRearEnhancementPolicy.CarrierMode mode) {
         XiaomiRearEnhancementPolicy.CarrierMode safe = mode == null
                 ? XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD : mode;
         XiaomiRearEnhancementPolicy.saveCarrierMode(rearPrefs, safe);
         userSwipedShadeDismissed = false;
         doubleTapGate.clear();
-        if (safe.usesDirectRearOverlay()) {
+        if (directOverlayController != null) {
+            directOverlayController.resetPlacementFailureState();
+        }
+        if (safe.usesDirectRearOverlay() && XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
             XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(app);
             withdrawNotificationOnly();
         } else {
@@ -732,7 +766,8 @@ final class XiaomiRearCardController {
             return;
         }
         XiaomiRearEnhancementPolicy.EnhancementOptions enhOpts = currentEnhancementOptions();
-        boolean useDirectOverlay = enhOpts.carrierMode().usesDirectRearOverlay();
+        XiaomiRearEnhancementPolicy.CarrierMode effectiveCarrier = effectiveCarrierMode();
+        boolean useDirectOverlay = effectiveCarrier.usesDirectRearOverlay();
         if (!useDirectOverlay && !XiaomiRearDisplayHelper.canPostNotifications(app)) {
             notificationPosted = false;
             lastPostedKey = null;
@@ -765,7 +800,7 @@ final class XiaomiRearCardController {
         }
         if (userSwipedShadeDismissed) {
             if (XiaomiRearEnhancementPolicy.shouldAutoHealShadeDismissed(
-                    enhOpts.carrierMode(), enhOpts.autoHealDismissed(), true, rearJustWoke, telemetryAdvanced)) {
+                    effectiveCarrier, enhOpts.autoHealDismissed(), true, rearJustWoke, telemetryAdvanced)) {
                 userSwipedShadeDismissed = false;
             } else if (scope.equals(dismissedForVehicleScope) && !forceUrgent) {
                 return;
@@ -930,9 +965,8 @@ final class XiaomiRearCardController {
                     .setShowWhen(false)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .addExtras(rearExtras);
-            if (enhOpts.quietShadeNotice()) {
-                nb.setPriority(Notification.PRIORITY_MIN);
-            }
+            // Note: never downgrade to PRIORITY_MIN on HyperOS 4; subscreencenter filters out
+            // PRIORITY_MIN notifications from dynamic rear-screen live_update_progress cards.
             Notification notification = nb.build();
 
             nm.notify(NOTIFICATION_ID, notification);

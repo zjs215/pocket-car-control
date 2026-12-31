@@ -284,6 +284,8 @@ public final class XiaomiRearEnhancementTest {
         List<String> inspectedFiles = Arrays.asList(
                 "src/main/java/com/otrong/carcontrol/phone/XiaomiRearEnhancementPolicy.java",
                 "src/main/java/com/otrong/carcontrol/phone/XiaomiRearOverlayController.java",
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearHostActivity.java",
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearHostShellService.java",
                 "src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java",
                 "src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java",
                 "src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
@@ -297,7 +299,26 @@ public final class XiaomiRearEnhancementTest {
             assertFalse(rel + " must never reference competitor package com.like.linx", src.contains("com.like.linx"));
         }
 
+        String manifestXml = readUtf8("src/main/AndroidManifest.xml");
+        assertTrue("Manifest must register XiaomiRearHostActivity",
+                manifestXml.contains("android:name=\".XiaomiRearHostActivity\""));
+        assertTrue("XiaomiRearHostActivity must declare miui.rear.policy=1 for HyperOS 4 rear display eligibility",
+                manifestXml.contains("android:name=\"miui.rear.policy\"")
+                        && manifestXml.contains("android:value=\"1\""));
+        assertTrue("XiaomiRearHostActivity must stay non-exported and isolated in dedicated rear_host taskAffinity",
+                manifestXml.contains("android:taskAffinity=\"com.otrong.carcontrol.phone.rear_host\"")
+                        && manifestXml.contains("android:launchMode=\"singleInstance\""));
+
+        String proguardSrc = readUtf8("proguard-rules.pro");
+        assertTrue("R8 must keep XiaomiRearHostShellService instantiated by Shizuku class name",
+                proguardSrc.contains("com.otrong.carcontrol.phone.XiaomiRearHostShellService")
+                        && proguardSrc.contains("com.otrong.carcontrol.phone.IRearHostShell*"));
+
         String overlaySrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearOverlayController.java");
+        assertTrue(overlaySrc.contains("XiaomiRearHostActivity.class"));
+        assertTrue(overlaySrc.contains("XiaomiRearHostShellService.class"));
+        assertTrue(overlaySrc.contains("moveRootTaskToDisplay"));
+        assertTrue(overlaySrc.contains("FLAG_OWN_CONTENT_ONLY"));
         assertTrue(overlaySrc.contains("createDisplayContext(rearDisplay)"));
         assertTrue(overlaySrc.contains("TYPE_APPLICATION_OVERLAY"));
         assertTrue(overlaySrc.contains("FLAG_SHOW_WHEN_LOCKED"));
@@ -305,11 +326,19 @@ public final class XiaomiRearEnhancementTest {
         assertFalse("Must never disable or kill Xiaomi subscreencenter", overlaySrc.contains("pm disable"));
         assertFalse("Must never store or inject vehicle PINs/passwords", overlaySrc.contains("ACTION_SET_TEXT"));
 
+        String hostActSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearHostActivity.java");
+        assertTrue("Host activity must abort immediately if front screen is interactive on DEFAULT_DISPLAY",
+                hostActSrc.contains("isPrimaryDisplayInteractive()")
+                        && hostActSrc.contains("finishAndRemoveTask()"));
+
         String cardCtrlSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
+        assertTrue(cardCtrlSrc.contains("effectiveCarrierMode()"));
         assertTrue(cardCtrlSrc.contains("usesDirectRearOverlay()"));
         assertTrue(cardCtrlSrc.contains("nm.cancel(NOTIFICATION_ID)"));
         assertTrue(cardCtrlSrc.contains("prewarmJumpForRearTap("));
         assertTrue(cardCtrlSrc.contains("onExecutionObservationOutcome"));
+        assertFalse("Must NOT downgrade rear card notification to PRIORITY_MIN (filtered out by HyperOS 4 subscreencenter)",
+                cardCtrlSrc.contains("setPriority(Notification.PRIORITY_MIN)"));
         assertFalse(cardCtrlSrc.contains("miui.focus.param"));
         assertFalse(cardCtrlSrc.contains("deleteNotificationChannel("));
 
@@ -317,10 +346,74 @@ public final class XiaomiRearEnhancementTest {
         assertTrue(stageSrc.contains("setCarrierMode("));
         assertTrue(stageSrc.contains("setConfirmMode("));
         assertTrue(stageSrc.contains("setShowButtonLabels("));
+        assertTrue(stageSrc.contains("formatDirectHostFallbackBanner("));
 
         String studioSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
         assertTrue(studioSrc.contains("draftRearCarrierMode"));
         assertTrue(studioSrc.contains("draftRearConfirmMode"));
         assertTrue(studioSrc.contains("draftRearShowButtonLabels"));
+    }
+
+    @Test
+    public void shizukuDirectHostModeAutomaticallyFallsBackToNativeCardWhenShizukuUnavailableOrPlacementFails() {
+        // 1. NATIVE_CARD always stays NATIVE_CARD regardless of Shizuku state
+        assertEquals(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
+                        XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, false, false));
+        assertEquals(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
+                        XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, false, false));
+
+        // 2. WINDOW_OVERLAY activates Shizuku direct host ONLY when Shizuku is ready AND host placement succeeded
+        assertEquals(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY,
+                XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
+                        XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, false));
+
+        // 3. WINDOW_OVERLAY automatically falls back to NATIVE_CARD (preserving notification 70588) when Shizuku is off or host fails
+        assertEquals(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
+                        XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false, false));
+        assertTrue(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false, false));
+
+        assertEquals(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
+                        XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true));
+        assertTrue(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true));
+
+        // 4. Snapshot readiness & actionable fallback banner copy
+        ShizukuJump.PrereqSnapshot notInstalled = ShizukuJump.PrereqSnapshot.evaluate(
+                36, false, false, false, "-", 0L, false, false, -1, false, -1, false);
+        ShizukuJump.PrereqSnapshot notRunning = ShizukuJump.PrereqSnapshot.evaluate(
+                36, false, false, true, "13.5.0", 1086L, false, false, -1, false, -1, false);
+        ShizukuJump.PrereqSnapshot unauthorized = ShizukuJump.PrereqSnapshot.evaluate(
+                36, false, false, true, "13.5.0", 1086L, true, false, 13, false, 2000, false);
+        ShizukuJump.PrereqSnapshot readyEvenWithVirtualDisplayCleanupBlock = ShizukuJump.PrereqSnapshot.evaluate(
+                36, true, false, true, "13.5.0", 1086L, true, false, 13, true, 2000, false);
+
+        assertFalse(XiaomiRearEnhancementPolicy.isShizukuSnapshotReadyForRearHost(notInstalled));
+        assertFalse(XiaomiRearEnhancementPolicy.isShizukuSnapshotReadyForRearHost(notRunning));
+        assertFalse(XiaomiRearEnhancementPolicy.isShizukuSnapshotReadyForRearHost(unauthorized));
+        assertTrue("Physical Display 1 rear host does not create VirtualDisplays so cleanupBlocked must not block it",
+                XiaomiRearEnhancementPolicy.isShizukuSnapshotReadyForRearHost(readyEvenWithVirtualDisplayCleanupBlock));
+
+        assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(notInstalled, false)
+                .contains("安装并启动 Shizuku"));
+        assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(notRunning, false)
+                .contains("启动 Shizuku 服务"));
+        assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(unauthorized, false)
+                .contains("授权口袋车控"));
+        assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(readyEvenWithVirtualDisplayCleanupBlock, true)
+                .contains("自动回退「原生卡片」"));
     }
 }

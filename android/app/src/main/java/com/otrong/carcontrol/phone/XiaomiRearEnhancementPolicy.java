@@ -45,7 +45,7 @@ final class XiaomiRearEnhancementPolicy {
         WINDOW_OVERLAY(
                 "window_overlay",
                 "无通知直显",
-                "不常驻主屏通知栏 · 点亮背屏独立悬浮直显");
+                "不常驻主屏通知栏 · 需 Shizuku 驱动背屏直显（未就绪自动回退原生卡）");
 
         final String id;
         final String label;
@@ -303,6 +303,76 @@ final class XiaomiRearEnhancementPolicy {
      * Determines whether an accidental main-shade notification swipe-away in
      * {@link CarrierMode#NATIVE_CARD} should automatically self-heal.
      */
+    /**
+     * Resolves the effective rear-screen carrier mode at runtime.
+     *
+     * <p>On Xiaomi 18 Pro / 18 Pro Max (HyperOS 4), Display 1 carries {@code Display.FLAG_OWN_CONTENT_ONLY}
+     * and blocks unprivileged app-UID {@code TYPE_APPLICATION_OVERLAY} windows. Therefore
+     * {@link CarrierMode#WINDOW_OVERLAY} runs via our Shizuku-placed {@code miui.rear.policy=1}
+     * rear host Activity when Shizuku is running &amp; authorized, and automatically falls back to
+     * {@link CarrierMode#NATIVE_CARD} whenever Shizuku is unavailable or rear host placement fails
+     * so the owner is never left with a blank rear screen.
+     */
+    static CarrierMode resolveEffectiveCarrierMode(
+            CarrierMode requestedMode,
+            boolean shizukuReadyForRearHost,
+            boolean directHostFailedOnCurrentWake) {
+        CarrierMode safe = requestedMode == null ? CarrierMode.NATIVE_CARD : requestedMode;
+        if (safe == CarrierMode.WINDOW_OVERLAY
+                && (!shizukuReadyForRearHost || directHostFailedOnCurrentWake)) {
+            return CarrierMode.NATIVE_CARD;
+        }
+        return safe;
+    }
+
+    static boolean isFallbackToNativeCardActive(
+            CarrierMode requestedMode,
+            boolean shizukuReadyForRearHost,
+            boolean directHostFailedOnCurrentWake) {
+        return requestedMode == CarrierMode.WINDOW_OVERLAY
+                && resolveEffectiveCarrierMode(
+                        requestedMode, shizukuReadyForRearHost, directHostFailedOnCurrentWake)
+                == CarrierMode.NATIVE_CARD;
+    }
+
+    static boolean isShizukuSnapshotReadyForRearHost(ShizukuJump.PrereqSnapshot snap) {
+        if (snap == null) return false;
+        return snap.sdkInt() >= 34
+                && snap.serviceRunning()
+                && !snap.preV11()
+                && snap.serviceVersion() >= ShizukuJump.MIN_SERVICE_VERSION
+                && snap.authorized()
+                && (snap.serviceUid() == ShizukuJump.ADB_SHELL_UID || snap.serviceUid() == 0);
+    }
+
+    static String formatDirectHostFallbackBanner(
+            ShizukuJump.PrereqSnapshot snap,
+            boolean directHostFailedOnCurrentWake) {
+        if (directHostFailedOnCurrentWake) {
+            return "系统拦截了副屏直显窗口，已自动回退「原生卡片」保底显示 · 查看排查引导 ›";
+        }
+        if (snap == null) {
+            return "无通知直显需 Shizuku 运行并授权 · 当前已自动回退「原生卡片」保底 ›";
+        }
+        switch (snap.state()) {
+            case NOT_INSTALLED:
+                return "无通知直显需安装并启动 Shizuku · 当前已自动回退「原生卡片」保底 ›";
+            case NOT_RUNNING:
+                return "无通知直显需启动 Shizuku 服务 · 当前已自动回退「原生卡片」保底 ›";
+            case UNAUTHORIZED:
+                return "无通知直显需在 Shizuku 授权口袋车控 · 当前已自动回退「原生卡片」保底 ›";
+            case OUTDATED_SERVICE:
+                return "无通知直显需升级至 Shizuku 13+ · 当前已自动回退「原生卡片」保底 ›";
+            case NON_ADB_MODE:
+                return "无通知直显需以无线调试/ADB 启动 Shizuku · 当前已自动回退「原生卡片」保底 ›";
+            default:
+                if (isShizukuSnapshotReadyForRearHost(snap)) {
+                    return "";
+                }
+                return "无通知直显需 Shizuku 运行并授权 · 当前已自动回退「原生卡片」保底 ›";
+        }
+    }
+
     static boolean shouldAutoHealShadeDismissed(
             CarrierMode carrierMode,
             boolean autoHealEnabled,
