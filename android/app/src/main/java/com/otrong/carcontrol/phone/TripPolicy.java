@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import android.content.pm.PackageManager;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -8,7 +10,7 @@ import java.util.regex.Pattern;
 /** Pure decisions. This module can request resources or report observations, never vehicle actions. */
 final class TripPolicy {
     enum Feature {
-        SYSTEM, PREFER, DISCONNECT, IDLE, PREPARE, QUIET, VIBRATE
+        SYSTEM, PREFER, DISCONNECT, IDLE, PREPARE, QUIET, VIBRATE, FREEZE
     }
     enum NetworkMode {
         OFF("关闭", "沿用系统网络设置。"),
@@ -21,30 +23,84 @@ final class TripPolicy {
         }
     }
 
+    enum FreezeExemption {
+        NONE,
+        INVALID_PACKAGE,
+        READ_ONLY_BRAND,
+        OFFICIAL_BLE_KEY_NOTIFICATION,
+        USER_FOREGROUND_ACTIVE
+    }
+
     enum Route { KEEP, CELL, WIFI_OFF }
     static final long LEASE_MS = 15_000L;
     static final long WEAK_MS = 1_500L;
     static final long COOLDOWN_MS = 45_000L;
+    static final long AUTO_FREEZE_DELAY_MS = 15_000L;
+    static final long UNFREEZE_SETTLE_WAIT_MS = 1_200L;
 
     record Network(boolean defaultWifi, boolean cellReady, boolean vpnOrRestricted,
                    boolean weak, boolean knownWifi, boolean safeToDisconnect) {}
 
     static boolean hasSystemAcceleration(boolean prefer, boolean disconnect, boolean idle) {
-        return prefer || disconnect || idle;
+        return hasSystemAcceleration(prefer, disconnect, idle, false);
+    }
+
+    static boolean hasSystemAcceleration(boolean prefer, boolean disconnect, boolean idle, boolean freeze) {
+        return prefer || disconnect || idle || freeze;
     }
 
     static String shizukuSummary(boolean jumpEnabled, boolean quietEnabled,
                                  NetworkMode mode, boolean idleEnabled) {
+        return shizukuSummary(jumpEnabled, quietEnabled, mode, idleEnabled, false);
+    }
+
+    static String shizukuSummary(boolean jumpEnabled, boolean quietEnabled,
+                                 NetworkMode mode, boolean idleEnabled, boolean freezeEnabled) {
         List<String> active = new ArrayList<>();
         if (jumpEnabled) active.add("锁屏接力");
         if (jumpEnabled && quietEnabled) active.add("亮屏无打扰");
         if (mode == NetworkMode.SMART) active.add("智能弱网优先");
         else if (mode == NetworkMode.STRONG) active.add("强力弱网切换");
         if (idleEnabled) active.add("10 秒省电豁免");
+        if (freezeEnabled) active.add("控后自动冻结");
         if (active.isEmpty()) {
             return "锁屏/亮屏无打扰接力、弱网移动数据优先与省电豁免 · 未启用";
         }
         return "已启用：" + String.join(" · ", active);
+    }
+
+    static FreezeExemption evaluateFreezeExemption(String targetPkg,
+                                                   String selfPkg,
+                                                   boolean readOnlyBrand,
+                                                   boolean directOfficialKeyReady,
+                                                   boolean targetInForeground) {
+        String cleanTarget = targetPkg == null ? "" : targetPkg.trim();
+        String cleanSelf = selfPkg == null ? "" : selfPkg.trim();
+        if (cleanTarget.isEmpty() || cleanTarget.equals(cleanSelf) || "android".equals(cleanTarget)
+                || cleanTarget.startsWith("com.android.")) {
+            return FreezeExemption.INVALID_PACKAGE;
+        }
+        if (readOnlyBrand) {
+            return FreezeExemption.READ_ONLY_BRAND;
+        }
+        if (directOfficialKeyReady) {
+            return FreezeExemption.OFFICIAL_BLE_KEY_NOTIFICATION;
+        }
+        if (targetInForeground) {
+            return FreezeExemption.USER_FOREGROUND_ACTIVE;
+        }
+        return FreezeExemption.NONE;
+    }
+
+    static boolean isPackageDisabledState(int componentEnabledState) {
+        return componentEnabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                || componentEnabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                || componentEnabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
+    }
+
+    static boolean shouldMutateFreezeState(int currentEnabledState, boolean targetFrozen) {
+        boolean currentlyDisabled = isPackageDisabledState(currentEnabledState);
+        return targetFrozen != currentlyDisabled;
     }
 
     static String keyPreferencesSummary(boolean lockedApproachPriority,
