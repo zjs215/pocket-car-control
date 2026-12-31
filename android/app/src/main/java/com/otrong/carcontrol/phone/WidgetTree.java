@@ -335,8 +335,8 @@ final class WidgetTree {
     }
 
     static boolean isTimeLoadingText(String raw) {
-        return raw != null && raw.trim().matches(
-                "(?i).*(正在刷新|刷新中|加载中|更新中|获取中|正在执行|执行中|指令发送中|指令下发中|请求中|处理中|正在解锁|正在上锁|正在闭锁|正在锁车|正在开锁|正在开启|正在关闭|正在寻车|请稍候|refreshing|loading).*");
+        return raw != null && BrandPack.normalizeTraditionalTimeText(raw).trim().matches(
+                "(?i).*(正在刷新|刷新中|加载中|载入中|更新中|获取中|正在执行|执行中|指令发送中|指令下发中|请求中|处理中|正在解锁|正在上锁|正在闭锁|正在锁车|正在开锁|正在开启|正在关闭|正在寻车|请稍候|refreshing|loading).*");
     }
 
     static boolean isTransientTimeTipText(String raw) {

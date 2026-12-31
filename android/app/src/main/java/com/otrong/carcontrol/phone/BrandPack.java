@@ -490,15 +490,65 @@ record BrandPack(String id, String name, int version, String packageName, String
     static final long RELATIVE_HOUR_JITTER_TOLERANCE_MS = 3_660_000L;
     static final long RELATIVE_DAY_JITTER_TOLERANCE_MS = 86_460_000L;
 
+    static String normalizeTraditionalTimeText(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder out = null;
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            char mapped = switch (c) {
+                case '於' -> '于';
+                case '時' -> '时';
+                case '間' -> '间';
+                case '車' -> '车';
+                case '況' -> '况';
+                case '輛' -> '辆';
+                case '後' -> '后';
+                case '剛' -> '刚';
+                case '鐘' -> '钟';
+                case '點' -> '点';
+                case '請' -> '请';
+                case '開' -> '开';
+                case '關' -> '关';
+                case '鎖' -> '锁';
+                case '尋' -> '寻';
+                case '發' -> '发';
+                case '處' -> '处';
+                case '執' -> '执';
+                case '載' -> '载';
+                case '獲' -> '获';
+                case '從' -> '从';
+                case '線' -> '线';
+                case '離' -> '离';
+                case '電' -> '电';
+                default -> c;
+            };
+            if (mapped != c && out == null) {
+                out = new StringBuilder(len);
+                out.append(raw, 0, i);
+            }
+            if (out != null) {
+                out.append(mapped);
+            }
+        }
+        String normalized = out == null ? raw : out.toString();
+        return normalized.contains("昨日") ? normalized.replace("昨日", "昨天") : normalized;
+    }
+
     static String stripLeadingTimeDash(String raw) {
         if (raw == null) return "";
         String trimmed = raw.trim();
         if (trimmed.isEmpty() || isDashPlaceholder(trimmed)) return trimmed;
-        return LEADING_TIME_DASH.matcher(trimmed).replaceFirst("").trim();
+        String probe = normalizeTraditionalTimeText(trimmed);
+        var m = LEADING_TIME_DASH.matcher(probe);
+        if (m.find() && m.start() == 0 && m.end() <= trimmed.length()) {
+            return trimmed.substring(m.end()).trim();
+        }
+        return trimmed;
     }
 
     private static String extractNormalizedStampCandidate(String raw) {
-        String first = stripLeadingTimeDash(raw);
+        String first = stripLeadingTimeDash(normalizeTraditionalTimeText(raw));
         String afterPrefix = TIME_PREFIX.matcher(first).replaceFirst("");
         String afterDash = stripLeadingTimeDash(afterPrefix);
         return TIME_SUFFIX.matcher(afterDash).replaceFirst("").trim();
@@ -1246,8 +1296,15 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     static String extractEmbeddedTimestampClause(String raw) {
         if (raw == null || raw.isEmpty()) return "";
-        var matcher = EMBEDDED_TIME_CLAUSE.matcher(raw);
-        return matcher.find() ? matcher.group(1).trim() : "";
+        String normalized = normalizeTraditionalTimeText(raw);
+        var matcher = EMBEDDED_TIME_CLAUSE.matcher(normalized);
+        if (!matcher.find()) return "";
+        int start = matcher.start(1);
+        int end = matcher.end(1);
+        if (normalized.length() == raw.length() && start >= 0 && end <= raw.length()) {
+            return raw.substring(start, end).trim();
+        }
+        return matcher.group(1).trim();
     }
 
     static String sanitizeCompositeVehicleName(String raw) {
