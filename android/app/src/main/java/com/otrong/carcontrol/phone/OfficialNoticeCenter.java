@@ -11,9 +11,13 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
@@ -28,7 +32,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -37,9 +40,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
 
 /**
  * Cryptographically verified, zero-polling official notice center (`notice-manifest-v1`).
@@ -51,8 +54,9 @@ import javax.net.ssl.HttpsURLConnection;
  *       wear platform), {@code P0/P1/P2} severity tiers, {@code id + rev} read/dismiss tracking,
  *       first-install historical {@code P1/P2} auto-read, 24h urgent popup cooldown, and strict
  *       {@code actionUrl} domain/route whitelisting;</li>
- *   <li>Fetches opportunistically only in foreground ({@code >= 6h} interval with {@code ETag}),
- *       with zero background alarms, services, or notification-bar push.</li>
+ *   <li>Fetches opportunistically only in foreground ({@code 30m} interval with {@code ETag},
+ *       shortened to {@code 5m} while local manifest is {@code seq=0} empty and {@code 1m} after
+ *       sync error), with zero background alarms, services, or notification-bar push.</li>
  * </ul>
  */
 final class OfficialNoticeCenter {
@@ -62,7 +66,9 @@ final class OfficialNoticeCenter {
     static final int MAX_MANIFEST_BYTES = 64 * 1024;
     static final int MAX_NOTICES = 32;
     static final long MAX_NOTICE_DURATION_MS = 90L * 24L * 60L * 60L * 1000L;
-    static final long FOREGROUND_FETCH_INTERVAL_MS = 6L * 60L * 60L * 1000L;
+    static final long FOREGROUND_FETCH_INTERVAL_MS = 30L * 60L * 1000L;
+    static final long EMPTY_MANIFEST_FETCH_INTERVAL_MS = 5L * 60L * 1000L;
+    static final long FAILURE_RETRY_INTERVAL_MS = 60L * 1000L;
     static final long URGENT_POPUP_COOLDOWN_MS = 24L * 60L * 60L * 1000L;
 
     static final String PRIMARY_MANIFEST_URL = "https://otrong.com/notices/active.json";
@@ -71,6 +77,8 @@ final class OfficialNoticeCenter {
     static final String KEY_CACHED_ENVELOPE = "official_notices.cached_json_v1";
     static final String KEY_CACHED_ETAG = "official_notices.etag_v1";
     static final String KEY_LAST_FETCH_MS = "official_notices.last_fetch_ms_v1";
+    static final String KEY_LAST_ERROR = "official_notices.last_error_v1";
+    static final String KEY_LAST_ERROR_MS = "official_notices.last_error_ms_v1";
     static final String KEY_FIRST_SEEN_MS = "official_notices.first_seen_ms_v1";
     static final String KEY_LAST_POPUP_MS = "official_notices.last_popup_ms_v1";
     static final String KEY_USER_STATES = "official_notices.user_states_v1";
@@ -215,7 +223,54 @@ final class OfficialNoticeCenter {
         static final NoticeState EMPTY = new NoticeState(0, 0, 0);
     }
 
-    private static final AtomicBoolean FETCH_IN_FLIGHT = new AtomicBoolean(false);
+    enum SyncOutcomeKind {
+        UPDATED,
+        NOT_MODIFIED,
+        SKIPPED_THROTTLED,
+        FAILED
+    }
+
+    record SyncResult(SyncOutcomeKind kind, long syncTimeMs, String errorMessage) {
+        boolean succeeded() {
+            return kind == SyncOutcomeKind.UPDATED || kind == SyncOutcomeKind.NOT_MODIFIED;
+        }
+    }
+
+    interface SyncCallback {
+        void onSyncFinished(SyncResult result);
+    }
+
+    record EndpointResponse(int statusCode, String contentType, String etag, byte[] body) {}
+
+    interface EndpointTransport {
+        EndpointResponse get(String urlStr, String ifNoneMatch, boolean bypassCache) throws IOException;
+    }
+
+    enum PanelStateKind {
+        HAS_NOTICES,
+        UNSYNCED,
+        FETCH_FAILED,
+        EMPTY_NO_NOTICES
+    }
+
+    record PanelViewModel(
+            PanelStateKind kind,
+            String headline,
+            String body,
+            String syncMetaLine) {}
+
+    private static final class HtmlFallbackException extends IOException {
+        HtmlFallbackException(String message) {
+            super(message);
+        }
+    }
+
+    private static final EndpointTransport HTTPS_TRANSPORT = OfficialNoticeCenter::httpsGet;
+    private static final Object SYNC_LOCK = new Object();
+    private static boolean syncWorkerRunning = false;
+    private static boolean currentRunForced = false;
+    private static boolean pendingForceFollowup = false;
+    private static final List<SyncCallback> pendingCallbacks = new ArrayList<>();
 
     private OfficialNoticeCenter() {}
 
@@ -609,6 +664,42 @@ final class OfficialNoticeCenter {
         return loadCachedManifest(prefs, DEFAULT_TRUSTED_KEYS);
     }
 
+    static long getLastSyncTimeMs(SharedPreferences prefs) {
+        if (prefs == null) return 0L;
+        return Math.max(0L, prefs.getLong(KEY_LAST_FETCH_MS, 0L));
+    }
+
+    static String getLastSyncError(SharedPreferences prefs) {
+        if (prefs == null) return "";
+        return sanitizeErrorReason(prefs.getString(KEY_LAST_ERROR, ""));
+    }
+
+    static long getLastSyncErrorTimeMs(SharedPreferences prefs) {
+        if (prefs == null) return 0L;
+        return Math.max(0L, prefs.getLong(KEY_LAST_ERROR_MS, 0L));
+    }
+
+    static void recordNotModified(SharedPreferences prefs, long nowMs) {
+        if (prefs == null) return;
+        prefs.edit()
+                .putLong(KEY_LAST_FETCH_MS, Math.max(1L, nowMs))
+                .remove(KEY_LAST_ERROR)
+                .remove(KEY_LAST_ERROR_MS)
+                .apply();
+    }
+
+    static void recordFetchFailure(SharedPreferences prefs, String reason, long nowMs) {
+        if (prefs == null) return;
+        String sanitized = sanitizeErrorReason(reason);
+        if (sanitized.isEmpty()) {
+            sanitized = "网络请求失败";
+        }
+        prefs.edit()
+                .putString(KEY_LAST_ERROR, sanitized)
+                .putLong(KEY_LAST_ERROR_MS, Math.max(1L, nowMs))
+                .apply();
+    }
+
     static boolean applyVerifiedRawBytes(
             SharedPreferences prefs,
             byte[] rawBytes,
@@ -633,87 +724,429 @@ final class OfficialNoticeCenter {
         ensureFirstInstallBaseline(prefs, nowMs);
         SharedPreferences.Editor editor = prefs.edit()
                 .putString(KEY_CACHED_ENVELOPE, new String(rawBytes, StandardCharsets.UTF_8))
-                .putLong(KEY_LAST_FETCH_MS, nowMs);
+                .putLong(KEY_LAST_FETCH_MS, Math.max(1L, nowMs))
+                .remove(KEY_LAST_ERROR)
+                .remove(KEY_LAST_ERROR_MS);
         if (etag != null && !etag.isEmpty()) {
             editor.putString(KEY_CACHED_ETAG, etag);
+        } else {
+            editor.remove(KEY_CACHED_ETAG);
         }
         editor.apply();
         return true;
     }
 
+    static long effectiveForegroundFetchIntervalMs(SharedPreferences prefs) {
+        return effectiveForegroundFetchIntervalMs(prefs, DEFAULT_TRUSTED_KEYS);
+    }
+
+    static long effectiveForegroundFetchIntervalMs(
+            SharedPreferences prefs,
+            Map<String, PublicKey> trustedKeys) {
+        if (prefs == null) return FOREGROUND_FETCH_INTERVAL_MS;
+        if (!getLastSyncError(prefs).isEmpty()) {
+            return FAILURE_RETRY_INTERVAL_MS;
+        }
+        Manifest cached = loadCachedManifest(prefs, trustedKeys);
+        if (!cached.signed() || cached.seq() <= 0 || cached.notices().isEmpty()) {
+            return EMPTY_MANIFEST_FETCH_INTERVAL_MS;
+        }
+        return FOREGROUND_FETCH_INTERVAL_MS;
+    }
+
     static boolean shouldFetchInForeground(SharedPreferences prefs, long nowMs, boolean force) {
+        return shouldFetchInForeground(prefs, nowMs, force, DEFAULT_TRUSTED_KEYS);
+    }
+
+    static boolean shouldFetchInForeground(
+            SharedPreferences prefs,
+            long nowMs,
+            boolean force,
+            Map<String, PublicKey> trustedKeys) {
         if (force) return true;
         if (prefs == null) return false;
-        long last = prefs.getLong(KEY_LAST_FETCH_MS, 0L);
-        return last <= 0L || (nowMs - last) >= FOREGROUND_FETCH_INTERVAL_MS;
+        String lastError = getLastSyncError(prefs);
+        if (!lastError.isEmpty()) {
+            long lastAttemptMs = Math.max(getLastSyncTimeMs(prefs), getLastSyncErrorTimeMs(prefs));
+            return lastAttemptMs <= 0L
+                    || nowMs < lastAttemptMs
+                    || (nowMs - lastAttemptMs) >= FAILURE_RETRY_INTERVAL_MS;
+        }
+        long last = getLastSyncTimeMs(prefs);
+        if (last <= 0L || nowMs < last) return true;
+        return (nowMs - last) >= effectiveForegroundFetchIntervalMs(prefs, trustedKeys);
+    }
+
+    static boolean shouldAutoRefreshOnPanelOpen(
+            SharedPreferences prefs,
+            List<Notice> activeMatchingNotices,
+            long nowMs) {
+        return shouldAutoRefreshOnPanelOpen(prefs, activeMatchingNotices, nowMs, DEFAULT_TRUSTED_KEYS);
+    }
+
+    static boolean shouldAutoRefreshOnPanelOpen(
+            SharedPreferences prefs,
+            List<Notice> activeMatchingNotices,
+            long nowMs,
+            Map<String, PublicKey> trustedKeys) {
+        if (prefs == null) return false;
+        if (activeMatchingNotices == null || activeMatchingNotices.isEmpty()) {
+            return true;
+        }
+        return shouldFetchInForeground(prefs, nowMs, false, trustedKeys);
+    }
+
+    static boolean isSyncInFlight() {
+        synchronized (SYNC_LOCK) {
+            return syncWorkerRunning;
+        }
     }
 
     static void maybeFetchInForeground(
             SharedPreferences prefs,
             boolean force,
             Runnable onUpdatedOnMainThread) {
+        fetchInForeground(prefs, force, result -> {
+            if (onUpdatedOnMainThread != null && result.kind() != SyncOutcomeKind.SKIPPED_THROTTLED) {
+                onUpdatedOnMainThread.run();
+            }
+        });
+    }
+
+    static void fetchInForeground(
+            SharedPreferences prefs,
+            boolean force,
+            SyncCallback callback) {
         if (prefs == null) return;
         long nowMs = System.currentTimeMillis();
         ensureFirstInstallBaseline(prefs, nowMs);
-        if (!shouldFetchInForeground(prefs, nowMs, force)) return;
-        if (!FETCH_IN_FLIGHT.compareAndSet(false, true)) return;
 
-        final String cachedEtag = prefs.getString(KEY_CACHED_ETAG, "");
+        synchronized (SYNC_LOCK) {
+            if (syncWorkerRunning) {
+                if (callback != null) {
+                    pendingCallbacks.add(callback);
+                }
+                if (force && !currentRunForced) {
+                    pendingForceFollowup = true;
+                }
+                return;
+            }
+            if (!shouldFetchInForeground(prefs, nowMs, force)) {
+                if (callback != null) {
+                    SyncResult skipped = new SyncResult(
+                            SyncOutcomeKind.SKIPPED_THROTTLED,
+                            getLastSyncTimeMs(prefs),
+                            getLastSyncError(prefs));
+                    postToMainThread(() -> callback.onSyncFinished(skipped));
+                }
+                return;
+            }
+            syncWorkerRunning = true;
+            currentRunForced = force;
+            pendingForceFollowup = false;
+            if (callback != null) {
+                pendingCallbacks.add(callback);
+            }
+        }
+
         Thread worker = new Thread(() -> {
+            boolean runForce = force;
+            SyncResult finalResult = new SyncResult(
+                    SyncOutcomeKind.FAILED, System.currentTimeMillis(), "同步未完成");
             try {
-                boolean updated = fetchFromUrl(prefs, PRIMARY_MANIFEST_URL, cachedEtag)
-                        || fetchFromUrl(prefs, MIRROR_MANIFEST_URL, "");
-                if (updated && onUpdatedOnMainThread != null) {
-                    new Handler(Looper.getMainLooper()).post(onUpdatedOnMainThread);
+                while (true) {
+                    finalResult = syncWithTransport(
+                            prefs, runForce, System.currentTimeMillis(),
+                            DEFAULT_TRUSTED_KEYS, HTTPS_TRANSPORT);
+                    synchronized (SYNC_LOCK) {
+                        if (pendingForceFollowup) {
+                            pendingForceFollowup = false;
+                            currentRunForced = true;
+                            runForce = true;
+                            continue;
+                        }
+                        break;
+                    }
                 }
             } finally {
-                FETCH_IN_FLIGHT.set(false);
+                final List<SyncCallback> callbacksToNotify;
+                synchronized (SYNC_LOCK) {
+                    callbacksToNotify = new ArrayList<>(pendingCallbacks);
+                    pendingCallbacks.clear();
+                    syncWorkerRunning = false;
+                    currentRunForced = false;
+                    pendingForceFollowup = false;
+                }
+                if (!callbacksToNotify.isEmpty()) {
+                    final SyncResult delivered = finalResult;
+                    postToMainThread(() -> {
+                        for (SyncCallback cb : callbacksToNotify) {
+                            cb.onSyncFinished(delivered);
+                        }
+                    });
+                }
             }
         }, "pcc-official-notices");
         worker.setDaemon(true);
         worker.start();
     }
 
-    private static boolean fetchFromUrl(
+    static SyncResult syncWithTransport(
             SharedPreferences prefs,
+            boolean force,
+            long nowMs,
+            Map<String, PublicKey> trustedKeys,
+            EndpointTransport transport) {
+        if (prefs == null || transport == null) {
+            return new SyncResult(SyncOutcomeKind.FAILED, nowMs, "公告存储未初始化");
+        }
+        ensureFirstInstallBaseline(prefs, nowMs);
+        String cachedEnvelope = prefs.getString(KEY_CACHED_ENVELOPE, "");
+        boolean hasCached = cachedEnvelope != null && !cachedEnvelope.isEmpty();
+        String primaryIfNoneMatch = (!force && hasCached)
+                ? prefs.getString(KEY_CACHED_ETAG, "")
+                : "";
+
+        Throwable primaryError;
+        try {
+            EndpointResponse primaryResp = transport.get(
+                    PRIMARY_MANIFEST_URL,
+                    primaryIfNoneMatch == null ? "" : primaryIfNoneMatch,
+                    force);
+            return processEndpointResponse(prefs, primaryResp, force, nowMs, trustedKeys);
+        } catch (IOException | RuntimeException err) {
+            primaryError = err;
+        }
+
+        Throwable mirrorError;
+        try {
+            EndpointResponse mirrorResp = transport.get(MIRROR_MANIFEST_URL, "", force);
+            return processEndpointResponse(prefs, mirrorResp, force, nowMs, trustedKeys);
+        } catch (IOException | RuntimeException err) {
+            mirrorError = err;
+        }
+
+        Throwable authoritative = chooseAuthoritativeError(primaryError, mirrorError);
+        String reason = describeFetchException(authoritative);
+        long failMs = Math.max(1L, nowMs);
+        recordFetchFailure(prefs, reason, failMs);
+        return new SyncResult(SyncOutcomeKind.FAILED, failMs, reason);
+    }
+
+    private static SyncResult processEndpointResponse(
+            SharedPreferences prefs,
+            EndpointResponse resp,
+            boolean force,
+            long nowMs,
+            Map<String, PublicKey> trustedKeys) throws IOException {
+        if (resp == null) {
+            throw new IOException("服务器响应为空");
+        }
+        if (!force && resp.statusCode() == HttpsURLConnection.HTTP_NOT_MODIFIED) {
+            recordNotModified(prefs, nowMs);
+            return new SyncResult(SyncOutcomeKind.NOT_MODIFIED, nowMs, "");
+        }
+        if (resp.statusCode() != HttpsURLConnection.HTTP_OK) {
+            throw new IOException("服务器返回 HTTP " + resp.statusCode());
+        }
+        if (isHtmlContentType(resp.contentType()) || looksLikeHtmlBody(resp.body())) {
+            throw new HtmlFallbackException("返回了非 JSON 网页内容");
+        }
+        String etag = resp.etag() == null ? "" : resp.etag().trim();
+        applyVerifiedRawBytes(prefs, resp.body(), etag, nowMs, trustedKeys);
+        return new SyncResult(SyncOutcomeKind.UPDATED, nowMs, "");
+    }
+
+    private static EndpointResponse httpsGet(
             String urlStr,
-            String ifNoneMatch) {
+            String ifNoneMatch,
+            boolean bypassCache) throws IOException {
         HttpsURLConnection conn = null;
         try {
             conn = (HttpsURLConnection) new URL(urlStr).openConnection();
             conn.setConnectTimeout(8_000);
             conn.setReadTimeout(8_000);
+            conn.setUseCaches(false);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/json");
-            if (ifNoneMatch != null && !ifNoneMatch.isEmpty()) {
+            conn.setRequestProperty("User-Agent", "Pocket-Car-Control-Android");
+            if (bypassCache) {
+                conn.setRequestProperty("Cache-Control", "no-cache, max-age=0");
+                conn.setRequestProperty("Pragma", "no-cache");
+            } else if (ifNoneMatch != null && !ifNoneMatch.isEmpty()) {
                 conn.setRequestProperty("If-None-Match", ifNoneMatch);
             }
             int code = conn.getResponseCode();
-            long nowMs = System.currentTimeMillis();
-            if (code == HttpsURLConnection.HTTP_NOT_MODIFIED) {
-                prefs.edit().putLong(KEY_LAST_FETCH_MS, nowMs).apply();
-                return true;
-            }
-            if (code != HttpsURLConnection.HTTP_OK) {
-                return false;
-            }
             String contentType = conn.getContentType();
-            if (contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/html")) {
-                return false;
-            }
-            byte[] body;
-            try (InputStream in = conn.getInputStream()) {
-                body = readBounded(in, MAX_MANIFEST_BYTES);
-            }
             String etag = conn.getHeaderField("ETag");
-            return applyVerifiedRawBytes(prefs, body, etag == null ? "" : etag.trim(),
-                    nowMs, DEFAULT_TRUSTED_KEYS);
-        } catch (IOException ignored) {
-            return false;
+            byte[] body = new byte[0];
+            if (code == HttpsURLConnection.HTTP_OK && !isHtmlContentType(contentType)) {
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBounded(in, MAX_MANIFEST_BYTES);
+                }
+            }
+            return new EndpointResponse(
+                    code,
+                    contentType == null ? "" : contentType,
+                    etag == null ? "" : etag.trim(),
+                    body);
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static Throwable chooseAuthoritativeError(Throwable primaryError, Throwable mirrorError) {
+        if (primaryError == null) return mirrorError;
+        if (mirrorError == null) return primaryError;
+        if (primaryError instanceof HtmlFallbackException
+                && !(mirrorError instanceof HtmlFallbackException)) {
+            return mirrorError;
+        }
+        return primaryError;
+    }
+
+    static String describeFetchException(Throwable error) {
+        if (error == null) return "未知网络异常";
+        if (error instanceof SocketTimeoutException) {
+            return "网络连接超时";
+        }
+        if (error instanceof UnknownHostException) {
+            return "无法解析服务器地址，请检查网络";
+        }
+        if (error instanceof SSLException) {
+            return "安全连接（TLS）校验失败";
+        }
+        if (error instanceof ConnectException || error instanceof NoRouteToHostException) {
+            return "无法连接公告服务器，请检查网络";
+        }
+        String msg = error.getMessage();
+        if (msg != null) {
+            String clean = sanitizeErrorReason(msg);
+            if (!clean.isEmpty() && containsCjk(clean)) {
+                return clean;
+            }
+        }
+        return "网络请求异常（" + error.getClass().getSimpleName() + "）";
+    }
+
+    private static String sanitizeErrorReason(String raw) {
+        if (raw == null) return "";
+        String singleLine = raw.replace('\r', ' ').replace('\n', ' ').trim();
+        if (singleLine.isEmpty()) return "";
+        if (singleLine.length() > 120) {
+            return singleLine.substring(0, 120) + "…";
+        }
+        return singleLine;
+    }
+
+    private static boolean containsCjk(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x4E00 && c <= 0x9FFF) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isHtmlContentType(String contentType) {
+        return contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/html");
+    }
+
+    private static boolean looksLikeHtmlBody(byte[] body) {
+        if (body == null || body.length == 0) return false;
+        int i = 0;
+        if (body.length >= 3
+                && (body[0] & 0xFF) == 0xEF
+                && (body[1] & 0xFF) == 0xBB
+                && (body[2] & 0xFF) == 0xBF) {
+            i = 3;
+        }
+        while (i < body.length
+                && (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n')) {
+            i++;
+        }
+        return i < body.length && body[i] == '<';
+    }
+
+    private static void postToMainThread(Runnable task) {
+        if (task == null) return;
+        try {
+            Looper mainLooper = Looper.getMainLooper();
+            if (mainLooper != null) {
+                new Handler(mainLooper).post(task);
+                return;
+            }
+        } catch (RuntimeException unitTestStub) {
+            // Fall through to synchronous invocation under pure JVM unit tests.
+        }
+        task.run();
+    }
+
+    static String formatLastSyncTimeLine(long lastSyncMs) {
+        if (lastSyncMs <= 0L) {
+            return "上次同步：未同步";
+        }
+        return "上次同步：" + formatBeijingTime(lastSyncMs) + " (UTC+8)";
+    }
+
+    static PanelViewModel buildPanelViewModel(
+            SharedPreferences prefs,
+            List<Notice> activeNotices,
+            boolean syncing) {
+        long lastSyncMs = getLastSyncTimeMs(prefs);
+        String lastError = getLastSyncError(prefs);
+        long lastErrorMs = getLastSyncErrorTimeMs(prefs);
+        String syncLine = formatLastSyncTimeLine(lastSyncMs);
+
+        if (activeNotices != null && !activeNotices.isEmpty()) {
+            final String meta;
+            if (syncing) {
+                meta = "正在刷新… · " + syncLine;
+            } else if (!lastError.isEmpty()) {
+                meta = "最近刷新失败（" + lastError + "）· " + syncLine;
+            } else {
+                meta = syncLine;
+            }
+            return new PanelViewModel(PanelStateKind.HAS_NOTICES, "", "", meta);
+        }
+
+        if (!lastError.isEmpty()) {
+            String headline = syncing ? "正在重新拉取官方公告…" : "官方公告拉取失败";
+            String body = "失败原因：" + lastError
+                    + "\n请检查网络连接后点击下方「刷新」重试，或点击「官网归档页」在浏览器查看。";
+            String meta = lastErrorMs > 0L
+                    ? syncLine + " · 最近尝试：" + formatBeijingTime(lastErrorMs) + " (UTC+8)"
+                    : syncLine;
+            return new PanelViewModel(PanelStateKind.FETCH_FAILED, headline, body, meta);
+        }
+
+        if (lastSyncMs <= 0L) {
+            String headline = syncing ? "正在同步官方公告…" : "尚未同步官方公告";
+            String body = syncing
+                    ? "正在从官方服务器拉取并校验最新公告清单，请稍候…"
+                    : "本地尚未完成首次公告同步，请点击下方「刷新」拉取最新官方公告、兼容提醒与使用贴士。";
+            return new PanelViewModel(PanelStateKind.UNSYNCED, headline, body, syncLine);
+        }
+
+        String headline = syncing ? "正在刷新官方公告…" : "当前暂无生效中的官方公告";
+        String body = "当前暂无生效中的官方公告、兼容预警或使用贴士。\n\n"
+                + "我们仅在车企官方 App 大改版需要兼容提醒或有重要功能上新时定向发布通知，平时保持静默零打扰。";
+        return new PanelViewModel(PanelStateKind.EMPTY_NO_NOTICES, headline, body, syncLine);
+    }
+
+    static String formatSettingsRowSubtitle(
+            SharedPreferences prefs,
+            int activeCount,
+            int unreadBadgeCount) {
+        if (unreadBadgeCount > 0 || activeCount > 0) {
+            return formatSettingsRowSubtitle(activeCount, unreadBadgeCount);
+        }
+        if (!getLastSyncError(prefs).isEmpty()) {
+            return "上次公告同步失败 · 点击刷新重试";
+        }
+        return formatSettingsRowSubtitle(activeCount, unreadBadgeCount);
     }
 
     static String formatSettingsRowSubtitle(int activeCount, int unreadBadgeCount) {
