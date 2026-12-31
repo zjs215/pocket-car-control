@@ -74,7 +74,11 @@ public class MiHomeNotificationListener extends NotificationListenerService {
 
     static void recoverIfNeeded(GarageApp app) {
         ensureComponentEnabled(app);
-        if (bound != null || toggleInFlight || !app.needsNotificationListener() || !hasAccess(app)) return;
+        if (bound != null || toggleInFlight || !app.needsNotificationListener()) return;
+        if (!hasAccess(app)) {
+            ShizukuPermissionHealer.tryHealNotificationListenerAccess(app);
+            if (!hasAccess(app)) return;
+        }
         long now = SystemClock.elapsedRealtime();
         ComponentName component = componentName(app);
         if (canRebind(now, lastRebindMs)) {

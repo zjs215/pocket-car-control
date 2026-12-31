@@ -1103,6 +1103,26 @@ final class JumpPermissionInspector {
         return "MODE(" + mode + ")";
     }
 
+    static List<Integer> collectRepairableOemOpCodes(RomProfile rom, boolean isHost) {
+        DiscoveredOemOps ops = discoverOemOpsOnce();
+        if (ops == null) return Collections.emptyList();
+        List<Integer> codes = new ArrayList<Integer>();
+        boolean allowLockSwitch = isHost || rom != RomProfile.COLOROS;
+        if (allowLockSwitch) {
+            for (Integer code : ops.lockscreenOps.keySet()) {
+                if (code != null && !codes.contains(code)) {
+                    codes.add(code);
+                }
+            }
+        }
+        for (Integer code : ops.bgStartOps.keySet()) {
+            if (code != null && !codes.contains(code)) {
+                codes.add(code);
+            }
+        }
+        return codes;
+    }
+
     private static DiscoveredOemOps discoverOemOpsOnce() {
         DiscoveredOemOps existing = cachedOemOps;
         if (existing != null) return existing;
@@ -1266,6 +1286,22 @@ final class JumpPermissionInspector {
         out.append('\n');
     }
 
+    private static SubjectPermAudit inspectSingleSubjectAfterHeal(Context context,
+                                                                  RomProfile rom,
+                                                                  String pkg,
+                                                                  String safeName,
+                                                                  boolean isHost) {
+        if (context == null) return null;
+        AppOpsManager localAppOps = null;
+        try {
+            localAppOps = context.getSystemService(AppOpsManager.class);
+        } catch (Throwable ignored) {
+        }
+        ShizukuAppOpsBridge bridge = ShizukuPermissionHealer.isShizukuReady()
+                ? ShizukuAppOpsBridge.tryConnect() : null;
+        return inspectSubject(context, localAppOps, bridge, discoverOemOpsOnce(), rom, pkg, safeName, isHost);
+    }
+
     /** Opens permission settings for 口袋车控 tailored to the active Android / OEM ROM. */
     static void openHostJumpPermissionSettings(Activity activity, Consumer<String> toast) {
         if (activity == null) return;
@@ -1300,6 +1336,28 @@ final class JumpPermissionInspector {
         if (pkg.isEmpty()) {
             safeToast.accept("请先在品牌中心选择目标车企品牌");
             return;
+        }
+
+        // 0. Shizuku 2.0 (F2): If Shizuku is active, execute one-tap L2/L1 auto-heal first
+        if (ShizukuPermissionHealer.isShizukuReady()) {
+            ShizukuPermissionHealer.HealOutcome outcome =
+                    ShizukuPermissionHealer.healSubjectPermissions(activity, pkg, safeName, isHost, profile);
+            SubjectPermAudit postAudit = inspectSingleSubjectAfterHeal(activity, profile, pkg, safeName, isHost);
+            boolean stillBlocked = postAudit == null || postAudit.hasConfirmedBlocker();
+            boolean needsManualVendor = postAudit != null && postAudit.hasUnreadableVendorSwitches(profile);
+            String feedback = ShizukuPermissionHealer.summarizeHealFeedback(
+                    safeName, isHost, outcome, stillBlocked, needsManualVendor);
+            if (outcome.repairedAnything() && !stillBlocked && !needsManualVendor) {
+                safeToast.accept(feedback);
+                return;
+            }
+            if (outcome.colorOsFirewallBlocked()) {
+                safeToast.accept(feedback);
+                return;
+            }
+            if (!feedback.isEmpty()) {
+                safeToast.accept(feedback);
+            }
         }
 
         // 1. Xiaomi HyperOS / MIUI supports direct per-package APP_PERM_EDITOR jump for any package
