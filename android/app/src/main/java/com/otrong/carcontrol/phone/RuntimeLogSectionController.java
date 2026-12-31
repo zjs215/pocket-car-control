@@ -405,40 +405,44 @@ final class RuntimeLogSectionController {
             ui.add(body, reclaimView, 0);
         }
 
-        TextView intro = ui.text(vendorChecklistIntro(rom), 14, PhoneUiKit.MUTED, false);
-        intro.setLineSpacing(ui.dp(3), 1f);
-        ui.add(body, intro, reclaimBanner.isEmpty() ? 0 : 8);
+        ui.add(body, ui.text("依次点击下方快捷入口完成后台保活设置，防止锁屏断连或被系统清理：",
+                13, PhoneUiKit.MUTED, false), reclaimBanner.isEmpty() ? 0 : 6);
 
         if (!exempt) {
             ui.add(body, ui.button("一键豁免 Android 电池优化（无限制）",
-                    () -> VendorKeepAlive.requestIgnoreBatteryOptimizations(activity, toast)), 12);
+                    () -> VendorKeepAlive.requestIgnoreBatteryOptimizations(activity, toast)), 10);
         }
 
         String autoStartLabel = switch (rom) {
-            case HONOR_MAGICOS, HUAWEI_EMUI -> "第 1 步 · 一键跳转「应用启动管理」";
-            default -> "第 1 步 · 一键跳转「自启动管理」";
+            case HONOR_MAGICOS, HUAWEI_EMUI -> "第 1 步 · 跳转「应用启动管理」";
+            default -> "第 1 步 · 跳转「自启动管理」";
         };
         ui.add(body, ui.button(autoStartLabel,
-                () -> VendorKeepAlive.openVendorAutoStart(activity, rom, toast)), exempt ? 12 : 8);
+                () -> VendorKeepAlive.openVendorAutoStart(activity, rom, toast)), exempt ? 10 : 8);
 
         if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
-            ui.add(body, ui.button("第 2 步 · 权限编辑（开启后台自启动与锁屏显示）",
+            ui.add(body, ui.button("第 2 步 · 权限编辑（后台自启动 / 锁屏显示）",
                     () -> VendorKeepAlive.openXiaomiPermissionsEditor(activity, toast)), 8);
-            ui.add(body, ui.button("第 3 步 · 打开应用信息（核对省电策略无限制）",
+            ui.add(body, ui.button("第 3 步 · 应用信息（省电策略设为无限制）",
                     this::openApplicationSettings), 8);
         } else {
             String appInfoLabel = switch (rom) {
-                case COLOROS -> "第 2 步 · 打开应用信息（开启完全允许后台行为）";
-                case VIVO_ORIGINOS -> "第 2 步 · 打开应用信息（或到设置→电池→后台耗电管理）";
-                default -> "第 2 步 · 打开应用信息（核对电池无限制）";
+                case COLOROS -> "第 2 步 · 应用信息（开启完全允许后台行为）";
+                case VIVO_ORIGINOS -> "第 2 步 · 应用信息（开启允许后台高耗电）";
+                default -> "第 2 步 · 应用信息（核对电池无限制）";
             };
             ui.add(body, ui.button(appInfoLabel, this::openApplicationSettings), 8);
         }
 
         if (!MiHomeNotificationListener.hasAccess(activity)) {
-            ui.add(body, ui.button("可选增强 · 开启通知使用权（冻结后系统自动重绑）",
+            ui.add(body, ui.button("可选增强 · 开启通知使用权（后台冻结自动重绑）",
                     this::openNotificationAccess), 8);
         }
+
+        ui.add(body, ui.collapsibleDetailRow(
+                "找不到对应开关？查看本机手动路径 ▾",
+                "收起手动设置路径 ▴",
+                vendorChecklistIntro(rom)), 8);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
 
         String romName = VendorKeepAlive.vendorDisplayName(rom);

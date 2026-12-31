@@ -54,7 +54,7 @@ final class TripSettings {
         this.trip = app.trip;
         this.owner = app.activeVehicleId();
         this.content = ui.column();
-        this.content.setPadding(ui.dp(20), ui.dp(4), ui.dp(20), ui.dp(18));
+        this.content.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(14));
         this.wifi = trip.text("wifi");
     }
 
@@ -68,6 +68,37 @@ final class TripSettings {
         boolean idleOn = app.trip.enabled(SYSTEM) && app.trip.enabled(IDLE);
         boolean freezeOn = app.trip.enabled(SYSTEM) && app.trip.enabled(FREEZE);
         return TripPolicy.shizukuSummary(jumpOn, quietOn, mode, idleOn, freezeOn);
+    }
+
+    static String compactPrereqBannerSummary(ShizukuJump.PrereqSnapshot snap,
+                                             boolean foregroundSwitchChecked,
+                                             boolean jumpSwitchChecked,
+                                             boolean brandRequiresJump) {
+        ShizukuJump.State state = snap == null ? ShizukuJump.State.ERROR : snap.state();
+        if (state == ShizukuJump.State.NOT_INSTALLED) {
+            return "Shizuku 未安装 · 需 Android 14+ 无线调试启动";
+        }
+        if (state == ShizukuJump.State.NOT_RUNNING) {
+            return "Shizuku 未运行 · 请打开 Shizuku 启动服务";
+        }
+        if (state == ShizukuJump.State.UNAUTHORIZED) {
+            return "Shizuku 未授权 · 请允许口袋车控访问";
+        }
+        if (state != ShizukuJump.State.READY) {
+            return "Shizuku 状态：" + state.shortLabel();
+        }
+        if (jumpSwitchChecked && !foregroundSwitchChecked && brandRequiresJump) {
+            return "Shizuku 已就绪 · 需同步开启「允许跳转官方 App 执行」";
+        }
+        return "Shizuku 已就绪 · 点此核对运行环境与临时屏";
+    }
+
+    static String compactPrereqBannerAction(ShizukuJump.PrereqSnapshot snap) {
+        ShizukuJump.State state = snap == null ? ShizukuJump.State.ERROR : snap.state();
+        if (state == ShizukuJump.State.UNAUTHORIZED) return "去授权 ›";
+        if (state == ShizukuJump.State.NOT_INSTALLED) return "使用指南 ›";
+        if (state == ShizukuJump.State.NOT_RUNNING) return "环境体检 ›";
+        return "环境体检 ›";
     }
 
     void show() {
@@ -114,87 +145,123 @@ final class TripSettings {
 
     private void buildUnifiedContent(Consumer<Boolean> syncForegroundLaunchDraft) {
         ShizukuJump jump = app.actions.jump;
-        hint("依赖 Android 14 及以上与 ADB 模式 Shizuku 授权。各功能按需独立开启，随时可在 Shizuku 撤销权限。");
+        boolean brandRequiresJump = app.brand.controls != null
+                && (app.brand.controls.foregroundLaunch()
+                        || app.brand.controls.hasActionLevelForegroundRules());
+
+        // Unified top status & quick action banner (replaces multi-row buttons + middle jumpStatus wall)
+        PhoneUiKit.HealthStatusBanner statusBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO, "", "", null);
+        ui.add(content, statusBanner.root, 0);
+
+        Runnable syncTopBanner = () -> {
+            ShizukuJump.PrereqSnapshot snap = jump.prereqSnapshot();
+            boolean jumpChecked = jumpToggle != null && jumpToggle.isChecked();
+            boolean ready = snap.isReady() && (!jumpChecked || pendingForegroundLaunchEnable || !brandRequiresJump);
+            PhoneUiKit.StatusTone tone = ready
+                    ? PhoneUiKit.StatusTone.READY
+                    : (snap.state() == ShizukuJump.State.READY
+                            ? PhoneUiKit.StatusTone.WARNING
+                            : PhoneUiKit.StatusTone.INFO);
+            String summary = compactPrereqBannerSummary(
+                    snap, pendingForegroundLaunchEnable, jumpChecked, brandRequiresJump);
+            String actionLabel = compactPrereqBannerAction(snap);
+            Runnable action = () -> {
+                if (snap.state() == ShizukuJump.State.UNAUTHORIZED) {
+                    jump.request(activity, this::toast, false);
+                } else if (snap.state() == ShizukuJump.State.NOT_INSTALLED) {
+                    openShizukuGuide();
+                } else {
+                    runUnifiedEnvironmentCheck();
+                }
+            };
+            statusBanner.update(tone, summary, actionLabel, action);
+        };
 
         if (trip.bridge.pending() || trip.bridge.hasFrozenJournal()) {
-            button("检查并恢复上次系统设置", () -> dialogs.builder()
-                    .setTitle("恢复系统设置与解冻应用")
-                    .setMessage("将撤销本应用登记的移动数据偏好、恢复 Wi-Fi，并将已自动冻结的官方车控应用恢复为正常启用状态。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("恢复", (d, w) -> {
-                        trip.finish();
-                        trip.bridge.recover(ok -> toast(ok ? "已请求恢复并解冻官方应用" : "请核对系统设置与应用状态"));
-                    })
-                    .show());
+            String recoverSummary = trip.bridge.hasFrozenJournal() && !trip.bridge.pending()
+                    ? "检测到官方车控应用仍处于自动冻结状态"
+                    : "检测到上次临时网络接管或应用冻结尚未复位";
+            PhoneUiKit.HealthStatusBanner recoverBanner = ui.healthStatusBanner(
+                    PhoneUiKit.StatusTone.WARNING,
+                    recoverSummary,
+                    "立即恢复 ›",
+                    () -> dialogs.builder()
+                            .setTitle("恢复系统设置与解冻应用")
+                            .setMessage("将撤销本应用登记的移动数据偏好、恢复 Wi-Fi，并将已自动冻结的官方车控应用恢复为正常启用状态。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("恢复", (d, w) -> {
+                                trip.finish();
+                                trip.bridge.recover(ok -> toast(ok ? "已请求恢复并解冻官方应用" : "请核对系统设置与应用状态"));
+                            })
+                            .show());
+            ui.add(content, recoverBanner.root, 8);
         }
-        if (!TripBridge.available()) {
-            button("申请 / 检查 Shizuku 授权", () -> jump.request(activity, this::toast, false));
-        }
-
-        ui.addSettingsRow(content, "检查运行环境", "核对 Shizuku、网络、待机分组与临时屏状态，不发送车控",
-                this::runUnifiedEnvironmentCheck);
 
         // Section 1: Screen Relay
         sectionHeading("屏幕无感接力");
         if (app.brand.controls != null) {
-            boolean brandRequiresJump = app.brand.controls.foregroundLaunch()
-                    || app.brand.controls.hasActionLevelForegroundRules();
-            LinearLayout jumpRow = ui.row();
-            jumpRow.setGravity(Gravity.CENTER_VERTICAL);
-            jumpRow.setMinimumHeight(ui.dp(49));
-            TextView jumpTitle = ui.text("Shizuku 增强模式", 15, PhoneUiKit.INK, false);
-            jumpTitle.setPaddingRelative(0, 0, ui.dp(12), 0);
-            jumpRow.addView(jumpTitle, new LinearLayout.LayoutParams(0, -2, 1));
-            jumpToggle = ui.styledSwitch("Shizuku 增强模式");
-            jumpToggle.setChecked(jump.enabled());
-            jumpRow.addView(jumpToggle);
-            jumpRow.setOnClickListener(v -> jumpToggle.toggle());
-            ui.add(content, jumpRow, 4);
-            hint("锁屏息屏时用临时屏幕尝试跳转已授权动作，直控无需开启。保留原有确认，官方验证需本人完成。");
+            PhoneUiKit.CompactSwitchRow jumpRow = ui.compactSwitchRow(
+                    "Shizuku 增强模式",
+                    brandRequiresJump
+                            ? "锁屏息屏时通过临时屏幕无感接力控车"
+                            : "纯后台直控车型无需开启，保持关闭即可静默控车",
+                    jump.enabled(),
+                    () -> showInfoDialog("Shizuku 增强与前置核对",
+                            jump.status(pendingForegroundLaunchEnable,
+                                    jumpToggle != null && jumpToggle.isChecked(),
+                                    brandRequiresJump,
+                                    app.brand.appName)));
+            jumpToggle = jumpRow.toggle;
+            ui.add(content, jumpRow.root, 2);
 
-            LinearLayout quietRow = ui.row();
-            quietRow.setGravity(Gravity.CENTER_VERTICAL);
-            quietRow.setMinimumHeight(ui.dp(49));
-            TextView quietTitle = ui.text("亮屏无打扰执行", 15, PhoneUiKit.INK, false);
-            quietTitle.setPaddingRelative(0, 0, ui.dp(12), 0);
-            quietRow.addView(quietTitle, new LinearLayout.LayoutParams(0, -2, 1));
-            Switch quietSwitch = ui.styledSwitch("亮屏无打扰执行");
-            quietSwitch.setChecked(trip.enabled(QUIET));
-            quietRow.addView(quietSwitch);
-            switches.put(QUIET, quietSwitch);
-            quietRow.setOnClickListener(v -> {
-                if (quietSwitch.isEnabled()) quietSwitch.toggle();
-            });
-            ui.add(content, quietRow, 4);
-            TextView quietHint = ui.text("", 13, PhoneUiKit.MUTED, false);
-            ui.add(content, quietHint, 2);
-
-            TextView jumpStatus = ui.text("", 13, PhoneUiKit.MUTED, false);
-            ui.add(content, jumpStatus, 4);
+            PhoneUiKit.CompactSwitchRow quietRow = ui.compactSwitchRow(
+                    "亮屏无打扰执行",
+                    "",
+                    trip.enabled(QUIET),
+                    () -> showInfoDialog("亮屏无打扰执行",
+                            "开启后手表与语音在手机亮屏期间触发跳转控车时，优先在后台临时屏幕完成点击，减少切走当前前台界面的打扰。"));
+            switches.put(QUIET, quietRow.toggle);
+            ui.add(content, quietRow.root, 2);
 
             String officialName = (app.brand.appName == null || app.brand.appName.isBlank())
                     ? "官方车控 App" : app.brand.appName;
             LinearLayout jumpPermBox = ui.column();
-            button(jumpPermBox, "设置「口袋车控」锁屏显示 / 后台弹出权限",
+            LinearLayout permHeader = ui.row();
+            permHeader.addView(ui.text("双端锁屏显示与后台弹出权限", 12, PhoneUiKit.MUTED, false),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            permHeader.addView(ui.actionCapsule("完整核对单", () -> showInfoDialog(
+                    "全前置核对清单",
+                    jump.status(pendingForegroundLaunchEnable,
+                            jumpToggle != null && jumpToggle.isChecked(),
+                            brandRequiresJump,
+                            app.brand.appName))));
+            ui.add(jumpPermBox, permHeader, 0);
+
+            LinearLayout permChipsRow = ui.row();
+            TextView hostChip = ui.inlineValueChip("口袋车控权限 ›",
                     () -> JumpPermissionInspector.openHostJumpPermissionSettings(activity, this::toast));
+            permChipsRow.addView(hostChip, new LinearLayout.LayoutParams(0, -2, 1f));
             if (!app.brand.packageName.isBlank()) {
-                button(jumpPermBox, "设置「" + officialName + "」锁屏显示 / 后台弹出权限",
+                TextView targetChip = ui.inlineValueChip(officialName + "权限 ›",
                         () -> JumpPermissionInspector.openTargetJumpPermissionSettings(
                                 activity, app.brand.packageName, officialName, this::toast));
+                LinearLayout.LayoutParams targetLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                targetLp.setMarginStart(ui.dp(8));
+                permChipsRow.addView(targetChip, targetLp);
             }
-            ui.add(content, jumpPermBox, 2);
+            ui.add(jumpPermBox, permChipsRow, 6);
+            ui.add(content, jumpPermBox, 6);
 
             Runnable syncJumpSection = () -> {
                 boolean jumpOn = jumpToggle.isChecked();
                 boolean quietReady = pendingForegroundLaunchEnable && jumpOn;
-                quietSwitch.setEnabled(quietReady);
-                quietRow.setAlpha(quietReady ? 1f : 0.55f);
-                quietHint.setText(quietReady
-                        ? "手表和语音请求优先使用临时屏幕。不可用时不点按，系统仍可能切换前台。"
-                        : "需同时开启「允许跳转官方 App 执行」和「Shizuku 增强模式」。");
-                jumpStatus.setText(jump.status(
-                        pendingForegroundLaunchEnable, jumpOn, brandRequiresJump, app.brand.appName));
+                quietRow.setEnabledState(quietReady);
+                quietRow.setSubtitle(quietReady
+                        ? "亮屏触发时优先走后台临时屏，减少打断当前界面"
+                        : "需同时开启「允许跳转官方 App」与「Shizuku 增强模式」");
                 jumpPermBox.setVisibility((brandRequiresJump || jumpOn) ? View.VISIBLE : View.GONE);
+                syncTopBanner.run();
             };
             syncJumpSection.run();
 
@@ -225,7 +292,8 @@ final class TripSettings {
                 }
             });
         } else {
-            hint("当前车型支持后台静默直控，无需开启临时屏幕接力；下方弱网与后台加速可直接独立启用。");
+            hint("当前车型支持后台静默直控，无需开启临时屏接力；下方弱网加速可独立启用。");
+            syncTopBanner.run();
         }
 
         // Section 2: Weak Network & Background Acceleration
@@ -249,77 +317,87 @@ final class TripSettings {
                     .show();
         });
         allowedNetwork = wifiPicker(content);
-        protectedWifiHint = ui.text("", 13, PhoneUiKit.MUTED, false);
-        ui.add(content, protectedWifiHint, 2);
+        protectedWifiHint = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(content, protectedWifiHint, 3);
 
         Switch idleSwitch = option(content, IDLE, "控车短时省电豁免",
-                "车控或刷新时为官方应用申请最长 10 秒后台联网豁免。",
+                "控车或刷新时申请最长 10 秒后台联网豁免",
                 initialSystemOn && trip.enabled(IDLE));
 
         Switch freezeSwitch = null;
         if (app.brand.controls != null && !app.brand.packageName.isBlank()) {
-            freezeSwitch = option(content, FREEZE, "控后自动冻结官方应用",
-                    "控车或刷新完成 15 秒后自动冻结本车官方应用切断待机耗电，下次控车或靠近预热前自动解冻（启用官方钥匙通知直控或前台使用中自动跳过）。",
-                    initialSystemOn && trip.enabled(FREEZE));
+            PhoneUiKit.CompactSwitchRow freezeRow = ui.compactSwitchRow(
+                    "控后自动冻结官方应用",
+                    "控完 15 秒自动冻结官方应用省电，控前或靠近自动解冻",
+                    initialSystemOn && trip.enabled(FREEZE),
+                    () -> showInfoDialog("控后自动冻结官方应用",
+                            "控车或刷新完成 15 秒后自动冻结本车官方应用切断待机耗电，下次控车或靠近预热前自动解冻（启用官方钥匙通知直控或前台使用中自动跳过）。"));
+            switches.put(FREEZE, freezeRow.toggle);
+            ui.add(content, freezeRow.root, 4);
+            freezeSwitch = freezeRow.toggle;
         }
 
-        LinearLayout prepareRow = ui.row();
-        prepareRow.setGravity(Gravity.CENTER_VERTICAL);
-        prepareRow.setMinimumHeight(ui.dp(49));
-        TextView prepareTitle = ui.text("靠近提前准备", 15, PhoneUiKit.INK, false);
-        prepareTitle.setPaddingRelative(0, 0, ui.dp(12), 0);
-        prepareRow.addView(prepareTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch prepareSwitch = ui.styledSwitch("靠近提前准备");
-        prepareSwitch.setChecked(trip.enabled(PREPARE));
-        prepareRow.addView(prepareSwitch);
-        switches.put(PREPARE, prepareSwitch);
-        prepareRow.setOnClickListener(v -> {
-            if (prepareSwitch.isEnabled()) prepareSwitch.toggle();
-        });
-        ui.add(content, prepareRow, 4);
-        TextView prepareHint = ui.text("", 13, PhoneUiKit.MUTED, false);
-        ui.add(content, prepareHint, 2);
+        PhoneUiKit.CompactSwitchRow prepareRow = ui.compactSwitchRow(
+                "靠近提前准备",
+                "",
+                trip.enabled(PREPARE),
+                () -> showInfoDialog("靠近提前准备",
+                        "无感钥匙识别持续靠近或收到穿戴准备请求时提前预热移动数据网络并解冻官方应用，不执行解锁（与无感钥匙中的同名开关实时同步）。"));
+        switches.put(PREPARE, prepareRow.toggle);
+        ui.add(content, prepareRow.root, 2);
 
         final Switch freezeToggleRef = freezeSwitch;
         Runnable syncPrepareRow = () -> {
             boolean freezeChecked = freezeToggleRef != null && freezeToggleRef.isChecked();
             boolean accelReady = mode != TripPolicy.NetworkMode.OFF || idleSwitch.isChecked() || freezeChecked;
-            prepareSwitch.setEnabled(accelReady);
-            prepareRow.setAlpha(accelReady ? 1f : 0.55f);
-            prepareHint.setText(accelReady
-                    ? "无感钥匙识别持续靠近或收到手表准备请求时提前预热网络并解冻官方应用，不执行解锁（与无感钥匙设置同步）。"
-                    : "请先开启上方「弱网路由模式」、「控车短时省电豁免」或「控后自动冻结官方应用」。");
+            prepareRow.setEnabledState(accelReady);
+            prepareRow.setSubtitle(accelReady
+                    ? "持续靠近或穿戴唤起时提前预热网络并解冻应用"
+                    : "需先开启弱网路由、省电豁免或控后自动冻结");
         };
         idleSwitch.setOnCheckedChangeListener((btn, checked) -> syncPrepareRow.run());
         if (freezeToggleRef != null) {
             freezeToggleRef.setOnCheckedChangeListener((btn, checked) -> syncPrepareRow.run());
         }
 
-        Runnable originalRefresh = () -> {
+        this.networkSectionRefresher = () -> {
             networkSummary.setText(mode.label + " · " + mode.detail);
             boolean strong = mode == TripPolicy.NetworkMode.STRONG;
             allowedNetwork.setVisibility(strong ? View.VISIBLE : View.GONE);
             int protectedCount = app.networkSuppressionSsids().size();
             if (strong) {
                 protectedWifiHint.setText(protectedCount > 0
-                        ? "家庭网络抑制列表中的 " + protectedCount + " 个 Wi-Fi 默认受保护，不会在强力模式下断开。"
-                        : "强力模式仅在点击车控时对指定的弱 Wi-Fi 临时关闭。");
+                        ? "家庭网络抑制中的 " + protectedCount + " 个 Wi-Fi 自动受保护不断开"
+                        : "仅在点击车控瞬间对指定的弱 Wi-Fi 临时切换");
                 protectedWifiHint.setVisibility(View.VISIBLE);
             } else {
                 protectedWifiHint.setVisibility(View.GONE);
             }
             syncPrepareRow.run();
         };
-        this.networkSectionRefresher = originalRefresh;
         refreshNetworkSection();
 
-        button("查看 Shizuku 安装与使用指南", () -> {
-            try {
-                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE)));
-            } catch (RuntimeException unavailable) {
-                toast("请在口袋车控官网查看使用指南");
-            }
-        });
+        LinearLayout footerRow = ui.row();
+        footerRow.addView(ui.text("Android 14+ · 随时可在 Shizuku 撤销授权", 12, PhoneUiKit.MUTED, false),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        footerRow.addView(ui.actionCapsule("安装与使用指南 ↗", this::openShizukuGuide));
+        ui.add(content, footerRow, 10);
+    }
+
+    private void openShizukuGuide() {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE)));
+        } catch (RuntimeException unavailable) {
+            toast("请在口袋车控官网查看使用指南");
+        }
+    }
+
+    private void showInfoDialog(String title, String detail) {
+        dialogs.builder()
+                .setTitle(title)
+                .setMessage(detail)
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     private Runnable networkSectionRefresher;
@@ -350,7 +428,7 @@ final class TripSettings {
 
     private void sectionHeading(String label) {
         TextView view = ui.text(label, 14, PhoneUiKit.INK, true);
-        ui.add(content, view, 14);
+        ui.add(content, view, 12);
     }
 
     private void toast(String message) {
@@ -358,35 +436,21 @@ final class TripSettings {
     }
 
     private void hint(String label) {
-        ui.add(content, ui.text(label, 13, PhoneUiKit.MUTED, false), 4);
-    }
-
-    private Button button(String label, Runnable runnable) {
-        return button(content, label, runnable);
+        ui.add(content, ui.text(label, 12, PhoneUiKit.MUTED, false), 4);
     }
 
     private Button button(LinearLayout parent, String label, Runnable runnable) {
         Button b = ui.button(label, runnable, false);
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        ui.add(parent, b, 7);
+        ui.add(parent, b, 6);
         return b;
     }
 
     private Switch option(LinearLayout parent, TripPolicy.Feature id, String label, String note, boolean initial) {
-        LinearLayout row = ui.row();
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(ui.dp(49));
-        TextView title = ui.text(label, 15, PhoneUiKit.INK, false);
-        title.setPaddingRelative(0, 0, ui.dp(12), 0);
-        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch toggle = ui.styledSwitch(label);
-        toggle.setChecked(initial);
-        row.addView(toggle);
-        switches.put(id, toggle);
-        row.setOnClickListener(v -> toggle.toggle());
-        ui.add(parent, row, 4);
-        if (!note.isEmpty()) ui.add(parent, ui.text(note, 13, PhoneUiKit.MUTED, false), 2);
-        return toggle;
+        PhoneUiKit.CompactSwitchRow row = ui.compactSwitchRow(label, note, initial, null);
+        switches.put(id, row.toggle);
+        ui.add(parent, row.root, 4);
+        return row.toggle;
     }
 
     private Button wifiPicker(LinearLayout parent) {

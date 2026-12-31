@@ -26,6 +26,14 @@ import java.util.function.Consumer;
 final class ConfigBackupController {
     static final int EXPORT_CONFIG_BACKUP_REQUEST = 4028;
     static final int IMPORT_CONFIG_BACKUP_REQUEST = 4029;
+    static final String[] BACKUP_SCOPE_TAGS = new String[]{
+            "✓ 多车品牌与表盘布局",
+            "✓ 授权策略与语音指令",
+            "✓ 无感钥匙地点与信号",
+            "✓ 在线品牌包与抠图车图",
+            "ⓘ 账本请在账本页导 CSV",
+            "ⓘ 恢复后需重绑一次组件"
+    };
 
     private final Activity activity;
     private final GarageApp app;
@@ -55,23 +63,16 @@ final class ConfigBackupController {
         GarageApp.BackupInventory inv = app.inspectBackupInventory();
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout body = ui.column();
-        body.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(8));
+        body.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8));
 
         TextView status = ui.text(
-                "当前可备份内容：已选「" + (app.needsBrandSelection() ? "未选品牌" : app.brand.name) + "」"
-                        + " · " + inv.installedPackCount() + " 个已装在线品牌包"
+                "已选「" + (app.needsBrandSelection() ? "未选品牌" : app.brand.name) + "」"
+                        + " · " + inv.installedPackCount() + " 个在线品牌包"
                         + " · " + inv.customImageCount() + " 张自定义车图",
                 14, PhoneUiKit.INK, true);
         ui.add(body, status, 0);
-
-        TextView note = ui.text(
-                "支持将多品牌快照、穿戴表盘工坊布局、车控二次确认策略、无感钥匙地点与信号方案、"
-                        + "米家自定义指令、已安装的在线签名品牌包及自定义抠图车图一键打包为单个 .json 文件（无需存储权限）。"
-                        + "\n\n• 用车账本请仍在「账本管理」中单独导入或导出标准 CSV。"
-                        + "\n• 恢复配置后，为防误触将自动关闭「允许车控」并清理旧机小组件 ID，只需在首页重新绑定一次本机官方小组件即可。",
-                13, PhoneUiKit.MUTED, false);
-        note.setLineSpacing(ui.dp(3), 1f);
-        ui.add(body, note, 8);
+        ui.add(body, ui.text("打包为单个 .json 文件（免存储权限）：", 12, PhoneUiKit.MUTED, false), 4);
+        ui.add(body, ui.scopeTagGroup(BACKUP_SCOPE_TAGS), 8);
 
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         dialogs.builder()
@@ -100,7 +101,7 @@ final class ConfigBackupController {
     private void confirmStartImport() {
         dialogs.builder()
                 .setTitle("从备份恢复配置？")
-                .setMessage("导入备份将覆盖当前品牌偏好、穿戴表盘、钥匙方案与自定义车图，并自动暂停车控授权与后台钥匙监测（本地用车账本记录不受影响）。\n\n是否选择 .json 备份文件？")
+                .setMessage("将覆盖当前品牌偏好、表盘、钥匙方案与自定义车图，并自动暂停允许车控与钥匙监测（用车账本不受影响）。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("选择备份文件", (d, w) -> startImportDocument())
                 .show();

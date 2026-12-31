@@ -20,6 +20,7 @@ import android.nfc.tech.NdefFormatable;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.widget.Button;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -129,6 +130,12 @@ final class ExternalAutomationManager {
         byte[] bytes = new byte[TOKEN_BYTES];
         RNG.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static void refreshTokenCopyFallback(PhoneUiKit.HealthStatusBanner banner, SharedPreferences prefs) {
+        if (banner != null) {
+            banner.summaryView.setText("144 位本机口令校验（" + maskToken(readToken(prefs)) + "） · 锁屏需解锁");
+        }
     }
 
     static String maskToken(String token) {
@@ -395,59 +402,63 @@ final class ExternalAutomationManager {
         container.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(8));
         scroll.addView(container, new ScrollView.LayoutParams(-1, -2));
 
-        ui.add(container, ui.text(
-                "开启后可通过 NFC 碰一碰贴纸或 Tasker / MacroDroid / 系统快捷指令调用车控。所有请求均强制校验 144 位本机随机口令，锁屏下需先解锁手机。",
-                13, PhoneUiKit.MUTED, false), 0);
+        PhoneUiKit.HealthStatusBanner tokenBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO, "", "重置口令", null);
+        Runnable refreshTokenCopy = () -> tokenBanner.update(
+                PhoneUiKit.StatusTone.INFO,
+                "144 位本机口令校验（" + maskToken(readToken(prefs)) + "） · 锁屏需解锁",
+                "重置口令",
+                () -> dialogs.builder()
+                        .setTitle("重置本机随机口令")
+                        .setMessage("重置后，此前已写入的 NFC 贴纸和已复制的自动化脚本将立即失效，需重新写入或复制。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("确认重置", (d, w) -> {
+                            rotateToken(prefs);
+                            refreshTokenCopyFallback(tokenBanner, prefs);
+                            app.note("外部自动化口令已重置", "旧 NFC 标签与自动化链接已作废", false);
+                            Toast.makeText(activity, "已生成新安全口令，旧标签已失效", Toast.LENGTH_SHORT).show();
+                        })
+                        .show());
+        refreshTokenCopy.run();
+        ui.add(container, tokenBanner.root, 0);
 
-        LinearLayout enableRow = ui.row();
-        LinearLayout enableLabels = ui.column();
-        ui.add(enableLabels, ui.text("启用外部自动化与 NFC 碰一碰", 15, PhoneUiKit.INK, true), 0);
-        ui.add(enableLabels, ui.text("关闭时在系统级禁用外部触发入口，杜绝第三方越权唤醒", 12, PhoneUiKit.MUTED, false), 2);
-        enableRow.addView(enableLabels, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch enableSwitch = ui.styledSwitch("启用外部自动化与 NFC 碰一碰");
-        enableSwitch.setMinimumHeight(ui.dp(48));
-        enableSwitch.setChecked(isEnabled(prefs));
-        enableRow.addView(enableSwitch, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, enableRow, 12);
+        PhoneUiKit.CompactSwitchRow enableRow = ui.compactSwitchRow(
+                "启用外部自动化与 NFC 碰一碰",
+                "支持 NFC 贴纸与 Tasker / 快捷指令调用",
+                isEnabled(prefs),
+                () -> dialogs.builder()
+                        .setTitle("安全与触发机制")
+                        .setMessage("开启后可通过 NFC 碰一碰贴纸或 Tasker / MacroDroid / 系统快捷指令调用车控；关闭时在系统级禁用外部触发入口，杜绝第三方越权唤醒。")
+                        .setPositiveButton("知道了", null)
+                        .show());
+        Switch enableSwitch = enableRow.toggle;
+        ui.add(container, enableRow.root, 8);
 
-        LinearLayout confirmRow = ui.row();
-        LinearLayout confirmLabels = ui.column();
-        ui.add(confirmLabels, ui.text("所有控车动作强制弹窗确认", 15, PhoneUiKit.INK, true), 0);
-        ui.add(confirmLabels, ui.text("关闭时按首页「车控授权 → 授权确认」的「NFC」列独立开关执行（默认仅尾门、车窗、天窗、启动等高风险动作需确认，常规动作碰一碰直发）", 12, PhoneUiKit.MUTED, false), 2);
-        confirmRow.addView(confirmLabels, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch forceConfirmSwitch = ui.styledSwitch("所有控车动作强制弹窗确认");
-        forceConfirmSwitch.setMinimumHeight(ui.dp(48));
-        forceConfirmSwitch.setChecked(isForceConfirmAll(prefs));
-        confirmRow.addView(forceConfirmSwitch, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, confirmRow, 12);
+        boolean initialForceAll = isForceConfirmAll(prefs);
+        PhoneUiKit.CompactSwitchRow confirmRow = ui.compactSwitchRow(
+                "所有控车动作强制弹窗确认",
+                initialForceAll
+                        ? "已开启全局保护，每次外部触发均需弹窗确认"
+                        : "当前按动作独立控制（高风险动作默认需确认）",
+                initialForceAll,
+                null);
+        Switch forceConfirmSwitch = confirmRow.toggle;
+        ui.add(container, confirmRow.root, 4);
 
         AlertDialog[] dialogRef = new AlertDialog[1];
+        View[] perActionConfirmRowRef = new View[1];
         if (openConfirmationSettings != null && !app.brand.readOnly()) {
-            Button perActionConfirmBtn = ui.button("按动作配置 NFC 二次确认（授权确认）", () -> {
-                if (dialogRef[0] != null) dialogRef[0].dismiss();
-                openConfirmationSettings.run();
-            });
-            ui.add(container, perActionConfirmBtn, 8);
+            TextView perActionDetail = ui.addSettingsRow(
+                    container,
+                    "按动作微调 NFC 二次确认",
+                    "前往「授权确认」独立开关各动作 NFC 列",
+                    () -> {
+                        if (dialogRef[0] != null) dialogRef[0].dismiss();
+                        openConfirmationSettings.run();
+                    });
+            perActionConfirmRowRef[0] = (View) perActionDetail.getParent().getParent();
+            perActionConfirmRowRef[0].setVisibility(initialForceAll ? View.GONE : View.VISIBLE);
         }
-
-        TextView tokenText = ui.text("", 13, PhoneUiKit.INK, false);
-        Runnable refreshTokenCopy = () -> tokenText.setText("本机安全口令：" + maskToken(readToken(prefs)));
-        refreshTokenCopy.run();
-        Button rotateBtn = ui.button("重置口令", () -> dialogs.builder()
-                .setTitle("重置本机随机口令")
-                .setMessage("重置后，此前已写入的 NFC 贴纸和已复制的自动化脚本将立即失效，需重新写入或复制。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确认重置", (d, w) -> {
-                    rotateToken(prefs);
-                    refreshTokenCopy.run();
-                    app.note("外部自动化口令已重置", "旧 NFC 标签与自动化链接已作废", false);
-                    Toast.makeText(activity, "已生成新安全口令，旧标签已失效", Toast.LENGTH_SHORT).show();
-                })
-                .show());
-        LinearLayout tokenRow = ui.row();
-        tokenRow.addView(tokenText, new LinearLayout.LayoutParams(0, -2, 1));
-        tokenRow.addView(rotateBtn, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(container, tokenRow, 14);
 
         Button writeNfcBtn = ui.button("写入 NFC 碰一碰车控标签", () -> {
             if (!enableSwitch.isChecked()) {
@@ -478,6 +489,12 @@ final class ExternalAutomationManager {
         });
         forceConfirmSwitch.setOnCheckedChangeListener((btn, checked) -> {
             setForceConfirmAll(prefs, checked);
+            confirmRow.setSubtitle(checked
+                    ? "已开启全局保护，每次外部触发均需弹窗确认"
+                    : "当前按动作独立控制（高风险动作默认需确认）");
+            if (perActionConfirmRowRef[0] != null) {
+                perActionConfirmRowRef[0].setVisibility(checked ? View.GONE : View.VISIBLE);
+            }
             if (onChanged != null) onChanged.run();
         });
 
