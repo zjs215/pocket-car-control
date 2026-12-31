@@ -1,0 +1,182 @@
+{
+  "schema": 2,
+  "id": "AITO",
+  "name": "AITO 问界",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "3.0.3.310",
+  "packageName": "app.huawei.auto",
+  "provider": "app.huawei.auto.vehicle.appwidget.VehAppWidget42",
+  "officialVersion": 300033100,
+  "certificate": "6094097179e76d31d8d0bf475d9c3b9d25996a0985ab8efd0f7ed3324f62c396",
+  "layout": "veh_app_widget",
+  "icon": {
+    "path": "aito/v1/icon.webp",
+    "sha256": "bbf38ae645dedfadfb5683d9764e1bd85aeb95e7897c45f421d28143c5eb40c3"
+  },
+  "changeNotes": "新增 AITO 问界 3.0.3.310 4x2 桌面车控小组件（VehAppWidget42，需跳官方 App 前台执行）试装适配：支持车名、增程/纯电续航、油电百分比、驻车状态、实车图及更新时间同步，支持车锁、空调、后备箱、车窗、闪灯鸣笛、前备箱、充电口、天窗、远程启动、立即备车及左右侧滑门共 12 项车控。",
+  "fields": {
+    "vehicleName": "tv_veh_name_4_2",
+    "vehicleImage": "iv_veh_model",
+    "login": "incl_veh_app_widget_bind_2_4",
+    "electric": [
+      "tv_veh_mileage_title_4_2_copy",
+      "tv_veh_mileage_title_2_4"
+    ],
+    "battery": "tv_veh_battery_2_4",
+    "fuelPercent": "tv_veh_fuel_2_4",
+    "motion": "tv_veh_move_status_title_4_2",
+    "time": "tv_veh_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": true,
+    "vehicleContainer": "incl_veh_app_widget_2_4",
+    "refresh": [
+      "layout_veh_widget_refresh_4_2",
+      "tv_veh_update_time"
+    ],
+    "loading": [
+      "veh_widget_refresh_loading_4_2"
+    ],
+    "iconPrefix": "ic_veh_widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "layout_veh_widget_one_2_4",
+        "icon": "iv_veh_widget_one"
+      },
+      {
+        "container": "layout_veh_widget_two_2_4",
+        "icon": "iv_veh_widget_two"
+      },
+      {
+        "container": "layout_veh_widget_three_2_4",
+        "icon": "iv_veh_widget_three"
+      },
+      {
+        "container": "layout_veh_widget_four_2_4",
+        "icon": "iv_veh_widget_four"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_close"
+        ],
+        "lock": [
+          "lock_open"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "ac_close"
+        ],
+        "close": [
+          "ac_open"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "trunk_close"
+        ],
+        "close": [
+          "trunk_open"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_close"
+        ],
+        "close": [
+          "window_half",
+          "window_open"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "flash_and_whistle_close",
+          "flash_close"
+        ]
+      },
+      {
+        "id": "li_frunk",
+        "label": "前备箱",
+        "open": [
+          "frond_hood_close"
+        ],
+        "close": [
+          "frond_hood_open"
+        ]
+      },
+      {
+        "id": "charge_port",
+        "label": "充电口",
+        "open": [
+          "charge_hood_close"
+        ],
+        "close": [
+          "charge_hood_open"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "sunroof_close"
+        ],
+        "close": [
+          "sunroof_half",
+          "sunroof_open"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "远程启动",
+        "tap": [
+          "remote_startup_close"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "立即备车",
+        "open": [
+          "now_departure_plan_close"
+        ],
+        "close": [
+          "now_departure_plan_open"
+        ]
+      },
+      {
+        "id": "li_left",
+        "label": "左侧滑门",
+        "open": [
+          "widget_left_sliding_door_close"
+        ],
+        "close": [
+          "widget_left_sliding_door_open"
+        ]
+      },
+      {
+        "id": "li_right",
+        "label": "右侧滑门",
+        "open": [
+          "widget_right_sliding_door_close"
+        ],
+        "close": [
+          "widget_right_sliding_door_open"
+        ]
+      }
+    ]
+  }
+}

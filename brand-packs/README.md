@@ -64,6 +64,9 @@
 - [奔达 v1](benda-v1.brandpack)（两轮燃油摩托 · 需跳官方App执行）
 - [FREELANDER神行者 v1](freelander-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [新大洲本田 v1](sundirohonda-v1.brandpack)（两轮燃油摩托/电动车 · 后台静默直控）
+- [广汽昊铂 v1](hyptec-v1.brandpack)（后台静默直控）
+- [赛科龙 v1](cyclone-v1.brandpack)（两轮燃油摩托 · 后台静默直控）
+- [AITO 问界 v1](aito-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -469,3 +472,21 @@
 - 对应官方 App：`新大洲本田` `2.0.1`（`versionCode=26122901`，兼容 `2.0.0` `26122701`+，`com.sundirohonda.app`，开发者与运营主体：新大洲本田摩托有限公司，备案号 `沪ICP备08017521号-5A`），签名证书 SHA-256：`9f5518da973cf1bf3d333afcc051884f985ee1a6ed490e0fa3b4372d3c33de75`。
 - 目标组件：`com.sundirohonda.app.widget.VehicleWidgetProviderMedium`（推荐 4×2 车控布局 `widget_vehicle_medium`，同时兼容 2×2 `widget_vehicle_small` 及未登录/未绑车空状态层 `widget_vehicle_medium_empty` / `widget_vehicle_small_empty`）。
 - 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 263`，官方 APK `classes3.dex` 核实控车按钮通过 `PendingIntent.getBroadcast` 触发 `VehicleWidgetActionReceiver` + OkHttp 后台接口执行且 `K5BH` / `LBAG` / `GT3G` 真机快照确认 `redirectedToOfficialApp: false`，保持 `foregroundLaunch: false` 后台静默直控）：支持同包油电双动力车况识别（`dualPowertrain: true`：燃油踏板/跨骑按 `tv_fuel_val` + `tv_fuel_total` 分数油格如 `2` + `/6` 精确折算油量百分比并在 `-/-` 无效态拒绝伪造读数；电动车型同步 `tv_mileage_val` 续航里程及充电态 `tv_charging_percent` + `tv_charging_text`）、车型昵称（`tv_vehicle_name`）、实车图（`iv_vehicle_image`）及多格式更新时间（`tv_update_time`，完整兼容当日 `更新于 HH:mm`、跨天 `更新于 M月d日` 与长期停放 `<N>天未点火`，并自动识别控车后 5 秒橙色瞬态回执与 Vivo `执行中…` 加载态）；显式剔除 `tv_location_text` 街道定位地址与 `btn_action_nav`「投屏」纯跳页入口以严守隐私与动作边界。底部车控槽位支持电源/电门锁（`power_on` -> `ENGINE`「电源」：`解锁` -> `确认解锁` 3 秒窗口内按 `450ms..2400ms` 方向级自动二次点按确认，`上锁` 单次直发）、设防撤防（`lock` -> `LOCK`「车锁」：`撤防` 已设防待解防 / `设防` 未设防待设防，油摩隐藏该槽时自动收敛）与寻车鸣笛（`find` -> `FIND`「寻车」），接入米家语音（`SUNDIROHONDA_EXTERNAL`）与系统快捷磁贴。
+
+## 广汽昊铂 v1（`hyptec-v1.brandpack`）
+
+- 对应官方 App：`广汽昊铂` `1.9.4`（`versionCode=120`，`com.aion.hyperapp`，开发者与运营主体：广汽埃安新能源汽车股份有限公司，备案号 `粤ICP备17161275号-11A`），签名证书 SHA-256：`977f4e0165317f06e0dec25404a40c9b71ef7c55e1855b8c94d5bdae23928743`。
+- 目标组件：`com.ds.widget.widget.VehicleLargeWidget`（4×4 大卡 `widget_4x4`，同时兼容 4×2 `widget_4x2`；请勿绑定无控车按钮的 2×2 `VehicleSmallWidget`）。
+- 试装适配（`minPhoneVersionCode: 203`，官方 `AndroidManifest.xml` 注册 `com.ds.widget.widget.action.CAR_CONTROL_APP` -> `CarControlService` 后台广播服务且 `A6KP` / `PL6H` / `LGHL` 真机快照确认 `redirectedToOfficialApp: false`，保持 `foregroundLaunch: false` 后台静默直控）：支持车型名称（`tv_logo`）、综合续航（`tv_range` + `tv_km`）、纯电单能量与增程双能量油电百分比及三色进度条（`tv_single_percent` / `tv_charge_percent` + `progressSingleBarCharge*` / `progressCharge*`、`tv_oil_percent` + `progressSingleBarOil*` / `progressBarOil*`）、操作提示（`tv_toast_text`）、实车图（`ic_car`）及刷新时间（`tv_refresh_time` / `ll_refresh`）同步，未登录层（`fr_login`）可见时自动拦截，并显式剔除 `tv_address` 街道定位字段以防止位置隐私外露。底部四自定义槽位（`btn_wrapper_1..4` + `icon_1..4` + `loading1..4`，前缀 `ic_`）覆盖已与四份真机快照完成指纹闭环的车锁、空调、后备箱、车窗（单键触发避免细箭头跨密度翻转）与寻车五项核心车控，接入米家语音（`HYPTEC_EXTERNAL`）、系统快捷磁贴与通用蓝牙钥匙。
+
+## 赛科龙 v1（`cyclone-v1.brandpack`，两轮燃油摩托）
+
+- 对应官方 App：`赛科龙` `1.6.20`（`versionCode=185`，`com.jczy.cyclone`，开发者与运营主体：宗申集团旗下重庆宗申机车工业制造有限公司，备案号 `渝ICP备09055461号-5A`），签名证书 SHA-256：`eb8c176596a09821cc92512c2210f118c9807b017860042be9ee09877f4ee75a`。
+- 目标组件：`com.jczy.cyclone.MyWidgetProvider`（4×2 车控小组件 `item_component`）。
+- 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 271`，全量字节码确认按钮采用 `PendingIntent.getBroadcast` 发送 `com.jczy.cyclone.action.WIDGET_UNLOCK` 由 `WidgetControlExecutor.unlockDevice` 后台直控，保持 `foregroundLaunch: false`）：支持车型名称（`tv_model_name`）、剩余油量百分比（`tv_oil`，兼容 `"油量：80%"` 前缀提取及无续航估算车型 `odo` 隐藏态，如真机快照 `FB-261230-UFYN`）、剩余续航里程（`tv_mileage`）、电瓶电压（`tv_voltage`）、实车图（`my_mo_car_img`）及更新时间（`tv_update_time` / `iv_refresh`）同步，加载遮罩（`ll_loading`）与未绑车层（`ll_bind`）可见时自动拦截，显式剔除 `tv_address` / `tzdh` 定位导航地址以严守隐私红线。底部控车区映射带 T-BOX 远控权限车型的单向「远程解锁」槽位（`unlock`，`mipmap/icon_unlock` -> `CarAction.UNLOCK`，无远控模块车型自动收敛为纯车况展示），接入米家语音（`CYCLONE_EXTERNAL` 仅解锁）与系统快捷磁贴。
+
+## AITO 问界 v1（`aito-v1.brandpack`）
+
+- 对应官方 App：`AITO` `3.0.3.310`（`versionCode=300033100`，`app.huawei.auto`，开发者与运营主体：华为软件技术有限公司，赛力斯集团 AITO 问界 M5 / M7 / M8 / M9 官方车主控车应用，备案号 `粤ICP备19015064号-23A`），签名证书 SHA-256：`6094097179e76d31d8d0bf475d9c3b9d25996a0985ab8efd0f7ed3324f62c396`。
+- 目标组件：`app.huawei.auto.vehicle.appwidget.VehAppWidget42`（4×2 车控小组件 `veh_app_widget`；请勿绑定无控车按钮的 2×2 `VehAppWidget22`）。
+- 试装适配（`minPhoneVersionCode: 203`，字节码 `VehAppWidgetContainer` 确认控车按钮统一通过 `PendingIntent.getActivity` 携带 `operate_cmd` 拉起前台执行且真机快照 `FB-261231-T58U` 实证 `redirectedToOfficialApp: true`，标记 `foregroundLaunch: true`）：支持车名（`tv_veh_name_4_2`）、常规态与告警气泡态双续航节点自动切换（`tv_veh_mileage_title_4_2_copy` / `tv_veh_mileage_title_2_4`）、电量百分比（`tv_veh_battery_2_4`）、增程车型油量百分比（`tv_veh_fuel_2_4`，纯电车型自动隐藏）、驻车/行车状态（`tv_veh_move_status_title_4_2`）、实车图（`iv_veh_model`）及后台广播刷新时间（`tv_veh_update_time` / `layout_veh_widget_refresh_4_2` / `veh_widget_refresh_loading_4_2`）同步，未绑车层（`incl_veh_app_widget_bind_2_4`）可见时自动拦截。底部四自定义槽位（`layout_veh_widget_one_2_4..four_2_4` -> `iv_veh_widget_one..four`，前缀 `ic_veh_widget_`）按字节码 `1001..1020` 与 `72×72` PNG 资源精确映射车锁、空调、后备箱、车窗、闪灯鸣笛/闪灯寻车、前备箱、充电口、天窗、远程启动、立即备车及左右侧滑门共 12 项车控，接入米家语音（`AITO_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴。

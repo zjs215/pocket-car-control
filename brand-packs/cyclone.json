@@ -1,0 +1,57 @@
+{
+  "schema": 2,
+  "id": "CYCLONE",
+  "name": "赛科龙",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 271,
+  "officialVersionName": "1.6.20",
+  "packageName": "com.jczy.cyclone",
+  "provider": "com.jczy.cyclone.MyWidgetProvider",
+  "officialVersion": 185,
+  "certificate": "eb8c176596a09821cc92512c2210f118c9807b017860042be9ee09877f4ee75a",
+  "layout": "item_component",
+  "icon": {
+    "path": "cyclone/v1/icon.webp",
+    "sha256": "1a562b7e16b2dac90272f604232942ec18586d8f7db03d658800d126b503d7dc"
+  },
+  "changeNotes": "新增赛科龙摩托 1.6.20 4x2 桌面车控小组件（MyWidgetProvider，重庆宗申机车两轮燃油摩托官方 App，后台广播直控）试装适配：支持燃油百分比、续航里程、电瓶电压、车型图及更新时间同步（剔除街道地址防隐私外露），支持带远控模块车型的远程解锁单向直控。",
+  "fields": {
+    "vehicleName": "tv_model_name",
+    "vehicleImage": "my_mo_car_img",
+    "login": "ll_bind",
+    "fuel": "tv_mileage",
+    "fuelPercent": "tv_oil",
+    "motion": "tv_voltage",
+    "time": "tv_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": false,
+    "vehicleContainer": "ll_content",
+    "refresh": [
+      "iv_refresh",
+      "tv_update_time"
+    ],
+    "loading": [
+      "ll_loading"
+    ],
+    "iconPrefix": "icon_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "unlock",
+        "icon": "unlock"
+      }
+    ],
+    "actions": [
+      {
+        "id": "unlock",
+        "label": "远程解锁",
+        "tap": [
+          "unlock"
+        ]
+      }
+    ]
+  }
+}

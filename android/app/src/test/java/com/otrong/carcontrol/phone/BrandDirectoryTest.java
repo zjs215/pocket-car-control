@@ -116,7 +116,8 @@ public final class BrandDirectoryTest {
         assertEquals(4, sectionById.get("changan").totalCount());
         assertEquals(6, sectionById.get("dongfeng").totalCount());
         assertEquals(3, sectionById.get("faw").totalCount());
-        assertEquals(3, sectionById.get("gac").totalCount());
+        assertEquals(4, sectionById.get("gac").totalCount());
+        assertEquals(2, sectionById.get("seres").totalCount());
         assertEquals(3, sectionById.get("nio").totalCount());
         assertEquals(2, sectionById.get("baic").totalCount());
         assertEquals(1, sectionById.get("gwm").totalCount());
@@ -170,8 +171,20 @@ public final class BrandDirectoryTest {
                 Set.of("mg"),
                 searchSlugs(builtIns, catalog, "名爵"));
         assertEquals(
-                Set.of("aion"),
+                new java.util.HashSet<String>(java.util.Arrays.asList("aion", "hyptec")),
                 searchSlugs(builtIns, catalog, "昊铂"));
+        assertEquals(
+                new java.util.HashSet<String>(java.util.Collections.singletonList("hyptec")),
+                searchSlugs(builtIns, catalog, "com.aion.hyperapp"));
+        assertEquals(
+                new java.util.HashSet<String>(java.util.Arrays.asList("aito", "qiankun")),
+                searchSlugs(builtIns, catalog, "问界"));
+        assertEquals(
+                new java.util.HashSet<String>(java.util.Collections.singletonList("aito")),
+                searchSlugs(builtIns, catalog, "app.huawei.auto"));
+        assertEquals(
+                new java.util.HashSet<String>(java.util.Collections.singletonList("cyclone")),
+                searchSlugs(builtIns, catalog, "赛科龙"));
         assertEquals(
                 Set.of("svw", "fawvw", "vwanhui"),
                 searchSlugs(builtIns, catalog, "大众"));

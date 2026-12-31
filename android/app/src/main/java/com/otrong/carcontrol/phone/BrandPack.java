@@ -1316,12 +1316,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (!fallbackRaw.isEmpty()) {
             Integer direct = units(fallbackRaw, "%").percent();
             if (direct != null) return direct;
+            Integer embedded = WidgetReadings.extractEmbeddedPercent(fallbackRaw);
+            if (embedded != null) return embedded;
         }
         for (String key : keys) {
             String raw = text.apply(key);
             if (raw == null || raw.trim().isEmpty()) continue;
             Integer candidate = units(raw, "%").percent();
             if (candidate != null) return candidate;
+            Integer embedded = WidgetReadings.extractEmbeddedPercent(raw);
+            if (embedded != null) return embedded;
         }
         return null;
     }
