@@ -171,6 +171,7 @@ final class WearDialStudioDialog {
             XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
     private XiaomiRearEnhancementPolicy.WakePresentation draftRearWakePresentation =
             XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED;
+    private boolean previewRearSwipeCollapsed = false;
     private XiaomiRearEnhancementPolicy.ConfirmMode draftRearConfirmMode =
             XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP;
     private XiaomiRearScreenModel.BackgroundStyle draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
@@ -301,6 +302,8 @@ final class WearDialStudioDialog {
             XiaomiRearEnhancementPolicy.EnhancementOptions rearEnh = rearCtrl.currentEnhancementOptions();
             this.draftRearCarrierMode = rearEnh.carrierMode();
             this.draftRearWakePresentation = rearEnh.wakePresentation();
+            this.previewRearSwipeCollapsed = rearEnh.carrierMode().usesDirectRearOverlay()
+                    && rearEnh.wakePresentation().startsCollapsed();
             this.draftRearConfirmMode = rearEnh.confirmMode();
             this.draftRearDoubleTap = rearEnh.confirmMode() != XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP;
             this.draftRearAllowLocked = rearCfg.allowWhileLocked();
@@ -650,6 +653,8 @@ final class WearDialStudioDialog {
             XiaomiRearEnhancementPolicy.CarrierMode cm = carrierModes[i];
             Button pill = compactPillButton(cm.label, () -> {
                 draftRearCarrierMode = cm;
+                previewRearSwipeCollapsed = cm.usesDirectRearOverlay()
+                        && draftRearWakePresentation.startsCollapsed();
                 if (cm.usesDirectRearOverlay()) {
                     if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
                         XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity);
@@ -675,6 +680,8 @@ final class WearDialStudioDialog {
             XiaomiRearEnhancementPolicy.WakePresentation wm = wakeModes[i];
             Button pill = compactPillButton(wm.label, () -> {
                 draftRearWakePresentation = wm;
+                previewRearSwipeCollapsed = draftRearCarrierMode.usesDirectRearOverlay()
+                        && wm.startsCollapsed();
                 toast.accept(wm.subtitle);
                 refreshUiState();
             });
@@ -1674,6 +1681,7 @@ final class WearDialStudioDialog {
         if (rearScreenSupported) {
             draftRearCarrierMode = XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
             draftRearWakePresentation = XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED;
+            previewRearSwipeCollapsed = false;
             draftRearConfirmMode = XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP;
             draftRearDoubleTap = true;
             draftRearAllowLocked = false;
@@ -1737,20 +1745,6 @@ final class WearDialStudioDialog {
         }
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
         if (rearScreenSupported && rearCtrl != null) {
-            rearCtrl.setPreviewPageEnabled(draftRearPreviewPage);
-            rearCtrl.setWakePresentation(draftRearWakePresentation);
-            rearCtrl.setCarrierMode(draftRearCarrierMode);
-            rearCtrl.setConfirmMode(draftRearConfirmMode);
-            rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
-            rearCtrl.setBackgroundStyle(draftRearBgStyle);
-            rearCtrl.setShowButtonBackground(draftRearShowButtonBg);
-            rearCtrl.setShowButtonLabels(draftRearShowButtonLabels);
-            rearCtrl.setQuietShadeNotice(draftRearQuietShade);
-            rearCtrl.setLensRingMode(draftRearLensRingMode);
-            rearCtrl.setLensRingScale(draftRearLensRingScale);
-            rearCtrl.setLensRingOffset(draftRearLensRingOffset);
-            rearCtrl.setPreferredSlots(draftRearSlots);
-            rearCtrl.setEnabled(draftRearEnabled);
             if (draftRearEnabled && draftRearCarrierMode.usesDirectRearOverlay()) {
                 if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
                     XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity);
@@ -1758,6 +1752,21 @@ final class WearDialStudioDialog {
                     app.actions.jump.request(activity, toast, false);
                 }
             }
+            rearCtrl.applyStudioBatchSettings(
+                    draftRearEnabled,
+                    draftRearPreviewPage,
+                    draftRearCarrierMode,
+                    draftRearWakePresentation,
+                    draftRearConfirmMode,
+                    draftRearAllowLocked,
+                    draftRearBgStyle,
+                    draftRearShowButtonBg,
+                    draftRearShowButtonLabels,
+                    draftRearQuietShade,
+                    draftRearLensRingMode,
+                    draftRearLensRingScale,
+                    draftRearLensRingOffset,
+                    draftRearSlots);
         }
 
         List<String> orderIds = new ArrayList<>(draftOrder.size());
@@ -2238,7 +2247,9 @@ final class WearDialStudioDialog {
             boolean isWearScope = activeScope == WearDialStudioModel.StudioScope.WEARABLE_DIAL;
             boolean showRearTab = rearScreenSupported;
             if (studioAlertDialog != null) {
-                studioAlertDialog.setTitle(WearDialStudioModel.dialogTitleFor(activeScope, rearScreenSupported));
+                ThemeDialogs.updateDialogTitle(
+                        studioAlertDialog,
+                        WearDialStudioModel.dialogTitleFor(activeScope, rearScreenSupported));
             }
             if (phoneScopeButton != null && wearScopeButton != null) {
                 phoneScopeButton.setActivated(isPhoneScope);
@@ -3095,6 +3106,7 @@ final class WearDialStudioDialog {
         private Bitmap cachedRearBgBitmap;
         private Bitmap cachedHeadlightCropSource;
         private Bitmap cachedHeadlightCropBitmap;
+        private final RectF rearPreviewSwipeToggleRect = new RectF();
         private final int touchSlop;
         private float downX;
         private float downY;
@@ -3123,7 +3135,24 @@ final class WearDialStudioDialog {
                 return true;
             }
             if (action == MotionEvent.ACTION_UP) {
-                if (Math.hypot(event.getX() - downX, event.getY() - downY) <= touchSlop * 1.5f) {
+                float dx = event.getX() - downX;
+                float dy = event.getY() - downY;
+                boolean canPreviewSwipe = activeScope == WearDialStudioModel.StudioScope.REAR_SCREEN
+                        && draftRearCarrierMode.usesDirectRearOverlay()
+                        && draftRearWakePresentation.startsCollapsed();
+                if (canPreviewSwipe && previewRearSwipeCollapsed && dy <= -touchSlop * 0.85f && Math.abs(dy) >= Math.abs(dx)) {
+                    previewRearSwipeCollapsed = false;
+                    invalidate();
+                    return true;
+                }
+                if (Math.hypot(dx, dy) <= touchSlop * 1.5f) {
+                    if (canPreviewSwipe
+                            && !rearPreviewSwipeToggleRect.isEmpty()
+                            && rearPreviewSwipeToggleRect.contains(event.getX(), event.getY())) {
+                        previewRearSwipeCollapsed = !previewRearSwipeCollapsed;
+                        invalidate();
+                        return true;
+                    }
                     // Hit-test in reverse paint order so specific inner targets (like wear settings pill) win over outer areas
                     for (int i = hotspots.size() - 1; i >= 0; i--) {
                         HotspotBox box = hotspots.get(i);
@@ -3348,6 +3377,89 @@ final class WearDialStudioDialog {
                     rearSubRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
                     textPaint);
 
+            rearPreviewSwipeToggleRect.setEmpty();
+            boolean swipeUpModeActive = draftRearCarrierMode.usesDirectRearOverlay()
+                    && draftRearWakePresentation == XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE
+                    && activeSubTab == WearDialStudioModel.StudioTab.VISUAL;
+            if (swipeUpModeActive && previewRearSwipeCollapsed) {
+                // Render authentic minimized bottom swipe-up capsule preview leaving native rear clock & stage unobstructed
+                String previewTitle = draftShowTitle ? resolvePreviewDisplayTitle() : "";
+                String previewHero = resolveHonestRearPreviewHeroLine(reading);
+                String pillSummary = XiaomiRearEnhancementPolicy.formatSwipeHandleSummary(previewTitle, previewHero);
+
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(8.2f * d);
+                textPaint.setColor(0x88FFFFFF);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                float midCx = (safeLeft + safeRight) * 0.5f;
+                float midCy = (safeTop + safeBottom) * 0.44f;
+                canvas.drawText("原生时钟与壁纸不遮挡", midCx, midCy, textPaint);
+                textPaint.setTextSize(7.4f * d);
+                textPaint.setColor(0x66FFFFFF);
+                canvas.drawText("上滑或轻点底部灵动条展开车控", midCx, midCy + 12f * d, textPaint);
+
+                float safeW = safeRight - safeLeft;
+                float pillW = Math.max(96f * d, Math.min(156f * d, safeW * 0.68f));
+                float pillH = 22f * d;
+                float pillL = safeLeft + (safeW - pillW) * 0.5f;
+                float pillB = safeBottom - 3.5f * d;
+                float pillT = pillB - pillH;
+                RectF handlePill = new RectF(pillL, pillT, pillL + pillW, pillB);
+                rearPreviewSwipeToggleRect.set(pillL - 10f * d, pillT - 10f * d, pillL + pillW + 10f * d, safeBottom + 4f * d);
+
+                paint.setShader(new LinearGradient(pillL, pillT, pillL + pillW, pillB,
+                        0xEE121F33, 0xEE0A1220, Shader.TileMode.CLAMP));
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(handlePill, pillH * 0.5f, pillH * 0.5f, paint);
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(1f, 0.9f * d));
+                paint.setColor(0x785EEAD4);
+                canvas.drawRoundRect(handlePill, pillH * 0.5f, pillH * 0.5f, paint);
+                paint.setStyle(Paint.Style.FILL);
+
+                float barW = pillW * 0.22f;
+                float barH = 1.6f * d;
+                RectF grab = new RectF(handlePill.centerX() - barW * 0.5f, pillT + 2.8f * d,
+                        handlePill.centerX() + barW * 0.5f, pillT + 2.8f * d + barH);
+                paint.setColor(0xAAFFFFFF);
+                canvas.drawRoundRect(grab, barH * 0.5f, barH * 0.5f, paint);
+
+                textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                textPaint.setTextSize(8.2f * d);
+                textPaint.setColor(0xFFF0FDFA);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(
+                        ellipsizeRearText(pillSummary, textPaint, pillW * 0.88f),
+                        handlePill.centerX(),
+                        pillT + pillH * 0.62f - (textPaint.descent() + textPaint.ascent()) * 0.5f,
+                        textPaint);
+                return;
+            }
+            if (swipeUpModeActive) {
+                float collapseW = 28f * d;
+                RectF collapseChip = new RectF(
+                        rearSubRect.left - 3.5f * d - collapseW,
+                        clockTop,
+                        rearSubRect.left - 3.5f * d,
+                        clockTop + clockH);
+                rearPreviewSwipeToggleRect.set(
+                        collapseChip.left - 4f * d, collapseChip.top - 4f * d,
+                        collapseChip.right + 2f * d, collapseChip.bottom + 4f * d);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x32FFFFFF);
+                canvas.drawRoundRect(collapseChip, clockH * 0.5f, clockH * 0.5f, paint);
+                textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                textPaint.setTextSize(7.6f * d);
+                textPaint.setColor(0xE6FFFFFF);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(
+                        "收起",
+                        collapseChip.centerX(),
+                        collapseChip.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
+                        textPaint);
+            }
+
             // Enlarged right-anchored vehicle showcase (or "+ 车图" hotspot when car image OFF)
             float stageTop = safeTop + (draftShowTitle ? 36f * d : 25f * d);
             float stageBottom = btnTop - 3f * d;
@@ -3376,7 +3488,8 @@ final class WearDialStudioDialog {
             }
 
             // Top telemetry stack + inline circular refresh chip next to status timestamp
-            float titleAvailW = Math.max(36f * d, (safeRight - clockW) - safeLeft - 6f * d);
+            float extraRightChipsW = swipeUpModeActive ? (31.5f * d) : 0f;
+            float titleAvailW = Math.max(36f * d, (safeRight - clockW - extraRightChipsW) - safeLeft - 6f * d);
             float fullAvailW = Math.max(56f * d, safeRight - safeLeft);
 
             float heroBaseY;

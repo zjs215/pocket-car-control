@@ -504,4 +504,81 @@ public final class XiaomiRearEnhancementTest {
         String studioSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
         assertTrue(studioSrc.contains("draftRearWakePresentation"));
     }
+
+    @Test
+    public void swipeUpHandlePreventsSystemGesturePilferLossAndAutoResurfacesWhenCoveredBySubscreenCenter() throws Exception {
+        // 1. Immediate ACTION_MOVE expansion beats HyperOS bottom system-gesture pilfering
+        assertTrue(XiaomiRearEnhancementPolicy.shouldExpandCollapsedOnMove(2f, -14f, 16f));
+        assertTrue(XiaomiRearEnhancementPolicy.shouldExpandCollapsedOnMove(-6f, -18f, 24f));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldExpandCollapsedOnMove(0f, -5f, 16f));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldExpandCollapsedOnMove(32f, -12f, 16f));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldExpandCollapsedOnMove(0f, 18f, 16f));
+
+        // 2. ACTION_CANCEL salvage rescues upward swipes interrupted by system edge gesture monitor
+        assertTrue(XiaomiRearEnhancementPolicy.shouldSalvageCollapsedExpandOnCancel(1f, -11f, 120L, 16f));
+        assertTrue(XiaomiRearEnhancementPolicy.shouldSalvageCollapsedExpandOnCancel(-4f, -15f, 240L, 24f));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldSalvageCollapsedExpandOnCancel(2f, -3f, 120L, 16f));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldSalvageCollapsedExpandOnCancel(30f, -10f, 120L, 16f));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldSalvageCollapsedExpandOnCancel(0f, -20f, 2_500L, 16f));
+
+        // 3. Bounded auto-resurface policy when outside touch promotes com.xiaomi.subscreencenter above collapsed handle
+        assertTrue(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, true, false, false, 0, -1L));
+        assertTrue(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, true, false, false, 3, 260L));
+        // Cooldown throttling (< 220ms) prevents tight focus ping-pong
+        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, true, false, false, 1, 90L));
+        // Cap per rear-wake session (8) prevents unbounded resurface loops
+        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, true, false, false, XiaomiRearEnhancementPolicy.MAX_COVERED_RESURFACE_PER_WAKE, 500L));
+        // Never resurface when already top-resumed, sleeping, or rear display is off
+        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, true, false, true, 0, -1L));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, false, false, false, 0, -1L));
+        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoResurfaceCoveredHost(
+                true, true, true, false, 0, -1L));
+
+        // 4. Root UID 0 & Shell UID 2000 callingPackage resolution must never pass invalid "root" package
+        List<String> rootPkgs = Arrays.asList(
+                XiaomiRearHostShellService.candidateCallingPackagesForPrivilegedUid(0));
+        assertFalse("UID 0 must never pass non-existent 'root' package name to AppOps-checked moveTaskToFront",
+                rootPkgs.contains("root"));
+        assertTrue(rootPkgs.contains("android"));
+        assertTrue(rootPkgs.contains("com.android.shell"));
+
+        List<String> shellPkgs = Arrays.asList(
+                XiaomiRearHostShellService.candidateCallingPackagesForPrivilegedUid(2000));
+        assertEquals(Collections.singletonList("com.android.shell"), shellPkgs);
+
+        // 5. Static source guards for lifted capsule bounds, gesture exclusions, transient focusable top-Z, and atomic studio commit
+        String overlaySrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearOverlayController.java");
+        assertTrue(overlaySrc.contains("setSystemGestureExclusionRects("));
+        assertTrue(overlaySrc.contains("MotionEvent.ACTION_MOVE"));
+        assertTrue(overlaySrc.contains("MotionEvent.ACTION_CANCEL"));
+        assertTrue(overlaySrc.contains("shouldExpandCollapsedOnMove("));
+        assertTrue(overlaySrc.contains("shouldSalvageCollapsedExpandOnCancel("));
+        assertTrue(overlaySrc.contains("bringExistingHostToFront("));
+        assertFalse("Overlay controller must never pass invalid 'root' callingPackage to moveTaskToFront",
+                overlaySrc.contains("\"root\""));
+
+        String shellSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearHostShellService.java");
+        assertFalse("Shell service must never pass invalid 'root' callingPackage to moveTaskToFront",
+                shellSrc.contains("\"root\""));
+        assertTrue(shellSrc.contains("bringExistingHostToFront("));
+
+        String hostSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearHostActivity.java");
+        assertTrue(hostSrc.contains("prepareForTopZAssertion()"));
+        assertTrue(hostSrc.contains("onParkedHostCoveredWhileRearAwake("));
+        assertTrue(hostSrc.contains("setSystemGestureExclusionRects("));
+
+        String manifestXml = readUtf8("src/main/AndroidManifest.xml");
+        assertTrue("XiaomiRearHostActivity must handle colorMode & fontScale changes without recreating on lockscreen",
+                manifestXml.contains("colorMode|fontScale|layoutDirection"));
+
+        String studioSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        assertTrue(studioSrc.contains("applyStudioBatchSettings("));
+        assertTrue(studioSrc.contains("ThemeDialogs.updateDialogTitle("));
+    }
 }

@@ -354,6 +354,67 @@ final class XiaomiRearEnhancementPolicy {
         return OverlayGesture.NONE;
     }
 
+    static final int MAX_COVERED_RESURFACE_PER_WAKE = 8;
+    static final long MIN_COVERED_RESURFACE_COOLDOWN_MS = 220L;
+
+    /**
+     * Immediate {@code ACTION_MOVE} trigger for the collapsed bottom swipe-up capsule so the rear
+     * cockpit expands on the very frame the finger moves upward, before HyperOS bottom system-gesture
+     * monitors can pilfer the pointer stream and dispatch {@code ACTION_CANCEL}.
+     */
+    static boolean shouldExpandCollapsedOnMove(
+            float rawDx,
+            float rawDy,
+            float touchSlopPx) {
+        float safeSlop = Math.max(6f, touchSlopPx);
+        float threshold = Math.max(10f, Math.min(20f, safeSlop * 0.65f));
+        return rawDy <= -threshold && Math.abs(rawDy) >= Math.abs(rawDx) * 0.65f;
+    }
+
+    /**
+     * Salvages an upward swipe when HyperOS's rear-display bottom gesture recognizer pilfers pointers
+     * mid-swipe and dispatches {@code ACTION_CANCEL} instead of {@code ACTION_UP}.
+     */
+    static boolean shouldSalvageCollapsedExpandOnCancel(
+            float lastRawDx,
+            float lastRawDy,
+            long gestureDurationMs,
+            float touchSlopPx) {
+        if (gestureDurationMs < 0L || gestureDurationMs > 1_800L) {
+            return false;
+        }
+        float absDx = Math.abs(lastRawDx);
+        float absDy = Math.abs(lastRawDy);
+        float salvageUpThreshold = Math.max(8f, Math.min(16f, Math.max(6f, touchSlopPx) * 0.5f));
+        return lastRawDy <= -salvageUpThreshold && absDy >= absDx * 0.60f;
+    }
+
+    /**
+     * Bounded auto-resurface gate when touching outside the collapsed bottom capsule passes through
+     * ({@code FLAG_NOT_TOUCH_MODAL}) to {@code com.xiaomi.subscreencenter}, causing Android's
+     * {@code ActivityTaskManager} to promote {@code subscreencenter} above our translucent
+     * {@link XiaomiRearHostActivity} task while the rear screen is still actively lit.
+     */
+    static boolean shouldAutoResurfaceCoveredHost(
+            boolean hostSettledOnRear,
+            boolean rearDisplayInteractive,
+            boolean hostSleeping,
+            boolean hostCurrentlyResumed,
+            int resurfaceCountThisWake,
+            long elapsedSinceLastResurfaceMs) {
+        if (!hostSettledOnRear
+                || !rearDisplayInteractive
+                || hostSleeping
+                || hostCurrentlyResumed) {
+            return false;
+        }
+        if (resurfaceCountThisWake >= MAX_COVERED_RESURFACE_PER_WAKE) {
+            return false;
+        }
+        return elapsedSinceLastResurfaceMs < 0L
+                || elapsedSinceLastResurfaceMs >= MIN_COVERED_RESURFACE_COOLDOWN_MS;
+    }
+
     /**
      * Formats the compact one-line label rendered inside the bottom swipe-up handle pill when
      * {@link WakePresentation#SWIPE_UP_HANDLE} (or manual collapse) is active.
