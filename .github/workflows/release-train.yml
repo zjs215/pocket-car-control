@@ -367,12 +367,12 @@ jobs:
           set -euo pipefail
           MERGED="false"
           LAST_ERR=""
-          for attempt in 1 2 3 4; do
+          for attempt in 1 2 3 4 5 6; do
             STATE_JSON="$(gh pr view "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --json state,mergeable,mergeStateStatus || echo '{}')"
             PR_STATE="$(printf '%s' "${STATE_JSON}" | jq -r '.state // "UNKNOWN"')"
             MERGEABLE="$(printf '%s' "${STATE_JSON}" | jq -r '.mergeable // "UNKNOWN"')"
             MERGE_STATUS="$(printf '%s' "${STATE_JSON}" | jq -r '.mergeStateStatus // "UNKNOWN"')"
-            echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S UTC+8')] [merge attempt ${attempt}/4] PR #${PR_NUM} (head=${HEAD_SHA:0:8}): state=${PR_STATE}, mergeable=${MERGEABLE}, mergeStateStatus=${MERGE_STATUS}, token_source=${TOKEN_SOURCE}"
+            echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S UTC+8')] [merge attempt ${attempt}/6] PR #${PR_NUM} (head=${HEAD_SHA:0:8}): state=${PR_STATE}, mergeable=${MERGEABLE}, mergeStateStatus=${MERGE_STATUS}, token_source=${TOKEN_SOURCE}"
             if [[ "${PR_STATE}" == "MERGED" ]]; then
               MERGED="true"
               break
@@ -384,8 +384,8 @@ jobs:
               break
             else
               LAST_ERR="$(printf '%s' "${OUT}" | sed -E 's/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/[REDACTED_TOKEN]/g')"
-              echo "::warning::[attempt ${attempt}/4] gh pr merge 暂未成功：${LAST_ERR}"
-              if [[ "${attempt}" -lt 4 ]]; then
+              echo "::warning::[attempt ${attempt}/6] gh pr merge 暂未成功：${LAST_ERR}"
+              if [[ "${attempt}" -lt 6 ]]; then
                 sleep 5
               fi
             fi

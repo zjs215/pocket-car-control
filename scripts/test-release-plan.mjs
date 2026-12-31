@@ -800,3 +800,194 @@ test('release-train.yml protects every post-preflight job if-condition with !can
     );
   }
 });
+
+test('evaluateReleasePrChecks and decideReleasePrCiAction wait for all duplicate-named build check-runs across distinct suites while allowing same-suite reruns (PR #667/#684/#710)', async () => {
+  const sha = '48f185ee6478f823dba0c577c45e0522c8f4677a';
+
+  // Exact Run 52925482176 / PR #710 at 07:44:04Z:
+  // build.yml completed/success in 24s, while build-vivo-watch.yml ('build' in distinct check_suite) is still in_progress.
+  const duplicateOneDoneOneRunning = [
+    {
+      id: 163855667666,
+      name: 'build',
+      status: 'completed',
+      conclusion: 'success',
+      check_suite: { id: 143149564568 },
+      app: { slug: 'github-actions' },
+      html_url: 'https://github.com/zjs215/pocket-car-control/actions/runs/52925546758/job/163855667666',
+    },
+    {
+      id: 163855667655,
+      name: 'Stacked dry-run merge check',
+      status: 'completed',
+      conclusion: 'success',
+      check_suite: { id: 143149564849 },
+      app: { slug: 'github-actions' },
+    },
+    {
+      id: 163855639387,
+      name: 'build',
+      status: 'in_progress',
+      conclusion: null,
+      check_suite: { id: 143149541534 },
+      app: { slug: 'github-actions' },
+      html_url: 'https://github.com/zjs215/pocket-car-control/actions/runs/52925538343/job/163855639387',
+    },
+  ];
+
+  const decisionWhileSecondActive = decideReleasePrCiAction({
+    workflowRuns: [{ id: 52925546758, head_sha: sha, status: 'completed', conclusion: 'success' }],
+    checkRuns: duplicateOneDoneOneRunning,
+    headSha: sha,
+  });
+  assert.equal(decisionWhileSecondActive.action, 'none');
+  assert.match(decisionWhileSecondActive.reason, /^required_check_active:build\(in_progress\)$/);
+
+  const evalWhileSecondActive = evaluateReleasePrChecks({
+    checkRuns: duplicateOneDoneOneRunning,
+  });
+  assert.equal(evalWhileSecondActive.state, 'pending');
+  assert.match(evalWhileSecondActive.summaryLine, /build=in_progress\(1\/2\)/);
+
+  // If the second suite's 'build' fails, it must fail rather than being masked by the first suite's success.
+  const duplicateOneDoneOneFailed = [
+    duplicateOneDoneOneRunning[0],
+    {
+      ...duplicateOneDoneOneRunning[2],
+      status: 'completed',
+      conclusion: 'failure',
+    },
+  ];
+  const evalSecondFailed = evaluateReleasePrChecks({
+    checkRuns: duplicateOneDoneOneFailed,
+  });
+  assert.equal(evalSecondFailed.state, 'failed');
+  assert.match(evalSecondFailed.failureReason, /completed\/failure/);
+
+  // Once both distinct check-suites complete with success, state transitions to passed.
+  const duplicateBothPassed = [
+    duplicateOneDoneOneRunning[0],
+    {
+      ...duplicateOneDoneOneRunning[2],
+      status: 'completed',
+      conclusion: 'success',
+    },
+  ];
+  const evalBothPassed = evaluateReleasePrChecks({
+    checkRuns: duplicateBothPassed,
+  });
+  assert.equal(evalBothPassed.state, 'passed');
+  assert.match(evalBothPassed.summaryLine, /build=completed\/success\(2\/2\)/);
+
+  // In-place rerun within the SAME check_suite.id supersedes an earlier failure in that suite.
+  const sameSuiteRerun = evaluateReleasePrChecks({
+    checkRuns: [
+      {
+        id: 100,
+        name: 'build',
+        status: 'completed',
+        conclusion: 'failure',
+        check_suite: { id: 999001 },
+        app: { slug: 'github-actions' },
+      },
+      {
+        id: 200,
+        name: 'build',
+        status: 'completed',
+        conclusion: 'success',
+        check_suite: { id: 999001 },
+        app: { slug: 'github-actions' },
+      },
+    ],
+  });
+  assert.equal(sameSuiteRerun.state, 'passed');
+
+  // End-to-end orchestrateReleasePrChecks waits through poll #1 (1/2 completed) until poll #2 (2/2 completed).
+  let fakeNow = Date.UTC(2026, 11, 31, 7, 43, 14);
+  let polls = 0;
+  const orch = await orchestrateReleasePrChecks({
+    repo: 'zjs215/pocket-car-control',
+    prNumber: 710,
+    prUrl: 'https://github.com/zjs215/pocket-car-control/pull/710',
+    branch: 'release/v1.1.7',
+    headSha: sha,
+    tokenSource: 'RELEASE_TRAIN_TOKEN',
+    io: {
+      now: () => fakeNow,
+      sleep: async (ms) => { fakeNow += ms; },
+      log: () => {},
+      writeSummary: () => {},
+      dispatchWorkflow: async () => {
+        throw new Error('should not dispatch extra workflow when native checks are running');
+      },
+      listWorkflowRuns: async () => [{
+        id: 52925546758,
+        event: 'pull_request',
+        head_sha: sha,
+        status: 'completed',
+        conclusion: 'success',
+      }],
+      listCheckRuns: async () => {
+        polls += 1;
+        return polls < 3 ? duplicateOneDoneOneRunning : duplicateBothPassed;
+      },
+    },
+  });
+  assert.equal(orch.ok, true);
+  assert.ok(orch.pollCount >= 3);
+});
+
+test('build.yml is the sole workflow emitting required check-run context name "build" across .github/workflows', () => {
+  const wfDir = path.join(REPO_ROOT, '.github/workflows');
+  const wfFiles = fs.readdirSync(wfDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml')).sort();
+  const buildContextEmitters = [];
+
+  for (const wfFile of wfFiles) {
+    const lines = fs.readFileSync(path.join(wfDir, wfFile), 'utf8').replace(/\r\n/g, '\n').split('\n');
+    let inJobs = false;
+    let currentJobId = null;
+    let currentJobDisplayName = null;
+
+    const flushJob = () => {
+      if (!currentJobId) return;
+      const effectiveName = (currentJobDisplayName ?? currentJobId).trim();
+      if (effectiveName === 'build') {
+        buildContextEmitters.push(`${wfFile}#${currentJobId}`);
+      }
+      currentJobId = null;
+      currentJobDisplayName = null;
+    };
+
+    for (const line of lines) {
+      if (/^jobs:\s*$/.test(line)) {
+        inJobs = true;
+        continue;
+      }
+      if (!inJobs) continue;
+      if (/^\S/.test(line) && !/^#/.test(line)) {
+        flushJob();
+        inJobs = false;
+        continue;
+      }
+      const jobMatch = line.match(/^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$/);
+      if (jobMatch) {
+        flushJob();
+        currentJobId = jobMatch[1];
+        continue;
+      }
+      if (currentJobId && currentJobDisplayName === null) {
+        const nameMatch = line.match(/^    name:\s*(.+?)\s*$/);
+        if (nameMatch) {
+          currentJobDisplayName = nameMatch[1].replace(/^['"]|['"]$/g, '');
+        }
+      }
+    }
+    flushJob();
+  }
+
+  assert.deepEqual(
+    buildContextEmitters,
+    ['build.yml#build'],
+    `Only build.yml#build may emit required status check context 'build'; found: ${buildContextEmitters.join(', ')}`,
+  );
+});
