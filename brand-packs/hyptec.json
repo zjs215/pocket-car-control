@@ -1,0 +1,141 @@
+{
+  "schema": 2,
+  "id": "HYPTEC",
+  "name": "广汽昊铂",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "1.9.4",
+  "packageName": "com.aion.hyperapp",
+  "provider": "com.ds.widget.widget.VehicleLargeWidget",
+  "officialVersion": 120,
+  "certificate": "977f4e0165317f06e0dec25404a40c9b71ef7c55e1855b8c94d5bdae23928743",
+  "layout": "widget_4x4",
+  "icon": {
+    "path": "hyptec/v1/icon.webp",
+    "sha256": "0610d9d00947c0cc9fb31147a6dae029ab87ab142e83532d54c258822072b9c4"
+  },
+  "changeNotes": "新增广汽昊铂 1.9.4 4x4/4x2 桌面车控小组件（VehicleLargeWidget，后台静默直控）试装适配：支持综合续航、纯电/增程油电百分比与进度条、实车图及刷新时间回读（剔除街道地址防隐私外露），支持车锁、空调、后备箱、车窗与寻车五项核心车控。",
+  "fields": {
+    "vehicleName": "tv_logo",
+    "vehicleImage": "ic_car",
+    "login": "fr_login",
+    "total": "tv_range",
+    "totalUnit": "tv_km",
+    "battery": [
+      "tv_single_percent",
+      "tv_charge_percent"
+    ],
+    "electricBars": [
+      "progressSingleBarCharge",
+      "progressSingleBarChargeYellow",
+      "progressSingleBarChargeRed",
+      "progressCharge",
+      "progressChargeYellow",
+      "progressChargeRed"
+    ],
+    "fuelPercent": "tv_oil_percent",
+    "fuelBars": [
+      "progressSingleBarOil",
+      "progressSingleBarOilYellow",
+      "progressSingleBarOilRed",
+      "progressBarOil",
+      "progressBarOilYellow",
+      "progressBarOilRed"
+    ],
+    "charge": "tv_toast_text",
+    "motion": "tv_small_single_status",
+    "time": "tv_refresh_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": false,
+    "vehicleContainer": "ll_content",
+    "alternateLayout": [
+      "widget_4x2"
+    ],
+    "settings": "ic_setting",
+    "refresh": [
+      "ll_refresh",
+      "ic_refresh",
+      "tv_refresh_time"
+    ],
+    "loading": [
+      "progress_refresh"
+    ],
+    "iconPrefix": "ic_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "btn_wrapper_1",
+        "icon": "icon_1",
+        "progress": "loading1"
+      },
+      {
+        "container": "btn_wrapper_2",
+        "icon": "icon_2",
+        "progress": "loading2"
+      },
+      {
+        "container": "btn_wrapper_3",
+        "icon": "icon_3",
+        "progress": "loading3"
+      },
+      {
+        "container": "btn_wrapper_4",
+        "icon": "icon_4",
+        "progress": "loading4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_select"
+        ],
+        "lock": [
+          "lock_off"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "fan_select"
+        ],
+        "close": [
+          "fan_off"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "trunk_select"
+        ],
+        "close": [
+          "trunk_off"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "tap": [
+          "window_select",
+          "window_off"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find_car",
+          "horn_select",
+          "horn_off",
+          "light_select",
+          "light_off"
+        ]
+      }
+    ]
+  }
+}
