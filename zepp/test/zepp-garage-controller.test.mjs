@@ -871,12 +871,26 @@ test('Zepp left-swipe opens pre-focused vehicle picker on multi-car fleets, jump
   ctrl.onDestroy()
 })
 
-test('pages/index.js uses pure-text single-screen rendering with zero widget.IMG or image assets', () => {
+test('pages/index.js renders local bundled Zepp OS vector icons with auto_scale and zero remote/car-photo dependencies', () => {
   const indexSource = fs.readFileSync(path.join(__dirname, '..', 'pages', 'index.js'), 'utf8')
-  assert.equal(indexSource.includes('widget.IMG'), false, 'watch UI must not render widget.IMG')
-  assert.equal(/\.png\b/i.test(indexSource), false, 'watch UI must not reference .png icon/car assets')
-  assert.equal(indexSource.includes('renderStatusEchoBox'), true, 'watch UI should echo status as text')
-  assert.equal(indexSource.includes('renderControlTextButtons'), true, 'watch UI should render text action buttons')
+  assert.equal(indexSource.includes('widget.IMG'), true, 'watch UI should render local bundled action & navigation icons')
+  assert.equal(/https?:\/\/|data:image|car[_-]?image|vehicle[_-]?photo/i.test(indexSource), false, 'watch UI must not depend on remote or dynamic car images')
+
+  const imgBlocks = indexSource.split('createWidget(widget.IMG,').slice(1)
+  assert.ok(imgBlocks.length >= 6, 'expected widget.IMG usage across header, hero refresh, Bento tiles, dock, confirm, and subpage back')
+  for (const block of imgBlocks) {
+    const propsSlice = block.slice(0, block.indexOf('})'))
+    assert.match(propsSlice, /auto_scale:\s*true/, 'every Zepp OS v2+ widget.IMG must enable auto_scale: true across target resolutions')
+  }
+
+  for (const target of ['round', 'square']) {
+    for (const variantDir of ['icons', 'day-icons']) {
+      for (const requiredIcon of ['settings.png', 'refresh.png', 'back.png', 'lock.png', 'lock-open.png', 'trunk.png', 'climate.png', 'find.png']) {
+        const fullPath = path.join(__dirname, '..', 'assets', target, variantDir, requiredIcon)
+        assert.equal(fs.existsSync(fullPath), true, `missing bundled Zepp icon: ${fullPath}`)
+      }
+    }
+  }
 })
 
 test('Zepp controller locks single-screen pure-text mode even when phone sends twoPage bandDisplay', async () => {
