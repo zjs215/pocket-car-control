@@ -1825,8 +1825,18 @@ final class FeedbackDiagnosticProbes {
                         missingPerms);
             }
         }
-        return app.diagnosticProbes.bleRssiRing().formatSection(
+        String baseSection = app.diagnosticProbes.bleRssiRing().formatSection(
                 header, app.diagnosticProbes.bleLifecycleRing(), nowMs);
+        String shizukuStack = ShizukuBleBlackboxCollector.collectIfRequested();
+        if (shizukuStack == null || shizukuStack.isEmpty()) {
+            return baseSection;
+        }
+        if (baseSection == null || baseSection.isEmpty()) {
+            return shizukuStack;
+        }
+        return baseSection.endsWith("\n")
+                ? (baseSection + shizukuStack)
+                : (baseSection + "\n" + shizukuStack);
     }
 
     private static boolean checkPerm(Context context, String perm) {
