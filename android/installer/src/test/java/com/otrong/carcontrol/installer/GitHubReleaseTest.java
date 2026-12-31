@@ -24,6 +24,15 @@ public class GitHubReleaseTest {
             "https://github.com/zjs215/pocket-car-control/releases/download/v0.3.2/";
 
     @Test
+    public void formatsNestedReleaseNotesAndPreservesTheDisplayLimit() {
+        String markdown = "# 更新\r\n- 一级\r\n  * [二级](https://example.com)\n\n\n`尾行`";
+        assertEquals("更新\n• 一级\n• 二级\n\n尾行", GitHubRelease.formatNotes(markdown));
+        String exact = "a".repeat(4000);
+        assertEquals(exact, GitHubRelease.formatNotes(exact));
+        assertEquals("a".repeat(3999) + "…", GitHubRelease.formatNotes(exact + "b"));
+    }
+
+    @Test
     public void acceptsReleaseMetadataWithThePreRenameLink() throws Exception {
         String name = InstallTarget.PHONE.asset;
         JSONObject item = asset(name).put("browser_download_url",
