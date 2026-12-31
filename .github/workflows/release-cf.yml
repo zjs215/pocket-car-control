@@ -46,6 +46,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          WEBSITE_REPO_TOKEN: ${{ secrets.WEBSITE_REPO_TOKEN }}
           FULL_ARCHIVE: ${{ inputs.full_archive }}
           PREVIEW_ACTIVE: ${{ inputs.preview_active }}
           WITHDRAW_CHANNELS: ${{ inputs.withdraw_channels }}
@@ -227,6 +228,70 @@ jobs:
             }
           }
 
+          # Stage offline parking OCR pack (car.otrong.com/ocr/latest.json + .ocrpack) so primary mirror
+          # serves OCR directly from Cloudflare Pages instead of returning SPA HTML and falling back to ESA.
+          $ocrStageDir = 'artifacts/ocr'
+          New-Item -ItemType Directory -Force -Path $ocrStageDir | Out-Null
+          $ocrReleaseCandidates = @($allReleases | Where-Object {
+            !$_.draft -and $_.tag_name -match '^ocr-v\d{1,6}\.\d{1,6}\.\d{1,6}$'
+          } | Sort-Object { [version]($_.tag_name.Substring('ocr-v'.Length)) } -Descending)
+          $ocrStaged = $false
+          foreach ($oRel in $ocrReleaseCandidates) {
+            if (('latest.json' -in @($oRel.assets.name)) -and (@($oRel.assets.name | Where-Object { $_ -like '*.ocrpack' }).Count -gt 0)) {
+              gh release download $oRel.tag_name --repo $repo --dir $ocrStageDir --pattern 'latest.json' --pattern '*.ocrpack'
+              if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $ocrStageDir 'latest.json') -PathType Leaf)) {
+                $ocrStaged = $true
+                break
+              }
+            }
+          }
+          if (!$ocrStaged -and ![string]::IsNullOrWhiteSpace($env:WEBSITE_REPO_TOKEN)) {
+            $webTmp = 'artifacts/website-ocr-sparse'
+            git clone --depth 1 --filter=blob:none --sparse "https://x-access-token:$($env:WEBSITE_REPO_TOKEN)@github.com/zjs215/pocket-car-control-website.git" $webTmp
+            if ($LASTEXITCODE -eq 0) {
+              git -C $webTmp sparse-checkout set public/ocr
+              if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath "$webTmp/public/ocr/latest.json" -PathType Leaf)) {
+                Copy-Item -Path "$webTmp/public/ocr/*" -Destination $ocrStageDir -Recurse -Force
+                $ocrStaged = $true
+              }
+              Remove-Item -LiteralPath $webTmp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          if (!$ocrStaged) {
+            foreach ($manifestOrigin in @('https://car.otrong.com/ocr/latest.json', 'https://origin.otrong.com/ocr/latest.json', 'https://otrong.com/ocr/latest.json')) {
+              try {
+                $resp = Invoke-WebRequest -Uri $manifestOrigin -UseBasicParsing -TimeoutSec 20
+                if ($resp.StatusCode -eq 200 -and ($resp.Headers['Content-Type'] -notmatch 'text/html')) {
+                  $manifestObj = $resp.Content | ConvertFrom-Json
+                  if ([int]$manifestObj.schema -eq 1) {
+                    [IO.File]::WriteAllText((Join-Path $ocrStageDir 'latest.json'), $resp.Content, (New-Object Text.UTF8Encoding($false)))
+                    $pkgs = if ($null -ne $manifestObj.packages) { @($manifestObj.packages) } else { @($manifestObj) }
+                    foreach ($p in $pkgs) {
+                      $relOcr = "v$($p.version)/parking-ocr-$($p.abi).ocrpack"
+                      $destDir = Join-Path $ocrStageDir "v$($p.version)"
+                      New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+                      $destFile = Join-Path $destDir "parking-ocr-$($p.abi).ocrpack"
+                      $downloadedPack = $false
+                      foreach ($packBase in @('https://car.otrong.com/ocr', 'https://origin.otrong.com/ocr', 'https://otrong.com/ocr')) {
+                        try {
+                          Invoke-WebRequest -Uri "$packBase/$relOcr" -OutFile $destFile -UseBasicParsing -TimeoutSec 120
+                          if ((Test-Path -LiteralPath $destFile -PathType Leaf) -and
+                              ((Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash.ToLowerInvariant() -eq ([string]$p.sha256).ToLowerInvariant())) {
+                            $downloadedPack = $true
+                            break
+                          }
+                        } catch {}
+                      }
+                      if (!$downloadedPack) { throw "Failed to download verified OCR pack $relOcr" }
+                    }
+                    $ocrStaged = $true
+                    break
+                  }
+                }
+              } catch {}
+            }
+          }
+
           $publishParams = @{
             CompanionTag = $companionTag
             InstallerTag = $installerTag
@@ -234,6 +299,8 @@ jobs:
             PreviewTags = $previewTags
             InstallerPreviewTag = [string]$activePreview.installerTag
             PreviewActive = ($env:PREVIEW_ACTIVE -ne 'false')
+            OcrSourceDir = $ocrStageDir
+            RequireOcr = $true
           }
           if ($vivoTag) { $publishParams.VivoTag = $vivoTag }
           if ($zeppTag) { $publishParams.ZeppTag = $zeppTag }
@@ -249,6 +316,7 @@ jobs:
             artifacts/cf-pages/installer/latest.json
             artifacts/cf-pages/vivo/latest.json
             artifacts/cf-pages/zepp/latest.json
+            artifacts/cf-pages/ocr/latest.json
       - name: Deploy mirror to Cloudflare Pages
         shell: pwsh
         env:
@@ -326,6 +394,10 @@ jobs:
           $releaseCfg = Get-Content -LiteralPath './companion/brand-packs/release-app-links.json' -Raw -Encoding UTF8 | ConvertFrom-Json
           $fps = @($releaseCfg.sha256CertFingerprints | ForEach-Object { [string]$_ })
           & './companion/scripts/build-brand-center.ps1' -Mode release -WebsiteRoot './website' -CertificateSha256 $fps
+          if (Test-Path -LiteralPath './mirror-manifests/ocr/latest.json' -PathType Leaf) {
+            New-Item -ItemType Directory -Force -Path './website/public/ocr' | Out-Null
+            Copy-Item -LiteralPath './mirror-manifests/ocr/latest.json' -Destination './website/public/ocr/latest.json' -Force
+          }
           Push-Location './website'
           try {
             node ./scripts/sync-releases.mjs --mirror-dir ../mirror-manifests
@@ -353,7 +425,7 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/site/known-releases.json public/brands public/.well-known/assetlinks.json
+          git add src/site/known-releases.json public/brands public/ocr/latest.json public/.well-known/assetlinks.json
           if git diff --cached --quiet; then
             echo "No staged changes to commit."
             exit 0

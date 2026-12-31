@@ -54,9 +54,9 @@ import javax.net.ssl.SSLException;
  *       wear platform), {@code P0/P1/P2} severity tiers, {@code id + rev} read/dismiss tracking,
  *       first-install historical {@code P1/P2} auto-read, 24h urgent popup cooldown, and strict
  *       {@code actionUrl} domain/route whitelisting;</li>
- *   <li>Fetches opportunistically only in foreground ({@code 30m} interval with {@code ETag},
- *       shortened to {@code 5m} while local manifest is {@code seq=0} empty and {@code 1m} after
- *       sync error), with zero background alarms, services, or notification-bar push.</li>
+ *   <li>Fetches opportunistically only in foreground ({@code >= 2h} interval with {@code ETag} 304,
+ *       with {@code 10m} backoff after sync error and immediate on-demand refresh when opening the
+ *       notice panel while empty or expired), with zero background alarms, services, or push.</li>
  * </ul>
  */
 final class OfficialNoticeCenter {
@@ -66,9 +66,9 @@ final class OfficialNoticeCenter {
     static final int MAX_MANIFEST_BYTES = 64 * 1024;
     static final int MAX_NOTICES = 32;
     static final long MAX_NOTICE_DURATION_MS = 90L * 24L * 60L * 60L * 1000L;
-    static final long FOREGROUND_FETCH_INTERVAL_MS = 30L * 60L * 1000L;
-    static final long EMPTY_MANIFEST_FETCH_INTERVAL_MS = 5L * 60L * 1000L;
-    static final long FAILURE_RETRY_INTERVAL_MS = 60L * 1000L;
+    static final long FOREGROUND_FETCH_INTERVAL_MS = 2L * 60L * 60L * 1000L;
+    static final long EMPTY_MANIFEST_FETCH_INTERVAL_MS = 2L * 60L * 60L * 1000L;
+    static final long FAILURE_RETRY_INTERVAL_MS = 10L * 60L * 1000L;
     static final long URGENT_POPUP_COOLDOWN_MS = 24L * 60L * 60L * 1000L;
 
     static final String PRIMARY_MANIFEST_URL = "https://otrong.com/notices/active.json";

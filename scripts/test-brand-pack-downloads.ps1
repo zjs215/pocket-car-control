@@ -68,10 +68,42 @@ try {
     [IO.File]::WriteAllLines((Join-Path $mockPreviewDir 'SHA256SUMS.txt'), @("$previewHash  pocket-car-control.apk"), [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $mockPreviewDir 'PREVIEW-META.json'), '{"versionCode":999,"previewBadge":"RC1","minInstallerCode":103,"knownRisks":"preview-isolation-test"}', [Text.Encoding]::UTF8)
 
-    & "$PSScriptRoot/publish-cf-pages.ps1" -CompanionTag $tag -InstallerTag $installerTag -VivoTag $mockVivoTag -PreviewTags @($mockPreviewTag) -OutputDir $output
+    $mockOcrDir = Join-Path $root 'artifacts/mock-ocr-source'
+    New-Item -ItemType Directory -Force -Path (Join-Path $mockOcrDir 'v1.0.0') | Out-Null
+    $mockOcrPackPath = Join-Path $mockOcrDir 'v1.0.0/parking-ocr-arm64-v8a.ocrpack'
+    # Valid ZIP local file header PK\x03\x04 + payload
+    $zipBytes = [byte[]]@(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x6F, 0x63, 0x72)
+    [IO.File]::WriteAllBytes($mockOcrPackPath, $zipBytes)
+    $mockOcrSha = (Get-FileHash -LiteralPath $mockOcrPackPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $mockOcrManifest = @{
+        schema = 1
+        engineId = 'rapidocr-ncnn-zh'
+        version = '1.0.0'
+        minPhoneVersionCode = 242
+        abi = 'arm64-v8a'
+        size = $zipBytes.Length
+        sha256 = $mockOcrSha
+        downloadUrl = 'https://otrong.com/ocr/v1.0.0/parking-ocr-arm64-v8a.ocrpack'
+        entryClass = 'com.otrong.carcontrol.ocr.OcrPackEntry'
+    } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText((Join-Path $mockOcrDir 'latest.json'), $mockOcrManifest, (New-Object System.Text.UTF8Encoding($false)))
+
+    & "$PSScriptRoot/publish-cf-pages.ps1" -CompanionTag $tag -InstallerTag $installerTag -VivoTag $mockVivoTag -PreviewTags @($mockPreviewTag) -OcrSourceDir $mockOcrDir -RequireOcr -OutputDir $output
 } finally {
     Remove-Item -LiteralPath $mockVivoDir -Recurse -Force -ErrorAction SilentlyContinue
     if ($mockPreviewDir) { Remove-Item -LiteralPath $mockPreviewDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($mockOcrDir) { Remove-Item -LiteralPath $mockOcrDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+$ocrOutManifest = Get-Content -LiteralPath "$output/ocr/latest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($ocrOutManifest.downloadUrl -ne 'https://car.otrong.com/ocr/v1.0.0/parking-ocr-arm64-v8a.ocrpack') {
+    throw "Expected ocr/latest.json downloadUrl to point to car.otrong.com, got $($ocrOutManifest.downloadUrl)"
+}
+if (!(Test-Path -LiteralPath "$output/ocr/v1.0.0/parking-ocr-arm64-v8a.ocrpack" -PathType Leaf)) {
+    throw 'Expected ocr/v1.0.0/parking-ocr-arm64-v8a.ocrpack in Cloudflare Pages mirror output.'
+}
+$cfHeadersOut = Get-Content -LiteralPath "$output/_headers" -Raw -Encoding UTF8
+if (!$cfHeadersOut.Contains('/ocr/latest.json') -or !$cfHeadersOut.Contains('/ocr/v:version/*.ocrpack')) {
+    throw 'Expected /ocr/latest.json and /ocr/v:version/*.ocrpack rules in mirror _headers.'
 }
 $previewManifest = Get-Content -LiteralPath "$output/updates/preview.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 if (!$previewManifest.active -or @($previewManifest.releases).Count -ne 1 -or $previewManifest.releases[0].tag_name -ne 'phone-v9.9.9-rc.1' -or $previewManifest.releases[0].version_code -ne 999) {
