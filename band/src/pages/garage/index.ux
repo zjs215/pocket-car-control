@@ -18,11 +18,11 @@
       <div class="{{ ui.homeScreen }}">
         <stack class="{{ (layoutProfile === 'capsule' ? 'sb-range-stack sb-range-stack-capsule' : 'sb-range-stack') + themePanelClass }}">
           <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + ' range-sb-clear' }}" @click="toggleRange">
-          <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
+          <div class="{{ ui.rangeHeader + (isLongMotion ? (layoutProfile === 'capsule' ? ' range-header-capsule-long' : ' range-header-long') : '') }}">
+            <text class="{{ ui.model + (hasDisplayMotion ? (isLongMotion ? (layoutProfile === 'capsule' ? ' model-capsule-motion-long' : layoutProfile === 'circle' ? ' model-circle-motion-long' : ' model-motion-long') : '') : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="vehicle-motion-tag" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-              <text class="{{ ui.motion + themeMuted }}">{{ motion }}</text>
+              <text class="{{ ui.motion + (isLongMotion ? (layoutProfile === 'capsule' ? ' motion-capsule-long' : layoutProfile === 'circle' ? ' motion-circle-long' : ' motion-long') : '') + themeMuted }}">{{ motionDisplay }}</text>
             </div>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
@@ -123,11 +123,11 @@
         <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? ' round-dial-with-car' : ' round-dial-no-car') + (outerRing.enabled ? ' round-dial-ring-inset' : '') }}" @click="onBackdropAbsorb">
         <text class="{{ 'round-name' + (hasRealCarImage ? ' round-name-with-car' : ' round-name-no-car') + dialRoundNameScale }}" if="{{ !!vehicleTitleDisplay }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-        <div class="{{ 'round-summary' + (hasRealCarImage ? ' round-summary-with-car' : ' round-summary-no-car') }}">
-          <text class="{{ 'round-total' + (hasRealCarImage ? ' round-total-with-car' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-          <div class="round-motion-group" if="{{ hasDisplayMotion }}">
+        <div class="{{ 'round-summary' + (hasRealCarImage ? ' round-summary-with-car' : ' round-summary-no-car') + (isLongMotion ? ' round-summary-wide' : '') }}">
+          <text class="{{ 'round-total' + (hasRealCarImage ? ' round-total-with-car' : ' round-total-no-car') + (isLongMotion ? ' round-total-compact' : '') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+          <div class="{{ 'round-motion-group' + (isLongMotion ? ' round-motion-group-compact' : '') }}" if="{{ hasDisplayMotion }}">
             <div class="vehicle-motion-dot" style="background-color: {{ photoMotionDotColor }}"></div>
-            <text class="round-motion">{{ motion }}</text>
+            <text class="{{ 'round-motion' + (isLongMotion ? ' round-motion-long' : '') }}">{{ motionDisplay }}</text>
           </div>
         </div>
         <div class="{{ 'round-energy' + (hasRealCarImage ? ' round-energy-with-car' : ' round-energy-no-car') }}" if="{{ rangeBreakdown.length }}">
@@ -193,20 +193,20 @@
             <text class="{{ 'square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
           </div>
         </div>
-        <div class="square-header-tools">
-          <div class="square-settings" if="{{ showSettings }}" @click="openSettings">
+        <div class="{{ 'square-header-tools' + (isLongMotion ? ' square-header-tools-wide' : '') }}">
+          <div class="{{ 'square-settings' + (isLongMotion ? ' square-settings-compact' : '') }}" if="{{ showSettings }}" @click="openSettings">
             <div class="{{ 'square-utility square-settings-face' + (themeDay ? ' square-settings-face-day' : '') }}">
               <image class="square-icon square-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
             </div>
           </div>
-          <div class="square-states">
+          <div class="{{ 'square-states' + (isLongMotion ? ' square-states-wide' : '') }}">
             <div class="square-state">
               <div class="{{ 'square-dot' + (modeLabel === '已连接' || modeLabel === '演示' ? ' square-dot-online' : '') }}"></div>
               <text class="{{ 'square-state-text' + themeInk }}">{{ modeLabel }}</text>
             </div>
-            <div class="square-state" if="{{ motion && motion !== '等待车况' }}">
+            <div class="{{ 'square-state' + (isLongMotion ? ' square-state-motion-long' : '') }}" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-              <text class="{{ 'square-state-text' + themeInk }}">{{ motion }}</text>
+              <text class="{{ 'square-state-text' + (isLongMotion ? ' square-state-text-long' : '') + themeInk }}">{{ motionDisplay }}</text>
             </div>
           </div>
         </div>
@@ -414,9 +414,9 @@
           </div>
           <image class="{{ watchHomeUi.car + (outerRing.enabled ? (rangeBreakdown.length ? ' watch-car-ring' : ' watch-car-ring-nobars') : ((layoutProfile === 'circle' || layoutProfile === 'square') && !squareBandDial.perimeterEnabled && !rangeBreakdown.length ? ' watch-car-circle-nobars' : '')) }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ 'watch-home-footer' + (outerRing.enabled ? ' watch-home-footer-ring' : (squareBandDial.crownBottomShow || squareBandDial.isPerimeterRing ? ' watch-home-footer-sb-arc' : '')) }}">
-            <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
+            <div class="{{ 'watch-motion-group' + (isWrapMotion ? ' watch-motion-group-wrap' : (isLongMotion ? ' watch-motion-group-long' : '')) }}" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ photoMotionDotColor }}"></div>
-              <text class="watch-motion">{{ motion }}</text>
+              <text class="{{ 'watch-motion' + (isWrapMotion ? ' watch-motion-wrap' : (isLongMotion ? ' watch-motion-long' : '')) }}">{{ motionDisplay }}</text>
             </div>
             <div class="sb-watch-bottom-badge-row" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgeBottomText }}">
               <div class="sb-watch-bottom-badge-pill">
@@ -951,6 +951,17 @@ export default createGaragePage({ lite: false })
 
   .motion-circle {
   font-size: 12px;
+}
+
+  .model-circle-motion-long {
+  width: 92px;
+}
+
+  .motion-circle-long {
+  max-width: 114px;
+  font-size: 11px;
+  line-height: 13px;
+  lines: 2;
 }
 
   .vehicle-image-circle {
@@ -1512,11 +1523,20 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-motion-group {
-  width: 176px;
+  width: 244px;
   height: 22px;
   margin-bottom: 2px;
   align-items: center;
   justify-content: center;
+}
+
+  .watch-motion-group-long {
+  width: 252px;
+}
+
+  .watch-motion-group-wrap {
+  width: 252px;
+  height: 34px;
 }
 
   .watch-mileage-page-tall {
@@ -1952,6 +1972,33 @@ export default createGaragePage({ lite: false })
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
+}
+
+  .square-header-tools-wide {
+  width: 132px;
+  align-items: flex-end;
+}
+
+  .square-settings-compact {
+  height: 46px;
+}
+
+  .square-states-wide {
+  width: 128px;
+  height: 44px;
+  align-items: flex-end;
+}
+
+  .square-state-motion-long {
+  height: 25px;
+}
+
+  .square-state-text-long {
+  max-width: 118px;
+  font-size: 11px;
+  line-height: 12px;
+  text-align: right;
+  lines: 2;
 }
 
   .square-dot {
@@ -2464,6 +2511,27 @@ export default createGaragePage({ lite: false })
   .round-motion {
   max-width: 86px;
   font-size: 12px;
+}
+
+  .round-summary-wide {
+  width: 256px;
+  height: 28px;
+}
+
+  .round-total-compact {
+  font-size: 17px;
+}
+
+  .round-motion-group-compact {
+  margin-left: 6px;
+}
+
+  .round-motion-long {
+  max-width: 148px;
+  font-size: 11px;
+  line-height: 13px;
+  text-align: left;
+  lines: 2;
 }
 
   .round-energy {

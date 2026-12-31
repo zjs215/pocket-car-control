@@ -4525,3 +4525,106 @@ test('Deepal EREV without fuelPercent renders estimated 28% blue fuel progress b
   assert.equal(link.page.electricBarPercent, 1)
   assert.equal(link.page.fuelBarPercent, 1)
 })
+
+test('FB-261231-PWQ6: Vela Standard compacts long charging status across round, square, rect, capsule, single-page, and two-page shells without truncating remaining time', () => {
+  const longCharging = '正在充电 · 预计剩余 1 小时 25 分钟充满'
+  const expectedCompact = '充电 · 剩1小时25分'
+
+  // 1) Round single-screen (circleSingleShell)
+  const roundSingle = start(roundSingleFixture())
+  roundSingle.hello({ brand: 'DEEPAL', brandName: '深蓝汽车', features: ['confirm', 'cancel', 'refresh'] })
+  roundSingle.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    vehicle: { totalKm: 385, electricPercent: 62, motion: longCharging, updatedAt: 1767150000000, updatedLabel: '13:26' }
+  })
+  assert.equal(roundSingle.page.motion, longCharging)
+  assert.equal(roundSingle.page.motionDisplay, expectedCompact)
+  assert.equal(roundSingle.page.isLongMotion, true)
+  assert.equal(roundSingle.page.motionDotColor, '#c7a7ff')
+  const roundSingleNodes = walk([roundSingle.page.template(roundSingle.page)])
+  const roundMotionNode = roundSingleNodes.find(n => n.classes && n.classes.includes('round-motion'))
+  assert.ok(roundMotionNode, 'round-motion node must render')
+  assert.equal(roundMotionNode.text, expectedCompact)
+  assert.equal(roundMotionNode.classes.includes('round-motion-long'), true)
+
+  // 2) Round two-page (watchSwiper)
+  const roundTwo = start({
+    native: {
+      '@app-module/system.device': {
+        getInfo({ success }) {
+          success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' })
+        }
+      }
+    }
+  })
+  roundTwo.hello({ brand: 'DEEPAL', brandName: '深蓝汽车', features: ['confirm', 'cancel', 'refresh'] })
+  roundTwo.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    vehicle: { totalKm: 385, electricPercent: 62, motion: longCharging, updatedAt: 1767150000000, updatedLabel: '13:26' }
+  })
+  const roundTwoNodes = walk([roundTwo.page.template(roundTwo.page)])
+  const watchMotionNode = roundTwoNodes.find(n => n.classes && n.classes.includes('watch-motion'))
+  assert.ok(watchMotionNode, 'watch-motion node must render on two-page home')
+  assert.equal(watchMotionNode.text, expectedCompact)
+  assert.equal(watchMotionNode.classes.includes('watch-motion-long'), true)
+
+  // 3) Flat single-screen (square/rect watch) with compound unlocked + charging alert
+  const unlockedCharging = '车门未锁 · 正在充电 · 预计剩余 1 小时 05 分钟充满'
+  const flatSquare = start({
+    stored: { 'rect-two-page': 'off' },
+    native: {
+      '@app-module/system.device': {
+        getInfo({ success }) {
+          success({ screenWidth: 390, screenHeight: 450, screenShape: 'rect' })
+        }
+      }
+    }
+  })
+  flatSquare.hello({ brand: 'DEEPAL', brandName: '深蓝汽车', features: ['confirm', 'cancel', 'refresh'] })
+  flatSquare.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    vehicle: { totalKm: 385, electricPercent: 62, motion: unlockedCharging, updatedAt: 1767150000000, updatedLabel: '13:26' }
+  })
+  assert.equal(flatSquare.page.lockUnlocked, true)
+  assert.equal(flatSquare.page.motionDisplay, '车门未锁 · 充1小时5分')
+  const flatNodes = walk([flatSquare.page.template(flatSquare.page)])
+  const sqMotionNode = flatNodes.find(n => n.classes && n.classes.includes('square-state-text-long'))
+  assert.ok(sqMotionNode, 'square-state-text-long must render on flat single-screen')
+  assert.equal(sqMotionNode.text, '车门未锁 · 充1小时5分')
+
+  // 4) Capsule scrollable band (Band 9/10)
+  const capBand = start({
+    native: {
+      '@app-module/system.device': {
+        getInfo({ success }) {
+          success({ screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' })
+        }
+      }
+    }
+  })
+  capBand.hello({ brand: 'DEEPAL', brandName: '深蓝汽车', bandDisplay: { twoPage: false, revision: 1 }, features: ['confirm', 'cancel', 'refresh', 'band_display'] })
+  capBand.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    vehicle: { totalKm: 385, electricPercent: 62, motion: longCharging, updatedAt: 1767150000000, updatedLabel: '13:26' }
+  })
+  const capNodes = walk([capBand.page.template(capBand.page)])
+  const capMotionNode = capNodes.find(n => n.classes && n.classes.includes('motion-capsule-long'))
+  assert.ok(capMotionNode, 'motion-capsule-long must render on capsule band')
+  assert.equal(capMotionNode.text, expectedCompact)
+})

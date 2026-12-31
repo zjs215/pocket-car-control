@@ -123,12 +123,27 @@
 }
 
 .motion {
-  max-width: 90px;
+  max-width: 96px;
   color: #cbdad8;
   font-size: 18px;
   text-align: right;
   lines: 1;
   text-overflow: ellipsis;
+}
+
+.range-header-long {
+  height: 38px;
+}
+
+.model-motion-long {
+  width: 124px;
+}
+
+.motion-long {
+  max-width: 142px;
+  font-size: 13px;
+  line-height: 16px;
+  lines: 2;
 }
 
 .vehicle-image {
@@ -468,8 +483,24 @@
 }
 
 .motion-capsule {
-  max-width: 92px;
+  max-width: 96px;
   font-size: 22px;
+}
+
+.range-header-capsule-long {
+  height: 44px;
+}
+
+.model-capsule-motion-long {
+  width: 112px;
+  font-size: 24px;
+}
+
+.motion-capsule-long {
+  max-width: 144px;
+  font-size: 16px;
+  line-height: 20px;
+  lines: 2;
 }
 
 .vehicle-image-capsule {
@@ -982,8 +1013,20 @@
 }
 
 .watch-motion {
-  max-width: 150px;
+  max-width: 220px;
   text-align: center;
+}
+
+.watch-motion-long {
+  max-width: 232px;
+  font-size: 14px;
+}
+
+.watch-motion-wrap {
+  max-width: 232px;
+  font-size: 13px;
+  line-height: 16px;
+  lines: 2;
 }
 
 .watch-next-page {

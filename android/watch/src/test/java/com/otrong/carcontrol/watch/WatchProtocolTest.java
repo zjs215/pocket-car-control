@@ -547,4 +547,24 @@ public final class WatchProtocolTest {
         assertEquals(40, WatchProtocol.resolveElectricBarPercent(dialEvKmFallback, dial, false));
         assertEquals(-1, WatchProtocol.resolveFuelBarPercent(dialEvKmFallback, false));
     }
+
+    @Test public void compactsVerboseChargingStatusWhilePreservingRemainingTimeAndAlerts() {
+        assertEquals("已驻车", WatchProtocol.compactChargingMotion("已驻车"));
+        assertEquals("正在充电", WatchProtocol.compactChargingMotion("正在充电"));
+        assertEquals("已充满", WatchProtocol.compactChargingMotion("已充满"));
+        assertEquals("充电 · 剩1小时25分",
+                WatchProtocol.compactChargingMotion("正在充电 · 预计剩余 1 小时 25 分钟充满"));
+        assertEquals("充电 · 剩2小时10分",
+                WatchProtocol.compactChargingMotion("站岗中 · 正在充电 · 预计剩余 2 小时 10 分钟充满"));
+        assertEquals("充电 · 剩25分",
+                WatchProtocol.compactChargingMotion("站岗中 · 充电中，需25分"));
+        assertEquals("快充 · 剩28分",
+                WatchProtocol.compactChargingMotion("充电中 · 快充 · 28分钟后充满"));
+        assertEquals("车门未锁 · 充1小时25分",
+                WatchProtocol.compactChargingMotion("车门未锁 · 正在充电 · 预计剩余 1 小时 25 分钟充满"));
+        assertEquals(0xffc7a7ff,
+                VehicleMotionColor.of(WatchProtocol.compactChargingMotion("正在充电 · 预计剩余 1 小时 25 分钟充满"), false));
+        assertEquals(0xff683bbc,
+                VehicleMotionColor.of(WatchProtocol.compactChargingMotion("正在充电 · 预计剩余 1 小时 25 分钟充满"), true));
+    }
 }

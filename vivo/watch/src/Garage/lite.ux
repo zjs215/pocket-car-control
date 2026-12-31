@@ -80,22 +80,22 @@
 
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
     <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
-      <div class="square-header">
-        <div class="square-identity">
-          <text class="{{'square-model' + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
+      <div class="{{motionLong ? 'square-header square-header-long' : 'square-header'}}">
+        <div class="{{motionLong ? 'square-identity square-identity-compact' : 'square-identity'}}">
+          <text class="{{'square-model' + (motionLong ? ' square-model-compact' : '') + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
           <div class="square-refresh" onclick="onTapRefresh">
             <image class="square-sm-icon" src="/common/images/refresh.png"></image>
-            <text class="square-refresh-text">{{refreshing ? '正在同步车况…' : updatedText}}</text>
+            <text class="{{motionLong ? 'square-refresh-text square-refresh-text-compact' : 'square-refresh-text'}}">{{refreshing ? '正在同步车况…' : updatedText}}</text>
           </div>
         </div>
-        <div class="square-states">
+        <div class="{{motionLong ? 'square-states square-states-wide' : 'square-states'}}">
           <div class="square-state-row" onclick="onTapRefresh">
             <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
             <text class="square-state-text">{{connectionText}}</text>
           </div>
-          <div class="square-state-row" if="{{motion}}">
+          <div class="{{motionLong ? 'square-state-row square-state-row-long' : 'square-state-row'}}" if="{{motionDisplay}}">
             <div class="status-dot" style="background-color: {{motionDotColor}};"></div>
-            <text class="square-motion-text">{{motion}}</text>
+            <text class="{{motionLong ? 'square-motion-text square-motion-text-long' : 'square-motion-text'}}">{{motionDisplay}}</text>
           </div>
         </div>
       </div>
@@ -110,7 +110,7 @@
         <text class="{{'sq-rail-badge ' + squareBadgeToneClass}}" if="{{squareBadgeText && !squareDualRail}}">{{squareBadgeText}}</text>
       </div>
 
-      <div class="square-summary" if="{{!needsSetupCard}}">
+      <div class="{{motionLong ? 'square-summary square-summary-compact' : 'square-summary'}}" if="{{!needsSetupCard}}">
         <div class="square-total">
           <text class="{{(heroCompact ? 'square-range-compact' : 'square-range') + (textScale === 'S' ? (heroCompact ? ' scale-sq-range-compact-s' : ' scale-sq-range-s') : (textScale === 'L' ? (heroCompact ? ' scale-sq-range-compact-l' : ' scale-sq-range-l') : ''))}}">{{heroValue}}</text>
           <text class="square-unit" if="{{heroUnit}}">{{heroUnit}}</text>
@@ -184,11 +184,11 @@
     <div class="{{outerRingEnabled ? 'round-shell bezel-ring-inset-lite' : 'round-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}" onclick="onBackdropAbsorb" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
 
-      <div class="round-summary" if="{{!needsSetupCard}}">
-        <text class="{{'round-total' + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
-        <div class="round-motion-group" if="{{motion}}">
+      <div class="{{motionLong ? 'round-summary round-summary-wide' : 'round-summary'}}" if="{{!needsSetupCard}}">
+        <text class="{{'round-total' + (motionLong ? ' round-total-compact' : '') + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
+        <div class="{{motionLong ? 'round-motion-group round-motion-group-compact' : 'round-motion-group'}}" if="{{motionDisplay}}">
           <div class="status-dot" style="background-color: {{motionDotColor}};"></div>
-          <text class="round-motion">{{motion}}</text>
+          <text class="{{motionLong ? 'round-motion round-motion-long' : 'round-motion'}}">{{motionDisplay}}</text>
         </div>
       </div>
 
@@ -286,7 +286,7 @@
         index="{{watchPage}}"
         onchange="onWatchPageChange"
       >
-        <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}" onclick="onBackdropAbsorb">
+        <div class="{{isRound ? 'tp-home tp-home-round' : (squareHaloEnabled ? 'tp-home tp-home-halo' : 'tp-home')}}" onclick="onBackdropAbsorb">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
             <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{(showTitle || canSwitchVehicles) && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
@@ -328,9 +328,9 @@
           </div>
 
           <div class="tp-footer">
-            <div class="round-motion-group" if="{{motion}}">
+            <div class="round-motion-group" if="{{motionDisplay}}">
               <div class="status-dot" style="background-color: {{motionDotColor}};"></div>
-              <text class="tp-motion-text">{{motion}}</text>
+              <text class="{{'tp-motion-text' + (motionWrap ? ' tp-motion-text-wrap' : (motionLong ? ' tp-motion-text-long' : ''))}}">{{motionDisplay}}</text>
             </div>
             <div class="tp-next-btn" onclick="onNextWatchPage">
               <image class="tp-chevron" src="/common/images/chevron-down.png"></image>
@@ -492,6 +492,9 @@ export default {
     heroUnit: '',
     heroCompact: false,
     motion: '',
+    motionDisplay: '',
+    motionLong: false,
+    motionWrap: false,
     motionDotColor: '#8999a6',
     energyItems: [],
     updatedText: '点此连接刷新',
@@ -580,6 +583,9 @@ export default {
         if (page.heroUnit !== state.heroUnit) page.heroUnit = state.heroUnit
         if (page.heroCompact !== state.heroCompact) page.heroCompact = state.heroCompact
         if (page.motion !== state.motion) page.motion = state.motion
+        if (page.motionDisplay !== state.motionDisplay) page.motionDisplay = state.motionDisplay
+        if (page.motionLong !== state.motionLong) page.motionLong = state.motionLong
+        if (page.motionWrap !== state.motionWrap) page.motionWrap = state.motionWrap
         if (page.motionDotColor !== state.motionDotColor) page.motionDotColor = state.motionDotColor
         syncArray('energyItems', state.energyItems)
         if (page.updatedText !== state.updatedText) page.updatedText = state.updatedText
@@ -847,6 +853,40 @@ export default {
   text-align: right;
   lines: 1;
   text-overflow: ellipsis;
+}
+
+.square-header-long {
+  height: 88px;
+}
+
+.square-identity-compact {
+  width: 228px;
+}
+
+.square-model-compact {
+  width: 224px;
+}
+
+.square-refresh-text-compact {
+  width: 194px;
+}
+
+.square-states-wide {
+  width: 188px;
+}
+
+.square-state-row-long {
+  height: 38px;
+}
+
+.square-motion-text-long {
+  width: 172px;
+  font-size: 15px;
+  lines: 2;
+}
+
+.square-summary-compact {
+  height: 140px;
 }
 
 .square-summary {
@@ -1264,6 +1304,25 @@ export default {
   text-overflow: ellipsis;
 }
 
+.round-summary-wide {
+  width: 368px;
+  height: 54px;
+}
+
+.round-total-compact {
+  font-size: 30px;
+}
+
+.round-motion-group-compact {
+  margin-left: 8px;
+}
+
+.round-motion-long {
+  width: 182px;
+  font-size: 15px;
+  lines: 2;
+}
+
 .round-energy {
   width: 340px;
   height: 36px;
@@ -1465,6 +1524,10 @@ export default {
   justify-content: space-between;
 }
 
+.tp-home-halo {
+  padding: 26px 32px 20px;
+}
+
 .tp-home-round {
   padding: 32px 42px 22px;
 }
@@ -1574,6 +1637,17 @@ export default {
   color: #dbe8f3;
   font-size: 19px;
   lines: 1;
+  text-overflow: ellipsis;
+}
+
+.tp-motion-text-long {
+  font-size: 17px;
+}
+
+.tp-motion-text-wrap {
+  width: 268px;
+  font-size: 15px;
+  lines: 2;
 }
 
 .tp-next-btn {

@@ -3,9 +3,9 @@
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
-          <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : ' model-wide')) + dialScrollModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
-            <text class="{{ ui.motion }}" if="{{ hasDisplayMotion }}">{{ motion }}</text>
+          <div class="{{ ui.rangeHeader + (isLongMotion ? (layoutProfile === 'capsule' ? ' range-header-capsule-long' : ' range-header-long') : '') }}">
+            <text class="{{ ui.model + (hasDisplayMotion ? (isLongMotion ? (layoutProfile === 'capsule' ? ' model-capsule-motion-long' : ' model-motion-long') : '') : (layoutProfile === 'capsule' ? ' model-wide-capsule' : ' model-wide')) + dialScrollModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
+            <text class="{{ ui.motion + (isLongMotion ? (layoutProfile === 'capsule' ? ' motion-capsule-long' : ' motion-long') : '') }}" if="{{ hasDisplayMotion }}">{{ motionDisplay }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">{{ isPureFuelPercentHero ? '当前油量: ' : (totalUnit === '%' ? '当前电量: ' : '总续航: ') }}</span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
@@ -224,10 +224,10 @@
             <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="{{ 'watch-home-footer' + (squareBandDial.crownBottomShow || squareBandDial.isPerimeterRing ? ' watch-home-footer-sb-arc' : '') }}">
-            <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
+            <div class="{{ 'watch-motion-group' + (isWrapMotion ? ' watch-motion-group-wrap' : (isLongMotion ? ' watch-motion-group-long' : '')) }}" if="{{ hasDisplayMotion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
-              <text class="watch-motion">{{ motion }}</text>
+              <text class="{{ 'watch-motion' + (isWrapMotion ? ' watch-motion-wrap' : (isLongMotion ? ' watch-motion-long' : '')) }}">{{ motionDisplay }}</text>
             </div>
             <div class="sb-watch-bottom-badge-row" if="{{ useTwoPageShell && squareBandDial.perimeterEnabled && !!squareBandDial.badgeBottomText }}">
               <div class="sb-watch-bottom-badge-pill">
@@ -595,12 +595,21 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 }
 
   .watch-motion-group {
-  width: 176px;
+  width: 244px;
   height: 22px;
   margin-bottom: 3px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
+}
+
+  .watch-motion-group-long {
+  width: 252px;
+}
+
+  .watch-motion-group-wrap {
+  width: 252px;
+  height: 34px;
 }
 
   .watch-motion-icon {
