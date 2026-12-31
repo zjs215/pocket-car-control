@@ -193,6 +193,11 @@ public final class ShizukuVolumeKeyControllerTest {
 
         assertEquals("已启用：熄屏音量键盲操",
                 TripPolicy.shizukuSummary(false, false, TripPolicy.NetworkMode.OFF, false, false, true));
+
+        assertEquals("均衡测距 · 解锁轻震",
+                TripPolicy.keyPreferencesSummary(false, false, false, false, true, false));
+        assertEquals("均衡测距 · 解锁轻震 · 熄屏音量盲操",
+                TripPolicy.keyPreferencesSummary(false, false, false, false, true, true));
     }
 
     @Test
@@ -228,11 +233,12 @@ public final class ShizukuVolumeKeyControllerTest {
         assertTrue(runtimeSrc.contains("ShizukuVolumeKeyController.onRuntimeStarted("));
         assertTrue(runtimeSrc.contains("ShizukuVolumeKeyController.onNearBleSample("));
 
-        // Visual gesture mapping card & dual direct entries (无感钥匙 card + Shizuku 增强 + 测距与反馈)
+        // Visual gesture mapping lives inside 测距、防误触与反馈 & Shizuku 增强, NOT duplicated on outer 无感钥匙 card
         assertTrue(volDialogSrc.contains("揣兜熄屏音量下键盲操"));
         assertTrue(volDialogSrc.contains("连按 2 下「音量－」"));
         assertTrue(volDialogSrc.contains("连按 3 下「音量－」"));
-        assertTrue(keyPanelSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));
+        assertFalse(keyPanelSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));
+        assertFalse(keyPanelSrc.contains("showBlindVolumeKeySettings"));
         assertTrue(tripSettingsSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));
         assertTrue(dialogSrc.contains("ShizukuVolumeKeySettingsDialog.populateInteractiveBody("));
 
