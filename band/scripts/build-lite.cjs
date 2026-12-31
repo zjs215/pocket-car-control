@@ -7,9 +7,125 @@ const stageRoot = path.join(bandDir, '.lite-build')
 const stageDir = path.join(stageRoot, 'lite')
 const srcDir = path.join(bandDir, 'src')
 const stageSrc = path.join(stageDir, 'src')
+const stageRoundCommon = path.join(stageDir, 'common-round')
+
+function filterLiteCss(cssText, { dropRound = false, dropRectBand = false } = {}) {
+  const blocks = []
+  let i = 0
+  while (i < cssText.length) {
+    while (i < cssText.length && /\s/.test(cssText[i])) i++
+    if (i >= cssText.length) break
+    if (cssText.slice(i, i + 2) === '/*') {
+      const end = cssText.indexOf('*/', i + 2)
+      i = end === -1 ? cssText.length : end + 2
+      continue
+    }
+    const open = cssText.indexOf('{', i)
+    if (open === -1) break
+    const close = cssText.indexOf('}', open + 1)
+    if (close === -1) break
+    const selectorRaw = cssText.slice(i, open).trim()
+    const body = cssText.slice(open, close + 1)
+    i = close + 1
+    const keptSelectors = selectorRaw.split(',').map(s => s.trim()).filter(sel => {
+      if (!sel) return false
+      const classes = (sel.match(/\.[a-zA-Z0-9_-]+/g) || []).map(c => c.slice(1))
+      if (classes.length === 0) return true
+      return !classes.some(cls => {
+        if (cls.endsWith('-day') || cls.includes('-day-')) return true
+        if (cls.startsWith('theme-') || cls.startsWith('settings-')) return true
+        if (cls.startsWith('flat-') || cls.startsWith('square-')) return true
+        if (cls.startsWith('sb-cperim-') || cls.startsWith('sb-range-') || cls === 'range-sb-clear') return true
+        if (dropRound && (cls.startsWith('round-') || cls.startsWith('ring-arc-') || cls.startsWith('ring-tick-')
+            || cls.endsWith('-circle') || cls.includes('-circle-'))) return true
+        if (dropRectBand && (cls.startsWith('sb-perim-') || cls.startsWith('sb-parc') || cls.startsWith('sb-cap-')
+            || cls.startsWith('sb-crown-') || cls.startsWith('sb-watch-') || cls.startsWith('sb-halo-')
+            || cls.startsWith('sb-pill-') || cls.startsWith('sb-fill-') || cls.startsWith('sb-badge-'))) return true
+        return false
+      })
+    })
+    if (keptSelectors.length > 0) {
+      blocks.push(keptSelectors.join(', ') + ' ' + body)
+    }
+  }
+  return blocks.join('\n') + '\n'
+}
+
+const LITE_ONLINE_THEME_STUB = [
+  "export const THEME_ASSET = 'theme_asset'",
+  "export const THEME_SYNC_FEATURE = 'theme_sync_status'",
+  'export const THEME_CHUNK_RETRIES = 0',
+  'export function validThemeToken() { return false }',
+  'export function readOnlineTheme() { return null }',
+  'export function sameOnlineTheme() { return false }',
+  "export function onlineThemeFile() { return '' }",
+  'export function createThemeTransfer() { return null }',
+  'export function themeRequest() { return {} }',
+  'export function acceptThemeChunk() { return null }',
+  'export function saveThemeImage(_t, _b, _s, onFailure) { if (onFailure) onFailure() }',
+  ''
+].join('\n')
+
+const LITE_THEME_STUB = [
+  "export const THEME_IDS = ['classic']",
+  "export const THEME_NAMES = ['经典']",
+  "export const CLASSIC_THEME = { themeId: 'classic', mode: 'schedule', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }",
+  'export function readTheme() { return null }',
+  'export function parseThemeStorage(value) { try { return JSON.parse(value) } catch (_) { return null } }',
+  "export function themeVariant() { return 'night' }",
+  'export function themeDelay() { return 0 }',
+  "export function themeImage() { return '' }",
+  "export function themeTimeLabel() { return '06:00' }",
+  ''
+].join('\n')
+
+const LITE_RECT_CIRCULAR_RING_STUB = [
+  'export function isChargingMotionText(motion) {',
+  "  const value = typeof motion === 'string' ? motion.trim() : ''",
+  '  if (!value) return false',
+  "  const cleaned = value.replace(/未充电|未插枪|已充满|充电完成|充电结束|补能完成/g, '')",
+  '  return /正在充电|充电中|^充电$|充电剩余|(?:预计|剩余|还需|约|\\d).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪/.test(cleaned)',
+  '}',
+  'const DISABLED_RING = {',
+  "  enabled: false, hasTelemetry: false, style: 'none', renderStyle: 'none', roundLayout: 'classic_stack',",
+  "  channel: 'ev', primaryPct: 0, secondaryPct: -1, secondaryRenderPct: 0, state: 'normal',",
+  "  primaryLow: false, secondaryLow: false, primaryColor: '#34d399', secondaryColor: '#60a5fa',",
+  "  trackColor: '#223349', badgeText: '', badgeColor: '#34d399', activeSegments: 0, totalSegments: 18, ticks: []",
+  '}',
+  'export function createDisabledOuterRingSpec() { return DISABLED_RING }',
+  'export function resolveVelaOuterRingSpec() { return DISABLED_RING }',
+  'export function buildVelaOrbitalSlots() { return [] }',
+  ''
+].join('\n')
+
+const LITE_ROUND_SQUARE_BAND_STUB = [
+  'const DISABLED_SB = {',
+  "  enabled: false, perimeterEnabled: false, hasTelemetry: false, profile: 'circle',",
+  "  sqStyle: 'none', sqLayout: 'classic', bdStyle: 'none', bdCar: 'standard', renderStyle: 'none',",
+  '  isHalo: false, isPerimeterRing: false, isDualRail: false, isCrownArc: false, isSidePillar: false,',
+  '  isDualChannel: false, crownTopShow: false, crownBottomShow: false,',
+  "  crownTopShapeClass: 'sb-crown-rect-top', crownBottomShapeClass: 'sb-crown-rect-bottom',",
+  '  crownSingleShow: false, crownDualShow: false,',
+  "  crownSingleShapeClass: 'sb-crown-rect-top', crownLeftShapeClass: 'sb-crown-rect-top', crownRightShapeClass: 'sb-crown-rect-bottom',",
+  "  showWatchBar: false, channel: 'ev', primaryPct: 0, secondaryPct: -1, secondaryRenderPct: 0, leftPct: 0, rightPct: 0,",
+  "  state: 'normal', primaryLow: false, secondaryLow: false, primaryTone: 'ev', secondaryTone: 'ev',",
+  "  primaryColor: '#34d399', secondaryColor: '#38bdf8', trackColor: '#192b40',",
+  "  primaryFillClass: 'sb-fill-ev', secondaryFillClass: 'sb-fill-ev',",
+  "  haloFrameClass: '', watchMileageClass: '', prefersCropCar: false, scrollCarClass: '', watchCarClass: '', flatCarClass: '',",
+  "  badgeText: '', badgeColor: '#4ade80', badgeToneClass: 'sb-badge-ev',",
+  "  badgePrimaryText: '', badgeSecondaryText: '', badgeBottomText: '',",
+  "  badgePrimaryClass: 'sb-pill-ev', badgeSecondaryClass: '', badgeBottomClass: '',",
+  '  perim: {}, cardPerim: {}',
+  '}',
+  'export function createDisabledSquareBandSpec() { return DISABLED_SB }',
+  'export function resolveVelaSquareBandSpec() { return DISABLED_SB }',
+  'export function buildVelaSquareHudSlots() { return [] }',
+  ''
+].join('\n')
 
 fs.rmSync(stageRoot, { recursive: true, force: true })
 fs.mkdirSync(stageSrc, { recursive: true })
+fs.mkdirSync(stageRoundCommon, { recursive: true })
 
 fs.copyFileSync(path.join(bandDir, 'package.json'), path.join(stageDir, 'package.json'))
 if (fs.existsSync(path.join(bandDir, 'quickapp.config.js'))) {
@@ -45,16 +161,40 @@ fs.copyFileSync(path.join(srcDir, 'app.ux'), path.join(stageSrc, 'app.ux'))
 fs.mkdirSync(path.join(stageSrc, 'pages/garage'), { recursive: true })
 fs.copyFileSync(path.join(srcDir, 'pages/garage/lite.ux'), path.join(stageSrc, 'pages/garage/index.ux'))
 fs.mkdirSync(path.join(stageSrc, 'pages/round'), { recursive: true })
-fs.copyFileSync(path.join(srcDir, 'pages/garage/lite-round.ux'), path.join(stageSrc, 'pages/round/index.ux'))
+const liteRoundUx = fs.readFileSync(path.join(srcDir, 'pages/garage/lite-round.ux'), 'utf8')
+  .replace(/from '\.\.\/\.\.\/common\//g, "from '../../../common-round/")
+  .replace(/@import '\.\.\/\.\.\/common\//g, "@import '../../../common-round/")
+fs.writeFileSync(path.join(stageSrc, 'pages/round/index.ux'), liteRoundUx)
 
-// Copy common scripts and icons without bundled theme wallpapers or settings icons.
+// Copy common scripts and icons without bundled theme wallpapers, day icons, or dead Lite modules.
 const stageCommon = path.join(stageSrc, 'common')
 fs.mkdirSync(stageCommon, { recursive: true })
+const baseCssRaw = fs.readFileSync(path.join(srcDir, 'common', 'garage-base.css'), 'utf8')
 for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes: true })) {
   const from = path.join(srcDir, 'common', entry.name)
   const to = path.join(stageCommon, entry.name)
   if (entry.isFile()) {
-    fs.copyFileSync(from, to)
+    if (entry.name === 'sha256.js' || entry.name === 'online-theme.js' || entry.name === 'theme.js'
+        || entry.name === 'garage-base.css') continue
+    if (entry.name === 'garage-page.js') {
+      const rawPageJs = fs.readFileSync(from, 'utf8')
+      const rectPageJs = rawPageJs
+        .replace('const LITE = !!options.lite', 'const LITE = true')
+        .replace('const LITE_ROUND_PAGE = LITE && !!options.liteRoundPage', 'const LITE_ROUND_PAGE = false')
+      fs.writeFileSync(to, rectPageJs)
+      const roundPageJs = rawPageJs
+        .replace("import manifest from '../manifest.json'", "import manifest from '../src/manifest.json'")
+        .replace('const LITE = !!options.lite', 'const LITE = true')
+        .replace('const LITE_ROUND_PAGE = LITE && !!options.liteRoundPage', 'const LITE_ROUND_PAGE = true')
+      fs.writeFileSync(path.join(stageRoundCommon, entry.name), roundPageJs)
+      continue
+    }
+    if (entry.name !== 'circular-ring.js') {
+      fs.copyFileSync(from, to)
+    }
+    if (entry.name !== 'square-band-dial.js') {
+      fs.copyFileSync(from, path.join(stageRoundCommon, entry.name))
+    }
     continue
   }
   if (entry.name === 'themes' || entry.name === 'day-icons') continue
@@ -67,6 +207,16 @@ for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes:
     }
   })
 }
+
+fs.writeFileSync(path.join(stageCommon, 'online-theme.js'), LITE_ONLINE_THEME_STUB)
+fs.writeFileSync(path.join(stageCommon, 'theme.js'), LITE_THEME_STUB)
+fs.writeFileSync(path.join(stageCommon, 'circular-ring.js'), LITE_RECT_CIRCULAR_RING_STUB)
+fs.writeFileSync(path.join(stageCommon, 'garage-base.css'), filterLiteCss(baseCssRaw, { dropRound: true }))
+
+fs.writeFileSync(path.join(stageRoundCommon, 'online-theme.js'), LITE_ONLINE_THEME_STUB)
+fs.writeFileSync(path.join(stageRoundCommon, 'theme.js'), LITE_THEME_STUB)
+fs.writeFileSync(path.join(stageRoundCommon, 'square-band-dial.js'), LITE_ROUND_SQUARE_BAND_STUB)
+fs.writeFileSync(path.join(stageRoundCommon, 'garage-base.css'), filterLiteCss(baseCssRaw, { dropRectBand: true }))
 
 fs.writeFileSync(path.join(stageCommon, 'lite-router.js'), [
   'export function redirectToLiteRound() {',
