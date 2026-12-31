@@ -91,7 +91,7 @@ final class MiHomeVoice implements VoiceAdapter {
 
         String directionBlock(ControlDirection direction) {
             return requiredDirection == null || requiredDirection == direction
-                    ? "" : "当前卡片没有「" + label + "」方向的按钮";
+                    ? "" : formatDirectionBlockMessage(null, action, requiredDirection, label, direction);
         }
     }
 
@@ -581,19 +581,31 @@ final class MiHomeVoice implements VoiceAdapter {
 
     static String formatDirectionBlockMessage(String namespace, CarAction action,
                                               ControlDirection required, String label) {
+        return formatDirectionBlockMessage(namespace, action, required, label, null);
+    }
+
+    static String formatDirectionBlockMessage(String namespace, CarAction action,
+                                              ControlDirection required, String label,
+                                              ControlDirection current) {
+        if (required == null || required == current) {
+            return "";
+        }
         if (usesStaticDirectionalButtons(namespace)) {
             String extra = BrandConfig.BYD_NAMESPACE.equals(namespace)
                     && action == CarAction.CLIMATE && required == ControlDirection.CLOSE
                     ? "（或「一键熄火」）" : "";
             return "当前小组件未添加「" + label + "」按钮" + extra + "，官方小组件按钮不会自动翻转，请在官方 App 小组件配置中添加";
         }
-        return "当前卡片没有「" + label + "」方向的按钮";
+        if (current == null) {
+            return "当前卡片「" + label + "」方向待确认，可在「车控授权 → 授权确认」关闭「开关状态确认」直控";
+        }
+        return "当前卡片没有「" + label + "」方向的按钮（若车况滞后，可在「车控授权 → 授权确认」关闭「开关状态确认」直发）";
     }
 
     static String directionBlock(String namespace, Command command, ControlDirection direction) {
         ControlDirection required = requiredDirection(namespace, command);
         return required == null || required == direction
-                ? "" : formatDirectionBlockMessage(namespace, command.action, required, commandLabel(namespace, command));
+                ? "" : formatDirectionBlockMessage(namespace, command.action, required, commandLabel(namespace, command), direction);
     }
 
     record Match(Command command, String field) {}

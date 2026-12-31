@@ -1166,7 +1166,8 @@ final class PhoneCockpitCard extends LinearLayout {
             BrandAdapter.Control ctrl,
             boolean switchStateCheck,
             boolean hasDedicatedUnlockControl) {
-        boolean directionUnknownBypass = !switchStateCheck && GarageApp.isDirectionUnknownBlock(ctrl);
+        boolean directionUnknownBlock = GarageApp.isDirectionUnknownBlock(ctrl);
+        boolean directionUnknownBypass = !switchStateCheck && directionUnknownBlock;
         boolean ready = ctrl != null && ctrl.target() != null && (ctrl.ready() || directionUnknownBypass);
 
         CarAction iconAction = resolveSemanticIconAction(brand, slotAction, ctrl);
@@ -1221,13 +1222,32 @@ final class PhoneCockpitCard extends LinearLayout {
             subtitle = "点此标记";
         }
 
-        String blockedReason = ready
+        String rawBlockedReason = ready
                 ? ""
                 : (ctrl != null && !ctrl.blockedReason().isEmpty()
                         ? ctrl.blockedReason()
-                        : (!verifiedLynk ? "请先识别或手动标记领克按钮" : "当前按钮暂不可用，请刷新车况"));
+                        : (directionUnknownBlock
+                                ? "当前按钮方向待确认，请先刷新车况"
+                                : (!verifiedLynk ? "请先识别或手动标记领克按钮" : "当前按钮暂不可用，请刷新车况")));
+        String blockedReason = ready
+                ? ""
+                : ControlPolicy.decoratePhoneDirectionBlockReason(
+                        rawBlockedReason, directionUnknownBlock, switchStateCheck);
 
         return new TileModel(slotAction, iconAction, label, subtitle, ready, active, unlockedIcon, blockedReason);
+    }
+
+    static String resolveBlockedTileClickHint(TileModel tile,
+                                              BrandAdapter.Control liveControl,
+                                              boolean switchStateCheck) {
+        boolean dirUnknown = GarageApp.isDirectionUnknownBlock(liveControl)
+                || (tile != null && tile.blockedReason() != null && tile.blockedReason().contains("开关状态确认"));
+        String raw = (liveControl != null && liveControl.blockedReason() != null && !liveControl.blockedReason().isEmpty())
+                ? liveControl.blockedReason()
+                : (tile != null && tile.blockedReason() != null && !tile.blockedReason().isEmpty()
+                        ? tile.blockedReason()
+                        : (dirUnknown ? "当前按钮方向待确认，请先刷新车况" : "该车控按钮当前不可用，请刷新车况"));
+        return ControlPolicy.decoratePhoneDirectionBlockReason(raw, dirUnknown, switchStateCheck);
     }
 
     private static CarAction resolveSemanticIconAction(

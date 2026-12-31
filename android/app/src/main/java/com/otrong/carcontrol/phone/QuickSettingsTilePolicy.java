@@ -4,6 +4,8 @@ package com.otrong.carcontrol.phone;
  * Pure-Java presentation and lock-screen gating policy for Android Quick Settings tiles.
  */
 final class QuickSettingsTilePolicy {
+    static final String DIRECTION_UNKNOWN_TILE_SUBTITLE = "方向待确认 · 点此查看";
+
     enum TileState { UNAVAILABLE, INACTIVE, ACTIVE }
 
     record Presentation(TileState state, String label, String subtitle, boolean requiresUnlock) {}
@@ -35,6 +37,30 @@ final class QuickSettingsTilePolicy {
         }
     }
 
+    static boolean isDirectionUnknownTileBlock(CarAction action,
+                                               BrandAdapter.Control control,
+                                               Presentation presentation,
+                                               boolean switchStateCheck) {
+        if (!switchStateCheck || control == null || control.target() == null) {
+            return false;
+        }
+        if (GarageApp.isDirectionUnknownBlock(control)) {
+            return true;
+        }
+        String sub = presentation == null || presentation.subtitle() == null ? "" : presentation.subtitle().trim();
+        if (DIRECTION_UNKNOWN_TILE_SUBTITLE.equals(sub) || "请先核对操作方向".equals(sub)) {
+            return true;
+        }
+        ControlDirection dir = control.target().direction() != null
+                ? control.target().direction() : control.wearDirection();
+        return control.ready()
+                && dir == null
+                && control.target().brand() != BrandConfig.Brand.LYNKCO
+                && !control.statelessTap()
+                && action != null
+                && (action == CarAction.LOCK || action.isWindow() || action.isSwitch());
+    }
+
     static Presentation evaluate(CarAction action, boolean armed, BrandAdapter.Control control) {
         return evaluate(null, action, armed, control, true);
     }
@@ -60,6 +86,9 @@ final class QuickSettingsTilePolicy {
             return new Presentation(TileState.UNAVAILABLE, label, "未映射", false);
         }
         if (!ActionRouter.isControlUsableWithStatePolicy(control, switchStateCheck)) {
+            if (switchStateCheck && GarageApp.isDirectionUnknownBlock(control)) {
+                return new Presentation(TileState.UNAVAILABLE, label, DIRECTION_UNKNOWN_TILE_SUBTITLE, false);
+            }
             String reason = control.blockedReason() == null || control.blockedReason().isEmpty()
                     ? "暂不可用" : control.blockedReason();
             return new Presentation(TileState.UNAVAILABLE, label, reason, false);
@@ -82,7 +111,8 @@ final class QuickSettingsTilePolicy {
             if ((target.brand() == BrandConfig.Brand.LYNKCO || control.statelessTap() || !switchStateCheck) && direction == null) {
                 return new Presentation(TileState.INACTIVE, label, "点击切换" + label, true);
             }
-            return new Presentation(TileState.UNAVAILABLE, label, "请先核对操作方向", false);
+            return new Presentation(TileState.UNAVAILABLE, label,
+                    direction == null ? DIRECTION_UNKNOWN_TILE_SUBTITLE : "请先核对操作方向", false);
         }
         if (action == CarAction.LOCK) {
             if (direction == ControlDirection.UNLOCK) {

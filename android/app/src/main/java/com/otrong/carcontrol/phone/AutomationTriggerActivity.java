@@ -21,10 +21,42 @@ import com.otrong.carcontrol.appearance.ThemeStyles;
  * token in constant time, and strictly enforces per-action secondary confirmation policies.
  */
 public final class AutomationTriggerActivity extends Activity {
+    static final String FORCE_CONFIRM_ALL_DISABLE_HINT =
+            "可在「无感 → NFC 碰一碰」关闭「所有控车动作强制弹窗确认」";
+    static final String PER_ACTION_NFC_CONFIRM_DISABLE_HINT =
+            "可在「车控授权 → 授权确认」关闭该动作的 NFC 确认";
+
     private final ThemeStyles themeStyles = new ThemeStyles();
     private final ThemeDialogs dialogs = new ThemeDialogs(this, themeStyles);
     private AlertDialog confirmDialog;
     private boolean handledCurrentIntent;
+
+    static String resolveUnusableControlReason(BrandConfig brand,
+                                               CarAction requestedAction,
+                                               BrandAdapter.Control selected,
+                                               boolean switchStateCheck) {
+        String fallbackActionLabel = brand == null
+                ? (requestedAction == null ? "车控" : requestedAction.label)
+                : brand.defaultActionLabel(requestedAction);
+        boolean directionUnknown = GarageApp.isDirectionUnknownBlock(selected);
+        String rawReason = (selected != null && selected.blockedReason() != null && !selected.blockedReason().isEmpty())
+                ? selected.blockedReason()
+                : (directionUnknown
+                        ? ("请先核对「" + fallbackActionLabel + "」操作方向")
+                        : ("官方小组件未映射「" + fallbackActionLabel + "」或车况待刷新"));
+        return ControlPolicy.decoratePhoneDirectionBlockReason(rawReason, directionUnknown, switchStateCheck);
+    }
+
+    static String formatConfirmationDialogMessage(String vehicleDisplay,
+                                                  String actionDisplay,
+                                                  boolean forceConfirmAll) {
+        String hint = forceConfirmAll
+                ? FORCE_CONFIRM_ALL_DISABLE_HINT
+                : PER_ACTION_NFC_CONFIRM_DISABLE_HINT;
+        return "车辆：" + vehicleDisplay
+                + "\n即将执行：「" + actionDisplay + "」"
+                + "\n" + hint;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -172,9 +204,7 @@ public final class AutomationTriggerActivity extends Activity {
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
             String fallbackActionLabel = app.brand.defaultActionLabel(check.carAction());
-            String reason = (selected != null && !selected.blockedReason().isEmpty())
-                    ? selected.blockedReason()
-                    : ("官方小组件未映射「" + fallbackActionLabel + "」或车况待刷新");
+            String reason = resolveUnusableControlReason(app.brand, check.carAction(), selected, stateCheck);
             app.note(sourceTag + "未执行 · " + fallbackActionLabel, reason, true);
             Toast.makeText(app, sourceTag + "：" + reason, Toast.LENGTH_LONG).show();
             finish();
@@ -183,8 +213,9 @@ public final class AutomationTriggerActivity extends Activity {
 
         ConfirmationCoordinator.Settings confirmPolicy =
                 app.actions.confirmations.confirmationSettings(dispatchAction, selected.target());
+        boolean forceConfirmAll = ExternalAutomationManager.isForceConfirmAll(prefs);
         boolean needDialog = ExternalAutomationManager.requiresInteractiveConfirmation(
-                ExternalAutomationManager.isForceConfirmAll(prefs),
+                forceConfirmAll,
                 confirmPolicy,
                 false);
 
@@ -197,7 +228,7 @@ public final class AutomationTriggerActivity extends Activity {
         String vehicleDisplay = app.vehicleName() + "（" + app.brand.name + "）";
         confirmDialog = dialogs.builder()
                 .setTitle(sourceTag + "车控确认")
-                .setMessage("车辆：" + vehicleDisplay + "\n即将执行：「" + actionDisplay + "」")
+                .setMessage(formatConfirmationDialogMessage(vehicleDisplay, actionDisplay, forceConfirmAll))
                 .setNegativeButton("取消", (d, w) -> {
                     app.note(sourceTag + "已取消", actionDisplay, false);
                     finish();

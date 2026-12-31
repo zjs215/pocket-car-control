@@ -863,12 +863,13 @@ final class ActionRouter {
             action = resolved.action();
             control = resolved.control();
         }
-        String blocked = voiceBlockedReason(action, control);
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        String blocked = voiceBlockedReason(action, control, proposal.direction(), proposal.label(), stateCheck);
         if (blocked.isEmpty()) {
             if (toggle != null && !app.widgets.hasValidReading(control.target().cardId())) {
                 blocked = "当前卡片状态不可读，请先刷新领克车况";
             }
-            if (blocked.isEmpty() && confirmations.switchStateCheckEnabled()) {
+            if (blocked.isEmpty() && stateCheck) {
                 blocked = proposal.directionBlock(control.wearDirection());
             }
         }
@@ -991,15 +992,17 @@ final class ActionRouter {
             return;
         }
         BrandAdapter.Control control = control(pending.action());
-        String blocked = voiceBlockedReason(pending.action(), control);
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        ControlDirection requiredDir = pending.toggle() == null ? null : pending.toggle().requiredDirection();
+        String blocked = voiceBlockedReason(pending.action(), control, requiredDir, pending.title(), stateCheck);
         if (!app.voiceEnabled() || pending.brand() != app.brand || !voiceTargetMatches(pending, control)) blocked = "车控授权或按钮已变化";
         else if (pending.toggle() != null && !app.widgets.hasValidReading(control.target().cardId())) {
             blocked = "当前卡片状态不可读，请先刷新领克车况";
-        } else if (pending.toggle() != null && pending.toggle().requiredDirection() != null
-                && confirmations.switchStateCheckEnabled()
-                && pending.toggle().requiredDirection() != control.wearDirection()) {
+        } else if (blocked.isEmpty() && requiredDir != null
+                && stateCheck
+                && requiredDir != control.wearDirection()) {
             blocked = MiHomeVoice.formatDirectionBlockMessage(
-                    app.brand.namespace, pending.action(), pending.toggle().requiredDirection(), pending.title());
+                    app.brand.namespace, pending.action(), requiredDir, pending.title(), control.wearDirection());
         }
         if (blocked.isEmpty() && app.brand.controls != null) {
             confirmLi(app.brand, pending.action(), control, LegacyEntry.MI_HOME,
@@ -1234,13 +1237,23 @@ final class ActionRouter {
         return updatedAt > previousTime || sameTimeAllowed;
     }
 
+    static final String STRICT_REFRESH_DISABLE_SUFFIX =
+            "（可在「车控授权 → 授权确认」关闭「控车前强制刷新」即点即发）";
+
     static String refreshFailureMessage(String brandName, String state, long elapsedMs, long ageMs) {
+        return refreshFailureMessage(brandName, state, elapsedMs, ageMs, false);
+    }
+
+    static String refreshFailureMessage(String brandName, String state, long elapsedMs, long ageMs,
+                                        boolean strictRefreshEnabled) {
         boolean expired = ageMs < 0L || ageMs > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS;
         boolean timedOut = elapsedMs > REFRESH_CALLBACK_LIMIT_MS
                 || (!"refreshed".equals(state) && elapsedMs >= 8_500L);
-        if (timedOut && expired) return brandName + "刷新超时（9 秒未回帧）且车况已超过 10 分钟，请稍后重试";
-        if (timedOut) return brandName + "刷新超时（9 秒未回帧），请稍后重试";
-        if (expired) return brandName + "车况数据已过期（超过 10 分钟），请稍后重试";
+        String suffix = (strictRefreshEnabled && (timedOut || expired))
+                ? STRICT_REFRESH_DISABLE_SUFFIX : "";
+        if (timedOut && expired) return brandName + "刷新超时（9 秒未回帧）且车况已超过 10 分钟，请稍后重试" + suffix;
+        if (timedOut) return brandName + "刷新超时（9 秒未回帧），请稍后重试" + suffix;
+        if (expired) return brandName + "车况数据已过期（超过 10 分钟），请稍后重试" + suffix;
         return brandName + "车况未更新，请稍后重试";
     }
 
@@ -1284,7 +1297,8 @@ final class ActionRouter {
                     || widgets != app.widgets || card != widgets.primary()
                     || !canAcceptRefreshResult(state, canUseCached, bypassMissingRefresh, minutePrecision,
                             contentChanged, previousTime, reading.updatedAt(), age, elapsed)) {
-                result.accept("blocked", refreshFailureMessage(brandName, state, elapsed, age));
+                result.accept("blocked", refreshFailureMessage(
+                        brandName, state, elapsed, age, confirmations.strictRefreshEnabled()));
                 return;
             }
             CarImage.Packaged afterImage = hasVehicleName ? null : widgets.carImage();
@@ -1490,6 +1504,13 @@ final class ActionRouter {
         return app.brand.controls != null && app.brand.controls.isIconButtons() ? app.brand.appName : "理想汽车";
     }
 
+    static String dispatchLiEntryOrStaleMessage(String brandName, boolean entryReady, boolean staleStrictReading) {
+        if (entryReady && staleStrictReading) {
+            return brandName + "车况或确认已失效，请重新选择" + STRICT_REFRESH_DISABLE_SUFFIX;
+        }
+        return brandName + "车况或确认已失效，请重新选择";
+    }
+
     private void dispatchLi(AuthorizedTarget authorized, String token, BooleanSupplier entryReady,
                             GalaxyWidgets.RefreshResult result) {
         long age = app.widgets.externalControlReadingAgeMs(System.currentTimeMillis());
@@ -1497,8 +1518,9 @@ final class ActionRouter {
         boolean staleStrictReading = confirmations.strictRefreshEnabled()
                 && (age < 0L || age == Long.MAX_VALUE
                         || (!bypassMissingRefresh && age > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS));
-        if (!entryReady.getAsBoolean() || staleStrictReading) {
-            result.accept("blocked", externalCarBrand() + "车况或确认已失效，请重新选择");
+        boolean readyNow = entryReady.getAsBoolean();
+        if (!readyNow || staleStrictReading) {
+            result.accept("blocked", dispatchLiEntryOrStaleMessage(externalCarBrand(), readyNow, staleStrictReading));
             return;
         }
         long started = SystemClock.elapsedRealtime();
@@ -1700,7 +1722,7 @@ final class ActionRouter {
         if (action == null) return new DispatchResult("blocked", "不支持的控制功能");
         if (app.brand.externalControl()) return new DispatchResult("blocked", "请先确认" + externalCarBrand() + "车控操作");
         if (!app.quickTilesEnabled()) {
-            return new DispatchResult("blocked", "控制中心快捷开关未启用");
+            return new DispatchResult("blocked", QuickTiles.QUICK_TILES_DISABLED_HINT);
         }
         if (!tileAuthorized()) return new DispatchResult("blocked", "请解锁手机并开启允许车控");
         if (SystemClock.elapsedRealtime() < nextTileAt || confirmations.pendingMiHome() != null) {
@@ -1714,7 +1736,10 @@ final class ActionRouter {
             return new DispatchResult("blocked", app.brand.defaultActionLabel(action) + " 未在官方小组件映射");
         }
         if (!isControlUsable(control)) {
-            return new DispatchResult("blocked", control.blockedReason());
+            return new DispatchResult("blocked", ControlPolicy.decoratePhoneDirectionBlockReason(
+                    control.blockedReason(),
+                    GarageApp.isDirectionUnknownBlock(control),
+                    confirmations.switchStateCheckEnabled()));
         }
         long now = SystemClock.elapsedRealtime();
         if (request == null || !request.consume(action, control, now, confirmations.switchStateCheckEnabled())) {
@@ -4931,13 +4956,48 @@ final class ActionRouter {
                 confirmations.switchStateCheckEnabled());
     }
 
-    private String voiceBlockedReason(CarAction action, BrandAdapter.Control control) {
-        String notice = liveControlNotice(manualControlPause(action, control), false);
-        if (!notice.isEmpty()) return notice;
-        String unmapped = UNMAPPED.replace("银河", app.brand.name);
-        if (control == null) return unmapped;
+    static String resolveVoiceBlockedReason(BrandAdapter.Control control,
+                                            ControlDirection requiredDirection,
+                                            String unmappedMessage,
+                                            String liveNotice,
+                                            boolean switchStateCheck,
+                                            String namespace,
+                                            CarAction action,
+                                            String commandLabel) {
+        if (liveNotice != null && !liveNotice.isEmpty()) return liveNotice;
+        if (control == null) return unmappedMessage;
+        if (isControlUsableWithStatePolicy(control, switchStateCheck)) return "";
         String blocked = control.blockedReason();
-        return (control.target() == null && (blocked == null || blocked.isEmpty())) ? unmapped : blocked;
+        if (control.target() == null) {
+            return (blocked == null || blocked.isEmpty()) ? unmappedMessage : blocked;
+        }
+        if (switchStateCheck && GarageApp.isDirectionUnknownBlock(control)) {
+            if (requiredDirection != null) {
+                String safeLabel = (commandLabel == null || commandLabel.isEmpty())
+                        ? (action == null ? "车控" : action.label)
+                        : commandLabel;
+                return MiHomeVoice.formatDirectionBlockMessage(
+                        namespace, action, requiredDirection, safeLabel, control.wearDirection());
+            }
+            return ControlPolicy.decoratePhoneDirectionBlockReason(blocked, true, true);
+        }
+        return blocked == null ? "" : blocked;
+    }
+
+    private String voiceBlockedReason(CarAction action,
+                                      BrandAdapter.Control control,
+                                      ControlDirection requiredDirection,
+                                      String commandLabel,
+                                      boolean switchStateCheck) {
+        return resolveVoiceBlockedReason(
+                control,
+                requiredDirection,
+                UNMAPPED.replace("银河", app.brand.name),
+                liveControlNotice(manualControlPause(action, control), false),
+                switchStateCheck,
+                app.brand.namespace,
+                action,
+                commandLabel);
     }
 
     private PowerManager.WakeLock acquireScreenOffRefreshWakeLock() {

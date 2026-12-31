@@ -10,8 +10,14 @@ import java.util.function.Consumer;
  */
 final class ControlPolicy {
     static final long SETUP_DISARM_GRACE_MS = 30_000L;
+    static final String PHONE_STATE_CHECK_DISABLE_HINT =
+            "可在「车控授权 → 授权确认」关闭「开关状态确认」直控";
+    static final String PHONE_STATE_CHECK_DISABLE_SUFFIX =
+            "（" + PHONE_STATE_CHECK_DISABLE_HINT + "）";
     static final String WEAR_STATE_CHECK_DISABLE_SUFFIX =
             "（可在手机「车控授权 → 授权确认」关闭「开关状态确认」直控）";
+    static final String REAR_DIRECTION_UNKNOWN_COMPACT_HINT =
+            "方向待确认·可在手机「授权确认」关状态确认";
 
     enum DisarmDecision {
         KEEP_ARMED,
@@ -188,6 +194,27 @@ final class ControlPolicy {
             return reason;
         }
         return reason + WEAR_STATE_CHECK_DISABLE_SUFFIX;
+    }
+
+    static String decoratePhoneDirectionBlockReason(String reason,
+                                                    boolean isDirectionUnknown,
+                                                    boolean switchStateCheck) {
+        if (reason == null || reason.isEmpty()) return "";
+        if (!switchStateCheck || !isDirectionUnknown || reason.contains("开关状态确认")) {
+            return reason;
+        }
+        return reason + PHONE_STATE_CHECK_DISABLE_SUFFIX;
+    }
+
+    static String resolveRearBlockedFeedback(String fallbackOrBlockedReason,
+                                             boolean isDirectionUnknown,
+                                             boolean switchStateCheck) {
+        if (switchStateCheck && isDirectionUnknown) {
+            return REAR_DIRECTION_UNKNOWN_COMPACT_HINT;
+        }
+        return (fallbackOrBlockedReason == null || fallbackOrBlockedReason.isEmpty())
+                ? "按键暂不可用·请点刷新"
+                : fallbackOrBlockedReason;
     }
 
     static boolean shouldExpandArmedControlHint(boolean armed,

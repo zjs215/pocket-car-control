@@ -173,7 +173,7 @@ public final class QuickTilesHyperOsUxAndLifecycleTest {
         QuickSettingsTilePolicy.Presentation disarmedPres =
                 QuickSettingsTilePolicy.evaluate(BrandConfig.GALAXY, CarAction.LOCK, false, readyLock, true);
 
-        assertEquals("请先在口袋车控开启「快捷开关」",
+        assertEquals("请先在口袋车控「无感 → 控制中心磁贴」开启开关",
                 QuickTiles.unavailableClickHint(BrandConfig.GALAXY, CarAction.LOCK, "A07",
                         false, false, false, true, readyLock, disarmedPres));
 

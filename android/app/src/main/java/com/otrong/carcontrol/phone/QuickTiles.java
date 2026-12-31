@@ -474,6 +474,9 @@ final class QuickTiles {
                 : Tile.STATE_INACTIVE;
     }
 
+    static final String QUICK_TILES_DISABLED_HINT =
+            "请先在口袋车控「无感 → 控制中心磁贴」开启开关";
+
     static String unavailableClickHint(
             BrandConfig brand,
             CarAction action,
@@ -484,10 +487,26 @@ final class QuickTiles {
             boolean hasBoundCard,
             BrandAdapter.Control control,
             QuickSettingsTilePolicy.Presentation presentation) {
+        return unavailableClickHint(
+                brand, action, vehicleName, quickTilesEnabled, armed,
+                transientAuthorizationHold, hasBoundCard, control, presentation, true);
+    }
+
+    static String unavailableClickHint(
+            BrandConfig brand,
+            CarAction action,
+            String vehicleName,
+            boolean quickTilesEnabled,
+            boolean armed,
+            boolean transientAuthorizationHold,
+            boolean hasBoundCard,
+            BrandAdapter.Control control,
+            QuickSettingsTilePolicy.Presentation presentation,
+            boolean switchStateCheck) {
         String actionLabel = pickerLabel(brand, action == null ? CarAction.LOCK : action, control);
         String brandName = (brand == null || brand.name == null || brand.name.isBlank()) ? "官方" : brand.name;
         if (!quickTilesEnabled) {
-            return "请先在口袋车控开启「快捷开关」";
+            return QUICK_TILES_DISABLED_HINT;
         }
         if (!hasBoundCard) {
             return "请先打开口袋车控绑定" + brandName + "小组件并开启「允许车控」";
@@ -501,6 +520,13 @@ final class QuickTiles {
         if (control == null || control.target() == null) {
             String safeVeh = (vehicleName == null || vehicleName.isBlank()) ? brandName : vehicleName.trim();
             return "当前「" + safeVeh + "」小组件未配置「" + actionLabel + "」按钮";
+        }
+        if (QuickSettingsTilePolicy.isDirectionUnknownTileBlock(action, control, presentation, switchStateCheck)) {
+            String baseReason = (control.blockedReason() != null && !control.blockedReason().isBlank())
+                    ? control.blockedReason().trim()
+                    : "请先核对操作方向";
+            String decorated = ControlPolicy.decoratePhoneDirectionBlockReason(baseReason, true, switchStateCheck);
+            return "「" + actionLabel + "」暂不可用：" + decorated;
         }
         String subtitle = (presentation == null || presentation.subtitle() == null || presentation.subtitle().isBlank())
                 ? "暂不可用"
@@ -676,7 +702,7 @@ final class QuickTiles {
             super.onClick();
             GarageApp app = (GarageApp) getApplication();
             if (!app.quickTilesEnabled()) {
-                showBlockedFeedback(app, "请先在口袋车控开启「快捷开关」");
+                showBlockedFeedback(app, QUICK_TILES_DISABLED_HINT);
                 return;
             }
             app.updateWidgetListening();
@@ -702,7 +728,8 @@ final class QuickTiles {
                         transientHold,
                         hasBoundCard,
                         control,
-                        view);
+                        view,
+                        switchStateCheck);
                 if (isLocked() && !armed && !transientHold) {
                     unlockAndRun(() -> showBlockedFeedback(app, hint));
                 } else {
@@ -746,7 +773,12 @@ final class QuickTiles {
 
         private void showBlockedFeedback(GarageApp app, String message) {
             String safeMessage = (message == null || message.isBlank()) ? "当前暂不可用" : message.trim();
-            feedbackSubtitle = safeMessage;
+            if (!safeMessage.startsWith("正在同步")) {
+                app.note("控制中心 · " + action.label, safeMessage, true);
+            }
+            feedbackSubtitle = safeMessage.contains("开关状态确认")
+                    ? QuickSettingsTilePolicy.DIRECTION_UNKNOWN_TILE_SUBTITLE
+                    : safeMessage;
             refreshTile();
             refreshPending = false;
             main.removeCallbacksAndMessages(null);

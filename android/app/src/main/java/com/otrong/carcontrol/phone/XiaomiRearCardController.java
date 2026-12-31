@@ -639,9 +639,10 @@ final class XiaomiRearCardController {
         boolean usable = selected != null && selected.target() != null
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
-            String reason = (tile.blockedReason() == null || tile.blockedReason().isEmpty())
-                    ? "按键暂不可用·请点刷新"
-                    : tile.blockedReason();
+            boolean dirUnknown = GarageApp.isDirectionUnknownBlock(selected)
+                    || (tile.blockedReason() != null && tile.blockedReason().contains("开关状态确认"));
+            String reason = ControlPolicy.resolveRearBlockedFeedback(
+                    tile.blockedReason(), dirUnknown, stateCheck);
             showTransientFeedback(reason);
             return;
         }
