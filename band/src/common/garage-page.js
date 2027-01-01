@@ -453,6 +453,7 @@ export function createGaragePage(options = {}) {
     watchPage: 0,
     homeLayoutReady: LITE,
     startupBandDisplayReady: false,
+    redirectedToRound: false,
     circleTwoPageLoaded: false,
     carImageChecked: false,
     vehicleReady: false,
@@ -979,8 +980,9 @@ export function createGaragePage(options = {}) {
     this.downloadedThemes = []
     this.phoneThemeReceived = false
     this.redirectedToRound = false
+    this.redirectTimer = null
     this.detectLayout()
-    if (this.destroyed) return
+    if (this.destroyed || this.redirectedToRound) return
     this.loadTriggerModeSetting()
     this.updateRangeBreakdown()
     this.loadThemes()
@@ -1196,17 +1198,33 @@ export function createGaragePage(options = {}) {
         this.deviceScreenWidth = screenWidth
       }
       if (REDIRECT_TO_ROUND && profile === 'circle') {
-        let redirected = false
-        try {
-          redirected = REDIRECT_TO_ROUND() !== false
-        } catch (_) {
-          redirected = false
-        }
-        if (redirected) {
-          this.redirectedToRound = true
-          this.onDestroy()
-          return
-        }
+        this.redirectedToRound = true
+        clearTimeout(this.layoutReadyTimer)
+        this.layoutReadyTimer = null
+        clearTimeout(this.startupDisplayTimer)
+        this.startupDisplayTimer = null
+        this.stopSession()
+        clearTimeout(this.redirectTimer)
+        this.redirectTimer = setTimeout(() => {
+          this.redirectTimer = null
+          if (this.destroyed) return
+          let redirected = false
+          try {
+            redirected = REDIRECT_TO_ROUND() !== false
+          } catch (_) {
+            redirected = false
+          }
+          if (redirected) {
+            this.onDestroy()
+            return
+          }
+          this.redirectedToRound = false
+          this.layoutResolved = true
+          this.applyLayoutProfile(profile, watchHomeSize, shortRect)
+          this.updateHomeLayoutReady()
+          if (this.ready && this.visible) this.startSession()
+        }, 0)
+        return
       }
       this.layoutResolved = true
       this.applyLayoutProfile(profile, watchHomeSize, shortRect)
@@ -1317,13 +1335,13 @@ export function createGaragePage(options = {}) {
   },
 
   onReady() {
-    if (this.destroyed) return
+    if (this.destroyed || this.redirectedToRound) return
     this.ready = true
     this.startSession()
   },
 
   onShow() {
-    if (this.destroyed) return
+    if (this.destroyed || this.redirectedToRound) return
     if (this.shouldAutoExitOnShow()) {
       this.exitToWatchface()
       return
@@ -2389,6 +2407,8 @@ export function createGaragePage(options = {}) {
 
   onDestroy() {
     this.destroyed = true
+    clearTimeout(this.redirectTimer)
+    this.redirectTimer = null
     this.clearAutoExit()
     clearTimeout(this.focusTimer)
     this.focusTimer = null

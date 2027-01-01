@@ -135,4 +135,28 @@ public final class WearDeviceClassifierTest {
         assertEquals(Ecosystem.UNKNOWN_WEARABLE,
                 WearDeviceClassifier.classify("Custom Wrist", WearDeviceClassifier.BT_MAJOR_WEARABLE, 0).ecosystem());
     }
+
+    @Test
+    public void classifiesWatchH1AsSppV1PreferringLiteAndRoutesLiteAutoLaunchDirectlyToRound() {
+        WearDeviceClassifier.Classification h1Bt = WearDeviceClassifier.classify("Xiaomi Watch H1 E B0F9");
+        assertEquals(Ecosystem.XIAOMI_VELA, h1Bt.ecosystem());
+        assertEquals(WearDeviceClassifier.ScreenFormFactor.ROUND, h1Bt.screenFormFactor());
+        assertEquals(WearDeviceClassifier.VelaGeneration.SPP_V1, h1Bt.velaGeneration());
+        assertEquals("WATCH_H1", h1Bt.installerProfileKey());
+        assertTrue(h1Bt.prefersLiteRpk());
+
+        WearDeviceClassifier.Classification h1Code = WearDeviceClassifier.classify("mijia.watch.n60e");
+        assertEquals(Ecosystem.XIAOMI_VELA, h1Code.ecosystem());
+        assertEquals(WearDeviceClassifier.ScreenFormFactor.ROUND, h1Code.screenFormFactor());
+        assertTrue(h1Code.prefersLiteRpk());
+
+        assertEquals("/round", XiaomiLink.resolveAutoLaunchEntryPath(
+                true, java.util.Collections.<String>emptyList(), "小米 Watch H1 / H1 E（血压手表）"));
+        assertEquals("/round", XiaomiLink.resolveAutoLaunchEntryPath(
+                true, java.util.Collections.singletonList("Xiaomi Watch H1 E"), ""));
+        assertEquals("/garage", XiaomiLink.resolveAutoLaunchEntryPath(
+                false, java.util.Collections.singletonList("Xiaomi Watch S4"), "小米 Watch S4"));
+        assertEquals("/garage", XiaomiLink.resolveAutoLaunchEntryPath(
+                true, java.util.Collections.singletonList("小米手环 8 Pro"), "小米手环 8 Pro"));
+    }
 }

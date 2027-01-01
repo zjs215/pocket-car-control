@@ -174,9 +174,11 @@ final class XiaomiLink implements WearTransport {
     private String lastNodeSignature = "";
     private List<String> connectedDevices = List.of();
     private String lastEmptyNodesSignature = "";
-    private static final String VELA_ENTRY_PATH = "/garage";
+    static final String VELA_ENTRY_PATH = "/garage";
+    static final String VELA_ROUND_LITE_ENTRY_PATH = "/round";
     private boolean preferBluetoothWatch;
     private BooleanSupplier pendingAutoLaunchGate = () -> false;
+    private Supplier<String> pendingAutoLaunchEntrySupplier = () -> VELA_ENTRY_PATH;
     private Supplier<WearConnectionDiagnostics.Diagnosis> emptyNodesDiagnosisSupplier;
     private WearDeviceMode deviceMode = WearDeviceMode.AUTO;
     private boolean parkedWithoutService;
@@ -201,6 +203,40 @@ final class XiaomiLink implements WearTransport {
         this.pendingAutoLaunchGate = gate == null ? () -> false : gate;
     }
 
+    void setPendingAutoLaunchEntrySupplier(Supplier<String> supplier) {
+        this.pendingAutoLaunchEntrySupplier = supplier == null ? () -> VELA_ENTRY_PATH : supplier;
+    }
+
+    static String resolveAutoLaunchEntryPath(
+            boolean velaLiteActive,
+            List<String> connectedDeviceLabels,
+            String pendingDeviceLabel) {
+        if (!velaLiteActive) {
+            return VELA_ENTRY_PATH;
+        }
+        if (isRoundVelaDeviceLabel(pendingDeviceLabel)) {
+            return VELA_ROUND_LITE_ENTRY_PATH;
+        }
+        if (connectedDeviceLabels != null) {
+            for (String label : connectedDeviceLabels) {
+                if (isRoundVelaDeviceLabel(label)) {
+                    return VELA_ROUND_LITE_ENTRY_PATH;
+                }
+            }
+        }
+        return VELA_ENTRY_PATH;
+    }
+
+    private static boolean isRoundVelaDeviceLabel(String label) {
+        if (label == null || label.trim().isEmpty()) {
+            return false;
+        }
+        com.otrong.carcontrol.wear.WearDeviceClassifier.Classification cls =
+                com.otrong.carcontrol.wear.WearDeviceClassifier.classify(label);
+        return cls.ecosystem() == com.otrong.carcontrol.wear.WearDeviceClassifier.Ecosystem.XIAOMI_VELA
+                && cls.screenFormFactor() == com.otrong.carcontrol.wear.WearDeviceClassifier.ScreenFormFactor.ROUND;
+    }
+
     void setEmptyNodesDiagnosisSupplier(Supplier<WearConnectionDiagnostics.Diagnosis> supplier) {
         this.emptyNodesDiagnosisSupplier = supplier;
     }
@@ -217,6 +253,29 @@ final class XiaomiLink implements WearTransport {
         if (!connected.contains(nodeId) || !verifiedWearApps.contains(nodeId)) return;
         if (!pendingAutoLaunchGate.getAsBoolean()) return;
         int requestGeneration = generation;
+        String targetEntry = pendingAutoLaunchEntrySupplier.get();
+        final String entryPath = (targetEntry == null || targetEntry.isEmpty()) ? VELA_ENTRY_PATH : targetEntry;
+        try {
+            nodes.launchWearApp(nodeId, entryPath)
+                    .addOnSuccessListener(ignored -> main.post(() -> {
+                        if (!active || generation != requestGeneration) return;
+                        diagnostics.log("已自动唤起穿戴端同步新版本",
+                                "目标节点 " + WearDiagnostics.formatNodeLabel(nodeId, "") + " · " + entryPath,
+                                false);
+                    }))
+                    .addOnFailureListener(ignored -> {
+                        if (VELA_ROUND_LITE_ENTRY_PATH.equals(entryPath)) {
+                            main.post(() -> fallbackLaunchDefaultGarage(nodeId, requestGeneration));
+                        }
+                    });
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void fallbackLaunchDefaultGarage(String nodeId, int requestGeneration) {
+        if (!active || nodes == null || generation != requestGeneration || !connected.contains(nodeId)) {
+            return;
+        }
         try {
             nodes.launchWearApp(nodeId, VELA_ENTRY_PATH)
                     .addOnSuccessListener(ignored -> main.post(() -> {
@@ -225,9 +284,7 @@ final class XiaomiLink implements WearTransport {
                                 "目标节点 " + WearDiagnostics.formatNodeLabel(nodeId, "") + " · " + VELA_ENTRY_PATH,
                                 false);
                     }))
-                    .addOnFailureListener(ignored -> {
-                        // Best-effort auto-open; pending install version still suppresses false update prompts.
-                    });
+                    .addOnFailureListener(ignored -> {});
         } catch (RuntimeException ignored) {
         }
     }

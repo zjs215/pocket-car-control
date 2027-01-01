@@ -458,6 +458,8 @@ public class WearableProfileTest {
         assertEquals(WearableProfile.WATCH_H1,
                 WearableProfile.fromBluetoothName("小米腕部心电血压记录仪 12AB"));
         assertTrue(WearableProfile.WATCH_H1.prefersV1Spp());
+        assertEquals(InstallTarget.BAND_LITE, WearableProfile.WATCH_H1.target);
+        assertEquals(WearableProfile.Category.VELA_LITE_DEFAULT, WearableProfile.WATCH_H1.category);
         assertEquals(WearableProfile.WATCH_S3,
                 WearableProfile.fromLogMetadata("手表", "mijia.watch.n62lte"));
         assertEquals(WearableProfile.WATCH_S3,

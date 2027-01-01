@@ -1,6 +1,6 @@
 <template>
   <stack class="page">
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ !redirectedToRound }}" show="{{ !useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader + (isLongMotion ? (layoutProfile === 'capsule' ? ' range-header-capsule-long' : ' range-header-long') : '') }}">
@@ -96,7 +96,7 @@
         </div>
       </div>
     </scroll>
-    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
+    <stack class="watch-shell watch-shell-classic" if="{{ !redirectedToRound }}" show="{{ useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <stack class="sb-watch-underlay" show="{{ squareBandDial.perimeterEnabled && watchPage === 0 }}">
         <stack class="sb-perim-stage" if="{{ useTwoPageShell && squareBandDial.isPerimeterRing }}">
           <stack class="sb-perim-rect-wrap" if="{{ !squareBandDial.perim.isStadium }}">
