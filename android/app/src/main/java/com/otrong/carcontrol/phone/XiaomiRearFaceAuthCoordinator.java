@@ -172,7 +172,7 @@ final class XiaomiRearFaceAuthCoordinator {
                 updateUi(new FaceUiSnapshot(
                         FacePanelState.SCANNING,
                         currentScanTitle(),
-                        "请正对背屏旁后置镜头（保持面部清晰）",
+                        "请正对背屏旁镜头，保持面部清晰",
                         false));
             });
         }
@@ -232,11 +232,11 @@ final class XiaomiRearFaceAuthCoordinator {
         cancelRemoteOnlyIfActive();
 
         this.pendingSlotIndex = -1;
-        this.pendingActionLabel = "背屏刷脸自检";
+        this.pendingActionLabel = "面部识别自检";
         this.pendingVehicleScope = "";
         this.pendingAuthorizedAction = null;
         this.pendingSelfTestToast = safeToast;
-        safeToast.accept("正在调用后置镜头进行背屏人脸自检，请将面部对准手机背面摄像头…");
+        safeToast.accept("正在调用背屏旁镜头自检，请将面部对准手机背面摄像头…");
         startNewAuthSession();
     }
 
@@ -265,7 +265,7 @@ final class XiaomiRearFaceAuthCoordinator {
         updateUi(new FaceUiSnapshot(
                 FacePanelState.SCANNING,
                 currentScanTitle(),
-                "请看背屏旁后置镜头完成验证",
+                "请正对背屏旁镜头完成验证",
                 false));
 
         if (remoteService != null && remoteService.asBinder().isBinderAlive()) {
@@ -357,14 +357,14 @@ final class XiaomiRearFaceAuthCoordinator {
             }
             updateUi(new FaceUiSnapshot(
                     FacePanelState.SUCCEEDED,
-                    "✓ 人脸验证通过",
-                    selfTestToast != null ? "后置镜头背屏刷脸工作正常" : ("正在执行「" + actLabel + "」…"),
+                    "✓ 面部验证通过",
+                    selfTestToast != null ? "背屏面部识别工作正常" : ("正在执行「" + actLabel + "」…"),
                     false));
             mainHandler.postDelayed(dismissPanelRunnable, SUCCESS_PANEL_DISMISS_MS);
             scheduleIdleUnbind();
 
             if (selfTestToast != null) {
-                selfTestToast.accept("✓ 背屏后摄人脸识别验证通过！");
+                selfTestToast.accept("✓ 背屏面部识别验证通过！");
             } else if (authorizedRun != null) {
                 authorizedRun.run();
             }
@@ -386,24 +386,24 @@ final class XiaomiRearFaceAuthCoordinator {
         String errHint;
         if (outcomeCode == XiaomiRearTrustFaceService.OUTCOME_NO_ENROLLED_FACES) {
             errTitle = "系统未录入人脸";
-            errHint = "请在系统设置录入人脸，或切为免刷脸直控";
+            errHint = "请在系统设置录入人脸，或将背屏面部识别设为关闭";
         } else if (outcomeCode == XiaomiRearTrustFaceService.OUTCOME_LOCKOUT) {
             errTitle = "识别次数达上限";
             errHint = "请翻转点亮主屏输入密码解锁";
         } else if (outcomeCode == XiaomiRearTrustFaceService.OUTCOME_MISMATCH_FAILED) {
-            errTitle = "人脸不匹配";
-            errHint = canRetry ? "请对准背屏旁镜头点「重试」" : "未识别到机主人脸，请对准后置镜头重试";
+            errTitle = "面部未匹配";
+            errHint = canRetry ? "请正对背屏旁镜头点「重试」" : "未识别到机主面部，请正对后置镜头重试";
         } else if (outcomeCode == XiaomiRearTrustFaceService.OUTCOME_TIMEOUT) {
-            errTitle = "人脸识别超时";
-            errHint = canRetry ? "请看背屏旁镜头点「重试」" : "未在限定时间内检测到人脸";
+            errTitle = "面部识别超时";
+            errHint = canRetry ? "请正对背屏旁镜头点「重试」" : "未在限定时间内检测到面部";
         } else {
-            errTitle = "背屏刷脸暂不可用";
-            errHint = (message != null && !message.isEmpty()) ? message : "请翻转解锁或切为免刷脸直控";
+            errTitle = "面部识别暂不可用";
+            errHint = (message != null && !message.isEmpty()) ? message : "请解锁主屏控车，或将背屏面部识别设为关闭";
         }
 
         if (selfTestToast != null) {
             this.pendingSelfTestToast = null;
-            selfTestToast.accept("背屏刷脸自检：" + errTitle + "（" + errHint + "）");
+            selfTestToast.accept("面部识别自检：" + errTitle + "（" + errHint + "）");
         }
         if (!canRetry) {
             this.pendingAuthorizedAction = null;
@@ -417,10 +417,10 @@ final class XiaomiRearFaceAuthCoordinator {
 
     private String currentScanTitle() {
         if (pendingSelfTestToast != null) {
-            return "背屏人脸自检中…";
+            return "面部识别自检中…";
         }
         String clean = XiaomiRearEnhancementPolicy.shortenActionName(pendingActionLabel);
-        return "刷脸确认「" + clean + "」";
+        return "面部验证「" + clean + "」";
     }
 
     private void updateUi(FaceUiSnapshot next) {

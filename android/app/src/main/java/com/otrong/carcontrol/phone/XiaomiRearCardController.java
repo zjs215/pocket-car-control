@@ -671,12 +671,25 @@ final class XiaomiRearCardController {
         syncNow(true);
     }
 
+    void setFaceAuthScene(XiaomiRearEnhancementPolicy.RearFaceAuthScene scene) {
+        XiaomiRearEnhancementPolicy.RearFaceAuthScene safe = scene == null
+                ? XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY : scene;
+        XiaomiRearEnhancementPolicy.saveFaceAuthScene(rearPrefs, safe);
+        if (safe == XiaomiRearEnhancementPolicy.RearFaceAuthScene.OFF) {
+            faceAuthCoordinator.clearPassAndCancelActive();
+        } else if (safe == XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY
+                && !isDeviceCurrentlyLocked()) {
+            faceAuthCoordinator.cancelActiveAuth(true);
+        }
+        syncNow(true);
+    }
+
     void setLockAuthMode(XiaomiRearEnhancementPolicy.RearLockAuthMode mode) {
         XiaomiRearEnhancementPolicy.RearLockAuthMode safe = mode == null
                 ? XiaomiRearEnhancementPolicy.RearLockAuthMode.HIGH_RISK_FACE : mode;
         XiaomiRearEnhancementPolicy.saveLockAuthMode(rearPrefs, safe);
         if (safe == XiaomiRearEnhancementPolicy.RearLockAuthMode.DIRECT_NO_FACE) {
-            faceAuthCoordinator.cancelActiveAuth(true);
+            faceAuthCoordinator.clearPassAndCancelActive();
         }
         syncNow(true);
     }
@@ -744,7 +757,12 @@ final class XiaomiRearCardController {
     void setAllowWhileLocked(boolean allowLocked) {
         XiaomiRearScreenModel.saveAllowWhileLocked(rearPrefs, allowLocked);
         if (!allowLocked) {
-            faceAuthCoordinator.clearPassAndCancelActive();
+            XiaomiRearEnhancementPolicy.RearFaceAuthScene scene =
+                    currentEnhancementOptions().faceAuthScene();
+            if (scene != XiaomiRearEnhancementPolicy.RearFaceAuthScene.ALWAYS
+                    || isDeviceCurrentlyLocked()) {
+                faceAuthCoordinator.clearPassAndCancelActive();
+            }
         }
         syncNow(true);
     }
@@ -801,6 +819,48 @@ final class XiaomiRearCardController {
             XiaomiRearScreenModel.LensRingScale lensRingScale,
             XiaomiRearScreenModel.LensRingOffset lensRingOffset,
             List<XiaomiRearScreenModel.RearSlotOption> preferredSlotOptions) {
+        XiaomiRearEnhancementPolicy.RearFaceAuthScene inferredScene =
+                lockAuthMode == XiaomiRearEnhancementPolicy.RearLockAuthMode.DIRECT_NO_FACE
+                        ? XiaomiRearEnhancementPolicy.RearFaceAuthScene.OFF
+                        : XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY;
+        applyStudioBatchSettings(
+                enabled,
+                previewPageEnabled,
+                carrierMode,
+                wakePresentation,
+                confirmMode,
+                inferredScene,
+                lockAuthMode,
+                allowWhileLocked,
+                backgroundStyle,
+                showButtonBackground,
+                showButtonLabels,
+                quietShadeNotice,
+                autoCollapseAfterVerified,
+                lensRingMode,
+                lensRingScale,
+                lensRingOffset,
+                preferredSlotOptions);
+    }
+
+    void applyStudioBatchSettings(
+            boolean enabled,
+            boolean previewPageEnabled,
+            XiaomiRearEnhancementPolicy.CarrierMode carrierMode,
+            XiaomiRearEnhancementPolicy.WakePresentation wakePresentation,
+            XiaomiRearEnhancementPolicy.ConfirmMode confirmMode,
+            XiaomiRearEnhancementPolicy.RearFaceAuthScene faceAuthScene,
+            XiaomiRearEnhancementPolicy.RearLockAuthMode lockAuthMode,
+            boolean allowWhileLocked,
+            XiaomiRearScreenModel.BackgroundStyle backgroundStyle,
+            boolean showButtonBackground,
+            boolean showButtonLabels,
+            boolean quietShadeNotice,
+            boolean autoCollapseAfterVerified,
+            XiaomiRearScreenModel.LensRingMode lensRingMode,
+            XiaomiRearScreenModel.LensRingScale lensRingScale,
+            XiaomiRearScreenModel.LensRingOffset lensRingOffset,
+            List<XiaomiRearScreenModel.RearSlotOption> preferredSlotOptions) {
         boolean effectiveEnabled = enabled && isRearScreenSupported();
         XiaomiRearEnhancementPolicy.CarrierMode safeCarrier = carrierMode == null
                 ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD : carrierMode;
@@ -808,14 +868,18 @@ final class XiaomiRearCardController {
                 ? XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED : wakePresentation;
         XiaomiRearEnhancementPolicy.ConfirmMode safeConfirm = confirmMode == null
                 ? XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP : confirmMode;
-        XiaomiRearEnhancementPolicy.RearLockAuthMode safeLockAuth = lockAuthMode == null
-                ? XiaomiRearEnhancementPolicy.RearLockAuthMode.HIGH_RISK_FACE : lockAuthMode;
+        XiaomiRearEnhancementPolicy.RearFaceAuthScene safeFaceScene = faceAuthScene == null
+                ? XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY : faceAuthScene;
+        XiaomiRearEnhancementPolicy.RearLockAuthMode safeLockAuth = (lockAuthMode == null
+                ? XiaomiRearEnhancementPolicy.RearLockAuthMode.HIGH_RISK_FACE : lockAuthMode)
+                .normalizedActiveScope();
 
         XiaomiRearScreenModel.savePreviewPageEnabled(rearPrefs, previewPageEnabled);
         XiaomiRearEnhancementPolicy.saveWakePresentation(rearPrefs, safeWake);
         XiaomiRearEnhancementPolicy.saveCarrierMode(rearPrefs, safeCarrier);
         XiaomiRearEnhancementPolicy.saveConfirmMode(rearPrefs, safeConfirm);
         XiaomiRearEnhancementPolicy.saveLockAuthMode(rearPrefs, safeLockAuth);
+        XiaomiRearEnhancementPolicy.saveFaceAuthScene(rearPrefs, safeFaceScene);
         XiaomiRearScreenModel.saveAllowWhileLocked(rearPrefs, allowWhileLocked);
         XiaomiRearScreenModel.saveBackgroundStyle(rearPrefs, backgroundStyle);
         XiaomiRearScreenModel.saveShowButtonBackground(rearPrefs, showButtonBackground);
@@ -1213,7 +1277,7 @@ final class XiaomiRearCardController {
         if (deviceLocked && !cfg.allowWhileLocked()) {
             showStageFeedback(
                     XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK,
-                    "锁屏保护·请开启背屏锁屏直控");
+                    "锁屏保护 · 请开启「锁屏直接控车」");
             return;
         }
 
@@ -1244,9 +1308,10 @@ final class XiaomiRearCardController {
         String scope = currentVehicleScope();
         long nowElapsed = SystemClock.elapsedRealtime();
 
-        boolean needsFaceNow = XiaomiRearEnhancementPolicy.requiresFaceAuthWhileLocked(
+        boolean needsFaceNow = XiaomiRearEnhancementPolicy.requiresRearFaceAuth(
                 deviceLocked,
                 cfg.allowWhileLocked(),
+                enhOpts.faceAuthScene(),
                 enhOpts.lockAuthMode(),
                 brand,
                 tile.slotAction(),
