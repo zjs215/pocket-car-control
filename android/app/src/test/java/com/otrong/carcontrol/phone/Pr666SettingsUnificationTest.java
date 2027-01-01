@@ -123,10 +123,14 @@ public final class Pr666SettingsUnificationTest {
         // Seamless key card drops trailing "靠近与解锁反馈" tail button and mounts 3-pill diagnostic footer
         assertFalse(keyPanelSrc.contains("withTripOptions"));
         assertFalse(keyPanelSrc.contains("靠近与解锁反馈"));
+        assertEquals("实测与引导", BluetoothKeyPanelController.WALKUP_GUIDE_BUTTON_LABEL);
+        assertEquals("运行与耗电", BluetoothKeyPanelController.RUNTIME_STATS_BUTTON_LABEL);
         assertEquals("行程复盘", BluetoothKeyPanelController.JOURNEY_BUTTON_LABEL);
+        assertEquals("耗电统计", BluetoothKeyPanelController.POWER_STATS_BUTTON_LABEL);
         assertEquals("测距、防误触与反馈", GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE);
         assertTrue(keyPanelSrc.contains("GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE"));
-        assertTrue(keyPanelSrc.contains("JOURNEY_BUTTON_LABEL"));
+        assertTrue(keyPanelSrc.contains("WALKUP_GUIDE_BUTTON_LABEL"));
+        assertTrue(keyPanelSrc.contains("RUNTIME_STATS_BUTTON_LABEL"));
 
         // Unified TripSettings removes the manual redundant "Shizuku 系统联动" toggle
         assertFalse(tripSettingsSrc.contains("Shizuku 系统联动"));

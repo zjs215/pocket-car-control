@@ -232,8 +232,10 @@ final class KeyPanelSmoke {
         require(leftAligned(title), brand + " plan entry title");
         require(leftAligned(find(panel, GalaxyUnlockProfileDialogs.PREFERENCES_DIALOG_TITLE, TextView.class)),
                 brand + " preferences entry");
-        require(find(panel, BluetoothKeyPanelController.JOURNEY_BUTTON_LABEL) != null,
-                brand + " footer journey button");
+        require(find(panel, BluetoothKeyPanelController.WALKUP_GUIDE_BUTTON_LABEL) != null,
+                brand + " footer walkup guide button");
+        require(find(panel, BluetoothKeyPanelController.RUNTIME_STATS_BUTTON_LABEL) != null,
+                brand + " footer unified runtime & power button");
         require(leftAligned(subtitle), brand + " plan entry subtitle");
         require(find(panel, "口袋补偿", Switch.class) == null && find(panel, "允许唤醒官方钥匙", Switch.class) == null,
                 brand + " plan controls belong in secondary dialogs");
