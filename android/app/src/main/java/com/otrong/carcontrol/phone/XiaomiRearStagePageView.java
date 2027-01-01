@@ -173,6 +173,17 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 XiaomiRearEnhancementPolicy.EnhancementOptions opts = ctrl.currentEnhancementOptions();
                 if (opts.carrierMode().usesDirectRearOverlay()) {
                     ensureDirectHostShizukuReadyOrPrompt();
+                } else if (opts.carrierMode().requiresOngoingNotification()) {
+                    XiaomiRearDisplayHelper.EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
+                    if (!env.notificationsAllowed()) {
+                        this.toast.accept("请先允许通知权限以投递原生背屏车控卡片");
+                        XiaomiRearDisplayHelper.openNotificationSettings(getContext());
+                    } else if (env.hasDetectedRearBlocker()
+                            || ((env.isXiaomiDevice() || env.hasHardwareRearDisplay())
+                                    && !XiaomiRearScreenModel.hasShownSetupGuideOnce(ctrl.prefs()))) {
+                        XiaomiRearScreenModel.saveSetupGuideShownOnce(ctrl.prefs(), true);
+                        openTroubleshootingGuide();
+                    }
                 } else if (!ctrl.hasRegisteredSystemAppCard()) {
                     XiaomiRearDisplayHelper.EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
                     if (env.isXiaomiDevice() || env.hasHardwareRearDisplay()) {
@@ -199,10 +210,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
             this.onConfigMutated.run();
             if (next.usesDirectRearOverlay()) {
                 if (ensureDirectHostShizukuReadyOrPrompt()) {
-                    this.toast.accept("已切换为无通知直显（Shizuku 副屏宿主已就绪）");
+                    this.toast.accept("已切换为无通知直显（Shizuku 副屏宿主已就绪，主屏不常驻通知）");
                 }
+            } else if (next.requiresOngoingNotification()) {
+                this.toast.accept("已切换为原生卡片模式（常驻通知投递，兼容过渡保留）");
             } else {
-                this.toast.accept("已切换为系统应用卡模式（点击下方按钮可加入背屏「我的应用」）");
+                this.toast.accept("已切换为系统应用卡模式（主屏零常驻通知，点下方按钮可加入背屏「我的应用」）");
             }
         });
         carrierModeButton.setTextSize(11.3f);
@@ -484,9 +497,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
         envFixRow = ui.row();
         envFixRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button autoBtn = compactEnvButton("开启自启动", () -> XiaomiRearDisplayHelper.openAutostartSettings(getContext()));
-        Button battBtn = compactEnvButton("设为无限制省电", () -> XiaomiRearDisplayHelper.openBatterySettings(getContext()));
-        envFixRow.addView(autoBtn, new LayoutParams(0, ui.dp(28), 1f));
+        Button chBtn = compactEnvButton("渠道/焦点", () -> XiaomiRearDisplayHelper.openRearChannelSettings(getContext(), this.toast));
+        Button autoBtn = compactEnvButton("自启动", () -> XiaomiRearDisplayHelper.openAutostartSettings(getContext()));
+        Button battBtn = compactEnvButton("无限制省电", () -> XiaomiRearDisplayHelper.openBatterySettings(getContext()));
+        envFixRow.addView(chBtn, new LayoutParams(0, ui.dp(28), 1f));
+        LayoutParams autoLp = new LayoutParams(0, ui.dp(28), 1f);
+        autoLp.setMarginStart(ui.dp(6));
+        envFixRow.addView(autoBtn, autoLp);
         LayoutParams battLp = new LayoutParams(0, ui.dp(28), 1f);
         battLp.setMarginStart(ui.dp(6));
         envFixRow.addView(battBtn, battLp);
@@ -498,10 +515,10 @@ final class XiaomiRearStagePageView extends LinearLayout {
         guideHelperRow = ui.row();
         guideHelperRow.setGravity(Gravity.CENTER_VERTICAL);
         Button sysRearBtn = compactEnvButton("系统背屏设置", () -> {
-            boolean directActive = lastApp != null
-                    && lastApp.xiaomiRearCard() != null
-                    && lastApp.xiaomiRearCard().effectiveCarrierMode().usesDirectRearOverlay();
-            XiaomiRearDisplayHelper.openSubScreenSettings(getContext(), directActive, this.toast);
+            XiaomiRearEnhancementPolicy.CarrierMode eff = (lastApp != null && lastApp.xiaomiRearCard() != null)
+                    ? lastApp.xiaomiRearCard().effectiveCarrierMode()
+                    : XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD;
+            XiaomiRearDisplayHelper.openSubScreenSettings(getContext(), eff, this.toast);
         });
         Button syncBtn = compactEnvButton("同步数据", this::triggerManualSync);
         Button guideBtn = compactEnvButton("添加与刷脸引导 ›", this::openTroubleshootingGuide);
@@ -569,12 +586,16 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 ctrl.peekOverlayController().resetPlacementFailureState();
             }
             ctrl.syncNow(true);
+        } else if (ctrl.effectiveCarrierMode().requiresOngoingNotification()) {
+            ctrl.forceRepostNow();
         } else {
             ctrl.refreshMamlCardNow();
         }
         onConfigMutated.run();
         if (ctrl.effectiveCarrierMode().usesDirectRearOverlay()) {
             toast.accept("已刷新并预驻留副屏直显宿主，按电源键锁屏后点亮背屏即可使用");
+        } else if (ctrl.effectiveCarrierMode().requiresOngoingNotification()) {
+            toast.accept("已重新推送原生背屏车控卡，请按电源键锁屏后反扣手机查看");
         } else {
             toast.accept("已向背屏应用卡同步最新车况与按键图标");
         }
@@ -600,7 +621,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
             XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(ctx);
             return true;
         }
-        toast.accept("无通知直显需 Shizuku 运行并授权 · 未就绪前已自动回退「系统应用卡」通道");
+        boolean reg = lastApp != null && lastApp.xiaomiRearCard() != null && lastApp.xiaomiRearCard().hasRegisteredSystemAppCard();
+        toast.accept("无通知直显需 Shizuku 运行并授权 · 未就绪前已自动回退" + (reg ? "「系统应用卡」通道" : "「原生卡片」保底显示"));
         promptShizukuSetup(ctx);
         return false;
     }
@@ -666,6 +688,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         XiaomiRearScreenModel.Config cfg = ctrl.currentConfig();
         XiaomiRearEnhancementPolicy.EnhancementOptions enhOpts = ctrl.currentEnhancementOptions();
         XiaomiRearDisplayHelper.EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
+        boolean shadeDismissed = ctrl.isShadeDismissedWhileEnabled();
         boolean systemCardRegistered = ctrl.hasRegisteredSystemAppCard();
 
         syncingUi = true;
@@ -686,7 +709,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
         lockFaceAuthRow.setVisibility(cfg.allowWhileLocked() ? View.VISIBLE : View.GONE);
 
         boolean showWakeBtn = enhOpts.carrierMode().usesDirectRearOverlay();
-        installSystemCardButton.setVisibility(showWakeBtn ? View.GONE : View.VISIBLE);
+        boolean showSystemCardBtn = enhOpts.carrierMode().usesSystemAppCard();
+        installSystemCardButton.setVisibility(showSystemCardBtn ? View.VISIBLE : View.GONE);
         installSystemCardButton.setText((systemCardRegistered ? "↻ " : "＋ ")
                 + ctrl.systemAppCardButtonLabel() + "（主屏零常驻通知）");
         wakePresentationButton.setVisibility(showWakeBtn ? View.VISIBLE : View.GONE);
@@ -732,31 +756,29 @@ final class XiaomiRearStagePageView extends LinearLayout {
         }
 
         shizukuFallbackBannerActive = false;
-        directHostBlockedBannerActive = false;
         if (enhOpts.carrierMode().usesDirectRearOverlay()) {
-            boolean shizukuReady = XiaomiRearOverlayController.isShizukuReadyForRearHost();
-            if (shizukuReady) {
-                XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(getContext());
-            }
+            ShizukuJump.PrereqSnapshot shizukuSnap = app.actions == null
+                    ? null : app.actions.jump.prereqSnapshot();
             boolean hostFailed = ctrl.peekOverlayController() != null
                     && ctrl.peekOverlayController().isDirectHostFailedForCurrentWake();
-            ShizukuJump.PrereqSnapshot shizukuSnap = (app.actions == null || app.actions.jump == null)
-                    ? null : app.actions.jump.prereqSnapshot(false);
-            if (!shizukuReady || hostFailed) {
+            if (ctrl.isDirectOverlayFallbackActive()) {
                 String fallbackBanner = XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(
-                        shizukuSnap, hostFailed);
-                directHostBlockedBannerActive = hostFailed;
+                        shizukuSnap, hostFailed, systemCardRegistered);
+                activeIssueAction = hostFailed
+                        ? XiaomiRearDisplayHelper.IssueActionKind.OPEN_TROUBLESHOOTING_GUIDE
+                        : XiaomiRearDisplayHelper.IssueActionKind.NONE;
                 shizukuFallbackBannerActive = !hostFailed;
                 issueBannerView.setText(fallbackBanner);
                 issueBannerView.setVisibility(View.VISIBLE);
-                envSummaryView.setText("自动回退系统应用卡通道："
-                        + env.systemCardSummaryLine(systemCardRegistered, enhOpts.lockAuthMode()));
+                envSummaryView.setText(systemCardRegistered
+                        ? ("自动回退系统应用卡通道："
+                                + env.systemCardSummaryLine(true, enhOpts.lockAuthMode()))
+                        : ("自动回退保底中（原生卡片）：" + env.summaryLine()));
             } else {
                 issueBannerView.setVisibility(View.GONE);
                 boolean hostParked = ctrl.peekOverlayController() != null
                         && ctrl.peekOverlayController().isHostParkedOnRearDisplay();
-                String autoText = env.autostartAllowed() == null
-                        ? "" : (" · 自启动 " + (env.autostartAllowed() ? "✓" : "待开启"));
+                String autoText = showAutoCollapse && enhOpts.autoCollapseAfterVerified() ? " · 自动收起✓" : "";
                 envSummaryView.setText("无通知直显体检："
                         + (hostParked ? "副屏栈已预驻留 ✓" : "Shizuku 副屏宿主 ✓")
                         + " · 呼出 " + enhOpts.wakePresentation().label
@@ -764,6 +786,16 @@ final class XiaomiRearStagePageView extends LinearLayout {
                         + autoText
                         + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制"));
             }
+        } else if (enhOpts.carrierMode().requiresOngoingNotification()) {
+            String issueText = env.primaryIssueBanner(cfg.enabled(), shadeDismissed);
+            activeIssueAction = env.primaryIssueAction(cfg.enabled(), shadeDismissed);
+            if (!issueText.isEmpty()) {
+                issueBannerView.setText(issueText);
+                issueBannerView.setVisibility(View.VISIBLE);
+            } else {
+                issueBannerView.setVisibility(View.GONE);
+            }
+            envSummaryView.setText("澎湃环境体检：" + env.summaryLine());
         } else {
             String issueText = env.primarySystemCardIssueBanner(cfg.enabled(), systemCardRegistered);
             activeIssueAction = env.primarySystemCardIssueAction(cfg.enabled(), systemCardRegistered);
@@ -776,9 +808,14 @@ final class XiaomiRearStagePageView extends LinearLayout {
             envSummaryView.setText("运行体检："
                     + env.systemCardSummaryLine(systemCardRegistered, enhOpts.lockAuthMode()));
         }
-        boolean needsKeepAliveFixRow = Boolean.FALSE.equals(env.autostartAllowed())
-                || !env.batteryUnrestricted();
-        envFixRow.setVisibility(needsKeepAliveFixRow ? View.VISIBLE : View.GONE);
+        boolean needsNotifFix = enhOpts.carrierMode().requiresOngoingNotification()
+                && (!env.notificationsAllowed() || !env.channelReady() || Boolean.FALSE.equals(env.focusAllowed()));
+        boolean needsKeepAliveFix = Boolean.FALSE.equals(env.autostartAllowed()) || !env.batteryUnrestricted();
+        if (envFixRow.getChildCount() >= 1) {
+            envFixRow.getChildAt(0).setVisibility(
+                    enhOpts.carrierMode().requiresOngoingNotification() ? View.VISIBLE : View.GONE);
+        }
+        envFixRow.setVisibility((needsNotifFix || needsKeepAliveFix) ? View.VISIBLE : View.GONE);
         guideHelperRow.setVisibility(View.VISIBLE);
 
         Bitmap carBmp = cockpitModel != null && cockpitModel.showCarStage()

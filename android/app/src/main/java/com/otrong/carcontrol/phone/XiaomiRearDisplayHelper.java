@@ -132,14 +132,22 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
         String summaryLine() {
             StringBuilder sb = new StringBuilder();
+            sb.append("通知 ").append(notificationsAllowed ? "✓" : "待开启");
+            if (!notificationsAllowed || !channelReady() || hasHardwareRearDisplay) {
+                sb.append(" · 锁屏渠道 ").append(channelReady() ? "✓" : "待开启");
+            }
+            if (focusAllowed != null) {
+                sb.append(" · 主屏焦点 ").append(focusAllowed ? "✓" : "待开启");
+            }
+            if (subScreenNotificationEnabled != null) {
+                sb.append(" · 背屏通知 ").append(subScreenNotificationEnabled ? "✓" : "待开启");
+            }
             if (subScreenCenterStatus != XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED) {
                 if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
-                    sb.append("背屏组件 ").append(subScreenCenterVersionShort).append("(偏旧)");
+                    sb.append(" · 背屏组件 ").append(subScreenCenterVersionShort).append("(偏旧)");
                 } else {
-                    sb.append("背屏组件 ✓");
+                    sb.append(" · 背屏组件 ✓");
                 }
-            } else {
-                sb.append("预览环境");
             }
             if (autostartAllowed != null) {
                 sb.append(" · 自启动 ").append(autostartAllowed ? "✓" : "待开启");
@@ -217,22 +225,29 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
         String primaryIssueBanner(boolean cardEnabled, boolean shadeDismissed) {
             if (cardEnabled && shadeDismissed) {
-                return "背屏卡片待同步 · 点此立即刷新背屏数据 ›";
+                return "主屏常驻车控通知已被划掉，背屏卡片已暂停 · 点此立即重新推送 ›";
             }
             if (!notificationsAllowed) {
-                return "应用通知权限未开启 · 点此查看 ›";
+                return "应用通知权限未开启，无法投递原生背屏车控卡 · 点此开启 ›";
             }
-            if (!channelAllowed || !channelLockscreenAllowed || !channelImportanceAdequate) {
-                return "通知渠道锁屏权限未开启 · 点此查看 ›";
+            if (!channelAllowed) {
+                return "「小米背屏常驻车控卡」通知渠道已被关闭 · 点此开启 ›";
+            }
+            if (!channelLockscreenAllowed || !channelImportanceAdequate) {
+                return "「小米背屏常驻车控卡」渠道需开启澎湃「锁屏通知」权限 · 点此去开启 ›";
             }
             if (Boolean.FALSE.equals(subScreenNotificationEnabled)) {
-                return "系统背屏通知开关未开启 · 点此查看 ›";
+                return "检测到系统「背屏通知」开关未开启，原生卡片模式将只显示时钟 · 点此去开启 ›";
             }
             if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
-                return "检测到本机背屏组件版本较旧（" + subScreenCenterVersionShort + "） · 查看引导 ›";
+                return "检测到本机背屏组件版本较旧（" + subScreenCenterVersionShort
+                        + "），小米 17 Pro 需升级系统与背屏组件后方可显示第三方卡片 · 查看引导 ›";
             }
             if (Boolean.FALSE.equals(focusAllowed)) {
-                return "主屏焦点通知未开启 · 点此查看 ›";
+                return "「主屏焦点通知」未开启，部分澎湃版本会联动拦截原生动态卡片 · 点此开启 ›";
+            }
+            if (cardEnabled && isXiaomi17Series) {
+                return "小米 17 Pro 提示：原生卡片模式请核对「背屏通知渠道 → 锁屏通知」与「妙享背屏 → 背屏通知」（亦推荐切至零通知「系统应用卡」） · 排查引导 ›";
             }
             return "";
         }
@@ -529,7 +544,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         boolean channelImportanceOk = true;
         boolean channelLockscreenOk = true;
         if (notifOk) {
-            String activeChannelId = XiaomiRearCardController.resolveActiveChannelId(appContext);
+            String activeChannelId = XiaomiRearCardController.ensureNotificationChannel(appContext);
             NotificationManager nm = appContext.getSystemService(NotificationManager.class);
             if (nm != null) {
                 NotificationChannel ch = nm.getNotificationChannel(activeChannelId);
@@ -715,7 +730,17 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     static void openRearChannelSettings(Context context, Consumer<String> toast) {
         if (context == null) return;
-        openNotificationSettings(context);
+        String activeChannelId = XiaomiRearCardController.ensureNotificationChannel(context);
+        Intent channelIntent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, activeChannelId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (toast != null) {
+            toast.accept("请确认已开启「允许通知」「锁屏通知」与「焦点通知」");
+        }
+        if (!tryStart(context, channelIntent)) {
+            openNotificationSettings(context);
+        }
     }
 
     static String formatSubScreenSettingsToast(boolean directOverlayActive, boolean openedDirectly) {
@@ -731,8 +756,20 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     }
 
     static boolean openSubScreenSettings(Context context, boolean directOverlayActive, Consumer<String> toast) {
+        return openSubScreenSettings(
+                context,
+                directOverlayActive
+                        ? XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY
+                        : XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                toast);
+    }
+
+    static boolean openSubScreenSettings(
+            Context context,
+            XiaomiRearEnhancementPolicy.CarrierMode mode,
+            Consumer<String> toast) {
         if (context == null) return false;
-        String directToast = formatSubScreenSettingsToast(directOverlayActive, true);
+        String directToast = XiaomiRearScreenModel.formatSubScreenSettingsToast(mode, true);
         for (String action : SUBSCREEN_SETTINGS_ACTIONS) {
             Intent byAction = new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (tryStart(context, byAction)) {
@@ -778,7 +815,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
 
         if (toast != null) {
-            toast.accept(formatSubScreenSettingsToast(directOverlayActive, false));
+            toast.accept(XiaomiRearScreenModel.formatSubScreenSettingsToast(mode, false));
         }
         tryStart(context, new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         return false;
@@ -876,36 +913,51 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         compLp.topMargin = ui.dp(3);
         statusCard.addView(compTv, compLp);
 
+        boolean activeInShade = ctrl.isNotificationCurrentlyActive();
+        boolean shadeDismissed = ctrl.isShadeDismissedWhileEnabled();
         XiaomiRearEnhancementPolicy.EnhancementOptions enhOpts = ctrl.currentEnhancementOptions();
         XiaomiRearEnhancementPolicy.CarrierMode reqMode = enhOpts.carrierMode();
         XiaomiRearEnhancementPolicy.CarrierMode effMode = ctrl.effectiveCarrierMode();
         boolean hostParked = ctrl.peekOverlayController() != null
                 && ctrl.peekOverlayController().isHostParkedOnRearDisplay();
         String cardStateLine;
+        boolean stateHealthy;
         if (!ctrl.isEnabled()) {
-            cardStateLine = "背屏状态：开关未开启（点下方一键添加即可自动激活）";
+            cardStateLine = "背屏状态：开关未开启（点下方一键添加或同步即可激活）";
+            stateHealthy = false;
         } else if (effMode.usesDirectRearOverlay()) {
             cardStateLine = "背屏状态：无通知直显已就绪（"
                     + (hostParked ? "副屏栈已预驻留 ✓" : "Shizuku 副屏宿主驱动 ✓")
                     + " · 呼出：" + enhOpts.wakePresentation().label + "）";
+            stateHealthy = true;
         } else if (reqMode.usesDirectRearOverlay()) {
-            cardStateLine = "背屏状态：无通知直显待启动 Shizuku · 当前已自动回退系统应用卡通道";
+            cardStateLine = "背屏状态：无通知直显待启动 Shizuku · 当前已自动回退"
+                    + (effMode.usesSystemAppCard() ? "系统应用卡通道" : ("原生卡片保底" + (activeInShade ? " ✓" : "")));
+            stateHealthy = effMode.usesSystemAppCard() ? systemCardRegistered : (activeInShade && !shadeDismissed);
+        } else if (effMode.requiresOngoingNotification()) {
+            cardStateLine = "原生通知卡："
+                    + (shadeDismissed ? "主屏通知已被手动划掉（请点下方「立即重推/同步」）"
+                    : activeInShade ? "已驻留通知栏 ✓（亦推荐体验上方零通知「系统应用卡」）"
+                    : "等待绑定车辆小组件或开启通知权限");
+            stateHealthy = activeInShade && !shadeDismissed;
         } else {
             cardStateLine = "系统应用卡："
                     + (systemCardRegistered ? "已注册 ✓（主屏零常驻通知，锁屏反扣滑动即可使用）"
                     : "尚未添加（请点下方「添加至背屏『我的应用』」）");
+            stateHealthy = systemCardRegistered;
         }
         TextView cardStateTv = ui.text(cardStateLine, 12,
-                (ctrl.isEnabled() && (effMode.usesDirectRearOverlay() || systemCardRegistered))
-                        ? PhoneUiKit.MUTED : 0xFFF59E0B,
+                stateHealthy ? PhoneUiKit.MUTED : 0xFFF59E0B,
                 false);
         LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         csLp.topMargin = ui.dp(2);
         statusCard.addView(cardStateTv, csLp);
 
-        TextView permTv = ui.text("运行体检：" + env.systemCardSummaryLine(
-                systemCardRegistered, enhOpts.lockAuthMode()), 11, PhoneUiKit.MUTED, false);
+        String diagText = effMode.requiresOngoingNotification()
+                ? ("权限体检：" + env.summaryLine())
+                : ("运行体检：" + env.systemCardSummaryLine(systemCardRegistered, enhOpts.lockAuthMode()));
+        TextView permTv = ui.text(diagText, 11, PhoneUiKit.MUTED, false);
         LinearLayout.LayoutParams permLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         permLp.topMargin = ui.dp(3);
@@ -914,14 +966,17 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         appendGuideStep(root, ui,
-                "1. 一键添加至系统背屏「我的应用」（主屏零常驻通知）",
-                "点击下方「" + ctrl.systemAppCardButtonLabel() + "」，在弹出的系统背屏详情页点一下「添加」，车控卡片即刻加入背屏卡片列表与息屏显示，主屏幕通知栏不再常驻通知。");
+                "1. 三种背屏承载模式（系统应用卡推荐 / 原生卡片兼容保留 / 无通知直显）",
+                "• 系统应用卡（推荐）：点击下方「" + ctrl.systemAppCardButtonLabel()
+                        + "」一键拉起详情页加入背屏「我的应用」与息屏显示，主屏零常驻通知。\n"
+                        + "• 原生卡片（过渡保留）：原常驻通知栏投递方案，需开启「锁屏通知」渠道权限与系统「背屏通知」。\n"
+                        + "• 无通知直显：由 Shizuku 驱动背屏独立宿主，支持点亮直显与底部灵动上滑条。");
         appendGuideStep(root, ui,
                 "2. 背屏后置摄像头人脸识别鉴权",
                 "开启「锁屏允许背屏直控」后，默认启用「高风险刷脸」：锁车、寻车、空调锁屏直控，解锁、尾门、车窗、启动自动调用背屏旁后置镜头人脸验证（亦可选「全部刷脸」或「免刷脸直控」）。可点下方「测试背屏刷脸」体验。");
         appendGuideStep(root, ui,
-                "3. 背屏卡片排序与消除隐私消息横幅",
-                buildStep2SubScreenNotificationGuideBody(effMode.usesDirectRearOverlay()));
+                "3. 按当前模式核对系统「妙享 / 百变背屏」通知开关",
+                XiaomiRearScreenModel.buildStep2SubScreenNotificationGuideBody(effMode));
         appendGuideStep(root, ui,
                 "4. 小米 17 Pro / 18 Pro 系统与背屏组件版本要求",
                 XiaomiRearScreenModel.buildStep4VersionGuideBody());
@@ -951,24 +1006,49 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         LinearLayout actionRow2 = ui.row();
         actionRow2.setGravity(Gravity.CENTER_VERTICAL);
         Button sysRearBtn = compactSheetButton(
-                ui, "系统背屏设置", () -> openSubScreenSettings(context, effMode.usesDirectRearOverlay(), safeToast));
-        Button syncBtn = compactSheetButton(ui, "立即同步背屏数据", () -> {
-            if (!ctrl.isEnabled()) {
-                ctrl.setEnabled(true);
-            } else {
-                ctrl.refreshMamlCardNow();
-            }
-            if (onMutated != null) onMutated.run();
-            safeToast.accept("已向背屏卡片推送最新车况与图标");
-        });
+                ui, "系统背屏设置", () -> openSubScreenSettings(context, effMode, safeToast));
+        Button syncOrChannelBtn = effMode.requiresOngoingNotification()
+                ? compactSheetButton(ui, "背屏通知渠道", () -> openRearChannelSettings(context, safeToast))
+                : compactSheetButton(ui, "立即同步背屏数据", () -> {
+                    if (!ctrl.isEnabled()) {
+                        ctrl.setEnabled(true);
+                    } else {
+                        ctrl.refreshMamlCardNow();
+                    }
+                    if (onMutated != null) onMutated.run();
+                    safeToast.accept("已向背屏卡片推送最新车况与图标");
+                });
         actionRow2.addView(sysRearBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1f));
         LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
         rpLp.setMarginStart(ui.dp(8));
-        actionRow2.addView(syncBtn, rpLp);
+        actionRow2.addView(syncOrChannelBtn, rpLp);
         LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         r2Lp.topMargin = ui.dp(8);
         root.addView(actionRow2, r2Lp);
+
+        if (effMode.requiresOngoingNotification()) {
+            LinearLayout actionRow3 = ui.row();
+            actionRow3.setGravity(Gravity.CENTER_VERTICAL);
+            Button focusAppBtn = compactSheetButton(ui, "应用焦点/通知设置", () -> openNotificationSettings(context));
+            Button repostBtn = compactSheetButton(ui, "立即重推通知卡", () -> {
+                if (!ctrl.isEnabled()) {
+                    ctrl.setEnabled(true);
+                } else {
+                    ctrl.forceRepostNow();
+                }
+                if (onMutated != null) onMutated.run();
+                safeToast.accept("已重新推送原生背屏车控卡，请按电源键锁屏后反扣手机查看");
+            });
+            actionRow3.addView(focusAppBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1f));
+            LinearLayout.LayoutParams r3BtnLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            r3BtnLp.setMarginStart(ui.dp(8));
+            actionRow3.addView(repostBtn, r3BtnLp);
+            LinearLayout.LayoutParams r3Lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            r3Lp.topMargin = ui.dp(8);
+            root.addView(actionRow3, r3Lp);
+        }
 
         Button quarkRearBtn = compactSheetButton(
                 ui,

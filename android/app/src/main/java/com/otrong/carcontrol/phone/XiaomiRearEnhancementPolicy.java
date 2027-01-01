@@ -3,18 +3,19 @@ package com.otrong.carcontrol.phone;
 import android.content.SharedPreferences;
 
 /**
- * Pure JVM policy, user-selectable mode store, rear-camera face-authentication policy,
+ * Pure JVM policy, user-selectable 3-mode carrier store, rear-camera face-authentication policy,
  * tiered anti-mistouch confirmation resolver, multi-display Shizuku lockscreen gate,
  * swipe-up handle gesture classifier, 2-character micro-label formatter, and compact
  * rear-screen execution receipt mapper for Xiaomi 17 Pro / 18 Pro rear-screen enhancements.
  *
- * <p>Retires the legacy ongoing notification shade card ({@code native_card}) in favor of two
- * zero-notification modes while migrating saved preferences seamlessly:
+ * <p>Supports three selectable rear-screen carrier modes during the real-device verification window:
  * <ul>
- *   <li>{@link CarrierMode}: {@link CarrierMode#SYSTEM_APP_CARD} (registered into HyperOS
- *       rear-screen {@code "我的应用"} MAML card list, zero main-screen ongoing notification)
- *       vs. {@link CarrierMode#WINDOW_OVERLAY} (pre-parked Shizuku rear-display interactive host
- *       Activity supporting wake-direct &amp; bottom swipe-up capsule);</li>
+ *   <li>{@link CarrierMode#SYSTEM_APP_CARD} (recommended default): registered into HyperOS
+ *       rear-screen {@code "我的应用"} MAML card list, zero main-screen ongoing notification;</li>
+ *   <li>{@link CarrierMode#NATIVE_CARD} (preserved transitional fallback): original ongoing
+ *       notification shade card ({@code 70588}, {@code miui.rear.rv} + {@code miui.rear.rvAOD});</li>
+ *   <li>{@link CarrierMode#WINDOW_OVERLAY}: pre-parked Shizuku rear-display interactive host
+ *       Activity supporting wake-direct &amp; bottom swipe-up capsule (zero ongoing notification);</li>
  *   <li>{@link RearLockAuthMode}: {@link RearLockAuthMode#HIGH_RISK_FACE} (rear-camera face
  *       verification for elevated/high-risk lockscreen controls) vs.
  *       {@link RearLockAuthMode#ALL_ACTIONS_FACE} vs. {@link RearLockAuthMode#DIRECT_NO_FACE};</li>
@@ -22,7 +23,7 @@ import android.content.SharedPreferences;
  *       {@link WakePresentation#SWIPE_UP_HANDLE};</li>
  *   <li>{@link ConfirmMode}: {@link ConfirmMode#ALL_DOUBLE_TAP} vs.
  *       {@link ConfirmMode#HIGH_RISK_ONLY} vs. {@link ConfirmMode#SINGLE_TAP};</li>
- *   <li>{@code showButtonLabels}: pure caption-free icons vs. crisp 2-char action labels.</li>
+ *   <li>{@code showButtonLabels}, {@code autoHealDismissed}, &amp; {@code quietShadeNotice}.</li>
  * </ul>
  */
 final class XiaomiRearEnhancementPolicy {
@@ -32,9 +33,9 @@ final class XiaomiRearEnhancementPolicy {
     static final String KEY_LOCK_AUTH_MODE = "rear.card.lockAuthMode";
     static final String KEY_WAKE_PRESENTATION = "rear.card.wakePresentation";
     static final String KEY_SHOW_BUTTON_LABELS = "rear.card.showButtonLabels";
+    static final String KEY_AUTO_HEAL_DISMISSED = "rear.card.autoHealDismissed";
+    static final String KEY_QUIET_SHADE_NOTICE = "rear.card.quietShadeNotice";
     static final String KEY_AUTO_COLLAPSE_AFTER_VERIFIED = "rear.card.autoCollapseAfterVerified";
-
-    static final String LEGACY_NATIVE_CARD_ID = "native_card";
 
     static final long SENDING_FEEDBACK_HOLD_MS = 9_500L;
     static final long AUTO_COLLAPSE_AFTER_VERIFIED_DELAY_MS = 2_500L;
@@ -44,14 +45,17 @@ final class XiaomiRearEnhancementPolicy {
     private XiaomiRearEnhancementPolicy() {}
 
     /**
-     * User-selectable rear-screen carrier mode (both zero-notification on the main screen).
-     * Legacy {@code "native_card"} values automatically migrate to {@link #SYSTEM_APP_CARD}.
+     * User-selectable rear-screen carrier mode (3-mode coexistence during transitional verification).
      */
     enum CarrierMode {
         SYSTEM_APP_CARD(
                 "system_app_card",
                 "系统应用卡",
-                "添加至系统背屏「我的应用」卡片列表，主屏不常驻通知，联动息屏显示"),
+                "添加至系统背屏「我的应用」卡片列表，主屏不常驻通知，联动息屏显示（推荐）"),
+        NATIVE_CARD(
+                "native_card",
+                "原生卡片",
+                "联动系统背屏通知卡片与息屏显示（原方案兼容保留）"),
         WINDOW_OVERLAY(
                 "window_overlay",
                 "无通知直显",
@@ -68,7 +72,7 @@ final class XiaomiRearEnhancementPolicy {
         }
 
         boolean requiresOngoingNotification() {
-            return false;
+            return this == NATIVE_CARD;
         }
 
         boolean usesSystemAppCard() {
@@ -82,9 +86,6 @@ final class XiaomiRearEnhancementPolicy {
         static CarrierMode fromId(String raw) {
             if (raw != null) {
                 String trimmed = raw.trim();
-                if (LEGACY_NATIVE_CARD_ID.equalsIgnoreCase(trimmed)) {
-                    return SYSTEM_APP_CARD;
-                }
                 for (CarrierMode mode : values()) {
                     if (mode.id.equalsIgnoreCase(trimmed)) {
                         return mode;
@@ -262,6 +263,8 @@ final class XiaomiRearEnhancementPolicy {
             RearLockAuthMode lockAuthMode,
             WakePresentation wakePresentation,
             boolean showButtonLabels,
+            boolean autoHealDismissed,
+            boolean quietShadeNotice,
             boolean autoCollapseAfterVerified) {
 
         EnhancementOptions(
@@ -269,6 +272,8 @@ final class XiaomiRearEnhancementPolicy {
                 ConfirmMode confirmMode,
                 WakePresentation wakePresentation,
                 boolean showButtonLabels,
+                boolean autoHealDismissed,
+                boolean quietShadeNotice,
                 boolean autoCollapseAfterVerified) {
             this(
                     carrierMode,
@@ -276,7 +281,44 @@ final class XiaomiRearEnhancementPolicy {
                     RearLockAuthMode.HIGH_RISK_FACE,
                     wakePresentation,
                     showButtonLabels,
+                    autoHealDismissed,
+                    quietShadeNotice,
                     autoCollapseAfterVerified);
+        }
+
+        EnhancementOptions(
+                CarrierMode carrierMode,
+                ConfirmMode confirmMode,
+                WakePresentation wakePresentation,
+                boolean showButtonLabels,
+                boolean autoHealDismissed,
+                boolean quietShadeNotice) {
+            this(
+                    carrierMode,
+                    confirmMode,
+                    RearLockAuthMode.HIGH_RISK_FACE,
+                    wakePresentation,
+                    showButtonLabels,
+                    autoHealDismissed,
+                    quietShadeNotice,
+                    false);
+        }
+
+        EnhancementOptions(
+                CarrierMode carrierMode,
+                ConfirmMode confirmMode,
+                boolean showButtonLabels,
+                boolean autoHealDismissed,
+                boolean quietShadeNotice) {
+            this(
+                    carrierMode,
+                    confirmMode,
+                    RearLockAuthMode.HIGH_RISK_FACE,
+                    WakePresentation.EXPANDED,
+                    showButtonLabels,
+                    autoHealDismissed,
+                    quietShadeNotice,
+                    false);
         }
 
         static final EnhancementOptions DEFAULT = new EnhancementOptions(
@@ -284,6 +326,8 @@ final class XiaomiRearEnhancementPolicy {
                 ConfirmMode.ALL_DOUBLE_TAP,
                 RearLockAuthMode.HIGH_RISK_FACE,
                 WakePresentation.EXPANDED,
+                false,
+                true,
                 false,
                 false);
 
@@ -293,6 +337,8 @@ final class XiaomiRearEnhancementPolicy {
                     && lockAuthMode == RearLockAuthMode.HIGH_RISK_FACE
                     && wakePresentation == WakePresentation.EXPANDED
                     && !showButtonLabels
+                    && autoHealDismissed
+                    && !quietShadeNotice
                     && !autoCollapseAfterVerified;
         }
     }
@@ -312,9 +358,11 @@ final class XiaomiRearEnhancementPolicy {
         WakePresentation wakePresentation = WakePresentation.fromId(
                 prefs.getString(KEY_WAKE_PRESENTATION, WakePresentation.EXPANDED.id));
         boolean showLabels = prefs.getBoolean(KEY_SHOW_BUTTON_LABELS, false);
+        boolean autoHeal = prefs.getBoolean(KEY_AUTO_HEAL_DISMISSED, true);
+        boolean quietShade = prefs.getBoolean(KEY_QUIET_SHADE_NOTICE, false);
         boolean autoCollapse = prefs.getBoolean(KEY_AUTO_COLLAPSE_AFTER_VERIFIED, false);
         return new EnhancementOptions(
-                carrier, confirm, lockAuth, wakePresentation, showLabels, autoCollapse);
+                carrier, confirm, lockAuth, wakePresentation, showLabels, autoHeal, quietShade, autoCollapse);
     }
 
     static void saveCarrierMode(SharedPreferences prefs, CarrierMode mode) {
@@ -347,6 +395,18 @@ final class XiaomiRearEnhancementPolicy {
     static void saveShowButtonLabels(SharedPreferences prefs, boolean showLabels) {
         if (prefs != null) {
             prefs.edit().putBoolean(KEY_SHOW_BUTTON_LABELS, showLabels).apply();
+        }
+    }
+
+    static void saveAutoHealDismissed(SharedPreferences prefs, boolean autoHeal) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_AUTO_HEAL_DISMISSED, autoHeal).apply();
+        }
+    }
+
+    static void saveQuietShadeNotice(SharedPreferences prefs, boolean quietShade) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_QUIET_SHADE_NOTICE, quietShade).apply();
         }
     }
 
@@ -413,9 +473,6 @@ final class XiaomiRearEnhancementPolicy {
                 && !deviceLocked;
     }
 
-    /**
-     * Classifies touch gestures on {@link XiaomiRearOverlayController.RearDirectOverlayView}.
-     */
     static OverlayGesture classifyOverlayVerticalGesture(
             boolean currentlyCollapsed,
             float dx,
@@ -544,14 +601,14 @@ final class XiaomiRearEnhancementPolicy {
             LockedActionQueue.HighRiskMode userHighRiskMode,
             boolean rearOrigin,
             boolean rearAllowWhileLocked,
-            boolean rearConfirmedByDoubleTapOrFace,
+            boolean rearDoubleTapVerified,
             boolean shizukuJumpReadyForLockedRear) {
         LockedActionQueue.HighRiskMode safe = userHighRiskMode == null
                 ? LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK
                 : userHighRiskMode;
         if (!rearOrigin
                 || !rearAllowWhileLocked
-                || !rearConfirmedByDoubleTapOrFace
+                || !rearDoubleTapVerified
                 || !shizukuJumpReadyForLockedRear) {
             return safe;
         }
@@ -571,31 +628,48 @@ final class XiaomiRearEnhancementPolicy {
     /**
      * Resolves the effective rear-screen carrier mode at runtime.
      *
-     * <p>{@link CarrierMode#WINDOW_OVERLAY} runs via our Shizuku-placed {@code miui.rear.policy=1}
-     * rear host Activity when Shizuku is running &amp; authorized, and automatically falls back to
-     * {@link CarrierMode#SYSTEM_APP_CARD} (without posting any ongoing shade notification) whenever
-     * Shizuku is unavailable or unlocked host placement fails.
+     * <p>When {@link CarrierMode#WINDOW_OVERLAY} is selected without an active Shizuku rear host:
+     * falls back to zero-notification {@link CarrierMode#SYSTEM_APP_CARD} if the owner has already
+     * registered the system app card, or to {@link CarrierMode#NATIVE_CARD} ({@code 70588}) if the
+     * system app card has not yet been added so the rear screen is never left blank.
      */
     static CarrierMode resolveEffectiveCarrierMode(
             CarrierMode requestedMode,
             boolean shizukuReadyForRearHost,
             boolean directHostFailedOnCurrentWake) {
+        return resolveEffectiveCarrierMode(
+                requestedMode, shizukuReadyForRearHost, directHostFailedOnCurrentWake, false);
+    }
+
+    static CarrierMode resolveEffectiveCarrierMode(
+            CarrierMode requestedMode,
+            boolean shizukuReadyForRearHost,
+            boolean directHostFailedOnCurrentWake,
+            boolean systemCardRegistered) {
         CarrierMode safe = requestedMode == null ? CarrierMode.SYSTEM_APP_CARD : requestedMode;
         if (safe == CarrierMode.WINDOW_OVERLAY
                 && (!shizukuReadyForRearHost || directHostFailedOnCurrentWake)) {
-            return CarrierMode.SYSTEM_APP_CARD;
+            return systemCardRegistered ? CarrierMode.SYSTEM_APP_CARD : CarrierMode.NATIVE_CARD;
         }
         return safe;
     }
 
-    static boolean isFallbackToSystemAppCardActive(
+    static boolean isFallbackToNativeCardActive(
             CarrierMode requestedMode,
             boolean shizukuReadyForRearHost,
             boolean directHostFailedOnCurrentWake) {
         return requestedMode == CarrierMode.WINDOW_OVERLAY
                 && resolveEffectiveCarrierMode(
-                        requestedMode, shizukuReadyForRearHost, directHostFailedOnCurrentWake)
-                == CarrierMode.SYSTEM_APP_CARD;
+                        requestedMode, shizukuReadyForRearHost, directHostFailedOnCurrentWake, false)
+                == CarrierMode.NATIVE_CARD;
+    }
+
+    static boolean isDirectOverlayFallbackActive(
+            CarrierMode requestedMode,
+            boolean shizukuReadyForRearHost,
+            boolean directHostFailedOnCurrentWake) {
+        return requestedMode == CarrierMode.WINDOW_OVERLAY
+                && (!shizukuReadyForRearHost || directHostFailedOnCurrentWake);
     }
 
     static boolean isShizukuSnapshotReadyForRearHost(ShizukuJump.PrereqSnapshot snap) {
@@ -611,29 +685,49 @@ final class XiaomiRearEnhancementPolicy {
     static String formatDirectHostFallbackBanner(
             ShizukuJump.PrereqSnapshot snap,
             boolean directHostFailedOnCurrentWake) {
+        return formatDirectHostFallbackBanner(snap, directHostFailedOnCurrentWake, false);
+    }
+
+    static String formatDirectHostFallbackBanner(
+            ShizukuJump.PrereqSnapshot snap,
+            boolean directHostFailedOnCurrentWake,
+            boolean systemCardRegistered) {
+        String targetLabel = systemCardRegistered ? "「系统应用卡」通道" : "「原生卡片」保底";
         if (directHostFailedOnCurrentWake) {
-            return "系统拦截了副屏直显窗口，已自动回退「系统应用卡」通道 · 查看排查引导 ›";
+            return "系统拦截了副屏直显窗口，已自动回退" + targetLabel + "显示 · 查看排查引导 ›";
         }
         if (snap == null) {
-            return "无通知直显需 Shizuku 运行并授权 · 当前已自动回退「系统应用卡」通道 ›";
+            return "无通知直显需 Shizuku 运行并授权 · 当前已自动回退" + targetLabel + " ›";
         }
         switch (snap.state()) {
             case NOT_INSTALLED:
-                return "无通知直显需安装并启动 Shizuku · 当前已自动回退「系统应用卡」通道 ›";
+                return "无通知直显需安装并启动 Shizuku · 当前已自动回退" + targetLabel + " ›";
             case NOT_RUNNING:
-                return "无通知直显需启动 Shizuku 服务 · 当前已自动回退「系统应用卡」通道 ›";
+                return "无通知直显需启动 Shizuku 服务 · 当前已自动回退" + targetLabel + " ›";
             case UNAUTHORIZED:
-                return "无通知直显需在 Shizuku 授权口袋车控 · 当前已自动回退「系统应用卡」通道 ›";
+                return "无通知直显需在 Shizuku 授权口袋车控 · 当前已自动回退" + targetLabel + " ›";
             case OUTDATED_SERVICE:
-                return "无通知直显需升级至 Shizuku 13+ · 当前已自动回退「系统应用卡」通道 ›";
+                return "无通知直显需升级至 Shizuku 13+ · 当前已自动回退" + targetLabel + " ›";
             case NON_ADB_MODE:
-                return "无通知直显需以无线调试/ADB 启动 Shizuku · 当前已自动回退「系统应用卡」通道 ›";
+                return "无通知直显需以无线调试/ADB 启动 Shizuku · 当前已自动回退" + targetLabel + " ›";
             default:
                 if (isShizukuSnapshotReadyForRearHost(snap)) {
                     return "";
                 }
-                return "无通知直显需 Shizuku 运行并授权 · 当前已自动回退「系统应用卡」通道 ›";
+                return "无通知直显需 Shizuku 运行并授权 · 当前已自动回退" + targetLabel + " ›";
         }
+    }
+
+    static boolean shouldAutoHealShadeDismissed(
+            CarrierMode carrierMode,
+            boolean autoHealEnabled,
+            boolean shadeDismissed,
+            boolean rearJustWoke,
+            boolean telemetrySignatureAdvanced) {
+        if (carrierMode != CarrierMode.NATIVE_CARD || !autoHealEnabled || !shadeDismissed) {
+            return false;
+        }
+        return rearJustWoke || telemetrySignatureAdvanced;
     }
 
     static String formatMicroSlotLabel(

@@ -115,19 +115,47 @@ final class XiaomiRearScreenModel {
             return "无通知直显不依赖系统背屏通知 · 建议在「背屏通知」中取消勾选口袋车控，避免后台提醒弹「你有一条新消息」";
         }
         return openedDirectly
+                ? "请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控"
+                : "请在系统「设置 → 妙享背屏（或百变背屏）→ 背屏通知」中开启并勾选口袋车控";
+    }
+
+    static String formatSubScreenSettingsToast(
+            XiaomiRearEnhancementPolicy.CarrierMode mode,
+            boolean openedDirectly) {
+        XiaomiRearEnhancementPolicy.CarrierMode safe = mode == null
+                ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD : mode;
+        if (safe.usesDirectRearOverlay()) {
+            return formatSubScreenSettingsToast(true, openedDirectly);
+        }
+        if (safe.requiresOngoingNotification()) {
+            return formatSubScreenSettingsToast(false, openedDirectly);
+        }
+        return openedDirectly
                 ? "系统应用卡不走通知栏 · 可在「背屏卡片」排序，并在「背屏通知」取消勾选口袋车控防消息横幅"
                 : "请在系统「设置 → 妙享背屏（或百变背屏）」管理「我的应用」卡片顺序，并在「背屏通知」取消勾选口袋车控";
     }
 
     static String buildStep2SubScreenNotificationGuideBody(boolean directOverlayActive) {
         if (directOverlayActive) {
-            return "当前为「无通知直显」模式：副屏直显宿主不走系统通知通道，建议进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知」将「口袋车控」取消勾选，避免其他后台状态或系统锁屏隐藏内容在背屏弹出「你有一条新消息」。";
+            return "当前为「无通知直显」模式：副屏直显宿主不走系统通知通道，建议进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知」将「口袋车控」取消勾选，避免其他后台状态或系统锁屏隐藏内容在背屏弹出「你有一条新消息」。若后续切回「原生卡片」模式，再开启「背屏常亮显示」与「背屏通知」并勾选口袋车控。";
         }
-        return "当前为「系统应用卡」模式：卡片直接驻留系统背屏「我的应用」列表，主屏零常驻通知！进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」可调整「我的应用」卡片顺序并开启「背屏常亮显示（息屏显示）」；同时建议在「背屏通知」中将「口袋车控」取消勾选，彻底告别「你有一条新消息」隐私横幅。";
+        return "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。使用「原生卡片」模式时，请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」，确认已开启「背屏常亮显示（息屏显示）」与「背屏通知 / 动态通知」总开关并勾选「口袋车控」（系统锁屏通知格式请设为显示通知内容；若改用「系统应用卡」或「无通知直显」模式则建议在背屏通知中取消勾选口袋车控防消息横幅）。";
+    }
+
+    static String buildStep2SubScreenNotificationGuideBody(XiaomiRearEnhancementPolicy.CarrierMode mode) {
+        XiaomiRearEnhancementPolicy.CarrierMode safe = mode == null
+                ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD : mode;
+        if (safe.usesDirectRearOverlay()) {
+            return buildStep2SubScreenNotificationGuideBody(true);
+        }
+        if (safe.requiresOngoingNotification()) {
+            return buildStep2SubScreenNotificationGuideBody(false);
+        }
+        return "当前为「系统应用卡」模式：卡片直接驻留系统背屏「我的应用」列表，主屏零常驻通知。进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」可调整「我的应用」卡片顺序并开启「背屏常亮显示（息屏显示）」；同时建议在「背屏通知」中将「口袋车控」取消勾选，避免弹出「你有一条新消息」横幅（若切换回「原生卡片」模式再重新勾选）。";
     }
 
     static String buildStep4VersionGuideBody() {
-        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持背屏应用卡与后摄刷脸；小米 17 Pro 建议将澎湃系统、智能助理与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退系统应用卡通道）。"
+        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持背屏应用卡、动态通知卡与后摄刷脸；小米 17 Pro 建议前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统、智能助理与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退系统应用卡或原生卡片保底）。"
                 + "背屏软件不是最新版的，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
                 + "』目录下载官方更新包（" + BrandCatalog.QUARK_SHARE_URL + "）。";
     }

@@ -147,12 +147,14 @@ final class WearDialStudioDialog {
     private Switch rearAllowLockedSwitch;
     private Switch rearButtonBgSwitch;
     private Switch rearButtonLabelSwitch;
+    private Switch rearQuietShadeSwitch;
+    private LinearLayout rearQuietShadeRow;
     private Button rearInstallSystemCardButton;
     private LinearLayout rearLockAuthBox;
     private Switch rearAutoCollapseSwitch;
     private LinearLayout rearAutoCollapseRow;
     private LinearLayout rearWakePresentationBox;
-    private final List<Button> rearCarrierModeButtons = new ArrayList<>(2);
+    private final List<Button> rearCarrierModeButtons = new ArrayList<>(3);
     private final List<Button> rearWakePresentationButtons = new ArrayList<>(2);
     private final List<Button> rearConfirmModeButtons = new ArrayList<>(3);
     private final List<Button> rearLockAuthButtons = new ArrayList<>(3);
@@ -169,6 +171,7 @@ final class WearDialStudioDialog {
     private boolean draftRearAllowLocked;
     private boolean draftRearShowButtonBg = true;
     private boolean draftRearShowButtonLabels = false;
+    private boolean draftRearQuietShade = false;
     private boolean draftRearAutoCollapse = false;
     private XiaomiRearEnhancementPolicy.CarrierMode draftRearCarrierMode =
             XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD;
@@ -315,6 +318,7 @@ final class WearDialStudioDialog {
             this.draftRearAllowLocked = rearCfg.allowWhileLocked();
             this.draftRearShowButtonBg = rearCfg.showButtonBackground();
             this.draftRearShowButtonLabels = rearEnh.showButtonLabels();
+            this.draftRearQuietShade = rearEnh.quietShadeNotice();
             this.draftRearAutoCollapse = rearEnh.autoCollapseAfterVerified();
             this.draftRearBgStyle = rearCfg.backgroundStyle();
             this.draftRearLensRingMode = rearCfg.lensRingMode();
@@ -665,7 +669,7 @@ final class WearDialStudioDialog {
                     if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
                         XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity);
                     } else {
-                        toast.accept("无通知直显需 Shizuku 运行并授权，未就绪时自动回退系统应用卡通道");
+                        toast.accept("无通知直显需 Shizuku 运行并授权，未就绪时自动回退系统应用卡或原生卡片保底");
                     }
                 }
                 refreshUiState();
@@ -721,7 +725,16 @@ final class WearDialStudioDialog {
         ui.add(rearWakePresentationBox, rearAutoCollapseRow, 6);
         ui.add(rearScreenCard, rearWakePresentationBox, 2);
 
-
+        rearQuietShadeSwitch = ui.styledSwitch("弱化主屏通知栏存在感");
+        rearQuietShadeRow = buildInlineSwitchRow(
+                "弱化主屏通知栏存在感",
+                "原生卡片模式下折叠精简主屏通知文案（若完全不需要常驻通知栏可切至「系统应用卡」或「无通知直显」）",
+                rearQuietShadeSwitch,
+                checked -> {
+                    draftRearQuietShade = checked;
+                    refreshUiState();
+                });
+        ui.add(rearScreenCard, rearQuietShadeRow, 8);
 
         rearButtonBgSwitch = ui.styledSwitch("显示按钮背景");
         ui.add(rearScreenCard, buildInlineSwitchRow(
@@ -1740,6 +1753,7 @@ final class WearDialStudioDialog {
             draftRearAllowLocked = false;
             draftRearShowButtonBg = true;
             draftRearShowButtonLabels = false;
+            draftRearQuietShade = false;
             draftRearAutoCollapse = false;
             draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
             draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
@@ -1816,6 +1830,7 @@ final class WearDialStudioDialog {
                     draftRearBgStyle,
                     draftRearShowButtonBg,
                     draftRearShowButtonLabels,
+                    draftRearQuietShade,
                     draftRearAutoCollapse,
                     draftRearLensRingMode,
                     draftRearLensRingScale,
@@ -2258,6 +2273,7 @@ final class WearDialStudioDialog {
                 && !draftRearAllowLocked
                 && draftRearShowButtonBg
                 && !draftRearShowButtonLabels
+                && !draftRearQuietShade
                 && !draftRearAutoCollapse
                 && draftRearBgStyle == XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW
                 && draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.AUTO
@@ -2396,7 +2412,12 @@ final class WearDialStudioDialog {
             if (rearAllowLockedSwitch != null) rearAllowLockedSwitch.setChecked(draftRearAllowLocked);
             if (rearButtonBgSwitch != null) rearButtonBgSwitch.setChecked(draftRearShowButtonBg);
             if (rearButtonLabelSwitch != null) rearButtonLabelSwitch.setChecked(draftRearShowButtonLabels);
+            if (rearQuietShadeSwitch != null) rearQuietShadeSwitch.setChecked(draftRearQuietShade);
             if (rearAutoCollapseSwitch != null) rearAutoCollapseSwitch.setChecked(draftRearAutoCollapse);
+            if (rearQuietShadeRow != null) {
+                rearQuietShadeRow.setVisibility(
+                        draftRearCarrierMode.requiresOngoingNotification() ? View.VISIBLE : View.GONE);
+            }
             if (rearInstallSystemCardButton != null) {
                 rearInstallSystemCardButton.setVisibility(
                         draftRearCarrierMode.usesSystemAppCard() ? View.VISIBLE : View.GONE);
@@ -2472,6 +2493,12 @@ final class WearDialStudioDialog {
                 if (draftRearCarrierMode.usesDirectRearOverlay()
                         && XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
                     rearEnvHintView.setText("无通知直显已就绪 · 建议在系统「背屏通知」取消勾选口袋车控防消息横幅");
+                } else if (draftRearCarrierMode.requiresOngoingNotification()) {
+                    String banner = rearEnv.primaryIssueBanner(
+                            draftRearEnabled, app.xiaomiRearCard().isShadeDismissedWhileEnabled());
+                    rearEnvHintView.setText(banner.isEmpty()
+                            ? ("澎湃环境体检：" + rearEnv.summaryLine())
+                            : banner);
                 } else {
                     boolean cardReg = app.xiaomiRearCard().hasRegisteredSystemAppCard();
                     String banner = rearEnv.primarySystemCardIssueBanner(draftRearEnabled, cardReg);

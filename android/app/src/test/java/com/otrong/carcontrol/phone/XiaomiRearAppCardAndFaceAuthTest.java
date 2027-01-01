@@ -117,36 +117,41 @@ public final class XiaomiRearAppCardAndFaceAuthTest {
     }
 
     @Test
-    public void retiresLegacyNativeNotificationCardAndMigratesSavedPreferencesToSystemAppCard() throws Exception {
-        // Legacy "native_card" preference seamlessly migrates to SYSTEM_APP_CARD
+    public void preservesTransitionalNativeNotificationCardAlongsideZeroNotificationSystemAppCardAndOverlay() throws Exception {
+        // 3-mode transitional coexistence: SYSTEM_APP_CARD (default, zero notification),
+        // NATIVE_CARD (preserved transitional ongoing notification 70588), and WINDOW_OVERLAY (Shizuku zero notification)
+        assertEquals(3, XiaomiRearEnhancementPolicy.CarrierMode.values().length);
         assertEquals(
                 XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
+                XiaomiRearEnhancementPolicy.CarrierMode.fromId("system_app_card"));
+        assertEquals(
+                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
                 XiaomiRearEnhancementPolicy.CarrierMode.fromId("native_card"));
         assertEquals(
-                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
-                XiaomiRearEnhancementPolicy.CarrierMode.fromId("NATIVE_CARD"));
+                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY,
+                XiaomiRearEnhancementPolicy.CarrierMode.fromId("window_overlay"));
 
-        SharedPreferences legacyPrefs = createInMemoryPrefs();
-        legacyPrefs.edit().putString(XiaomiRearEnhancementPolicy.KEY_CARRIER_MODE, "native_card").apply();
-        XiaomiRearEnhancementPolicy.EnhancementOptions migrated =
-                XiaomiRearEnhancementPolicy.loadOptions(legacyPrefs);
-        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, migrated.carrierMode());
-        assertFalse(migrated.carrierMode().requiresOngoingNotification());
-        assertTrue(migrated.carrierMode().usesSystemAppCard());
+        SharedPreferences savedNativePrefs = createInMemoryPrefs();
+        savedNativePrefs.edit().putString(XiaomiRearEnhancementPolicy.KEY_CARRIER_MODE, "native_card").apply();
+        XiaomiRearEnhancementPolicy.EnhancementOptions preserved =
+                XiaomiRearEnhancementPolicy.loadOptions(savedNativePrefs);
+        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, preserved.carrierMode());
+        assertTrue(preserved.carrierMode().requiresOngoingNotification());
+        assertFalse(preserved.carrierMode().usesSystemAppCard());
 
-        // Zero carrier modes require an ongoing main-screen notification
-        for (XiaomiRearEnhancementPolicy.CarrierMode mode : XiaomiRearEnhancementPolicy.CarrierMode.values()) {
-            assertFalse(mode + " must be zero-notification", mode.requiresOngoingNotification());
-        }
+        assertFalse(XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD.requiresOngoingNotification());
+        assertTrue(XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD.usesSystemAppCard());
+        assertFalse(XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY.requiresOngoingNotification());
+        assertTrue(XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY.usesDirectRearOverlay());
 
-        // Controller cancels leftover 70588 notifications on upgrade and never posts nm.notify(NOTIFICATION_ID, ...)
+        // Controller keeps both 70588 RemoteViews (for NATIVE_CARD) and auto-cancellation when in zero-notification modes
         String ctrlSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
-        assertTrue("Must auto-cancel lingering 70588 notification on upgrade",
-                ctrlSrc.contains("nm.cancel(NOTIFICATION_ID)"));
-        assertFalse("Must never post ongoing 70588 notification after NATIVE_CARD retirement",
-                ctrlSrc.contains("nm.notify(NOTIFICATION_ID"));
-        assertFalse("Must remove RemoteViews builders after NATIVE_CARD retirement",
-                ctrlSrc.contains("new RemoteViews("));
+        assertTrue("Must withdraw 70588 notification when switching to zero-notification modes",
+                ctrlSrc.contains("nm.cancel(NOTIFICATION_ID)") && ctrlSrc.contains("withdrawNotificationOnly()"));
+        assertTrue("Must preserve NATIVE_CARD RemoteViews builder during transitional verification",
+                ctrlSrc.contains("buildScreenOnRemoteViews(") && ctrlSrc.contains("nm.notify(NOTIFICATION_ID, notification)"));
+        assertTrue(resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml").isFile());
+        assertTrue(resolveProjectFile("src/main/res/layout/xiaomi_rear_card_aod.xml").isFile());
     }
 
     @Test
