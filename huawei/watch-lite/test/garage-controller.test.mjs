@@ -306,3 +306,22 @@ test('handles BYD stateless SEPARATE_BUTTONS dual-lock and Landian companion con
     ['li_left', '鸣笛', false, 'common/images/find.png']
   ])
 })
+
+test('dial.car === "off" suppresses car_image requests and hides previously received car photo', () => {
+  const h = createHarness()
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'reply',
+    status: 'ready',
+    vehicleName: '银河 E5',
+    carImageHash: 'hashOff001',
+    dial: { car: 'off' },
+    vehicle: { totalKm: 420, motion: '正在充电 · 预计剩余 1 小时 25 分钟充满', updatedAt: 1700000000000 },
+    mapped: ['lock'],
+    available: ['lock']
+  })
+  assert.equal(h.outbound.some(m => m.type === 'car_image'), false)
+  assert.equal(h.getRendered().showCarImage, false)
+  assert.equal(h.getRendered().motionDisplay, '充电 · 剩1小时25分')
+})

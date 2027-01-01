@@ -114,3 +114,69 @@ test('BlueOS action table and session state machine conform to shared 5-end Band
   assert.equal(outbound.length, beforeSwitch + 1)
   assert.equal(outbound.at(-1).type, 'status')
 })
+
+import { acceptsPrepareDirection } from '../src/lib/wear-session-core.mjs'
+
+test('acceptsPrepareDirection matches BandMessage v1 prepareDirections across all 26 actions and omits trunk controlDirection on prepare', () => {
+  for (const entry of fixtures.actions) {
+    const allowed = new Set(entry.prepareDirections)
+    for (const candidate of ['lock', 'unlock', 'open', 'close']) {
+      assert.equal(
+        acceptsPrepareDirection(entry.id, candidate),
+        allowed.has(candidate),
+        `prepareDirections mismatch for ${entry.id} (${candidate})`
+      )
+    }
+  }
+
+  const outbound = []
+  let rendered = null
+  const controller = createGarageController({
+    appVersion: '0.7.7',
+    appVersionCode: 148,
+    deviceType: 'watch-round',
+    transport: {
+      sendJson(msg) { outbound.push(JSON.parse(JSON.stringify(msg))) },
+      resumeForeground() { return true },
+      prepareExit() {},
+      close() {},
+      isServiceReady() { return true },
+      lastError() { return '' }
+    },
+    onRender(state) { rendered = state },
+    schedule() { return 1 },
+    cancelSchedule() {},
+    now: () => 200001
+  })
+  controller.onShow()
+  controller.onConnectionChange(true)
+  controller.onPhoneMessage({ ...fixtures.phoneMessages.helloReply, id: outbound[0].id })
+  // BYD stateless separate-lock with unlock hidden in Dial Studio + directional trunk
+  controller.onPhoneMessage({
+    v: 1,
+    id: outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'BYD',
+    brandName: '比亚迪',
+    vehicleId: 'veh_byd_1',
+    vehicleName: '宋Pro DM-i',
+    lockState: '',
+    mapped: ['lock', 'trunk', 'climate', 'find'],
+    available: ['lock', 'trunk', 'climate', 'find'],
+    controlDirections: { lock: 'lock', trunk: 'open', climate: 'open' },
+    controlLabels: { lock: '上锁', find: '鸣笛' },
+    vehicle: { totalKm: 658, electricPercent: 82, fuelPercent: 59, motion: '', updatedLabel: '08:17', updatedAt: 1767226620000 }
+  })
+
+  assert.equal(rendered.slots[0].label, '上锁')
+  assert.equal(rendered.slots[0].icon.endsWith('/lock.png'), true, 'stateless separate lock without unlock slot must keep closed lock icon')
+  assert.equal(rendered.slots[0].active, false)
+  assert.equal(rendered.slots[1].label, '开后备箱')
+
+  controller.tapSlot('trunk')
+  const trunkPrep = outbound.at(-1)
+  assert.equal(trunkPrep.type, 'prepare')
+  assert.equal(trunkPrep.action, 'trunk')
+  assert.equal(trunkPrep.controlDirection, undefined)
+})

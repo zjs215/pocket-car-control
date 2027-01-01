@@ -1,9 +1,6 @@
 // Clean Apache-2.0 compatible HarmonyOS Lite Wearable Wear Engine P2P JS wrapper over `@system.wearengine`.
-// Fixes two bugs present in Huawei's template SDK:
-// 1. `let isTransferring = false` (instead of `const isTransferring = false` which throws on file transfer);
-// 2. Synchronous default `this.version = 401` when `wearengine.subscribeMsg` exists so `registerReceiver`
-//    and `ping` called immediately in `onShow()` never drop due to async `get WearEngineVersion` race;
-// 3. Uses `Builder.setDescription(utf8String)` exclusively for text frames (avoiding `Uint16Array` UTF-16 corruption).
+// Supports both SDK P2P style (`peerPkgName`/`peerFingerPrint`/`ping`) and GT firmware native style
+// (`setPackageName`/`setFingerprint`/`detect`/`isRegister`/`deviceId: "remote"`).
 
 import wearengine from '@system.wearengine'
 
@@ -13,6 +10,7 @@ export var MessageType = {
 }
 
 var isTransferring = false
+var noop = function () {}
 
 export function Builder() {
   this.messageInfo = ''
@@ -70,12 +68,13 @@ export function P2pClient() {
   if (wearengine && typeof wearengine.getWearEngineVersion === 'function') {
     try {
       wearengine.getWearEngineVersion({
+        sdkVersion: '3',
         complete: function (data) {
-          if (data && data.data) {
-            var parsed = Number(data.data)
-            if (parsed > 0) self.version = parsed
-          }
-        }
+          var raw = data && typeof data === 'object' ? data.data : data
+          var parsed = Number(raw)
+          if (parsed > 0) self.version = parsed
+        },
+        fail: noop
       })
     } catch (_e) {}
   }
@@ -83,41 +82,80 @@ export function P2pClient() {
 
 P2pClient.prototype.setPeerPkgName = function (peerPkgName) {
   this.peerPkgName = peerPkgName || ''
+  if (this.peerPkgName && wearengine && typeof wearengine.setPackageName === 'function') {
+    try {
+      wearengine.setPackageName({
+        appName: this.peerPkgName,
+        complete: noop,
+        fail: noop
+      })
+    } catch (_e) {}
+  }
 }
 
 P2pClient.prototype.setPeerFingerPrint = function (fingerPrint) {
   this.peerFingerPrint = fingerPrint || ''
+  if (this.peerPkgName && this.peerFingerPrint && wearengine && typeof wearengine.setFingerprint === 'function') {
+    try {
+      wearengine.setFingerprint({
+        appName: this.peerPkgName,
+        appCert: this.peerFingerPrint,
+        complete: noop,
+        fail: noop
+      })
+    } catch (_e) {}
+  }
 }
 
 P2pClient.prototype.ping = function (pingCallback) {
   var cb = pingCallback || {}
-  var successCall = typeof cb.onSuccess === 'function' ? cb.onSuccess : function () {}
-  var failCall = typeof cb.onFailure === 'function' ? cb.onFailure : function () {}
-  var pingResult = typeof cb.onPingResult === 'function' ? cb.onPingResult : function () {}
+  var successCall = typeof cb.onSuccess === 'function' ? cb.onSuccess : noop
+  var failCall = typeof cb.onFailure === 'function' ? cb.onFailure : noop
+  var pingResult = typeof cb.onPingResult === 'function' ? cb.onPingResult : noop
 
-  if (!this.peerPkgName || !wearengine || typeof wearengine.ping !== 'function') {
+  if (!this.peerPkgName || !wearengine) {
     pingResult({ data: 'ERROR_CODE_INVALID_ARGUMENT', code: 5 })
     failCall()
     return
   }
-  wearengine.ping({
-    peerPkgName: this.peerPkgName,
-    complete: function (ret) {
-      successCall()
-      pingResult(ret)
-    },
-    fail: function (_err, code) {
-      pingResult({ data: 'ERROR_CODE_PING', code: code || 204 })
-      failCall()
-    }
-  })
+  if (typeof wearengine.ping === 'function') {
+    wearengine.ping({
+      peerPkgName: this.peerPkgName,
+      bundleName: this.peerPkgName,
+      complete: function (ret) {
+        successCall()
+        pingResult(ret)
+      },
+      fail: function (_err, code) {
+        pingResult({ data: 'ERROR_CODE_PING', code: code || 204 })
+        failCall()
+      }
+    })
+    return
+  }
+  if (typeof wearengine.detect === 'function') {
+    wearengine.detect({
+      bundleName: this.peerPkgName,
+      success: function () {
+        successCall()
+        pingResult({ code: 202 })
+      },
+      fail: function (_err, code) {
+        pingResult({ data: 'ERROR_CODE_PING', code: code || 204 })
+        failCall()
+      }
+    })
+    return
+  }
+  pingResult({ data: 'ERROR_CODE_INVALID_ARGUMENT', code: 5 })
+  failCall()
 }
 
 P2pClient.prototype.registerReceiver = function (receiver) {
   var cb = receiver || {}
-  var onSuccess = typeof cb.onSuccess === 'function' ? cb.onSuccess : function () {}
-  var onFailure = typeof cb.onFailure === 'function' ? cb.onFailure : function () {}
-  var onReceive = typeof cb.onReceiveMessage === 'function' ? cb.onReceiveMessage : function () {}
+  var onSuccess = typeof cb.onSuccess === 'function' ? cb.onSuccess : noop
+  var onFailure = typeof cb.onFailure === 'function' ? cb.onFailure : noop
+  var onReceive = typeof cb.onReceiveMessage === 'function' ? cb.onReceiveMessage : noop
 
   if (!this.peerPkgName || !wearengine || typeof wearengine.subscribeMsg !== 'function') {
     onFailure()
@@ -128,15 +166,19 @@ P2pClient.prototype.registerReceiver = function (receiver) {
     peerFingerPrint: this.peerFingerPrint,
     success: function (data) {
       onSuccess()
-      if (!data) return
-      if (data.isFileType) {
+      if (!data || data.isRegister) return
+      if (data.isFileType || data.type === MessageType.MESSAGE_TYPE_FILE) {
         onReceive({
           isFileType: true,
           type: MessageType.MESSAGE_TYPE_FILE,
-          name: data.name || data.data || '',
+          name: data.file || data.name || data.data || '',
           mode: data.mode || '',
           mode2: data.mode2 || ''
         })
+      } else if (typeof data === 'string') {
+        onReceive(data)
+      } else if (typeof data.message === 'string') {
+        onReceive(data.message)
       } else {
         onReceive(typeof data.data === 'string' ? data.data : data)
       }
@@ -149,10 +191,10 @@ P2pClient.prototype.registerReceiver = function (receiver) {
 
 P2pClient.prototype.send = function (message, sendCallback) {
   var cb = sendCallback || {}
-  var onSuccess = typeof cb.onSuccess === 'function' ? cb.onSuccess : function () {}
-  var onFailure = typeof cb.onFailure === 'function' ? cb.onFailure : function () {}
-  var onSendResult = typeof cb.onSendResult === 'function' ? cb.onSendResult : function () {}
-  var onSendProgress = typeof cb.onSendProgress === 'function' ? cb.onSendProgress : function () {}
+  var onSuccess = typeof cb.onSuccess === 'function' ? cb.onSuccess : noop
+  var onFailure = typeof cb.onFailure === 'function' ? cb.onFailure : noop
+  var onSendResult = typeof cb.onSendResult === 'function' ? cb.onSendResult : noop
+  var onSendProgress = typeof cb.onSendProgress === 'function' ? cb.onSendProgress : noop
 
   if (!message || !this.peerPkgName || !wearengine) {
     onFailure()
@@ -167,6 +209,9 @@ P2pClient.prototype.send = function (message, sendCallback) {
       return
     }
     wearengine.sendMsg({
+      deviceId: 'remote',
+      bundleName: this.peerPkgName,
+      abilityName: '',
       peerPkgName: this.peerPkgName,
       peerFingerPrint: this.peerFingerPrint,
       message: message.getDescription(),
@@ -220,18 +265,20 @@ P2pClient.prototype.send = function (message, sendCallback) {
 
 P2pClient.prototype.unregisterReceiver = function (receiver) {
   var cb = receiver || {}
-  var onSuccess = typeof cb.onSuccess === 'function' ? cb.onSuccess : function () {}
+  var onSuccess = typeof cb.onSuccess === 'function' ? cb.onSuccess : noop
   if (wearengine && typeof wearengine.unsubscribeMsg === 'function') {
-    wearengine.unsubscribeMsg({
-      peerPkgName: this.peerPkgName,
-      success: function () {
-        onSuccess()
-      },
-      fail: function () {
-        onSuccess()
-      }
-    })
-    return
+    try {
+      wearengine.unsubscribeMsg({
+        peerPkgName: this.peerPkgName,
+        success: function () {
+          onSuccess()
+        },
+        fail: function () {
+          onSuccess()
+        }
+      })
+      return
+    } catch (_e) {}
   }
   onSuccess()
 }

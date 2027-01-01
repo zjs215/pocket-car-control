@@ -306,6 +306,13 @@ function needsDirection(action, hasDirectionMap, tapActions) {
   return WINDOW_ACTIONS.indexOf(action) !== -1 || !!SWITCH_LABELS[action]
 }
 
+export function acceptsPrepareDirection(action, dir) {
+  if (!dir) return false
+  if (action === 'lock') return dir === 'lock' || dir === 'unlock'
+  if (action === 'trunk') return false
+  return (WINDOW_ACTIONS.indexOf(action) !== -1 || !!SWITCH_LABELS[action]) && (dir === 'open' || dir === 'close')
+}
+
 export function resolveControlDirections(directions, lockState, tapActions) {
   const out = {}
   if (directions && typeof directions === 'object') {
@@ -620,6 +627,7 @@ export function createWearGarageSession(options) {
   let controlStates = {}
   let lynkLabels = {}
   let lockState = ''
+  let hasExplicitLockState = false
   let phoneConfirmation = false
   let controlPending = false
   let controlNotice = ''
@@ -914,9 +922,11 @@ export function createWearGarageSession(options) {
     const online = isTransportOnline() && handshakeDone && statusMisses < 3
     const rows = []
     const limit = maxHomeActions(brand, dialConfig)
-    const dedicatedUnlock = mappedActions.indexOf('unlock') !== -1
     const unlockedByMotion = typeof view.motion === 'string' && UNLOCKED_MOTION.test(view.motion)
     const vehicleUnlocked = lockState === 'unlocked' || unlockedByMotion
+    const dedicatedUnlock = mappedActions.indexOf('unlock') !== -1 ||
+      availableActions.indexOf('unlock') !== -1 ||
+      (hasExplicitLockState && !lockState && !vehicleUnlocked)
 
     for (let i = 0; i < mappedActions.length && i < limit; i++) {
       const action = mappedActions[i]
@@ -1250,8 +1260,13 @@ export function createWearGarageSession(options) {
     }
     if (msg.blocked && typeof msg.blocked === 'object') blockedReasons = msg.blocked
     else if (hasStateSnapshot) blockedReasons = {}
-    if (typeof msg.lockState === 'string') lockState = msg.lockState
-    else if (hasStateSnapshot) lockState = ''
+    if (typeof msg.lockState === 'string') {
+      lockState = msg.lockState
+      hasExplicitLockState = true
+    } else if (hasStateSnapshot) {
+      lockState = ''
+      hasExplicitLockState = false
+    }
     if (msg.controlDirections || typeof msg.lockState === 'string' || hasStateSnapshot) {
       controlDirections = resolveControlDirections(msg.controlDirections, lockState, tapActions)
     }
@@ -1442,6 +1457,7 @@ export function createWearGarageSession(options) {
         tapActions = []
         blockedReasons = {}
         lockState = ''
+        hasExplicitLockState = false
         controlDirections = {}
         controlStates = {}
         lynkLabels = {}
@@ -1637,7 +1653,10 @@ export function createWearGarageSession(options) {
           return
         }
         autoExecuteAction = ''
-        const dedicatedUnlock = mappedActions.indexOf('unlock') !== -1
+        const unlockedNow = lockState === 'unlocked' || (typeof view.motion === 'string' && UNLOCKED_MOTION.test(view.motion))
+        const dedicatedUnlock = mappedActions.indexOf('unlock') !== -1 ||
+          availableActions.indexOf('unlock') !== -1 ||
+          (hasExplicitLockState && !lockState && !unlockedNow)
         view.confirmVisible = true
         view.confirmAction = actionId
         view.confirmActionLabel = actionLabel
@@ -2072,7 +2091,7 @@ export function createWearGarageSession(options) {
       brand: brand
     }
     const dir = controlDirections[actionId]
-    if (dir) payload.controlDirection = dir
+    if (acceptsPrepareDirection(actionId, dir)) payload.controlDirection = dir
     if (vehicleId) payload.vehicleId = vehicleId
     return sendRequest(payload, REQUEST_TIMEOUT_MS)
   }

@@ -7,7 +7,7 @@ function stop(){
  api=null
 }
 function done(vm,msg){
- stop();mode="idle";state=null;choice=null;token="";vm.line=msg;vm.scene=0
+ stop();mode="idle";state=null;choice=null;autoExec=false;token="";vm.line=msg;vm.scene=0
 }
 function arm(ms,fn){
  if(timer!==null)clearTimeout(timer);
@@ -94,6 +94,15 @@ function send(vm,hello){
  function fail(){if(waiting===id)issue(vm)}
  api.sendMsg({deviceId:"remote",bundleName:pkg,abilityName:"",message:JSON.stringify(req),success:function(){},fail:fail})
 }
+function pdir(id,d){
+ if(!d||id.indexOf("lynk_")===0||id==="trunk"||id==="unlock"||id==="find"||id==="window_toggle"||id==="climate_toggle")return false;
+ return id==="lock"?d==="lock"||d==="unlock":d==="open"||d==="close"
+}
+function sendExec(vm,key){
+ var q={action:choice.id,token:key,compactAck:true};
+ if(state&&state.vehicleId)q.vehicleId=state.vehicleId;
+ panel(vm,"execute");request(vm,"execute",q)
+}
 function receive(vm,raw){
  if(!active||typeof raw!=="string"||raw.length>4096)return;
  var m=JSON.parse(raw);
@@ -139,7 +148,7 @@ function receive(vm,raw){
   clearWait();
   var q={brand:state.brand,action:choice.id};
   if(state.vehicleId)q.vehicleId=state.vehicleId;
-  if(choice.dir)q.controlDirection=choice.dir;
+  if(!has(state.tapActions,choice.id)&&pdir(choice.id,choice.dir))q.controlDirection=choice.dir;
   request(vm,"prepare",q);return
  }
  if(mode==="prepare"){
@@ -151,9 +160,9 @@ function receive(vm,raw){
    finish(vm,m.status==="confirm"?"操作不匹配，请刷新":m.message||"手机未授权");return
   }
   clearWait();
-  if(m.confirmationRequired===false){
-   panel(vm,"execute");buzz();
-   request(vm,"execute",{action:choice.id,token:m.token,compactAck:true});return
+  if(m.confirmationRequired===false||autoExec){
+   autoExec=false;buzz();
+   sendExec(vm,m.token);return
   }
   token=m.token;expires=Date.now()+12000;
   vm.line=short(m.message&&m.message!==choice.title?m.message:"请核对车辆和操作",16);panel(vm,"confirm");buzz();
@@ -161,7 +170,7 @@ function receive(vm,raw){
  }
  if(mode==="sync"||mode==="refresh"||mode==="recover"||mode==="result"||mode==="poll"||mode==="switch_vehicle")loaded(vm,m)
 }
-var pending=null,tries=0,mode="idle",state=null,choice=null,token="",expires=0,items=[],idx=0,page=0,reload=false;
+var pending=null,tries=0,mode="idle",state=null,choice=null,autoExec=false,token="",expires=0,items=[],idx=0,page=0,reload=false;
 var labels={lock:"车锁",unlock:"解锁",find:"寻车",trunk:"后备箱",climate:"空调",climate_toggle:"切换空调",window_toggle:"切换车窗",window_vent:"窗微开",window_open:"窗全开",heat:"升温",cool:"降温",purify:"净化",defrost:"除霜",engine:"发动机",sunroof:"天窗",charge_port:"充电口",sentry:"哨兵",li_remote:"授权驾驶",li_frunk:"前备厢",li_left:"左滑门",li_right:"右滑门",li_wheel:"方向盘加热",lynk_unlock:"功能1",lynk_window:"功能2",lynk_kjck:"功能3",lynk_ccqk:"功能4"};
 var icons={unlock:"lock-open",window_toggle:"window_open",climate_toggle:"climate",engine:"lynk-engine",sunroof:"lynk-sunroof",charge_port:"lynk-charge-port",li_frunk:"trunk",li_left:"window_open",li_right:"window_open",li_wheel:"heat",li_remote:"lock-open"};
 var glyphMap=[["空调","climate"],["微开|透气","window_vent"],["天窗|遮阳","lynk-sunroof"],["窗","window_open"],["备箱|备厢|座桶","trunk"],["寻车|闪灯|鸣笛","find"],["充电口","lynk-charge-port"],["升温","heat"],["降温","cool"],["净化","purify"],["除霜","defrost"],["哨兵","sentry"],["发动|启动|熄火|电驱","lynk-engine"],["锁","lock"]];
@@ -178,12 +187,15 @@ function customLabel(m,id){
 function unlockedCar(m){
  return !!m&&(m.lockState==="unlocked"||m.lockState!=="locked"&&hasAny(String(m.vehicle&&m.vehicle.motion||""),"车锁未关|未上锁|未锁车|未闭锁|车门未锁"))
 }
+function isDual(m){
+ return !!m&&(has(m.mapped,"unlock")||has(m.available,"unlock")||typeof m.lockState==="string"&&!m.lockState&&!unlockedCar(m))
+}
 function glyphByLabel(t){
  if(t)for(var i=0;i<glyphMap.length;i++)if(hasAny(t,glyphMap[i][0]))return glyphMap[i][1];
  return ""
 }
 function iconFor(a){
- var dual=state&&has(state.mapped||state.available,"unlock");
+ var dual=isDual(state);
  if(a.id==="unlock")return "lock-open";
  if(a.id==="lock")return !dual&&a.dir==="lock"&&unlockedCar(state)?"lock-open":"lock";
  if(a.custom==="上锁")return !dual&&a.dir==="lock"?"lock-open":"lock";
@@ -206,12 +218,12 @@ function panel(vm,next){
 }
 function end(vm,msg){
  if(mode==="confirm"){cancel(vm,msg);return}
- if(state){finish(vm,msg);return}
+ if(state){finish(vm,msg,true);return}
  done(vm,msg)
 }
-function finish(vm,msg){
+function finish(vm,msg,drop){
  if(pending&&pending.id==="window_toggle")pending.seen="";
- pending=null;clearWait();reload=true;home(vm,short(msg,14))
+ pending=null;autoExec=false;clearWait();if(drop)reload=true;home(vm,short(msg,14))
 }
 function sameCar(m){
  return state&&m.brand===state.brand&&m.vehicleId===state.vehicleId&&m.vehicleName===state.vehicleName
@@ -258,9 +270,9 @@ function receivedPhoto(vm,file){
  if(mode==="home"||mode==="settings")panel(vm,mode)
 }
 function syncPhoto(vm,m,force){
- var h=m.carImageHash;
- if(!safeHash(h)||m.noCarImage||m.vehicleGuard||m.dial&&m.dial.car==="off"){
-  wanted=photo=photoId="";photoNote=m.dial&&m.dial.car==="off"?"手机已关闭车图":"手机未提供车图";return
+ var h=m.carImageHash,off=m.dial&&(m.dial.car==="off"||m.dial.car==="none");
+ if(!safeHash(h)||m.noCarImage||m.vehicleGuard||off){
+  wanted=photo=photoId="";photoNote=off?"手机已关闭车图":"手机未提供车图";return
  }
  if(wanted===h&&!force&&(photo||photoId&&Date.now()-photoAt<15000))return;
  wanted=h;photo="";photoAt=Date.now();photoNote="正在接收车图";
@@ -305,7 +317,7 @@ function guard(m){
 function actionFor(m,id){
  if(typeof id!=="string"||typeof labels[id]!=="string")return null;
  var dir=(m.controlDirections||{})[id]||"",custom=customLabel(m,id),title=custom||labels[id],s=(m.controlStates||{})[id];
- var isLynk=id.indexOf("lynk_")===0,slots=m.mapped||m.available,dualLock=has(slots,"unlock")&&has(slots,"lock");
+ var isLynk=id.indexOf("lynk_")===0,dualLock=(has(m.mapped,"unlock")||has(m.available,"unlock"))&&(has(m.mapped,"lock")||has(m.available,"lock"));
  var why=guard(m)||(m.blocked||{})[id]||"";
  if(!why&&(!has(m.available,id)||m.mapped&&!has(m.mapped,id)))why="暂不可用";
  if(s==="loading")why="加载中";
@@ -321,9 +333,16 @@ function actionFor(m,id){
   if(valid)title=custom||"解锁"
  }else if(isLynk){
   valid=!!custom&&(!dir||dir==="open"||dir==="close"||dir==="lock"||dir==="unlock")
- }else if(id==="find"||id==="trunk"||id==="window_toggle"||id==="climate_toggle"||has(m.tapActions,id)){
-  valid=!dir;
-  if(!custom&&id==="trunk"&&m.vehicleType==="two_wheel")title="开座桶"
+ }else if(id==="trunk"){
+  valid=!dir||dir==="open"||dir==="close";
+  if(!custom){
+   if(m.vehicleType==="two_wheel")title=dir==="close"?"关座桶":"开座桶";
+   else if(dir)title=(dir==="open"?"开":"关")+title
+  }
+ }else if(id==="find"||id==="window_toggle"||id==="climate_toggle"){
+  valid=!dir
+ }else if(has(m.tapActions,id)){
+  valid=!dir||dir==="open"||dir==="close"
  }else if(dir==="open"||dir==="close"){
   if(!custom){
    if(id==="window_open"||id==="window_vent"){if(dir==="close")title="关窗"}
@@ -359,7 +378,7 @@ function loaded(vm,m){
  if(kind==="result"){
   var win=pending.id==="window_toggle",now=actionFor(m,pending.id);
   var changed=now&&!now.reason&&(win?now.seen&&now.seen!==pending.seen:now.dir!==pending.dir);
-  var flip=win||!!pending.dir&&pending.id!=="unlock"&&(pending.id!=="lock"||m.lockState==="locked"||m.lockState==="unlocked");
+  var flip=win||!!pending.dir&&pending.id!=="unlock"&&pending.id!=="trunk"&&!has(m.tapActions,pending.id)&&(pending.id!=="lock"||m.lockState==="locked"||m.lockState==="unlocked");
   if(!changed&&tries<3&&(flip||now&&now.reason)){readBack(vm);return}
   if(win&&!changed){finish(vm,"");return}
   pending=null
@@ -380,10 +399,18 @@ function loaded(vm,m){
    if(a&&!used[a.id]){items.push(a);used[a.id]=true}
   }
  }
- var v=m.vehicle,d=m.dial||{},km=typeof v.totalKm==="number"?v.totalKm:v.electricKm;
+ var v=m.vehicle,d=m.dial||{},two=m.vehicleType==="two_wheel",
+  ek=typeof v.electricKm==="number"?v.electricKm:null,
+  fk=!two&&typeof v.fuelKm==="number"?v.fuelKm:null,
+  ep=typeof v.electricPercent==="number"?v.electricPercent:null,
+  fp=!two&&typeof v.fuelPercent==="number"?v.fuelPercent:null,
+  km=typeof v.totalKm==="number"?v.totalKm:ek!==null&&fk!==null?ek+fk:ek!==null?ek:fk;
  vm.name=short(m.vehicleName||m.brandName||"我的座驾",10);
- vm.range=(d.hero==="elec_pct"||typeof km!=="number")&&typeof v.electricPercent==="number"?v.electricPercent+"%":typeof km==="number"?km+"km":"--";
- vm.detail=m.lockState==="unlocked"?"未锁车":short(v.motion,5)||(m.lockState==="locked"?"已锁车":"");
+ vm.range=(d.hero==="elec_pct"||km===null)&&ep!==null?ep+"%":km!==null?km+"km":fp!==null?fp+"%":"--";
+ var mot=typeof v.motion==="string"?v.motion.trim():"";
+ if(m.brand!=="GALAXY"&&m.brand!=="GEELY"&&has(["状态未知","未知","--","—"],mot))mot="";
+ if(d.meta==="min"&&mot&&!hasAny(mot,"未关|未锁|开启|异常|故障|报警")&&(!hasAny(mot,"充电|快充|慢充|补能")||hasAny(mot,"未充电|未插枪|已充满|充电完成|充电结束|补能完成")))mot="";
+ vm.detail=m.lockState==="unlocked"?"未锁车":short(mot,5)||(d.meta!=="min"&&m.lockState==="locked"?"已锁车":"");
  syncPhoto(vm,m,false);
  if(m.status==="cached"&&short(m.message,5)==="卡片已回传")msg="车况时间未变";
  home(vm,msg)
@@ -399,7 +426,7 @@ function interactive(){
 }
 function home(vm,msg){
  var base=state.status==="cached"||state.vehicleCached?"上次车况":"已连接";
- choice=null;token="";vm.line=msg||base;
+ choice=null;autoExec=false;token="";vm.line=msg||base;
  panel(vm,"home");
  if(!pending){
   if(msg)arm(2800,function(){if(mode==="home"){vm.line=base;schedule(vm)}});
@@ -416,27 +443,27 @@ function request(vm,kind,fields){
   // At most one read-only recovery. Never replay a refresh or a control.
   if(kind==="poll"){clearWait();mode="home";schedule(vm);return}
   if(kind==="refresh"){clearWait();request(vm,"recover",{});return}
-  if(kind==="result"){finish(vm,"未收到回复");return}
-  finish(vm,kind==="execute"?"结果未知，请核对车辆":"未收到回复，点此重连")
+  if(kind==="result"){finish(vm,"未收到回复",true);return}
+  finish(vm,kind==="execute"?"结果未知，请核对车辆":"未收到回复，点此重连",true)
  }
  arm(kind==="refresh"?11000:kind==="recover"||kind==="check"||kind==="result"||kind==="poll"?5000:15000,fail);
  try{api.sendMsg({deviceId:"remote",bundleName:pkg,abilityName:"",message:JSON.stringify(fields),success:function(){},fail:fail})}catch(e){fail()}
 }
 function cancel(vm,msg){
  if(mode!=="confirm")return;
- var key=token;token="";clearWait();mode="cancel";
+ var key=token;token="";autoExec=false;clearWait();mode="cancel";
  try{api.sendMsg({deviceId:"remote",bundleName:pkg,abilityName:"",message:JSON.stringify({v:1,type:"cancel",token:key,id:"cancel_"+(++seq)+"_"+Date.now()}),success:function(){},fail:function(){}})}catch(e){}
  if(active)home(vm,msg==="操作已取消"?"":msg)
 }
 function sync(vm){
  if(waiting||mode==="confirm"||mode==="sync"||mode==="result")return;
- stop();choice=pending=null;token="";photoId="";active=true;
+ stop();choice=pending=null;autoExec=false;token="";photoId="";active=true;
  vm.line="正在连接…";
  if(state)panel(vm,"sync");else mode="sync";
  attempt=0;connect(vm)
 }
 function refresh(vm){
- if(mode==="refresh"||mode==="recover"){finish(vm,"已停止等待，点此重读");return}
+ if(mode==="refresh"||mode==="recover"){finish(vm,"已停止等待，点此重读",true);return}
  if(!interactive())return;
  if(reload){sync(vm);return}
  request(vm,"refresh",{})
@@ -447,15 +474,15 @@ function control(vm,i,longPress){
  if(reload){sync(vm);return}
  if(a.reason){home(vm,short(a.reason,8));return}
  if(state.trigger==="long_press"&&!longPress){home(vm,"请长按车控按钮");return}
- choice=a;request(vm,"check",{})
+ choice=a;autoExec=!!longPress&&state.trigger==="long_press";request(vm,"check",{})
 }
 function confirm(vm){
  if(mode!=="confirm"||!token)return;
  var t=Date.now();
  if(t>=expires){cancel(vm,"确认已超时");return}
  if(t<expires-11550)return;
- var key=token;token="";clearWait();panel(vm,"execute");
- request(vm,"execute",{action:choice.id,token:key,compactAck:true})
+ var key=token;token="";clearWait();
+ sendExec(vm,key)
 }
 function garage(vm){
  if(!state.vehicles||state.vehicles.length<2||!interactive())return;
@@ -471,7 +498,7 @@ function car(vm,d){
 }
 function hide(vm){
  if(mode==="confirm")cancel(vm,"已取消");
- stop();choice=pending=null;token="";photoId="";mode="idle";vm.line="正在连接…";
+ stop();choice=pending=null;autoExec=false;token="";photoId="";mode="idle";vm.line="正在连接…";
  if(state)panel(vm,"idle");else vm.scene=0
 }
 // ACE Lite, 454 px round display. Match the full Vela round dial with an optional car photo.
@@ -514,7 +541,7 @@ function energy(v,k,d){
 }
 // Keep the action name stable. A confirmed active state changes the fill only.
 function tile(vm,i,w,h,scale){
- var a=items[i],dual=has(state.mapped||state.available,"unlock");
+ var a=items[i],dual=isDual(state);
  var on=a!==pending&&(a.seen==="on"||a.dir==="close"||(a.id==="lock"?!dual&&unlockedCar(state):a.id.indexOf("lynk_")===0&&a.dir==="lock"));
  var ic=iconFor(a);
  var n=page?h>120?76:h>106?60:w<120?40:51:25;
@@ -572,7 +599,7 @@ function dashboard(vm){
   if(page)a.push(box(252,34,[box(9,9,[],true,green,4),text(function(){return normal()?vm.line:short(vm.line,4)},normal()?92:188,32,21)],true,0,0,vm.refresh));
   if(d.title!==false)a.push(text(short(vm.name,multi?7:9)+(multi?" ﹀":""),282,page?42:32,page?26:photo?21:23,ink,vm.garage));
   if(photo&&!page)a.push(carPicture(vm));
-  var e=energy(v,"electric",d),f=energy(v,"fuel",d),stats=[];
+  var e=energy(v,"electric",d),f=state.vehicleType==="two_wheel"?null:energy(v,"fuel",d),stats=[];
   if(page){
    var r=vm.range,u=r.indexOf("km")>0?"km":r.indexOf("%")>0?"%":"",val=r.slice(0,r.length-u.length);
    var size=(val.length>4?48:photo?62:74)+s;

@@ -440,7 +440,7 @@ export function createGarageController(options, protocol) {
       }
     }
     if (msg.type === 'reply') {
-      const dialDisablesCar = !!(msg.dial && typeof msg.dial === 'object' && msg.dial.car === 'none')
+      const dialDisablesCar = !!(msg.dial && typeof msg.dial === 'object' && (msg.dial.car === 'off' || msg.dial.car === 'none'))
       if (msg.noCarImage === true || dialDisablesCar) {
         carDisabledByWire = true
         activeCarHash = ''
@@ -452,7 +452,7 @@ export function createGarageController(options, protocol) {
       }
     }
     if (msg.type === 'config' && msg.dial && typeof msg.dial === 'object') {
-      carDisabledByWire = msg.dial.car === 'none'
+      carDisabledByWire = msg.dial.car === 'off' || msg.dial.car === 'none'
     }
     return false
   }

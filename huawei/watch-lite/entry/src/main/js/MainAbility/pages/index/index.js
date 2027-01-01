@@ -94,7 +94,8 @@ export default {
     this.canSwitchVehicles = !!state.canSwitchVehicles
     this.motionDotColor = state.motionDotColor || '#8999a6'
 
-    var motionPart = state.motion ? (' · ' + state.motion) : ''
+    var motionText = state.motionDisplay || state.motion || ''
+    var motionPart = motionText ? (' · ' + motionText) : ''
     this.statusLine = (state.connectionText || '等待连接') + motionPart
 
     var needsSetup = !!state.needsSetupCard

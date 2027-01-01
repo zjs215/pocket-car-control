@@ -117,3 +117,65 @@ test('Huawei Lite Wearable action table and session state machine conform to sha
   assert.equal(outbound.length, beforeSwitch + 1)
   assert.equal(outbound.at(-1).type, 'status')
 })
+
+test('Huawei Lite Wearable acceptsPrepareDirection matches BandMessage v1 prepareDirections across all 26 actions', () => {
+  for (const item of fixtures.actions) {
+    const allowed = item.prepareDirections || []
+    for (const dir of ['lock', 'unlock', 'open', 'close']) {
+      assert.equal(
+        protocol.acceptsPrepareDirection(item.id, dir),
+        allowed.includes(dir),
+        `${item.id}:${dir} must match BandMessage.java acceptsDirection`
+      )
+    }
+    assert.equal(protocol.acceptsPrepareDirection(item.id, ''), false)
+  }
+
+  const outbound = []
+  let rendered = null
+  const controller = createGarageController({
+    appVersion: '0.1.6',
+    appVersionCode: 7,
+    deviceType: 'watch-round',
+    haptics: { short() {} },
+    transport: {
+      sendJson(msg) { outbound.push(JSON.parse(JSON.stringify(msg))) },
+      resumeForeground() { return true },
+      prepareExit() {},
+      close() {},
+      fingerprintMode() { return 'auto' },
+      activeFingerprintLabel() { return '自动 · v3 签名' },
+      isServiceReady() { return true },
+      lastError() { return '' }
+    },
+    onRender(state) { rendered = state },
+    schedule() { return 1 },
+    cancelSchedule() {},
+    now: () => 100001
+  })
+  controller.onShow()
+  controller.onConnectionChange(true)
+  controller.onPhoneMessage({ ...fixtures.phoneMessages.helloReply, id: outbound[0].id })
+  controller.onPhoneMessage({
+    v: 1,
+    id: outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'BYD',
+    brandName: '比亚迪',
+    vehicleName: '海狮07EV',
+    lockState: '',
+    vehicle: { totalKm: 550, electricPercent: 90, updatedAt: 100000 },
+    mapped: ['lock', 'trunk'],
+    available: ['unlock', 'lock', 'trunk'],
+    controlDirections: { lock: 'lock', trunk: 'open' },
+    controlLabels: { lock: '上锁', trunk: '开后备箱' }
+  })
+  assert.ok(rendered.slots[0].icon.endsWith('/lock.png'))
+  assert.equal(rendered.slots[1].label, '开后备箱')
+  controller.tapSlot('trunk')
+  const prep = outbound.at(-1)
+  assert.equal(prep.type, 'prepare')
+  assert.equal(prep.action, 'trunk')
+  assert.equal(prep.controlDirection, undefined)
+})
