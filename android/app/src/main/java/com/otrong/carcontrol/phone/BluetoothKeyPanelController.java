@@ -9,8 +9,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -25,8 +23,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
-import com.otrong.carcontrol.handheld.HandheldMotion;
-import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1002,29 +998,14 @@ final class BluetoothKeyPanelController {
         LinearLayout root = ui.column();
         root.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(12));
 
-        LinearLayout tabRow = ui.row();
-        Button journeyTab = buildSegmentedDialogTabPill(JOURNEY_BUTTON_LABEL);
-        Button powerTab = buildSegmentedDialogTabPill(POWER_STATS_BUTTON_LABEL);
-        LinearLayout.LayoutParams lp0 = new LinearLayout.LayoutParams(0, -2, 1f);
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, -2, 1f);
-        lp1.setMarginStart(ui.dp(6));
-        tabRow.addView(journeyTab, lp0);
-        tabRow.addView(powerTab, lp1);
-        ui.add(root, tabRow, 0);
-
+        int[] activeTab = new int[]{initialTab == 1 ? 1 : 0};
         PhoneUiKit.HealthStatusBanner topBanner = ui.healthStatusBanner(
                 PhoneUiKit.StatusTone.INFO, "", "测距偏好 ›", () -> showKeyPreferences(backend, proximity));
-        ui.add(root, topBanner.root, 10);
-
         TextView detailText = ui.text("", 12, PhoneUiKit.INK, false);
         detailText.setLineSpacing(ui.dp(3), 1f);
-        ui.add(root, detailText, 10);
 
-        int[] activeTab = new int[]{initialTab == 1 ? 1 : 0};
         Runnable renderTab = () -> {
             boolean showJourney = activeTab[0] == 0;
-            styleSegmentedDialogTabPill(journeyTab, showJourney);
-            styleSegmentedDialogTabPill(powerTab, !showJourney);
             if (showJourney) {
                 boolean prepareActive = app.trip != null && app.trip.isPrepareEffective();
                 boolean vibrateOn = app.trip != null && app.trip.enabled(TripPolicy.Feature.VIBRATE);
@@ -1049,14 +1030,17 @@ final class BluetoothKeyPanelController {
                 detailText.setText(KeyRuntimeHistory.INSTANCE.describe(scanLabel, SystemClock.elapsedRealtime()));
             }
         };
-        journeyTab.setOnClickListener(v -> {
-            activeTab[0] = 0;
-            renderTab.run();
-        });
-        powerTab.setOnClickListener(v -> {
-            activeTab[0] = 1;
-            renderTab.run();
-        });
+
+        PhoneUiKit.SegmentedTabBar tabBar = ui.segmentedTabBar(
+                new String[]{JOURNEY_BUTTON_LABEL, POWER_STATS_BUTTON_LABEL},
+                activeTab[0],
+                idx -> {
+                    activeTab[0] = idx;
+                    renderTab.run();
+                });
+        ui.add(root, tabBar.root, 0);
+        ui.add(root, topBanner.root, 10);
+        ui.add(root, detailText, 10);
         renderTab.run();
 
         ScrollView scroll = new ScrollView(dialogs.context());
@@ -1072,39 +1056,6 @@ final class BluetoothKeyPanelController {
                 .setView(scroll)
                 .setPositiveButton("关闭", null)
                 .show();
-    }
-
-    private Button buildSegmentedDialogTabPill(String label) {
-        Button b = new Button(dialogs.context());
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(13f);
-        b.setSingleLine(true);
-        b.setGravity(Gravity.CENTER);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(ui.dp(36));
-        b.setMinimumHeight(ui.dp(36));
-        b.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
-        b.setStateListAnimator(null);
-        b.setElevation(0f);
-        HandheldMotion.attachSpringPress(b);
-        return b;
-    }
-
-    private void styleSegmentedDialogTabPill(Button btn, boolean selected) {
-        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
-        float density = activity.getResources().getDisplayMetrics().density;
-        float radiusPx = 12f * density;
-        int fill = selected ? dialogs.palette().accent() : (day ? 0x0D0F172A : 0x16FFFFFF);
-        int stroke = selected ? 0 : (day ? 0x140F172A : 0x24FFFFFF);
-        int textColor = selected ? Color.WHITE : dialogs.palette().ink();
-        int ripple = day ? 0x1F0F172A : 0x2EFFFFFF;
-        btn.setTextColor(textColor);
-        btn.setTypeface(Typeface.create("sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
-        SquircleDrawable bg = new SquircleDrawable(fill, stroke, stroke == 0 ? 0f : Math.max(1f, density), radiusPx);
-        SquircleDrawable mask = new SquircleDrawable(Color.WHITE, 0, 0f, radiusPx);
-        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), bg, mask));
     }
 
     private void runKeyAction(Backend backend, GalaxyProximity galaxy) {

@@ -191,6 +191,44 @@ public final class ShizukuVolumeKeyControllerTest {
                 ShizukuVolumeKeyController.formatSettingsRowSubtitle(
                         true, true, false, ShizukuVolumeKeyController.TripleAction.LOCK));
 
+        // Unified BlindAction symmetry for both 2-press and 3-press volume-down gestures
+        assertEquals(ShizukuVolumeKeyController.BlindAction.UNLOCK,
+                ShizukuVolumeKeyController.BlindAction.fromId(null, ShizukuVolumeKeyController.BlindAction.UNLOCK));
+        assertEquals(ShizukuVolumeKeyController.BlindAction.LOCK,
+                ShizukuVolumeKeyController.BlindAction.fromId("", ShizukuVolumeKeyController.BlindAction.LOCK));
+        assertEquals(ShizukuVolumeKeyController.BlindAction.TRUNK,
+                ShizukuVolumeKeyController.BlindAction.fromId("trunk", ShizukuVolumeKeyController.BlindAction.LOCK));
+        assertEquals("解锁车辆 ▾", ShizukuVolumeKeyController.BlindAction.UNLOCK.chipLabel());
+        assertEquals("已停用 ▾", ShizukuVolumeKeyController.BlindAction.NONE.chipLabel());
+        assertEquals("解锁车辆（默认）",
+                ShizukuVolumeKeyController.BlindAction.UNLOCK.pickerOptionLabel(
+                        ShizukuVolumeKeyController.BlindAction.UNLOCK, "停用双击"));
+        assertEquals("停用双击",
+                ShizukuVolumeKeyController.BlindAction.NONE.pickerOptionLabel(
+                        ShizukuVolumeKeyController.BlindAction.UNLOCK, "停用双击"));
+        assertEquals("闭锁车辆（默认）",
+                ShizukuVolumeKeyController.BlindAction.LOCK.pickerOptionLabel(
+                        ShizukuVolumeKeyController.BlindAction.LOCK, "停用三击"));
+        assertEquals("停用三击",
+                ShizukuVolumeKeyController.BlindAction.NONE.pickerOptionLabel(
+                        ShizukuVolumeKeyController.BlindAction.LOCK, "停用三击"));
+
+        assertEquals("已就绪 · 熄屏近场 仅三击开后备箱（双击已停用）",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, true,
+                        ShizukuVolumeKeyController.BlindAction.NONE,
+                        ShizukuVolumeKeyController.BlindAction.TRUNK));
+        assertEquals("已就绪 · 熄屏近场 双击开后备箱 / 三击锁车",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, true,
+                        ShizukuVolumeKeyController.BlindAction.TRUNK,
+                        ShizukuVolumeKeyController.BlindAction.LOCK));
+        assertEquals("已开启 · 双击与三击均已停用",
+                ShizukuVolumeKeyController.formatSettingsRowSubtitle(
+                        true, true, true,
+                        ShizukuVolumeKeyController.BlindAction.NONE,
+                        ShizukuVolumeKeyController.BlindAction.NONE));
+
         assertEquals("已启用：熄屏音量键盲操",
                 TripPolicy.shizukuSummary(false, false, TripPolicy.NetworkMode.OFF, false, false, true));
 
@@ -233,10 +271,15 @@ public final class ShizukuVolumeKeyControllerTest {
         assertTrue(runtimeSrc.contains("ShizukuVolumeKeyController.onRuntimeStarted("));
         assertTrue(runtimeSrc.contains("ShizukuVolumeKeyController.onNearBleSample("));
 
-        // Visual gesture mapping lives inside 测距、防误触与反馈 & Shizuku 增强, NOT duplicated on outer 无感钥匙 card
+        // Visual gesture mapping lives inside 测距、防误触与反馈 & Shizuku 增强, NOT duplicated on outer 无感钥匙 card,
+        // and 2-press / 3-press rows share identical symmetric inline chip + single-choice picker interaction.
         assertTrue(volDialogSrc.contains("揣兜熄屏音量下键盲操"));
         assertTrue(volDialogSrc.contains("连按 2 下「音量－」"));
         assertTrue(volDialogSrc.contains("连按 3 下「音量－」"));
+        assertTrue(volDialogSrc.contains("buildGestureMappingRow("));
+        assertTrue(volDialogSrc.contains("openGestureActionPicker("));
+        assertFalse(volDialogSrc.contains("makeStaticValueBadge"));
+        assertFalse(volDialogSrc.contains("styleSegmentedPill"));
         assertFalse(keyPanelSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));
         assertFalse(keyPanelSrc.contains("showBlindVolumeKeySettings"));
         assertTrue(tripSettingsSrc.contains("ShizukuVolumeKeyController.SETTINGS_ROW_TITLE"));

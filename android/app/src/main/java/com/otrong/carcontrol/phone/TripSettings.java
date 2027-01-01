@@ -416,7 +416,8 @@ final class TripSettings {
                         ShizukuVolumeKeyController.isEnabled(app),
                         ShizukuVolumeKeyController.isShizukuReady(),
                         ShizukuVolumeKeySettingsDialog.isProximityMonitoringActive(app),
-                        ShizukuVolumeKeyController.getTripleAction(app)));
+                        ShizukuVolumeKeyController.getDoubleBlindAction(app),
+                        ShizukuVolumeKeyController.getTripleBlindAction(app)));
             }
         };
         blindVolRowRef[0] = ui.addSettingsRow(
