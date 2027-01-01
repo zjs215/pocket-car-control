@@ -430,8 +430,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
         guideHelperRow = ui.row();
         guideHelperRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button sysRearBtn = compactEnvButton("系统背屏设置", () ->
-                XiaomiRearDisplayHelper.openSubScreenSettings(getContext(), this.toast));
+        Button sysRearBtn = compactEnvButton("系统背屏设置", () -> {
+            boolean directActive = lastApp != null
+                    && lastApp.xiaomiRearCard() != null
+                    && lastApp.xiaomiRearCard().effectiveCarrierMode().usesDirectRearOverlay();
+            XiaomiRearDisplayHelper.openSubScreenSettings(getContext(), directActive, this.toast);
+        });
         Button repostBtn = compactEnvButton("重推卡片", this::triggerManualRepost);
         Button guideBtn = compactEnvButton("只显示时钟？排查 ›", this::openTroubleshootingGuide);
         guideHelperRow.addView(sysRearBtn, new LayoutParams(0, ui.dp(28), 1f));
@@ -671,7 +675,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
                         + (hostParked ? "副屏栈已预驻留 ✓" : "Shizuku 副屏宿主 ✓")
                         + " · 呼出 " + enhOpts.wakePresentation().label
                         + autoText
-                        + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制"));
+                        + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制")
+                        + " · 系统背屏通知可关");
             }
         } else {
             String issueText = env.primaryIssueBanner(cfg.enabled(), shadeDismissed);

@@ -621,6 +621,9 @@ final class SmartVehicleAlerts {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openApp = PendingIntent.getActivity(app, notificationId, openAppIntent, flags);
 
+        String publicAlertTitle = notificationId == UNLOCK_ALERT_NOTIFICATION_ID
+                ? "车辆未上锁提醒"
+                : "车辆低电量提醒";
         Notification.Builder builder = new Notification.Builder(app, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_garage)
                 .setContentTitle(alert.title())
@@ -628,6 +631,9 @@ final class SmartVehicleAlerts {
                 .setStyle(new Notification.BigTextStyle().bigText(alert.body()))
                 .setContentIntent(openApp)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(GalaxyLiveIsland.buildLockscreenPublicSummary(
+                        app, CHANNEL_ID, R.drawable.ic_garage,
+                        publicAlertTitle, "解锁手机查看车辆状态详情", openApp))
                 .setAutoCancel(true)
                 .addAction(new Notification.Action.Builder(null, "打开口袋车控", openApp).build());
 

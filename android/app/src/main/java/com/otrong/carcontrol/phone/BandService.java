@@ -47,7 +47,11 @@ public final class BandService extends Service {
             return START_NOT_STICKY;
         }
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "穿戴设备通信", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID, "穿戴设备通信", NotificationManager.IMPORTANCE_LOW);
+        channel.setShowBadge(false);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        manager.createNotificationChannel(channel);
         int pendingFlags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), pendingFlags);
         PendingIntent stop = PendingIntent.getService(this, 0,
@@ -58,6 +62,9 @@ public final class BandService extends Service {
                 .setContentText("正在运行穿戴设备通信")
                 .setContentIntent(open)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_SECRET)
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_garage),
                         "停止通信", stop).build())
                 .build();

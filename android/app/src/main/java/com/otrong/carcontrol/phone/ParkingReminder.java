@@ -101,7 +101,11 @@ public final class ParkingReminder extends BroadcastReceiver {
         PendingIntent open = PendingIntent.getActivity(context, ID, identified(context, ParkingActivity.class, owner),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notice = new Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_garage)
-                .setContentTitle(title).setContentText(message).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentTitle(title).setContentText(message)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(GalaxyLiveIsland.buildLockscreenPublicSummary(
+                        context, CHANNEL, R.drawable.ic_garage,
+                        title, offer ? "解锁手机记录停车位置与计时" : "解锁手机查看停车计时详情", open))
                 .setAutoCancel(true).setContentIntent(open).setTimeoutAfter(offer ? 300000L : 3600000L).build();
         try {
             nm.notify(owner, offer ? ID + 1 : ID, notice);

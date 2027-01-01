@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.annotation.SuppressLint;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -128,6 +129,51 @@ final class GalaxyLiveIsland {
         return until > 0L;
     }
 
+    static boolean shouldSuppressLockedRearScreenPassiveUpdate(
+            boolean xiaomiRearDevice,
+            boolean deviceLocked,
+            boolean hasPendingDeparture,
+            boolean hasTransientFeedback) {
+        return xiaomiRearDevice
+                && deviceLocked
+                && !hasPendingDeparture
+                && !hasTransientFeedback;
+    }
+
+    static boolean isDeviceLocked(Context context) {
+        if (context == null) return false;
+        KeyguardManager km = context.getSystemService(KeyguardManager.class);
+        return km != null && (km.isKeyguardLocked() || km.isDeviceLocked());
+    }
+
+    static boolean isXiaomiRearScreenDevice(Context context) {
+        if (context == null) return false;
+        Context appCtx = context.getApplicationContext();
+        if (appCtx instanceof GarageApp ga && ga.xiaomiRearCard() != null) {
+            return ga.xiaomiRearCard().isRearScreenSupported();
+        }
+        return false;
+    }
+
+    static Notification buildLockscreenPublicSummary(
+            Context context,
+            String channelId,
+            int smallIconRes,
+            String publicTitle,
+            String publicText,
+            PendingIntent contentIntent) {
+        Notification.Builder pub = new Notification.Builder(context, channelId)
+                .setSmallIcon(smallIconRes)
+                .setContentTitle(publicTitle)
+                .setContentText(publicText)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+        if (contentIntent != null) {
+            pub.setContentIntent(contentIntent);
+        }
+        return pub.build();
+    }
+
     static String formatTitle(String brandLabel, String fallbackBrandLabel, String status) {
         String brand = (brandLabel == null || brandLabel.trim().isEmpty())
                 ? ((fallbackBrandLabel == null || fallbackBrandLabel.trim().isEmpty()) ? "通用" : fallbackBrandLabel.trim())
@@ -180,11 +226,16 @@ final class GalaxyLiveIsland {
                     NotificationManager.IMPORTANCE_LOW);
             silent.setSound(null, null);
             manager.createNotificationChannel(silent);
+            PendingIntent openReminder = openKeyPanel(context, reminderId);
             manager.notify(reminderId, new Notification.Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_key_lock)
                     .setContentTitle("本轮未自动上锁").setContentText(reason)
-                    .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true)
-                    .setContentIntent(openKeyPanel(context, reminderId)).setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(buildLockscreenPublicSummary(
+                            context, channel, R.drawable.ic_key_lock,
+                            "本轮未自动上锁", "解锁手机查看离车补锁详情", openReminder))
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(openReminder).setAutoCancel(true)
                     .setTimeoutAfter(300_000L).build());
         } catch (RuntimeException ignored) {
             // The local event remains available even if notifications are disabled.
@@ -234,6 +285,17 @@ final class GalaxyLiveIsland {
     private void show(Context context, String brandLabel, Band band, int dbm, String body, String feedback,
                       boolean matched, long session, long until, PowerOffDepartureGuard pending) {
         if (Build.VERSION.SDK_INT < 31) return;
+        String safeFeedback = feedback == null ? "" : feedback;
+        if (shouldSuppressLockedRearScreenPassiveUpdate(
+                isXiaomiRearScreenDevice(context),
+                isDeviceLocked(context),
+                pending != null,
+                !safeFeedback.isEmpty())) {
+            if (shown != null) {
+                clear(context);
+            }
+            return;
+        }
         String effectiveBrand = (brandLabel == null || brandLabel.trim().isEmpty())
                 ? defaultBrandLabel : brandLabel.trim();
         boolean actionable = band == Band.NEAR && matched && feedback.isEmpty();
@@ -330,11 +392,19 @@ final class GalaxyLiveIsland {
     }
 
     private Notification.Builder base(Context context, String brandLabel, String status, String body, String token) {
+        PendingIntent open = openKeyPanel(context, ID);
+        String publicText = departureControls.token != null
+                ? "请查看离车自动上锁选项"
+                : "解锁手机查看无感钥匙状态";
         Notification.Builder builder = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_key_bluetooth)
                 .setContentTitle(formatTitle(brandLabel, defaultBrandLabel, status)).setContentText(body)
-                .setContentIntent(openKeyPanel(context, ID))
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
+                .setContentIntent(open)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(buildLockscreenPublicSummary(
+                        context, CHANNEL, R.drawable.ic_key_bluetooth,
+                        "无感钥匙 · " + status, publicText, open))
+                .setShowWhen(false)
                 // Renew while monitoring. A killed process cannot leave permanent controls behind.
                 .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(LEASE_MS);
         if (token != null && Build.VERSION.SDK_INT >= 31) {

@@ -5310,6 +5310,9 @@ final class ActionRouter {
                 .setContentText(ControlPause.PHONE_CONFIRM.messageForBrand(app.brand))
                 .setContentIntent(openNotification)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(GalaxyLiveIsland.buildLockscreenPublicSummary(
+                        app, CONFIRM_CHANNEL, R.drawable.ic_garage,
+                        "车控官方确认", "请解锁打开手机确认车控操作", openNotification))
                 .setAutoCancel(true)
                 .build());
     }

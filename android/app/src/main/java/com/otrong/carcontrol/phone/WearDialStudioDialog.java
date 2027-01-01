@@ -779,7 +779,11 @@ final class WearDialStudioDialog {
         ui.add(rearScreenCard, rearEnvHintView, 8);
         LinearLayout rearGuideRow = ui.row();
         Button rearSysBtn = compactPillButton("系统背屏设置", () ->
-                XiaomiRearDisplayHelper.openSubScreenSettings(activity, toast));
+                XiaomiRearDisplayHelper.openSubScreenSettings(
+                        activity,
+                        draftRearCarrierMode.usesDirectRearOverlay()
+                                && XiaomiRearOverlayController.isShizukuReadyForRearHost(),
+                        toast));
         Button rearTroubleBtn = compactPillButton("只显示时钟？排查引导 ›", () -> {
             XiaomiRearCardController ctrl = app.xiaomiRearCard();
             if (ctrl != null) {
@@ -2394,11 +2398,16 @@ final class WearDialStudioDialog {
                 }
             }
             if (rearEnvHintView != null && rearEnv != null && app.xiaomiRearCard() != null) {
-                String banner = rearEnv.primaryIssueBanner(
-                        draftRearEnabled, app.xiaomiRearCard().isShadeDismissedWhileEnabled());
-                rearEnvHintView.setText(banner.isEmpty()
-                        ? ("澎湃环境体检：" + rearEnv.summaryLine())
-                        : banner);
+                if (draftRearCarrierMode.usesDirectRearOverlay()
+                        && XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
+                    rearEnvHintView.setText("无通知直显已就绪 · 建议在系统「背屏通知」取消勾选口袋车控防消息横幅");
+                } else {
+                    String banner = rearEnv.primaryIssueBanner(
+                            draftRearEnabled, app.xiaomiRearCard().isShadeDismissedWhileEnabled());
+                    rearEnvHintView.setText(banner.isEmpty()
+                            ? ("澎湃环境体检：" + rearEnv.summaryLine())
+                            : banner);
+                }
             }
 
             boolean effectiveTwoPage = WearDialStudioModel.effectiveWearTwoPageLayout(
