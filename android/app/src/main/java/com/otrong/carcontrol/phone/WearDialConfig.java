@@ -2,6 +2,8 @@ package com.otrong.carcontrol.phone;
 
 import android.content.SharedPreferences;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -49,6 +51,7 @@ final class WearDialConfig {
 
     static final String PREF_SCALE_KEY = "wear.dial.scale.v1";
     static final String PREF_REV_KEY = "wear.dial.rev.v1";
+    static final String PREF_BEZEL_OVERRIDE_KEY = "wear.dial.bezel.v1";
     static final String PREF_BRAND_PREFIX = "wear.dial.brand.v1.";
 
     private static final Pattern LYNK_PLACEHOLDER_LABEL = Pattern.compile(
@@ -1031,6 +1034,22 @@ final class WearDialConfig {
         }
 
         JSONObject toDialJson(JSONObject rawVehicle, int maxSlots, VehicleType vehicleType) throws JSONException {
+            return toDialJson(
+                    rawVehicle,
+                    maxSlots,
+                    vehicleType,
+                    WearDeviceClassifier.ScreenFormFactor.UNKNOWN,
+                    WearDeviceClassifier.ScreenFormFactor.UNKNOWN,
+                    "");
+        }
+
+        JSONObject toDialJson(
+                JSONObject rawVehicle,
+                int maxSlots,
+                VehicleType vehicleType,
+                WearDeviceClassifier.ScreenFormFactor bezelOverride,
+                WearDeviceClassifier.ScreenFormFactor effectiveBezel,
+                String reportedWireScreen) throws JSONException {
             JSONObject dial = new JSONObject()
                     .put("rev", revision)
                     .put("car", brandProfile.carMode().id)
@@ -1066,6 +1085,9 @@ final class WearDialConfig {
             if (brandProfile.squareLayout() != SquareLayout.CLASSIC) {
                 dial.put("sqLayout", brandProfile.squareLayout().id);
             }
+            if (bezelOverride != null && bezelOverride.isKnown()) {
+                dial.put("bezel", bezelOverride.wireToken);
+            }
             if (brandProfile.hasBandCustomization()) {
                 dial.put("rectStyle", brandProfile.rectStyle().id)
                         .put("rectCar", brandProfile.rectCarView().id)
@@ -1077,6 +1099,20 @@ final class WearDialConfig {
                 if (brandProfile.bandCarView() != BandCarView.STANDARD) {
                     dial.put("bdCar", brandProfile.bandCarView().id);
                 }
+            }
+            // Bridge squareStyle -> rectStyle for un-updated legacy Vela RPKs on REDMI Watch 5/6
+            // (which reported hello.screen="rect" for 432x514 shortRect and ignored sqStyle on non-Lite).
+            boolean legacyShortRectVela = effectiveBezel == WearDeviceClassifier.ScreenFormFactor.SQUARE
+                    && reportedWireScreen != null
+                    && "rect".equalsIgnoreCase(reportedWireScreen.trim());
+            if (legacyShortRectVela
+                    && brandProfile.squareStyle().isEnabled()
+                    && !brandProfile.hasRectBandCustomization()) {
+                BandStyle bridged = brandProfile.squareStyle() == SquareStyle.DUAL_RAIL
+                        ? BandStyle.TWIN_RAIL
+                        : BandStyle.PERIMETER_RING;
+                dial.put("rectStyle", bridged.id)
+                        .put("rectCar", BandCarView.STANDARD.id);
             }
             if (brandProfile.hasAnyPerimeterGaugeEnabled() && rawVehicle != null) {
                 RingTelemetry ring = resolveRingTelemetry(rawVehicle, brandProfile, vehicleType);
@@ -1150,12 +1186,38 @@ final class WearDialConfig {
         return new Snapshot(nextScale, nextRev, nextProfile);
     }
 
+    WearDeviceClassifier.ScreenFormFactor loadBezelOverride() {
+        return WearDeviceClassifier.ScreenFormFactor.fromWireToken(
+                prefs.getString(PREF_BEZEL_OVERRIDE_KEY, ""));
+    }
+
+    boolean saveBezelOverride(WearDeviceClassifier.ScreenFormFactor override) {
+        WearDeviceClassifier.ScreenFormFactor next =
+                (override == null || !override.isKnown())
+                        ? WearDeviceClassifier.ScreenFormFactor.UNKNOWN
+                        : override;
+        WearDeviceClassifier.ScreenFormFactor current = loadBezelOverride();
+        if (current == next) {
+            return false;
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        if (!next.isKnown()) {
+            editor.remove(PREF_BEZEL_OVERRIDE_KEY);
+        } else {
+            editor.putString(PREF_BEZEL_OVERRIDE_KEY, next.wireToken);
+        }
+        editor.apply();
+        return true;
+    }
+
     Snapshot resetBrandAndGlobal(String brandId) {
-        return save(brandId, TextScale.MEDIUM, BrandProfile.DEFAULT);
+        boolean clearedBezel = saveBezelOverride(WearDeviceClassifier.ScreenFormFactor.UNKNOWN);
+        return save(brandId, TextScale.MEDIUM, BrandProfile.DEFAULT, clearedBezel);
     }
 
     Snapshot resetVehicleAndGlobal(String vehicleId, String brandId) {
-        return saveForVehicle(vehicleId, brandId, TextScale.MEDIUM, BrandProfile.DEFAULT, false);
+        boolean clearedBezel = saveBezelOverride(WearDeviceClassifier.ScreenFormFactor.UNKNOWN);
+        return saveForVehicle(vehicleId, brandId, TextScale.MEDIUM, BrandProfile.DEFAULT, clearedBezel);
     }
 
     Snapshot loadForVehicle(String vehicleId, String fallbackBrandId) {
@@ -1310,6 +1372,28 @@ final class WearDialConfig {
             boolean cardDisablesCarImage,
             CarImage.Packaged overrideCarImage,
             CarImage.Packaged headlightCropCarImage) throws JSONException {
+        return applyToWireReply(
+                brand,
+                snapshot,
+                response,
+                cardDisablesCarImage,
+                overrideCarImage,
+                headlightCropCarImage,
+                WearDeviceClassifier.ScreenFormFactor.UNKNOWN,
+                WearDeviceClassifier.ScreenFormFactor.UNKNOWN,
+                "");
+    }
+
+    static JSONObject applyToWireReply(
+            BrandConfig brand,
+            Snapshot snapshot,
+            JSONObject response,
+            boolean cardDisablesCarImage,
+            CarImage.Packaged overrideCarImage,
+            CarImage.Packaged headlightCropCarImage,
+            WearDeviceClassifier.ScreenFormFactor bezelOverride,
+            WearDeviceClassifier.ScreenFormFactor effectiveBezel,
+            String reportedWireScreen) throws JSONException {
         if (response == null) return null;
         Snapshot active = snapshot == null ? Snapshot.DEFAULT : snapshot;
         BrandProfile profile = active.brandProfile();
@@ -1327,7 +1411,8 @@ final class WearDialConfig {
         List<String> finalMapped = reorderAndFilterMapped(
                 response.optJSONArray("mapped"), brandId, profile, activeVehicleType);
         int slotBudget = Math.max(maxAllowedSlots(brandId, profile), finalMapped.size());
-        response.put("dial", active.toDialJson(rawVehicle, slotBudget, activeVehicleType));
+        response.put("dial", active.toDialJson(
+                rawVehicle, slotBudget, activeVehicleType, bezelOverride, effectiveBezel, reportedWireScreen));
 
         if (rawVehicle != null) {
             response.put("vehicle", compileVehicleJson(rawVehicle, profile));
@@ -1347,7 +1432,9 @@ final class WearDialConfig {
             } else if (cardDisablesCarImage && !response.has("carImageHash")) {
                 response.put("noCarImage", true);
             }
+            boolean suppressBandCropForSquare = bezelOverride == WearDeviceClassifier.ScreenFormFactor.SQUARE;
             if (profile.hasHeadlightCropEnabled()
+                    && !suppressBandCropForSquare
                     && headlightCropCarImage != null
                     && response.has("carImageHash")) {
                 response.put("carCropHash", headlightCropCarImage.hash())
