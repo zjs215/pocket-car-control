@@ -96,14 +96,14 @@ final class UnlistedWidgetAdvisor {
             "蔚来", "乐道", "萤火虫", "小鹏", "理想", "零跑", "哪吒", "极石", "极越", "小米汽车",
             "赛力斯", "蓝电", "江淮", "江铃", "凯翼", "东南", "海马", "创维汽车",
             "九号", "小牛", "雅迪", "台铃", "爱玛", "绿源", "新日", "小刀", "金箭", "立马",
-            "五星钻豹", "春风", "钱江", "豪爵", "无极", "光阳", "三阳", "新大洲", "五羊", "宗申"
+            "五星钻豹", "春风", "钱江", "豪爵", "无极", "光阳", "三阳", "新大洲", "五羊", "宗申", "赛科龙"
     );
 
     private static final Set<String> VEHICLE_ASCII_WORDS = Set.of(
             "car", "cars", "carwidget", "caranywhere", "auto", "vehicle", "motor", "moto",
             "iov", "tsp", "telematics", "onstar", "shanghaionstar", "bmw", "audi", "audisuper",
             "volkswagen", "vw", "dsso", "dssomobile", "unyx", "toyota", "fawtoyota",
-            "honda", "hondaiov", "sundiro", "sundirohonda", "nissan", "nissaniov", "ford", "lincoln",
+            "honda", "hondaiov", "sundiro", "sundirohonda", "cyclone", "jczy", "hyptec", "nissan", "nissaniov", "ford", "lincoln",
             "hyundai", "bluelink", "kia", "uvo", "mazda", "subaru", "peugeot", "citroen",
             "porsche", "lexus", "jaguar", "landrover", "lotus", "polestar", "smart",
             "rox", "roxmotor", "aito", "seres", "changan", "chery", "geely", "zeekr",

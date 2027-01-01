@@ -2,9 +2,14 @@ package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -22,28 +27,35 @@ import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
 
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import rikka.shizuku.Shizuku;
 
 /**
- * Intuitive MIUIX / HyperOS visual gesture configuration sheet for Shizuku 2.0 (F6)
- * pocket screen-off physical volume-down blind car control.
- *
- * <p>Replaces the dense paragraph and blind cycling button with:
- * <ol>
- *   <li>Live readiness diagnosis banner with one-tap Shizuku authorization / launch.</li>
- *   <li>Responsive master toggle (auto-requests Shizuku permission instead of dead disabled switch).</li>
- *   <li>Side-by-side visual gesture mapping (Double-press -> Unlock; Triple-press -> 3 visible segmented pills).</li>
- *   <li>Concise 3-bullet safety fence summary.</li>
- * </ol>
+ * MIUIX / HyperOS progressive-disclosure configuration for Shizuku 2.0 (F6)
+ * pocket screen-off physical volume-down blind car control:
+ * <ul>
+ *   <li>Single-line master switch row + tappable {@code ⓘ} badge (rules live inside the info popup,
+ *       never sprawled as multi-paragraph grey cards).</li>
+ *   <li>Compact single-line semantic dot status capsule (shown only when active or in standalone sheet).</li>
+ *   <li>Gesture mapping block folded ({@code View.GONE}) until the master switch is enabled.</li>
+ * </ul>
  */
 final class ShizukuVolumeKeySettingsDialog {
     private static final String SHIZUKU_MANAGER_PKG = "moe.shizuku.privileged.api";
     private static final int SHIZUKU_PERM_REQ_CODE = 6961;
     private static final int READY_OK_DARK = 0xFF34D399;
-    private static final int READY_OK_DAY = 0xFF0F9D6E;
+    private static final int READY_OK_DAY = 0xFF16A34A;
     private static final int WARN_AMBER_DARK = 0xFFFBBF24;
-    private static final int WARN_AMBER_DAY = 0xFFC67A08;
+    private static final int WARN_AMBER_DAY = 0xFFD97706;
+
+    static final String FENCE_INFO_TITLE = "揣兜熄屏音量下键盲操";
+    static final String FENCE_INFO_BODY =
+            "· 手势回执：0.4 秒内连按 2 下「音量－」短震 2 下执行双击动作；连按 3 下短震 3 下执行三击动作。\n"
+                    + "· 近场围栏：仅在手机熄屏且探测到爱车近场信号时激活，离车自动休眠零耗电。\n"
+                    + "· 场景避让：播放音乐、通话、插线充电、车内连音响或洗车暂停时自动跳过。\n"
+                    + "· 挤压保护：连按 4 下及以上自动取消，且绝不拦截电源键与紧急呼叫。";
 
     private ShizukuVolumeKeySettingsDialog() {}
 
@@ -57,33 +69,10 @@ final class ShizukuVolumeKeySettingsDialog {
         final LinearLayout root = new LinearLayout(dialogs.context());
         root.setOrientation(LinearLayout.VERTICAL);
         int padH = dp(activity, 20);
-        root.setPadding(padH, dp(activity, 6), padH, dp(activity, 16));
+        root.setPadding(padH, dp(activity, 6), padH, dp(activity, 14));
 
         final Runnable[] refreshUiRef = new Runnable[1];
-        final Shizuku.OnRequestPermissionResultListener permListener =
-                new Shizuku.OnRequestPermissionResultListener() {
-                    @Override
-                    public void onRequestPermissionResult(int requestCode, final int grantResult) {
-                        if (requestCode != SHIZUKU_PERM_REQ_CODE) return;
-                        activity.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (activity.isFinishing() || activity.isDestroyed()) return;
-                                if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                                    ShizukuVolumeKeyController.setEnabled(app, true);
-                                    if (onChanged != null) onChanged.run();
-                                    Toast.makeText(activity, "已授权 Shizuku 并启用熄屏音量键盲操", Toast.LENGTH_SHORT).show();
-                                } else {
-                                    Toast.makeText(activity, "未授予 Shizuku 权限，暂无法开启熄屏盲操", Toast.LENGTH_SHORT).show();
-                                }
-                                if (refreshUiRef[0] != null) refreshUiRef[0].run();
-                            }
-                        });
-                    }
-                };
-        registerPermListenerSafe(permListener);
-
-        populateInteractiveBody(activity, app, dialogs, root, true, onChanged, openShizukuSettings,
+        populateInteractiveBody(activity, app, dialogs, root, false, onChanged, openShizukuSettings,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -100,54 +89,62 @@ final class ShizukuVolumeKeySettingsDialog {
                 ? ShizukuVolumeKeyController.SETTINGS_ROW_TITLE
                 : (ShizukuVolumeKeyController.SETTINGS_ROW_TITLE + " · " + vehicle.trim());
 
-        AlertDialog dialog = dialogs.builder()
+        return dialogs.builder()
                 .setTitle(title)
                 .setView(scroll)
                 .setPositiveButton("完成", null)
                 .show();
-        dialog.setOnDismissListener(d -> unregisterPermListenerSafe(permListener));
-        return dialog;
     }
 
     /**
-     * Builds the complete visual gesture configuration cards into {@code container}.
-     * Used both by the standalone dialog and by the inline section in {@link GalaxyUnlockProfileDialogs}.
+     * Builds the progressive-disclosure gesture controls into {@code container}.
+     *
+     * @param inlineEmbedded {@code true} when mounted directly inside an existing settings card
+     *                       (e.g. {@link GalaxyUnlockProfileDialogs#showPreferences}), folding away
+     *                       both the status capsule and gesture options when the switch is OFF.
      */
     static void populateInteractiveBody(final Activity activity,
                                         final GarageApp app,
                                         final ThemeDialogs dialogs,
                                         final LinearLayout container,
-                                        final boolean showSafetyCard,
+                                        final boolean inlineEmbedded,
                                         final Runnable onChanged,
                                         final Runnable openShizukuSettings,
                                         final Runnable onShizukuAction,
                                         final Runnable[] refreshOut) {
         final boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
 
-        // 1. Live Readiness Status Card
-        final LinearLayout readinessCard = buildSurfaceCard(activity, dialogs);
-        LinearLayout readinessHeader = horizontalRow(dialogs);
-        final TextView readinessBadge = makeText(dialogs, "", 13.5f, true, dialogs.palette().ink());
-        readinessHeader.addView(readinessBadge, new LinearLayout.LayoutParams(0, -2, 1f));
+        // 1. Compact Master Switch Row with progressive-disclosure ⓘ info badge
+        LinearLayout masterCard = inlineEmbedded ? new LinearLayout(dialogs.context()) : buildSurfaceCard(activity, dialogs);
+        masterCard.setOrientation(LinearLayout.VERTICAL);
 
-        final Button readinessActionBtn = makeCompactActionPill(activity, dialogs, "");
-        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(-2, -2);
-        actionLp.setMarginStart(dp(activity, 8));
-        readinessHeader.addView(readinessActionBtn, actionLp);
-        addWithTopMargin(activity, readinessCard, readinessHeader, 0);
-
-        final TextView readinessDetail = makeText(dialogs, "", 12.5f, false, dialogs.palette().muted());
-        addWithTopMargin(activity, readinessCard, readinessDetail, 4);
-        addWithTopMargin(activity, container, readinessCard, 0);
-
-        // 2. Master Switch Card
-        LinearLayout toggleCard = buildSurfaceCard(activity, dialogs);
         LinearLayout toggleHeader = horizontalRow(dialogs);
+        toggleHeader.setMinimumHeight(dp(activity, 48));
         LinearLayout toggleTitles = new LinearLayout(dialogs.context());
         toggleTitles.setOrientation(LinearLayout.VERTICAL);
-        TextView masterTitle = makeText(dialogs, "揣兜熄屏音量下键盲操", 15f, true, dialogs.palette().ink());
-        TextView masterSub = makeText(dialogs, "手机熄屏揣兜走到车旁时，盲按实体「音量－」键控车", 12.5f, false, dialogs.palette().muted());
-        addWithTopMargin(activity, toggleTitles, masterTitle, 0);
+
+        LinearLayout titleLine = horizontalRow(dialogs);
+        TextView masterTitle = makeText(dialogs, "揣兜熄屏音量下键盲操", inlineEmbedded ? 14f : 15f, true, dialogs.palette().ink());
+        titleLine.addView(masterTitle, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView infoBadge = makeMiniInfoBadge(activity, dialogs, FENCE_INFO_TITLE, new Runnable() {
+            @Override
+            public void run() {
+                dialogs.builder()
+                        .setTitle(FENCE_INFO_TITLE)
+                        .setMessage(FENCE_INFO_BODY)
+                        .setPositiveButton("知道了", null)
+                        .show();
+            }
+        });
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(-2, -2);
+        infoLp.setMarginStart(dp(activity, 5));
+        titleLine.addView(infoBadge, infoLp);
+        addWithTopMargin(activity, toggleTitles, titleLine, 0);
+
+        TextView masterSub = makeText(dialogs, "近场熄屏按音量下键盲操，离车自动休眠", 12f, false, dialogs.palette().muted());
+        masterSub.setSingleLine(true);
+        masterSub.setEllipsize(TextUtils.TruncateAt.END);
         addWithTopMargin(activity, toggleTitles, masterSub, 2);
         toggleHeader.addView(toggleTitles, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -167,84 +164,57 @@ final class ShizukuVolumeKeySettingsDialog {
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-2, -2);
         swLp.setMarginStart(dp(activity, 10));
         toggleHeader.addView(masterSwitch, swLp);
-        addWithTopMargin(activity, toggleCard, toggleHeader, 0);
-        addWithTopMargin(activity, container, toggleCard, 10);
+        addWithTopMargin(activity, masterCard, toggleHeader, 0);
 
-        // 3. Visual Gesture -> Vehicle Action Mapping Card
-        TextView gestureHeading = makeText(dialogs, "按键手势与动作映射", 13.5f, true, dialogs.palette().ink());
-        gestureHeading.setAccessibilityHeading(true);
-        addWithTopMargin(activity, container, gestureHeading, 14);
+        // 2. Single-line Semantic Status Capsule Strip (folded when embedded & OFF)
+        final LinearLayout statusStrip = horizontalRow(dialogs);
+        statusStrip.setPadding(dp(activity, 11), dp(activity, 8), dp(activity, 9), dp(activity, 8));
+        final View statusDot = new View(dialogs.context());
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(activity, 7), dp(activity, 7));
+        dotLp.setMarginEnd(dp(activity, 8));
+        statusStrip.addView(statusDot, dotLp);
 
-        final LinearLayout gestureCard = buildSurfaceCard(activity, dialogs);
+        final TextView statusSummary = makeText(dialogs, "", 12f, false, dialogs.palette().ink());
+        statusSummary.setSingleLine(true);
+        statusSummary.setEllipsize(TextUtils.TruncateAt.END);
+        statusStrip.addView(statusSummary, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        // 3a. Double-press row (fixed primary action)
-        LinearLayout doubleRow = horizontalRow(dialogs);
-        LinearLayout doubleLeft = new LinearLayout(dialogs.context());
-        doubleLeft.setOrientation(LinearLayout.VERTICAL);
-        doubleLeft.addView(makeText(dialogs, "连按 2 下「音量－」", 14.5f, true, dialogs.palette().ink()));
-        addWithTopMargin(activity, doubleLeft,
-                makeText(dialogs, "0.4 秒内快速双击 · 短震 2 下回执", 12f, false, dialogs.palette().muted()), 2);
-        doubleRow.addView(doubleLeft, new LinearLayout.LayoutParams(0, -2, 1f));
+        final Button readinessActionBtn = makeCompactActionPill(activity, dialogs, "");
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(-2, -2);
+        actionLp.setMarginStart(dp(activity, 8));
+        statusStrip.addView(readinessActionBtn, actionLp);
+        addWithTopMargin(activity, masterCard, statusStrip, 6);
 
-        TextView unlockChip = makeStaticValueBadge(activity, dialogs, "解锁车辆");
-        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
-        chipLp.setMarginStart(dp(activity, 8));
-        doubleRow.addView(unlockChip, chipLp);
-        addWithTopMargin(activity, gestureCard, doubleRow, 0);
+        // 3. Progressive-Disclosure Symmetric Gesture Mapping Box (strictly View.GONE when switch is OFF!)
+        final LinearLayout gestureBox = inlineEmbedded
+                ? buildInnerControlBox(activity, dialogs)
+                : buildSurfaceCard(activity, dialogs);
 
-        // Subtle divider between double-press and triple-press
+        final TextView doubleActionChip = makeActionValueChip(activity, dialogs);
+        final LinearLayout doubleRow = buildGestureMappingRow(
+                activity, dialogs, "连按 2 下「音量－」", doubleActionChip);
+        addWithTopMargin(activity, gestureBox, doubleRow, 0);
+
         View divider = new View(dialogs.context());
-        divider.setBackgroundColor(day ? 0x140F172A : 0x1FFFFFFF);
+        divider.setBackgroundColor(day ? 0x120F172A : 0x1CFFFFFF);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(activity, 1)));
-        divLp.topMargin = dp(activity, 11);
-        divLp.bottomMargin = dp(activity, 10);
-        gestureCard.addView(divider, divLp);
+        divLp.topMargin = dp(activity, 3);
+        divLp.bottomMargin = dp(activity, 3);
+        gestureBox.addView(divider, divLp);
 
-        // 3b. Triple-press row (3-way segmented pills visible at a glance!)
-        LinearLayout tripleHeader = horizontalRow(dialogs);
-        tripleHeader.addView(makeText(dialogs, "连按 3 下「音量－」", 14.5f, true, dialogs.palette().ink()),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        tripleHeader.addView(makeText(dialogs, "短震 3 下回执", 12f, false, dialogs.palette().muted()));
-        addWithTopMargin(activity, gestureCard, tripleHeader, 0);
+        final TextView tripleActionChip = makeActionValueChip(activity, dialogs);
+        final LinearLayout tripleRow = buildGestureMappingRow(
+                activity, dialogs, "连按 3 下「音量－」", tripleActionChip);
+        addWithTopMargin(activity, gestureBox, tripleRow, 0);
 
-        LinearLayout pillRow = horizontalRow(dialogs);
-        final ShizukuVolumeKeyController.TripleAction[] actions = ShizukuVolumeKeyController.TripleAction.values();
-        final Button[] actionPills = new Button[actions.length];
-        for (int i = 0; i < actions.length; i++) {
-            final ShizukuVolumeKeyController.TripleAction candidate = actions[i];
-            Button pill = makeSegmentedPill(activity, dialogs, candidate.shortPillLabel);
-            actionPills[i] = pill;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            if (i > 0) lp.setMarginStart(dp(activity, 6));
-            pillRow.addView(pill, lp);
-        }
-        addWithTopMargin(activity, gestureCard, pillRow, 8);
+        final TextView gestureCapabilityHint = makeText(dialogs,
+                "",
+                11.5f, false, day ? WARN_AMBER_DAY : WARN_AMBER_DARK);
+        gestureCapabilityHint.setVisibility(View.GONE);
+        addWithTopMargin(activity, gestureBox, gestureCapabilityHint, 6);
 
-        final TextView trunkCapabilityHint = makeText(dialogs,
-                "提示：当前车辆小组件暂未识别到后备箱按钮，建议选择「闭锁车辆」或「停用三击」。",
-                12f, false, day ? WARN_AMBER_DAY : WARN_AMBER_DARK);
-        trunkCapabilityHint.setVisibility(View.GONE);
-        addWithTopMargin(activity, gestureCard, trunkCapabilityHint, 6);
-        addWithTopMargin(activity, container, gestureCard, 6);
-
-        // 4. Concise 3-bullet Safety Fence Summary Card
-        if (showSafetyCard) {
-            TextView safetyHeading = makeText(dialogs, "生效时机与防误触保护", 13.5f, true, dialogs.palette().ink());
-            safetyHeading.setAccessibilityHeading(true);
-            addWithTopMargin(activity, container, safetyHeading, 14);
-
-            LinearLayout safetyCard = buildSurfaceCard(activity, dialogs);
-            addWithTopMargin(activity, safetyCard, makeText(dialogs,
-                    "· 近场围栏：仅在手机熄屏且探测到爱车近场信号时激活，离车自动休眠零耗电",
-                    12.5f, false, dialogs.palette().muted()), 0);
-            addWithTopMargin(activity, safetyCard, makeText(dialogs,
-                    "· 场景避让：播放音乐、通话、充电、车内连音响或洗车暂停时自动跳过",
-                    12.5f, false, dialogs.palette().muted()), 5);
-            addWithTopMargin(activity, safetyCard, makeText(dialogs,
-                    "· 挤压保护：连按 4 下及以上自动取消，且绝不触碰电源键与紧急呼叫",
-                    12.5f, false, dialogs.palette().muted()), 5);
-            addWithTopMargin(activity, container, safetyCard, 6);
-        }
+        addWithTopMargin(activity, container, masterCard, 0);
+        addWithTopMargin(activity, container, gestureBox, 8);
 
         final boolean[] syncingUi = new boolean[]{false};
         final Runnable renderState = new Runnable() {
@@ -262,38 +232,52 @@ final class ShizukuVolumeKeySettingsDialog {
                     ShizukuVolumeKeyController.ReadinessState readiness =
                             ShizukuVolumeKeyController.resolveReadinessState(binderAlive, granted, armed, monitoring);
                     boolean allGreen = readiness == ShizukuVolumeKeyController.ReadinessState.READY;
-                    int badgeColor = allGreen
-                            ? (day ? READY_OK_DAY : READY_OK_DARK)
-                            : (day ? WARN_AMBER_DAY : WARN_AMBER_DARK);
-                    readinessBadge.setText("● " + readiness.badgeTitle);
-                    readinessBadge.setTextColor(badgeColor);
-                    readinessDetail.setText(readiness.detailText);
 
-                    if (!readiness.actionLabel.isEmpty()) {
-                        readinessActionBtn.setText(readiness.actionLabel);
-                        readinessActionBtn.setVisibility(View.VISIBLE);
-                    } else if (!granted && openShizukuSettings != null) {
-                        readinessActionBtn.setText("Shizuku 增强");
-                        readinessActionBtn.setVisibility(View.VISIBLE);
-                    } else {
-                        readinessActionBtn.setVisibility(View.GONE);
+                    boolean showStrip = !inlineEmbedded || enabledPref || effectiveOn;
+                    statusStrip.setVisibility(showStrip ? View.VISIBLE : View.GONE);
+                    if (showStrip) {
+                        styleStatusStrip(activity, day, statusStrip, statusDot, allGreen);
+                        statusSummary.setText(compactStatusText(readiness, effectiveOn));
+                        if (!readiness.actionLabel.isEmpty()) {
+                            readinessActionBtn.setText(readiness.actionLabel + " ›");
+                            readinessActionBtn.setVisibility(View.VISIBLE);
+                        } else if (!granted && openShizukuSettings != null) {
+                            readinessActionBtn.setText("Shizuku 增强 ›");
+                            readinessActionBtn.setVisibility(View.VISIBLE);
+                        } else {
+                            readinessActionBtn.setVisibility(View.GONE);
+                        }
                     }
 
                     masterSwitch.setChecked(effectiveOn);
-                    gestureCard.setAlpha(effectiveOn ? 1.0f : 0.6f);
+                    gestureBox.setVisibility(effectiveOn ? View.VISIBLE : View.GONE);
 
-                    ShizukuVolumeKeyController.TripleAction selectedTriple =
-                            ShizukuVolumeKeyController.getTripleAction(app);
-                    for (int i = 0; i < actions.length; i++) {
-                        boolean sel = actions[i] == selectedTriple;
-                        styleSegmentedPill(activity, dialogs, actionPills[i], actions[i].shortPillLabel, sel);
-                        actionPills[i].setEnabled(effectiveOn);
+                    ShizukuVolumeKeyController.BlindAction selectedDouble =
+                            ShizukuVolumeKeyController.getDoubleBlindAction(app);
+                    ShizukuVolumeKeyController.BlindAction selectedTriple =
+                            ShizukuVolumeKeyController.getTripleBlindAction(app);
+                    styleActionValueChip(activity, dialogs, doubleActionChip, selectedDouble);
+                    styleActionValueChip(activity, dialogs, tripleActionChip, selectedTriple);
+                    doubleRow.setEnabled(effectiveOn);
+                    doubleActionChip.setEnabled(effectiveOn);
+                    tripleRow.setEnabled(effectiveOn);
+                    tripleActionChip.setEnabled(effectiveOn);
+
+                    boolean usesTrunk = selectedDouble == ShizukuVolumeKeyController.BlindAction.TRUNK
+                            || selectedTriple == ShizukuVolumeKeyController.BlindAction.TRUNK;
+                    boolean missingTrunk = effectiveOn && usesTrunk && !hasMappedTrunkControl(app);
+                    boolean bothDisabled = effectiveOn
+                            && selectedDouble == ShizukuVolumeKeyController.BlindAction.NONE
+                            && selectedTriple == ShizukuVolumeKeyController.BlindAction.NONE;
+                    if (missingTrunk) {
+                        gestureCapabilityHint.setText("当前小组件未识别到后备箱按钮，建议改选「解锁车辆」或「闭锁车辆」");
+                        gestureCapabilityHint.setVisibility(View.VISIBLE);
+                    } else if (bothDisabled) {
+                        gestureCapabilityHint.setText("双击与三击均已停用，熄屏按音量下键暂不触发控车");
+                        gestureCapabilityHint.setVisibility(View.VISIBLE);
+                    } else {
+                        gestureCapabilityHint.setVisibility(View.GONE);
                     }
-
-                    boolean missingTrunk = effectiveOn
-                            && selectedTriple == ShizukuVolumeKeyController.TripleAction.TRUNK
-                            && !hasMappedTrunkControl(app);
-                    trunkCapabilityHint.setVisibility(missingTrunk ? View.VISIBLE : View.GONE);
                 } finally {
                     syncingUi[0] = false;
                 }
@@ -304,15 +288,63 @@ final class ShizukuVolumeKeySettingsDialog {
             refreshOut[0] = renderState;
         }
 
-        readinessActionBtn.setOnClickListener(new View.OnClickListener() {
+        final Shizuku.OnRequestPermissionResultListener permListener =
+                new Shizuku.OnRequestPermissionResultListener() {
+                    @Override
+                    public void onRequestPermissionResult(int requestCode, final int grantResult) {
+                        if (requestCode != SHIZUKU_PERM_REQ_CODE) return;
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (activity.isFinishing() || activity.isDestroyed()) return;
+                                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                                    ShizukuVolumeKeyController.setEnabled(app, true);
+                                    if (onChanged != null) onChanged.run();
+                                    Toast.makeText(activity, "已授权 Shizuku 并启用熄屏音量键盲操", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    Toast.makeText(activity, "未授予 Shizuku 权限，暂无法开启熄屏盲操", Toast.LENGTH_SHORT).show();
+                                }
+                                renderState.run();
+                            }
+                        });
+                    }
+                };
+        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
-            public void onClick(View v) {
+            public void onViewAttachedToWindow(View v) {
+                registerPermListenerSafe(permListener);
+                renderState.run();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                unregisterPermListenerSafe(permListener);
+            }
+        });
+
+        Runnable invokeReadinessAction = new Runnable() {
+            @Override
+            public void run() {
                 if (onShizukuAction != null) {
                     onShizukuAction.run();
                 } else {
                     requestOrOpenShizuku(activity, openShizukuSettings);
                 }
                 renderState.run();
+            }
+        };
+        readinessActionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                invokeReadinessAction.run();
+            }
+        });
+        statusStrip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (readinessActionBtn.getVisibility() == View.VISIBLE) {
+                    invokeReadinessAction.run();
+                }
             }
         });
 
@@ -330,22 +362,94 @@ final class ShizukuVolumeKeySettingsDialog {
             if (onChanged != null) onChanged.run();
         });
 
-        for (int i = 0; i < actions.length; i++) {
-            final ShizukuVolumeKeyController.TripleAction choice = actions[i];
-            actionPills[i].setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (!ShizukuVolumeKeyController.isShizukuReady() || !ShizukuVolumeKeyController.isEnabled(app)) {
-                        return;
-                    }
-                    ShizukuVolumeKeyController.setTripleAction(app, choice);
-                    renderState.run();
-                    if (onChanged != null) onChanged.run();
-                }
-            });
-        }
+        final Runnable openDoublePicker = new Runnable() {
+            @Override
+            public void run() {
+                openGestureActionPicker(
+                        app,
+                        dialogs,
+                        "连按 2 下「音量－」",
+                        ShizukuVolumeKeyController.BlindAction.DOUBLE_PICKER_OPTIONS,
+                        ShizukuVolumeKeyController.BlindAction.UNLOCK,
+                        "停用双击",
+                        new Supplier<ShizukuVolumeKeyController.BlindAction>() {
+                            @Override
+                            public ShizukuVolumeKeyController.BlindAction get() {
+                                return ShizukuVolumeKeyController.getDoubleBlindAction(app);
+                            }
+                        },
+                        new Consumer<ShizukuVolumeKeyController.BlindAction>() {
+                            @Override
+                            public void accept(ShizukuVolumeKeyController.BlindAction chosen) {
+                                ShizukuVolumeKeyController.setDoubleBlindAction(app, chosen);
+                                renderState.run();
+                                if (onChanged != null) onChanged.run();
+                            }
+                        });
+            }
+        };
+        final Runnable openTriplePicker = new Runnable() {
+            @Override
+            public void run() {
+                openGestureActionPicker(
+                        app,
+                        dialogs,
+                        "连按 3 下「音量－」",
+                        ShizukuVolumeKeyController.BlindAction.TRIPLE_PICKER_OPTIONS,
+                        ShizukuVolumeKeyController.BlindAction.LOCK,
+                        "停用三击",
+                        new Supplier<ShizukuVolumeKeyController.BlindAction>() {
+                            @Override
+                            public ShizukuVolumeKeyController.BlindAction get() {
+                                return ShizukuVolumeKeyController.getTripleBlindAction(app);
+                            }
+                        },
+                        new Consumer<ShizukuVolumeKeyController.BlindAction>() {
+                            @Override
+                            public void accept(ShizukuVolumeKeyController.BlindAction chosen) {
+                                ShizukuVolumeKeyController.setTripleBlindAction(app, chosen);
+                                renderState.run();
+                                if (onChanged != null) onChanged.run();
+                            }
+                        });
+            }
+        };
+        bindRowAndChipClick(doubleRow, doubleActionChip, openDoublePicker);
+        bindRowAndChipClick(tripleRow, tripleActionChip, openTriplePicker);
 
         renderState.run();
+    }
+
+    static String compactStatusText(ShizukuVolumeKeyController.ReadinessState readiness, boolean effectiveOn) {
+        if (readiness == null) return "";
+        switch (readiness) {
+            case SHIZUKU_NOT_RUNNING:
+                return "待启动 Shizuku 服务";
+            case SHIZUKU_PERMISSION_NEEDED:
+                return "Shizuku 已运行 · 待授权口袋车控";
+            case CONTROL_NOT_ARMED:
+                return "待在首页开启「允许车控」";
+            case KEY_MONITORING_OFF:
+                return "Shizuku 已就绪 · 开启无感钥匙监测后生效";
+            case READY:
+            default:
+                return effectiveOn ? "环境已就绪 · 近场熄屏自动激活" : "环境已就绪 · 打开开关即可使用";
+        }
+    }
+
+    private static void styleStatusStrip(Activity activity,
+                                         boolean day,
+                                         LinearLayout strip,
+                                         View dot,
+                                         boolean ready) {
+        int fill = ready
+                ? (day ? 0xFFEEF9F2 : 0x2210B981)
+                : (day ? 0xFFFFF4E5 : 0x33F59E0B);
+        strip.setBackground(new SquircleDrawable(fill, 0, dp(activity, 13), 0f));
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(ready ? (day ? READY_OK_DAY : READY_OK_DARK) : (day ? WARN_AMBER_DAY : WARN_AMBER_DARK));
+        dot.setBackground(circle);
     }
 
     static boolean isProximityMonitoringActive(GarageApp app) {
@@ -432,9 +536,47 @@ final class ShizukuVolumeKeySettingsDialog {
         float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
         panel.setBackground(new SquircleDrawable(fill, stroke, dp(activity, 16), strokePx));
         int padH = dp(activity, 13);
-        int padV = dp(activity, 11);
+        int padV = dp(activity, 10);
         panel.setPadding(padH, padV, padH, padV);
         return panel;
+    }
+
+    private static LinearLayout buildInnerControlBox(Activity activity, ThemeDialogs dialogs) {
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        LinearLayout panel = new LinearLayout(dialogs.context());
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int fill = day ? 0x090F172A : 0x12FFFFFF;
+        panel.setBackground(new SquircleDrawable(fill, 0, dp(activity, 14), 0f));
+        int padH = dp(activity, 10);
+        int padV = dp(activity, 6);
+        panel.setPadding(padH, padV, padH, padV);
+        return panel;
+    }
+
+    private static TextView makeMiniInfoBadge(Activity activity,
+                                              ThemeDialogs dialogs,
+                                              String accessibilityTitle,
+                                              final Runnable onClick) {
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        TextView badge = new TextView(dialogs.context());
+        badge.setText("ⓘ");
+        badge.setTextSize(12f);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        badge.setGravity(Gravity.CENTER);
+        badge.setTextColor(dialogs.palette().accent());
+        badge.setPadding(dp(activity, 6), dp(activity, 2), dp(activity, 6), dp(activity, 2));
+        badge.setContentDescription((accessibilityTitle == null ? "" : accessibilityTitle) + "详细说明");
+        badge.setBackground(new SquircleDrawable(day ? 0x12256FF0 : 0x1F599CFF, 0, dp(activity, 99), 0f));
+        badge.setClickable(true);
+        badge.setFocusable(true);
+        HandheldMotion.attachSpringPress(badge);
+        badge.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (onClick != null) onClick.run();
+            }
+        });
+        return badge;
     }
 
     private static LinearLayout horizontalRow(ThemeDialogs dialogs) {
@@ -454,74 +596,130 @@ final class ShizukuVolumeKeySettingsDialog {
         return tv;
     }
 
-    private static TextView makeStaticValueBadge(Activity activity, ThemeDialogs dialogs, String text) {
+    private static LinearLayout buildGestureMappingRow(Activity activity,
+                                                       ThemeDialogs dialogs,
+                                                       String gestureTitle,
+                                                       TextView valueChip) {
         boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
-        boolean glass = dialogs.isMiuixGlassBlurEnabled();
-        TextView badge = new TextView(dialogs.context());
-        badge.setText(text);
-        badge.setTextSize(12.5f);
-        badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        badge.setTextColor(dialogs.palette().accent());
-        badge.setSingleLine(true);
-        int fill = MiuixUiPrimitives.glassTileFill(day, true, glass);
-        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, true);
-        float strokePx = stroke == 0 ? 0f : Math.max(1f, dp(activity, 1));
-        badge.setBackground(new SquircleDrawable(fill, stroke, dp(activity, 11), strokePx));
-        badge.setPadding(dp(activity, 10), dp(activity, 5), dp(activity, 10), dp(activity, 5));
-        return badge;
+        LinearLayout row = horizontalRow(dialogs);
+        row.setMinimumHeight(dp(activity, 42));
+        row.setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 2), dp(activity, 4));
+        row.setClickable(true);
+        row.setFocusable(true);
+        int ripple = day ? 0x180F172A : 0x24FFFFFF;
+        SquircleDrawable mask = new SquircleDrawable(Color.WHITE, 0, dp(activity, 10), 0f);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, mask));
+        HandheldMotion.attachSpringPress(row);
+
+        TextView titleView = makeText(dialogs, gestureTitle, 13.5f, true, dialogs.palette().ink());
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
+        chipLp.setMarginStart(dp(activity, 8));
+        row.addView(valueChip, chipLp);
+        return row;
+    }
+
+    private static TextView makeActionValueChip(Activity activity, ThemeDialogs dialogs) {
+        TextView chip = new TextView(dialogs.context());
+        chip.setTextSize(12.5f);
+        chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(activity, 11), dp(activity, 5), dp(activity, 10), dp(activity, 5));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        HandheldMotion.attachSpringPress(chip);
+        return chip;
+    }
+
+    private static void styleActionValueChip(Activity activity,
+                                             ThemeDialogs dialogs,
+                                             TextView chip,
+                                             ShizukuVolumeKeyController.BlindAction action) {
+        ShizukuVolumeKeyController.BlindAction safe =
+                action == null ? ShizukuVolumeKeyController.BlindAction.NONE : action;
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        boolean disabled = (safe == ShizukuVolumeKeyController.BlindAction.NONE);
+        int fill = disabled
+                ? (day ? 0x100F172A : 0x1AFFFFFF)
+                : (day ? 0x14256FF0 : 0x26599CFF);
+        int textColor = disabled ? dialogs.palette().muted() : dialogs.palette().accent();
+        int ripple = day ? 0x1F0F172A : 0x2EFFFFFF;
+        chip.setText(safe.chipLabel());
+        chip.setTextColor(textColor);
+        SquircleDrawable surface = new SquircleDrawable(fill, 0, dp(activity, 99), 0f);
+        SquircleDrawable mask = new SquircleDrawable(Color.WHITE, 0, dp(activity, 99), 0f);
+        chip.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
+    }
+
+    private static void bindRowAndChipClick(LinearLayout row, TextView chip, final Runnable action) {
+        View.OnClickListener listener = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (action != null) action.run();
+            }
+        };
+        row.setOnClickListener(listener);
+        chip.setOnClickListener(listener);
+    }
+
+    private static void openGestureActionPicker(final GarageApp app,
+                                                final ThemeDialogs dialogs,
+                                                String gestureTitle,
+                                                final ShizukuVolumeKeyController.BlindAction[] options,
+                                                ShizukuVolumeKeyController.BlindAction defaultAction,
+                                                String disableLabel,
+                                                Supplier<ShizukuVolumeKeyController.BlindAction> currentSupplier,
+                                                final Consumer<ShizukuVolumeKeyController.BlindAction> onChosen) {
+        if (!ShizukuVolumeKeyController.isShizukuReady() || !ShizukuVolumeKeyController.isEnabled(app)) {
+            return;
+        }
+        ShizukuVolumeKeyController.BlindAction current = currentSupplier.get();
+        String[] labels = new String[options.length];
+        int selectedIndex = 0;
+        for (int i = 0; i < options.length; i++) {
+            labels[i] = options[i].pickerOptionLabel(defaultAction, disableLabel);
+            if (options[i] == current) {
+                selectedIndex = i;
+            }
+        }
+        dialogs.builder()
+                .setTitle(gestureTitle)
+                .setSingleChoiceItems(labels, selectedIndex, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which >= 0 && which < options.length && onChosen != null) {
+                            onChosen.accept(options[which]);
+                        }
+                        dialog.dismiss();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private static Button makeCompactActionPill(Activity activity, ThemeDialogs dialogs, String text) {
         Button btn = new Button(dialogs.context());
-        dialogs.styleField(btn);
         btn.setAllCaps(false);
         btn.setSingleLine(true);
-        btn.setTextSize(12f);
-        btn.setMinHeight(dp(activity, 32));
-        btn.setMinimumHeight(dp(activity, 32));
+        btn.setTextSize(11.5f);
+        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btn.setMinHeight(dp(activity, 28));
+        btn.setMinimumHeight(dp(activity, 28));
         btn.setMinWidth(0);
         btn.setMinimumWidth(0);
-        btn.setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4));
+        btn.setPadding(dp(activity, 9), dp(activity, 3), dp(activity, 8), dp(activity, 3));
+        btn.setStateListAnimator(null);
+        btn.setElevation(0f);
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        btn.setTextColor(day ? WARN_AMBER_DAY : WARN_AMBER_DARK);
+        btn.setBackground(new SquircleDrawable(day ? 0x1FD97706 : 0x2EF59E0B, 0, dp(activity, 99), 0f));
         btn.setText(text);
         HandheldMotion.attachSpringPress(btn);
         return btn;
-    }
-
-    private static Button makeSegmentedPill(Activity activity, ThemeDialogs dialogs, String label) {
-        Button btn = new Button(dialogs.context());
-        btn.setAllCaps(false);
-        btn.setSingleLine(true);
-        btn.setEllipsize(TextUtils.TruncateAt.END);
-        btn.setGravity(Gravity.CENTER);
-        btn.setTextSize(12.5f);
-        btn.setMinHeight(dp(activity, 38));
-        btn.setMinimumHeight(dp(activity, 38));
-        btn.setMinWidth(0);
-        btn.setMinimumWidth(0);
-        btn.setPadding(dp(activity, 6), dp(activity, 5), dp(activity, 6), dp(activity, 5));
-        btn.setStateListAnimator(null);
-        btn.setElevation(0f);
-        btn.setText(label);
-        HandheldMotion.attachSpringPress(btn);
-        return btn;
-    }
-
-    private static void styleSegmentedPill(Activity activity,
-                                           ThemeDialogs dialogs,
-                                           Button btn,
-                                           String shortLabel,
-                                           boolean selected) {
-        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
-        boolean glass = dialogs.isMiuixGlassBlurEnabled();
-        int fill = selected
-                ? MiuixUiPrimitives.glassTileFill(day, true, glass)
-                : MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
-        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, selected);
-        float strokePx = stroke == 0 ? 0f : (selected ? Math.max(1.5f, dp(activity, 2)) : Math.max(1f, dp(activity, 1) * 0.65f));
-        btn.setBackground(new SquircleDrawable(fill, stroke, dp(activity, 12), strokePx));
-        btn.setTextColor(selected ? dialogs.palette().accent() : dialogs.palette().ink());
-        btn.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
-        btn.setText(selected ? ("✓ " + shortLabel) : shortLabel);
     }
 
     private static void addWithTopMargin(Activity activity, LinearLayout parent, View child, int topDp) {

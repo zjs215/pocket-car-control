@@ -115,6 +115,21 @@ final class TripPolicy {
                                         boolean smartNetworkSuppression,
                                         boolean prepareActive,
                                         boolean vibrateEnabled) {
+        return keyPreferencesSummary(
+                lockedApproachPriority,
+                networkSuppressionEnabled,
+                smartNetworkSuppression,
+                prepareActive,
+                vibrateEnabled,
+                false);
+    }
+
+    static String keyPreferencesSummary(boolean lockedApproachPriority,
+                                        boolean networkSuppressionEnabled,
+                                        boolean smartNetworkSuppression,
+                                        boolean prepareActive,
+                                        boolean vibrateEnabled,
+                                        boolean blindVolumeEnabled) {
         List<String> tags = new ArrayList<>();
         tags.add(lockedApproachPriority ? "锁屏靠近优先" : "均衡测距");
         if (networkSuppressionEnabled) {
@@ -122,6 +137,7 @@ final class TripPolicy {
         }
         if (prepareActive) tags.add("靠近网络预热");
         if (vibrateEnabled) tags.add("解锁轻震");
+        if (blindVolumeEnabled) tags.add("熄屏音量盲操");
         return String.join(" · ", tags);
     }
 

@@ -197,11 +197,84 @@ final class VoiceSectionController {
         return "另 " + backgroundVehicles.size() + " 辆座驾后台同时在线";
     }
 
+    static String formatMultiVehicleStatusTail(
+            boolean activeEnabled,
+            boolean activeSupported,
+            List<VehicleProfile> bgOnline,
+            List<VehicleProfile> bgVoiceOnUnarmed,
+            List<VehicleProfile> bgVoiceOffEligible) {
+        List<VehicleProfile> safeOnline = bgOnline == null ? List.of() : bgOnline;
+        List<VehicleProfile> safeUnarmed = bgVoiceOnUnarmed == null ? List.of() : bgVoiceOnUnarmed;
+        List<VehicleProfile> safeOff = bgVoiceOffEligible == null ? List.of() : bgVoiceOffEligible;
+        List<String> parts = new ArrayList<>(3);
+
+        String onlineBadge = formatBackgroundOnlineBadge(safeOnline);
+        if (!onlineBadge.isEmpty()) {
+            parts.add(onlineBadge);
+            if (!activeEnabled && activeSupported) {
+                boolean dualPair = safeOnline.size() == 1 && safeUnarmed.isEmpty() && safeOff.isEmpty();
+                parts.add(dualPair ? "开启本车可双车同时直控" : "开启本车可多车同时直控");
+            }
+        }
+
+        if (!safeUnarmed.isEmpty()) {
+            if (safeUnarmed.size() == 1) {
+                VehicleProfile pending = safeUnarmed.get(0);
+                parts.add("「" + pending.displayName() + "」"
+                        + (pending.hasBoundWidget() ? "语音待开允许车控" : "语音待绑卡授权"));
+            } else {
+                parts.add("另 " + safeUnarmed.size() + " 辆后台车语音待开允许车控");
+            }
+        } else if (safeOnline.isEmpty() && !safeOff.isEmpty()) {
+            if (activeEnabled) {
+                if (safeOff.size() == 1) {
+                    parts.add("切至「" + safeOff.get(0).displayName() + "」开启可双车免切直控");
+                } else {
+                    parts.add("其他座驾开启后可多车免切直控");
+                }
+            } else if (activeSupported) {
+                parts.add("多车分别开启可免切车同时直控");
+            }
+        }
+        return String.join(" · ", parts);
+    }
+
+    static String copyCommandsSetupSubtitle() {
+        return "复制默认指令，或按动作单独自定义通知名称";
+    }
+
+    static String customIsolationSetupSubtitle(MiHomeCustomCommands.Rules rules) {
+        String customBadge = rules == null ? "" : rules.summaryBadge();
+        return customBadge.isEmpty()
+                ? "异品牌双车免改直控 · 同品牌或自定义车名前缀点此设置"
+                : ("当前已启用 · " + customBadge);
+    }
+
+    static String formatCopyPageCustomHint(
+            String defaultNamespace,
+            MiHomeCustomCommands.Rules customRules) {
+        String safeNs = defaultNamespace == null ? "" : defaultNamespace;
+        MiHomeCustomCommands.Rules safeRules =
+                customRules == null ? MiHomeCustomCommands.Rules.DEFAULT : customRules;
+        return safeRules.isDefault()
+                ? ("多车同时在线：当前默认前缀 " + safeNs
+                        + "。异品牌座驾分别开启米家语音即可后台同时待命、免切车直控；点击下方任意动作可单独自定义通知名称，同品牌双车可设「车辆专属前缀」隔离。")
+                : ("已启用自定义 · " + safeRules.summaryBadge()
+                        + "\n本车仅响应下方自定义通知内容（不再响应默认 " + safeNs + " 指令），支持多车同时后台在线直控。");
+    }
+
+    static String formatCustomPrefixDialogIntro() {
+        return "异品牌多车默认指令天然不冲突，分别开启米家语音即可免切车同时直控。"
+                + "若车库或同一米家账号有两辆同品牌车，或希望统一改用自定义车名前缀（如「比亚迪」「小鹏」「星舰7」），"
+                + "保存后本车全部指令将变为「前缀:指令」并屏蔽默认指令。";
+    }
+
     void updateMiHomeVoiceStatus() {
         if (voiceStatus == null) return;
         voiceStatus.removeCallbacks(refreshVoiceTest);
         boolean enabled = app.voiceEnabled();
-        List<VehicleProfile> bgOnline = app.backgroundMiHomeOnlineVehicles();
+        GarageApp.BackgroundMiHomeSnapshot bgSnapshot = app.backgroundMiHomeFleetSnapshot();
+        List<VehicleProfile> bgOnline = bgSnapshot.online();
         boolean anyMiHomeOnline = enabled || !bgOnline.isEmpty();
         boolean hasAccess = MiHomeNotificationListener.hasAccess(activity);
         boolean connected = app.voiceListenerConnected();
@@ -239,9 +312,18 @@ final class VoiceSectionController {
         if (anyMiHomeOnline && warning.isEmpty()) {
             status.append(connected ? " · 监听已连接" : " · 正在连接通知监听");
         }
-        String bgBadge = formatBackgroundOnlineBadge(bgOnline);
-        if (!bgBadge.isEmpty()) {
-            status.append(" · ").append(bgBadge);
+        boolean activeMiHomeSupported = !app.needsBrandSelection()
+                && app.brand != null
+                && !app.brand.readOnly()
+                && MiHomeVoice.supported(app.brand.namespace);
+        String multiVehicleTail = formatMultiVehicleStatusTail(
+                enabled,
+                activeMiHomeSupported,
+                bgOnline,
+                bgSnapshot.voiceOnUnarmed(),
+                bgSnapshot.voiceOffEligible());
+        if (!multiVehicleTail.isEmpty()) {
+            status.append(" · ").append(multiVehicleTail);
         }
         if (app.needsBrandSelection()) {
             voiceStatus.setText(status);
@@ -383,15 +465,15 @@ final class VoiceSectionController {
         scroll.addView(container, new ScrollView.LayoutParams(-1, -2));
 
         AlertDialog[] holder = new AlertDialog[1];
-        String customBadge = app.miHomeCustomRules().summaryBadge();
-        String prefixSubtitle = customBadge.isEmpty()
-                ? "多车同时在线 · 同品牌双车设不同前缀免切车直控"
-                : ("当前已启用 · " + customBadge);
+        String prefixSubtitle = customIsolationSetupSubtitle(app.miHomeCustomRules());
 
-        ui.add(container, buildVoiceSetupActionRow("复制与自定义米家指令码", null, () -> {
-            if (holder[0] != null) holder[0].dismiss();
-            showVoiceCommands();
-        }), 0);
+        ui.add(container, buildVoiceSetupActionRow(
+                "复制与自定义米家指令码",
+                copyCommandsSetupSubtitle(),
+                () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    showVoiceCommands();
+                }), 0);
         ui.add(container, buildVoiceSetupActionRow("自定义指令与多车隔离", prefixSubtitle, () -> {
             if (holder[0] != null) holder[0].dismiss();
             showEditCustomPrefixDialog(app.brand, this::showVoiceSetup);
@@ -675,11 +757,7 @@ final class VoiceSectionController {
         };
         if (!summary.contentEquals(page.summary().getText())) page.summary().setText(summary);
 
-        String customDesc = customRules.isDefault()
-                ? ("多车同时在线与隔离：当前使用默认前缀 " + app.brand.namespace
-                        + "。不同品牌座驾可同时开启后台待命、免切车自动执行；若车库或同一米家账号下有两辆同品牌车，设置「车辆专属前缀」即可双车同时在线互不干扰。")
-                : ("已启用自定义 · " + customRules.summaryBadge()
-                        + "\n本车仅响应下方自定义通知内容（不再响应默认 " + app.brand.namespace + " 指令），支持多车同时后台在线直控。");
+        String customDesc = formatCopyPageCustomHint(app.brand.namespace, customRules);
         if (!customDesc.contentEquals(page.customHint().getText())) {
             page.customHint().setText(customDesc);
         }
@@ -699,8 +777,7 @@ final class VoiceSectionController {
         box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(8));
         scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
-        TextView intro = ui.text("车库或同一米家账号绑定两辆同品牌车时，为每辆车设置不同前缀（如「星舰7」「银河E5」），"
-                + "即可让本车全部指令自动变为「前缀:指令」并屏蔽默认指令，无需提前切换座驾即可双车同时在线语音直控。",
+        TextView intro = ui.text(formatCustomPrefixDialogIntro(),
                 14, PhoneUiKit.MUTED, false);
         intro.setLineSpacing(ui.dp(3), 1f);
         ui.add(box, intro, 0);
@@ -967,6 +1044,19 @@ final class VoiceSectionController {
         }
     }
 
+    static final String VOICE_CONFIRM_DISABLE_HINT =
+            "可在「车控授权 → 授权确认」关闭该动作的米家确认";
+
+    static String formatVoiceConfirmationMessage(String brandName, String vehicleName, String pendingTitle) {
+        String safeBrand = brandName == null ? "" : brandName;
+        String safeVehicle = vehicleName == null ? "" : vehicleName.trim();
+        String safeTitle = pendingTitle == null ? "" : pendingTitle;
+        return safeBrand
+                + (safeVehicle.isEmpty() ? "" : " · " + safeVehicle)
+                + " · " + safeTitle
+                + "\n" + VOICE_CONFIRM_DISABLE_HINT;
+    }
+
     void showVoiceConfirmation(String id) {
         ConfirmationCoordinator.VoiceConfirmation pending = app.actions.confirmations.pendingMiHome();
         if (pending == null || (id != null && !id.equals(pending.id()))) {
@@ -976,7 +1066,7 @@ final class VoiceSectionController {
         if (voiceConfirmationDialog != null) voiceConfirmationDialog.dismiss();
         String vehicle = app.brand.controls == null ? "" : app.widgets.liVehicle();
         voiceConfirmationDialog = dialogs.builder().setTitle("确认米家语音操作")
-                .setMessage(app.brand.name + (vehicle.isEmpty() ? "" : " · " + vehicle) + " · " + pending.title())
+                .setMessage(formatVoiceConfirmationMessage(app.brand.name, vehicle, pending.title()))
                 .setNegativeButton("取消指令", (dialog, which) ->
                         app.actions.respondToVoiceConfirmation(pending, false, host::isControlScreenReady))
                 .setPositiveButton("确认执行", (dialog, which) ->

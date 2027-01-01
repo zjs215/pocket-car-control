@@ -370,7 +370,12 @@ final class GalaxyProximityPolicy {
     }
 
     void waitForLock(Proposal proposal) {
-        if (pending == proposal && proposal != null && proposal.source() == ProposalSource.STANDARD) awaitingLock = proposal;
+        if (pending == proposal && proposal != null
+                && (proposal.source() == ProposalSource.STANDARD
+                        || proposal.lateConnection()
+                        || proposal.approachFallback())) {
+            awaitingLock = proposal;
+        }
     }
 
     boolean recheckingRange(Proposal proposal) { return rangeLostAt >= 0 && pending == proposal; }

@@ -55,6 +55,7 @@ import com.otrong.carcontrol.handheld.HandheldMotion;
 import org.json.JSONException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -71,15 +72,16 @@ public final class MainActivity extends Activity {
     private static final int INK = PhoneUiKit.INK;
     private static final int MUTED = PhoneUiKit.MUTED;
     private static final int MINT = PhoneUiKit.MINT;
-    private static final int BLUETOOTH_REQUEST = 73;
-    private static final int VOICE_NOTIFICATIONS_REQUEST = 74;
-    private static final int GALAXY_PROXIMITY_REQUEST = 76;
-    private static final int BLUEOS_BLUETOOTH_REQUEST = 77;
+    // Centralized in MainActivityRequestCodes (71..79 & 4021..4031) to prevent request-code collisions.
+    static final int BLUETOOTH_REQUEST = MainActivityRequestCodes.WEAR_BLUETOOTH_PERMISSION_REQUEST;
+    static final int VOICE_NOTIFICATIONS_REQUEST = MainActivityRequestCodes.VOICE_NOTIFICATIONS_PERMISSION_REQUEST;
+    static final int GALAXY_PROXIMITY_REQUEST = MainActivityRequestCodes.PROXIMITY_KEY_PERMISSION_REQUEST;
+    static final int BLUEOS_BLUETOOTH_REQUEST = MainActivityRequestCodes.BLUEOS_BLUETOOTH_PERMISSION_REQUEST;
     private static final String BIND_ID = "pendingWidgetId";
     private static final String SETTINGS_OPEN = "settingsOpen";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private static final int IMPORT_BRAND_PACK_REQUEST = 4024;
-    private static final int EXPORT_DIAGNOSTICS_REQUEST = 4021;
+    static final int IMPORT_BRAND_PACK_REQUEST = MainActivityRequestCodes.IMPORT_BRAND_PACK_REQUEST;
+    static final int EXPORT_DIAGNOSTICS_REQUEST = MainActivityRequestCodes.EXPORT_DIAGNOSTICS_REQUEST;
 
     enum KeyStep {
         CARD("待添加卡片", "添加官方卡片"),
@@ -285,7 +287,51 @@ public final class MainActivity extends Activity {
 
     private void initControllers() {
         runtimeLogs = new RuntimeLogSectionController(this, app, dialogs, ui,
-                probeSandbox, EXPORT_DIAGNOSTICS_REQUEST, () -> resumed, this::toast);
+                probeSandbox, EXPORT_DIAGNOSTICS_REQUEST, () -> resumed, this::toast,
+                new RuntimeLogSectionController.SettingsRouter() {
+                    @Override public void openControlConfirmationSettings() {
+                        if (settingsOpen) setSettingsOpen(false);
+                        openConfirmationSettingsFromAutomation();
+                    }
+                    @Override public void switchToCockpit() {
+                        if (settingsOpen) setSettingsOpen(false);
+                        if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                            selectHomeTab(HomeLayoutMode.Tab.COCKPIT, false, true);
+                        } else if (homeScroll != null) {
+                            homeScroll.smoothScrollTo(0, 0);
+                        }
+                    }
+                    @Override public void switchToSeamlessQuickTiles() {
+                        if (settingsOpen) setSettingsOpen(false);
+                        View tilesPanel = homeFeaturePanels.get(HomeFeature.QUICK_TILES);
+                        if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                            selectHomeTab(HomeLayoutMode.Tab.SEAMLESS, false, true);
+                            if (seamlessTabScroll != null && tilesPanel != null) {
+                                seamlessTabScroll.post(() ->
+                                        seamlessTabScroll.smoothScrollTo(0, Math.max(0, tilesPanel.getTop())));
+                            }
+                        } else {
+                            if (!settingsController.showsHomeFeature(HomeFeature.QUICK_TILES)) {
+                                homeDisplay.edit().putBoolean(HomeFeature.QUICK_TILES.key, true).apply();
+                                updateHomeFeature(HomeFeature.QUICK_TILES);
+                            }
+                            if (homeScroll != null && tilesPanel != null) {
+                                homeScroll.post(() -> {
+                                    int y = tilesPanel.getTop()
+                                            + (homeFeatures == null ? 0 : homeFeatures.getTop())
+                                            + (classicFeaturesHost == null ? 0 : classicFeaturesHost.getTop());
+                                    homeScroll.smoothScrollTo(0, Math.max(0, y));
+                                });
+                            }
+                        }
+                    }
+                    @Override public void openOverlayPermissionSettings() {
+                        ForegroundLaunchPolicy.openOverlayPermissionSettings(MainActivity.this, MainActivity.this::toast);
+                    }
+                    @Override public void openNotificationAccessSettings() {
+                        runtimeLogs.openNotificationAccess();
+                    }
+                });
         nfcSection = new NfcSectionController(this, app, dialogs, ui, this::openConfirmationSettingsFromAutomation);
         quickTilesSection = new QuickTilesSectionController(this, app, dialogs, ui);
         voiceSection = new VoiceSectionController(this, app, dialogs, ui,
@@ -2855,6 +2901,11 @@ public final class MainActivity extends Activity {
         boolean isLynk = app.brand == BrandConfig.LYNKCO;
         long lynkVerified = isLynk
                 ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
+        GalaxyWidgets.Card card = authTarget.card();
+        Set<String> droppedDuplicateLockSlots = (card != null && app.widgets != null)
+                ? app.widgets.droppedDuplicateLockSlots(card)
+                : Collections.emptySet();
+        boolean duplicateLockIconsDropped = !droppedDuplicateLockSlots.isEmpty();
         int matchedDisplaySlots = countMatchedDisplaySlots(displaySlots, controls);
         String resolvedMappingText = "";
         List<String> recognized = new ArrayList<>();
@@ -2881,13 +2932,12 @@ public final class MainActivity extends Activity {
             if (app.brand.recognizedIconsOnly()) {
                 for (String slot : displaySlots) {
                     recognized.add((recognized.size() + 1) + " "
-                            + formatRecognizedSlotSummaryLabel(app.brand, slot, controls));
+                            + formatRecognizedSlotSummaryLabel(app.brand, slot, controls, droppedDuplicateLockSlots));
                 }
             }
             lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
             if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         }
-        GalaxyWidgets.Card card = authTarget.card();
         boolean hasSystemConfigure = card != null && app.widgets.hasSystemConfigure(card);
         boolean canConfigure = card != null && app.widgets.canConfigure(card);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
@@ -2923,7 +2973,8 @@ public final class MainActivity extends Activity {
                         app.brand.name,
                         app.brand.appName,
                         resolvedMappingText,
-                        recognized);
+                        recognized,
+                        droppedDuplicateLockSlots);
         pendingIncompleteRecognitionSummary = recognitionGuide.prefillSummary();
         if (mappingFeedbackAction != null) {
             mappingFeedbackAction.setText(recognitionGuide.actionLabel().isEmpty()
@@ -2932,13 +2983,18 @@ public final class MainActivity extends Activity {
             mappingFeedbackAction.setVisibility(recognitionGuide.visible() ? View.VISIBLE : View.GONE);
         }
         boolean showRecognizedSlots = CockpitControlBarPolicy.shouldShowRecognizedSlotSummary(
-                strictRefreshStale, recognitionGuide.visible(), showingCockpit, !recognized.isEmpty());
+                strictRefreshStale,
+                recognitionGuide.visible(),
+                duplicateLockIconsDropped,
+                showingCockpit,
+                !recognized.isEmpty());
         lynkIconStatus.setVisibility(showRecognizedSlots ? View.VISIBLE : View.GONE);
         String setupHint = !legacyCardHint.isEmpty()
                 ? legacyCardHint
                 : recognitionGuide.visible()
                         ? recognitionGuide.disarmedZeroReadyHint()
-                        : WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
+                        : WidgetConfigurationPolicy.setupHint(
+                                needsConfig, showsSetup, duplicateLockIconsDropped, app.brand.appName);
         boolean anyWearableConfirmOn = controls.entrySet().stream()
                 .anyMatch(entry -> entry.getValue().target() != null
                         && app.actions.confirmations.confirmationSettings(
@@ -2946,15 +3002,21 @@ public final class MainActivity extends Activity {
         boolean unnecessaryFgLaunch = app.brand.controls != null
                 && !app.brand.controls.foregroundLaunch()
                 && app.actions.confirmations.foregroundLaunchEnabled();
-        String armedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
+        String baseArmedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
+        String armedHint = duplicateLockIconsDropped
+                ? (unnecessaryFgLaunch
+                        ? (baseArmedHint + "\n" + WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT)
+                        : WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT)
+                : baseArmedHint;
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
         boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
         String rawDetailHint = armed ? armedHint
                 : strictRefreshStale ? staleControlHint
                 : showsUnavailable ? WidgetConfigurationPolicy.unavailableControlHint(hasSystemConfigure, app.brand.appName)
+                : duplicateLockIconsDropped ? WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT
                 : hasReady ? "点击右侧允许后，即可通过穿戴、语音与 NFC 控车" : setupHint;
         activeAuthTone = CockpitControlBarPolicy.resolveAuthVisualTone(
-                armed, unnecessaryFgLaunch, strictRefreshStale, hasReady);
+                armed, unnecessaryFgLaunch, strictRefreshStale, hasReady, duplicateLockIconsDropped);
         if (authStateTitle != null) {
             authStateTitle.setText(CockpitControlBarPolicy.resolveAuthMasterTitle(
                     armed, strictRefreshStale, showsUnavailable, hasReady));
@@ -2968,10 +3030,13 @@ public final class MainActivity extends Activity {
         }
         controlStatus.setVisibility(View.VISIBLE);
         controlStatus.setText(CockpitControlBarPolicy.resolveAuthMasterSubtitle(
-                armed, unnecessaryFgLaunch, rawDetailHint));
+                armed, unnecessaryFgLaunch, duplicateLockIconsDropped, rawDetailHint));
         boolean tappableOptimize = armed && unnecessaryFgLaunch;
-        controlStatus.setClickable(tappableOptimize);
-        controlStatus.setOnClickListener(tappableOptimize ? v -> showControlConfirmationSettings() : null);
+        boolean tappableReconfigureLocks = !tappableOptimize && duplicateLockIconsDropped && canConfigure && card != null;
+        controlStatus.setClickable(tappableOptimize || tappableReconfigureLocks);
+        controlStatus.setOnClickListener(tappableOptimize
+                ? v -> showControlConfirmationSettings()
+                : (tappableReconfigureLocks ? v -> app.widgets.configure(this, card) : null));
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
         boolean showConfigure = CockpitControlBarPolicy.shouldShowInlinePrimaryConfigureButton(
                 armed, needsConfig, hasReady, canConfigure);
@@ -3873,21 +3938,37 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        routePermissionResult(
+                request,
+                () -> bluetoothKeySection.onLocationPermissionResult(),
+                () -> bluetoothKeySection.onProximityPermissionResult(permissions, grants),
+                () -> wearableSection.onBlueOsPermissionResult(),
+                () -> wearableSection.onBluetoothPermissionResult());
+    }
+
+    static boolean routePermissionResult(
+            int request,
+            Runnable onLocation,
+            Runnable onGalaxyProximity,
+            Runnable onBlueOsBluetooth,
+            Runnable onWearBluetooth) {
         if (request == GalaxyUnlockProfileDialogs.LOCATION_REQUEST) {
-            bluetoothKeySection.onLocationPermissionResult();
-            return;
+            onLocation.run();
+            return true;
         }
         if (request == GALAXY_PROXIMITY_REQUEST) {
-            bluetoothKeySection.onProximityPermissionResult(permissions, grants);
-            return;
+            onGalaxyProximity.run();
+            return true;
         }
         if (request == BLUEOS_BLUETOOTH_REQUEST) {
-            wearableSection.onBlueOsPermissionResult();
-            return;
+            onBlueOsBluetooth.run();
+            return true;
         }
         if (request == BLUETOOTH_REQUEST) {
-            wearableSection.onBluetoothPermissionResult();
+            onWearBluetooth.run();
+            return true;
         }
+        return false;
     }
 
     private void requestControlAuthorization() {
@@ -3906,7 +3987,10 @@ public final class MainActivity extends Activity {
                     .setMessage(ControlPolicy.manualDisarmConfirmMessage(app.brand.name))
                     .setPositiveButton("关闭车控", (dialog, which) -> confirmAuthorization(dialog, prompt));
         } else {
-            String intro = ControlPolicy.enableControlDialogIntro(app.brand);
+            boolean duplicateLocksDropped = app.widgets != null
+                    && prompt.target() != null
+                    && app.widgets.hasDroppedDuplicateLockIcons(prompt.target().card());
+            String intro = ControlPolicy.enableControlDialogIntro(app.brand, duplicateLocksDropped);
             String disclaimerBrand = app.brand.external() ? app.brand.name : "吉利汽车";
             builder
                     .setTitle("允许车控")
@@ -4043,33 +4127,71 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
-        if (probeSandbox != null && probeSandbox.onActivityResult(request, resultCode, data)) return;
-        if (wearableSection != null && wearableSection.onActivityResult(request, resultCode, data)) return;
-        if (configBackup != null && configBackup.onActivityResult(request, resultCode, data)) return;
-        if (ledger.onActivityResult(request, resultCode, data)) return;
+        routeActivityResult(
+                request,
+                () -> probeSandbox != null && probeSandbox.onActivityResult(request, resultCode, data),
+                () -> wearableSection != null && wearableSection.onActivityResult(request, resultCode, data),
+                () -> configBackup != null && configBackup.onActivityResult(request, resultCode, data),
+                () -> ledger != null && ledger.onActivityResult(request, resultCode, data),
+                () -> {
+                    if (brandCenter != null) brandCenter.handleLocalImportResult(resultCode, data);
+                    else if (app.needsBrandSelection()) chooseBrand();
+                },
+                () -> pendingBind != NO_WIDGET,
+                () -> {
+                    int id = pendingBind;
+                    pendingBind = NO_WIDGET;
+                    if (resultCode == RESULT_OK) {
+                        if (!app.widgets.finishBind(id)) {
+                            toast("小组件绑定未完成");
+                        } else if (WidgetConfigurationPolicy.shouldAutoConfigureOnBind(
+                                true, app.widgets.hasSystemConfigure(id))) {
+                            launchWidgetConfiguration();
+                        }
+                    } else {
+                        app.widgets.cancelBind(id);
+                    }
+                    updateScreen();
+                },
+                () -> {
+                    if (app.widgets != null) app.widgets.onConfigureActivityResult(resultCode);
+                    updateScreen();
+                },
+                () -> runtimeLogs.handleExportResult(resultCode, data));
+    }
+
+    static boolean routeActivityResult(
+            int request,
+            BooleanSupplier tryProbeSandbox,
+            BooleanSupplier tryWearableSection,
+            BooleanSupplier tryConfigBackup,
+            BooleanSupplier tryLedger,
+            Runnable onImportBrandPack,
+            BooleanSupplier hasPendingWidgetBind,
+            Runnable onWidgetBind,
+            Runnable onWidgetConfigure,
+            Runnable onExportDiagnostics) {
+        if (tryProbeSandbox.getAsBoolean()) return true;
+        if (tryWearableSection.getAsBoolean()) return true;
+        if (tryConfigBackup.getAsBoolean()) return true;
+        if (tryLedger.getAsBoolean()) return true;
         if (request == IMPORT_BRAND_PACK_REQUEST) {
-            if (brandCenter != null) brandCenter.handleLocalImportResult(resultCode, data);
-            else if (app.needsBrandSelection()) chooseBrand();
-        } else if (request == GalaxyWidgets.BIND_REQUEST && pendingBind != NO_WIDGET) {
-            int id = pendingBind;
-            pendingBind = NO_WIDGET;
-            if (resultCode == RESULT_OK) {
-                if (!app.widgets.finishBind(id)) {
-                    toast("小组件绑定未完成");
-                } else if (WidgetConfigurationPolicy.shouldAutoConfigureOnBind(
-                        true, app.widgets.hasSystemConfigure(id))) {
-                    launchWidgetConfiguration();
-                }
-            } else {
-                app.widgets.cancelBind(id);
-            }
-            updateScreen();
-        } else if (request == GalaxyWidgets.CONFIGURE_REQUEST) {
-            if (app.widgets != null) app.widgets.onConfigureActivityResult(resultCode);
-            updateScreen();
-        } else if (request == EXPORT_DIAGNOSTICS_REQUEST) {
-            runtimeLogs.handleExportResult(resultCode, data);
+            onImportBrandPack.run();
+            return true;
         }
+        if (request == GalaxyWidgets.BIND_REQUEST && hasPendingWidgetBind.getAsBoolean()) {
+            onWidgetBind.run();
+            return true;
+        }
+        if (request == GalaxyWidgets.CONFIGURE_REQUEST) {
+            onWidgetConfigure.run();
+            return true;
+        }
+        if (request == EXPORT_DIAGNOSTICS_REQUEST) {
+            onExportDiagnostics.run();
+            return true;
+        }
+        return false;
     }
 
     private LinearLayout buildCockpitSwitcherBar() {
@@ -4684,7 +4806,9 @@ public final class MainActivity extends Activity {
         boolean usable = selected != null && selected.target() != null
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
-            toast(tile.blockedReason().isEmpty() ? "该车控按钮当前不可用，请刷新车况" : tile.blockedReason());
+            String blockedHint = PhoneCockpitCard.resolveBlockedTileClickHint(tile, selected, stateCheck);
+            app.note("座舱车控未执行 · " + tile.label(), blockedHint, true);
+            toast(blockedHint);
             return;
         }
         BrandConfig brand = app.brand;
@@ -4879,6 +5003,14 @@ public final class MainActivity extends Activity {
             BrandConfig brand,
             String slot,
             Map<CarAction, BrandAdapter.Control> controls) {
+        return formatRecognizedSlotSummaryLabel(brand, slot, controls, Collections.emptySet());
+    }
+
+    static String formatRecognizedSlotSummaryLabel(
+            BrandConfig brand,
+            String slot,
+            Map<CarAction, BrandAdapter.Control> controls,
+            Set<String> droppedDuplicateLockSlots) {
         if (brand == null || slot == null || slot.isEmpty() || controls == null) {
             return "待识别";
         }
@@ -4897,6 +5029,9 @@ public final class MainActivity extends Activity {
                         : ("loading".equals(control.slotState()) ? "（同步中）" : "（待确认）");
                 return actionLabel + suffix;
             }
+        }
+        if (droppedDuplicateLockSlots != null && droppedDuplicateLockSlots.contains(slot)) {
+            return WidgetConfigurationPolicy.DUPLICATE_LOCK_SLOT_SUMMARY_LABEL;
         }
         return "待识别";
     }

@@ -35,7 +35,7 @@ $ownerButtonStateLabels = @(
     @{ key = 'windowToggle'; label = [regex]::Unescape('\u5207\u6362\u8f66\u7a97') },   # 切换车窗
     @{ key = 'sentryOff';    label = [regex]::Unescape('\u54e8\u5175\u6a21\u5f0f') }    # 哨兵模式
 )
-$quickTileActionIds = @('lock', 'climate', 'trunk', 'seat_open', 'power_on', 'find', 'window_vent', 'window_open', 'defrost', 'engine', 'sunroof', 'sentry', 'heat', 'cool', 'purify')
+$quickTileActionIds = @('lock', 'unlock', 'climate', 'trunk', 'seat_open', 'power_on', 'find', 'window_vent', 'window_open', 'defrost', 'engine', 'sunroof', 'sentry', 'heat', 'cool', 'purify')
 $twoWheelAllowedActionIds = @('lock', 'unlock', 'power_on', 'engine', 'find', 'li_left', 'seat_open', 'trunk')
 
 if ($Release) {

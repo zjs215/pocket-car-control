@@ -21,10 +21,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Predicate;
 
@@ -691,7 +694,9 @@ final class WidgetTree {
             WidgetIcons.Match iconMatch = (needsIconLookup && image != null)
                     ? icons.identify(image, providerVersion, activeSlotView)
                     : null;
-            return mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+            WidgetIcons.Match merged = mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+            String guardLabel = !slotLabelText.isEmpty() ? slotLabelText : uniqueVisibleChildText(slot);
+            return isBlockedHighSensitivitySlotMatch(config, guardLabel, merged) ? null : merged;
         } catch (RuntimeException unsupportedDrawable) {
             return null;
         }
@@ -746,9 +751,21 @@ final class WidgetTree {
         return cancelName != null && !cancelName.isEmpty() && viewNeedsLayout(named(panel, cancelName));
     }
 
+    private boolean vehicleImageNeedsLayout(View root) {
+        if (root == null || disablesVehicleImage()) return false;
+        List<String> exactIds = knownBrandVehicleImageIds(config.id, config.pack);
+        for (String exactId : exactIds) {
+            View node = named(root, exactId);
+            if (node instanceof ImageView image && image.getDrawable() != null && viewNeedsLayout(image)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean anyVisibleSlotNeedsLayout(View root) {
         if (root == null) return false;
-        if (confirmOverlayNeedsLayout(root)) return true;
+        if (confirmOverlayNeedsLayout(root) || vehicleImageNeedsLayout(root)) return true;
         for (BrandConfig.Slot model : config.slotModels) {
             if (model.isCollectionItem()) {
                 View col = named(root, model.collection());
@@ -910,9 +927,24 @@ final class WidgetTree {
         return null;
     }
 
+    record ButtonScan(List<Button> buttons, Set<String> droppedDuplicateLockSlots) {
+        static final ButtonScan EMPTY =
+                new ButtonScan(Collections.emptyList(), Collections.emptySet());
+
+        boolean hasDroppedDuplicateLockIcons() {
+            return droppedDuplicateLockSlots != null && !droppedDuplicateLockSlots.isEmpty();
+        }
+    }
+
     List<Button> buttons(ViewGroup root, String providerVersion, boolean controlsReady, WidgetIcons icons) {
+        return scanButtons(root, providerVersion, controlsReady, icons).buttons();
+    }
+
+    ButtonScan scanButtons(ViewGroup root, String providerVersion, boolean controlsReady, WidgetIcons icons) {
         List<Button> buttons = new ArrayList<>();
-        if (confirmationVisible(root) || showsGuest(root)) return buttons;
+        if (confirmationVisible(root) || showsGuest(root)) {
+            return new ButtonScan(buttons, Collections.emptySet());
+        }
 
         View settings = null;
         for (String settingName : config.settingsViews) {
@@ -956,9 +988,11 @@ final class WidgetTree {
             for (LynkSlotScan scan : lynkSlots(root, providerVersion)) {
                 if (scan.button() != null) buttons.add(scan.button());
             }
-            return buttons;
+            return new ButtonScan(buttons, Collections.emptySet());
         }
-        if (!controlsReady && config.slotMode == BrandConfig.SlotMode.DYNAMIC) return buttons;
+        if (!controlsReady && config.slotMode == BrandConfig.SlotMode.DYNAMIC) {
+            return new ButtonScan(buttons, Collections.emptySet());
+        }
         int lockIcons = 0;
         int unlockDirectionLockIcons = 0;
         int closeDirectionLockIcons = 0;
@@ -989,6 +1023,10 @@ final class WidgetTree {
                         ? icons.identify(image, providerVersion, activeSlotView)
                         : null;
                 WidgetIcons.Match match = mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
+                String guardLabel = !slotLabelText.isEmpty() ? slotLabelText : uniqueVisibleChildText(slot);
+                if (isBlockedHighSensitivitySlotMatch(config, guardLabel, match)) {
+                    match = null;
+                }
                 if (config.controls != null) {
                     if (config.controls.isIconButtons()) {
                         if (match == null) continue;
@@ -1043,11 +1081,101 @@ final class WidgetTree {
         // The unconfigured template uses the closed-lock image in every slot, whereas customizable
         // icon_buttons widgets (e.g. GAC Aion) allow placing separate unlock + lock tiles side by side.
         boolean iconButtonsProfile = config.controls != null && config.controls.isIconButtons();
+        Set<String> droppedDuplicateLockSlots = Collections.emptySet();
         if (shouldDropDuplicateLockIcons(
                 iconButtonsProfile, lockIcons, unlockDirectionLockIcons, closeDirectionLockIcons)) {
+            Set<String> dropped = new LinkedHashSet<>();
+            for (Button button : buttons) {
+                if (recognizedLock(button) && button.slot() != null && !button.slot().isEmpty()) {
+                    dropped.add(button.slot());
+                }
+            }
             buttons.removeIf(this::recognizedLock);
+            if (!dropped.isEmpty()) {
+                droppedDuplicateLockSlots = Collections.unmodifiableSet(dropped);
+            }
         }
-        return buttons;
+        return new ButtonScan(buttons, droppedDuplicateLockSlots);
+    }
+
+    String slotVisibleLabelText(View root, String slotName) {
+        if (root == null || slotName == null || slotName.isEmpty()) return "";
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        if (resolved == null || slotLoading(resolved.slotRoot(), model)) return "";
+        View slot = resolved.slotRoot();
+        if (model != null && !model.labelView().isEmpty()) {
+            String explicit = text(named(slot, model.labelView()));
+            if (!explicit.isEmpty() && !isSlotActionLoadingText(explicit)) return explicit;
+        }
+        return uniqueVisibleChildText(slot);
+    }
+
+    private String uniqueVisibleChildText(View slot) {
+        if (slot == null) return "";
+        List<View> textNodes = visible(all(slot, view -> view instanceof TextView), slot);
+        String found = "";
+        for (View node : textNodes) {
+            String candidate = text(node);
+            if (candidate.isEmpty() || isSlotActionLoadingText(candidate)) continue;
+            if (!found.isEmpty() && !found.equals(candidate)) {
+                return "";
+            }
+            found = candidate;
+        }
+        return found;
+    }
+
+    static boolean configDeclaresControlAction(BrandConfig config, CarAction action) {
+        if (config == null || action == null || config.controls == null) return false;
+        if (config.controls.actionLabels().containsKey(action)) return true;
+        for (WidgetIcons.Match m : config.controls.icons().values()) {
+            if (m != null && m.action() == action) return true;
+        }
+        for (WidgetIcons.Match m : config.controls.textMatches().values()) {
+            if (m != null && m.action() == action) return true;
+        }
+        return false;
+    }
+
+    static boolean isHighSensitivityRemoteStartLabel(String rawLabel) {
+        if (rawLabel == null) return false;
+        String cleaned = rawLabel.replace(" ", "").trim();
+        if (cleaned.isEmpty()) return false;
+        return "远程启动".equals(cleaned)
+                || "远程点火".equals(cleaned)
+                || "远程熄火".equals(cleaned)
+                || "启动发动机".equals(cleaned)
+                || "发动机启动".equals(cleaned)
+                || "引擎启动".equals(cleaned)
+                || "一键启动".equals(cleaned)
+                || "车辆启动".equals(cleaned)
+                || "启动/熄火".equals(cleaned)
+                || "发动机".equals(cleaned)
+                || "引擎".equals(cleaned);
+    }
+
+    static boolean isBlockedFrontHoodLabel(String rawLabel) {
+        if (rawLabel == null) return false;
+        String cleaned = rawLabel.replace(" ", "").trim();
+        if (cleaned.isEmpty()) return false;
+        return cleaned.contains("前机盖")
+                || cleaned.contains("引擎盖")
+                || cleaned.contains("前舱盖")
+                || cleaned.contains("机舱盖");
+    }
+
+    static boolean isBlockedHighSensitivitySlotMatch(
+            BrandConfig config, String visibleSlotLabel, WidgetIcons.Match candidateMatch) {
+        if (candidateMatch == null || candidateMatch.action() == null) return false;
+        if (isBlockedFrontHoodLabel(visibleSlotLabel)) {
+            return true;
+        }
+        if (isHighSensitivityRemoteStartLabel(visibleSlotLabel)) {
+            return candidateMatch.action() != CarAction.ENGINE
+                    || !configDeclaresControlAction(config, CarAction.ENGINE);
+        }
+        return false;
     }
 
     static WidgetIcons.Match mergeSlotLabelAndIconMatch(
@@ -1375,6 +1503,7 @@ final class WidgetTree {
             case "MG", "ROEWE" -> List.of("middle_widget_image_placeholder");
             case "ZHIJI" -> List.of("iv_car");
             case "LEAPMOTOR" -> List.of("ivWidgetBigCar");
+            case "GWM" -> List.of("appwidget_car_image");
             default -> List.of();
         };
     }

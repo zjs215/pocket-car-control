@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.installer;
 
+import com.otrong.carcontrol.handheld.ReleaseNotes;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -42,7 +44,6 @@ final class GitHubRelease {
     private static final int METADATA_TIMEOUT_SECONDS = 15;
     private static final int DOWNLOAD_TIMEOUT_SECONDS = 90;
 
-    private static final int MAX_NOTES_CHARS = 4000;
     static final String INSTALLER_ASSET = "wrist-car-control-installer.apk";
 
     record Asset(String tag, String name, int size, String digest,
@@ -440,39 +441,7 @@ final class GitHubRelease {
     }
 
     static String formatNotes(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
-        String text = raw.replace("\r\n", "\n").replace('\r', '\n').trim();
-        if (text.isEmpty()) return "";
-        StringBuilder formatted = new StringBuilder(Math.min(text.length(), MAX_NOTES_CHARS));
-        int blankLines = 0;
-        for (String rawLine : text.split("\n", -1)) {
-            String line = rawLine.trim();
-            if (line.isEmpty()) {
-                if (formatted.length() > 0 && blankLines == 0) {
-                    formatted.append('\n');
-                    blankLines = 1;
-                }
-                continue;
-            }
-            blankLines = 0;
-            line = line.replaceAll("^#{1,6}\\s+", "");
-            if (line.startsWith("- ") || line.startsWith("* ")) {
-                line = "• " + line.substring(2).trim();
-            }
-            line = line.replaceAll("\\[([^\\]]+)\\]\\(([^)]+)\\)", "$1")
-                    .replace("**", "")
-                    .replace("__", "")
-                    .replace("`", "");
-            if (formatted.length() > 0) formatted.append('\n');
-            if (formatted.length() + line.length() > MAX_NOTES_CHARS) {
-                int remaining = Math.max(0, MAX_NOTES_CHARS - formatted.length() - 1);
-                if (remaining > 0) formatted.append(line, 0, Math.min(line.length(), remaining));
-                formatted.append('…');
-                break;
-            }
-            formatted.append(line);
-        }
-        return formatted.toString().trim();
+        return ReleaseNotes.format(raw, false);
     }
 
     record Release(String tag, String name, String body, JSONArray assets,

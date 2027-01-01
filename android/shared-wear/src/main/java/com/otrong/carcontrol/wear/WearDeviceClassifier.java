@@ -474,6 +474,35 @@ public final class WearDeviceClassifier {
         return ScreenFormFactor.UNKNOWN;
     }
 
+    /**
+     * Resolves a known {@link ScreenFormFactor} only when {@code rawLabel} matches a concrete
+     * wearable hardware model fingerprint (excluding generic transport placeholders such as
+     * {@code "Android Watch · 蓝牙直连"} or {@code "小米穿戴设备 (C5:03) · 小米运动健康"} and bare
+     * wire tokens). Protects known device geometry (e.g. {@code REDMI Watch 5/6}) against stale
+     * or misreported legacy {@code hello.screen} tokens.
+     */
+    public static ScreenFormFactor resolveModelSpecificScreenFormFactor(String rawLabel) {
+        if (rawLabel == null) return ScreenFormFactor.UNKNOWN;
+        String trimmed = rawLabel.trim();
+        if (trimmed.isEmpty() || ScreenFormFactor.fromWireToken(trimmed).isKnown()) {
+            return ScreenFormFactor.UNKNOWN;
+        }
+        String candidate = trimmed;
+        int dotIdx = candidate.indexOf(" · ");
+        if (dotIdx > 0) {
+            candidate = candidate.substring(0, dotIdx).trim();
+        }
+        Classification classified = classify(candidate, 0, 0);
+        if (classified.screenFormFactor().isKnown()) {
+            return classified.screenFormFactor();
+        }
+        Classification fullClassified = classify(trimmed, 0, 0);
+        if (fullClassified.screenFormFactor().isKnown()) {
+            return fullClassified.screenFormFactor();
+        }
+        return ScreenFormFactor.UNKNOWN;
+    }
+
     private static Classification classifyByInternalModelCode(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
         if (TIZEN_RTOS_HW_CODE.matcher(lower).find()) {

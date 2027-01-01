@@ -20,6 +20,15 @@ public class AppUpdaterTest {
     private static final String VIVO_SHA = "bd5251cffd5acb968cc7b41f120da865816c9dcfc3867b51ff13431421268b25";
 
     @Test
+    public void formatsNestedReleaseNotesAndPreservesTheDisplayLimit() {
+        String markdown = "# 更新\r\n- 一级\r\n  * [二级](https://example.com)\n\n\n`尾行`";
+        assertEquals("更新\n• 一级\n  · 二级\n\n尾行", AppUpdater.formatNotes(markdown));
+        String exact = "a".repeat(4000);
+        assertEquals(exact, AppUpdater.formatNotes(exact));
+        assertEquals("a".repeat(3999) + "…", AppUpdater.formatNotes(exact + "b"));
+    }
+
+    @Test
     public void versionParsingAndComparison() {
         assertTrue(AppUpdater.isVersion("0.6.29"));
         assertTrue(AppUpdater.isVersion("1.10.2"));

@@ -10,8 +10,14 @@ import java.util.function.Consumer;
  */
 final class ControlPolicy {
     static final long SETUP_DISARM_GRACE_MS = 30_000L;
+    static final String PHONE_STATE_CHECK_DISABLE_HINT =
+            "可在「车控授权 → 授权确认」关闭「开关状态确认」直控";
+    static final String PHONE_STATE_CHECK_DISABLE_SUFFIX =
+            "（" + PHONE_STATE_CHECK_DISABLE_HINT + "）";
     static final String WEAR_STATE_CHECK_DISABLE_SUFFIX =
             "（可在手机「车控授权 → 授权确认」关闭「开关状态确认」直控）";
+    static final String REAR_DIRECTION_UNKNOWN_COMPACT_HINT =
+            "方向待确认·可在手机「授权确认」关状态确认";
 
     enum DisarmDecision {
         KEEP_ARMED,
@@ -190,6 +196,27 @@ final class ControlPolicy {
         return reason + WEAR_STATE_CHECK_DISABLE_SUFFIX;
     }
 
+    static String decoratePhoneDirectionBlockReason(String reason,
+                                                    boolean isDirectionUnknown,
+                                                    boolean switchStateCheck) {
+        if (reason == null || reason.isEmpty()) return "";
+        if (!switchStateCheck || !isDirectionUnknown || reason.contains("开关状态确认")) {
+            return reason;
+        }
+        return reason + PHONE_STATE_CHECK_DISABLE_SUFFIX;
+    }
+
+    static String resolveRearBlockedFeedback(String fallbackOrBlockedReason,
+                                             boolean isDirectionUnknown,
+                                             boolean switchStateCheck) {
+        if (switchStateCheck && isDirectionUnknown) {
+            return REAR_DIRECTION_UNKNOWN_COMPACT_HINT;
+        }
+        return (fallbackOrBlockedReason == null || fallbackOrBlockedReason.isEmpty())
+                ? "按键暂不可用·请点刷新"
+                : fallbackOrBlockedReason;
+    }
+
     static boolean shouldExpandArmedControlHint(boolean armed,
                                                 boolean anyWearableConfirmOn,
                                                 boolean unnecessaryFgLaunch,
@@ -260,16 +287,24 @@ final class ControlPolicy {
     }
 
     static String enableControlDialogIntro(BrandConfig brand) {
+        return enableControlDialogIntro(brand, false);
+    }
+
+    static String enableControlDialogIntro(BrandConfig brand, boolean duplicateLockIconsDropped) {
+        String base;
         if (brand != null && brand.ownerButtons != null) {
-            return "请确认官方小组件当前绑定车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭。";
-        }
-        if (brand != null && brand.controls != null) {
-            return "请确认官方小组件选中目标车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭"
+            base = "请确认官方小组件当前绑定车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭。";
+        } else if (brand != null && brand.controls != null) {
+            base = "请确认官方小组件选中目标车辆。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按动作关闭"
                     + (brand.controls.isIconButtons() ? "。" : "，授权驾驶可能启动车辆。");
+        } else {
+            String brandName = brand == null ? "官方" : brand.name;
+            base = "请确认当前卡片选中目标车辆，且映射按钮与" + brandName + "小组件配置一致。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按需关闭。"
+                    + (brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "");
         }
-        String brandName = brand == null ? "官方" : brand.name;
-        return "请确认当前卡片选中目标车辆，且映射按钮与" + brandName + "小组件配置一致。手表/手环默认需二次确认（寻车默认直发）、米家语音默认直控，均可在首页「车控授权 → 授权确认」按需关闭。"
-                + (brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "");
+        return duplicateLockIconsDropped
+                ? (base + "\n\n提示：" + WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT)
+                : base;
     }
 
     static String wearTriggerModeHint(boolean longPress) {

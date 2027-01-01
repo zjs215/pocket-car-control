@@ -66,7 +66,7 @@ final class WearLink {
     private List<String> connectedDevices = List.of();
     private boolean lastCanAuthorize;
     private boolean lastAuthorizing;
-    private final Runnable debouncedTopologyReeval = () -> refreshAutoResolution(true);
+    private final Runnable debouncedTopologyReeval = this::runBackgroundTopologyReeval;
     private BroadcastReceiver btTopologyReceiver;
     private boolean phoneVisibleHint;
     private WearAutoModeResolver.Resolution cachedResolution;
@@ -768,6 +768,11 @@ final class WearLink {
         reconcileDiscovery();
     }
 
+    private Handler topologyWorkerHandler() {
+        Handler bg = BlueOsWatchLink.sharedWorkerHandler();
+        return bg != null ? bg : main;
+    }
+
     private void registerBluetoothTopologyReceiver() {
         if (context == null || btTopologyReceiver != null) return;
         IntentFilter filter = new IntentFilter();
@@ -775,6 +780,7 @@ final class WearLink {
         filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+        Handler scheduler = topologyWorkerHandler();
         BroadcastReceiver receiverInstance = new BroadcastReceiver() {
             @Override
             public void onReceive(Context ctx, Intent intent) {
@@ -783,9 +789,18 @@ final class WearLink {
         };
         try {
             if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiverInstance, filter, Context.RECEIVER_EXPORTED);
+                if (scheduler != null) {
+                    context.registerReceiver(
+                            receiverInstance, filter, null, scheduler, Context.RECEIVER_EXPORTED);
+                } else {
+                    context.registerReceiver(receiverInstance, filter, Context.RECEIVER_EXPORTED);
+                }
             } else {
-                context.registerReceiver(receiverInstance, filter);
+                if (scheduler != null) {
+                    context.registerReceiver(receiverInstance, filter, null, scheduler);
+                } else {
+                    context.registerReceiver(receiverInstance, filter);
+                }
             }
             btTopologyReceiver = receiverInstance;
         } catch (RuntimeException ignored) {
@@ -799,15 +814,43 @@ final class WearLink {
         } catch (RuntimeException ignored) {
         }
         btTopologyReceiver = null;
-        if (main != null) {
+        Handler scheduler = topologyWorkerHandler();
+        if (scheduler != null) {
+            scheduler.removeCallbacks(debouncedTopologyReeval);
+        }
+        if (main != null && main != scheduler) {
             main.removeCallbacks(debouncedTopologyReeval);
         }
     }
 
     private void scheduleDebouncedTopologyReeval() {
-        if (main == null) return;
-        main.removeCallbacks(debouncedTopologyReeval);
-        main.postDelayed(debouncedTopologyReeval, BT_TOPOLOGY_DEBOUNCE_MS);
+        Handler scheduler = topologyWorkerHandler();
+        if (scheduler == null) return;
+        scheduler.removeCallbacks(debouncedTopologyReeval);
+        scheduler.postDelayed(debouncedTopologyReeval, BT_TOPOLOGY_DEBOUNCE_MS);
+    }
+
+    private void runBackgroundTopologyReeval() {
+        Context ctx = context;
+        if (ctx == null || discovery == null) return;
+        if (!WearAutoModeResolver.canProbeEnvironment(ctx, true)) {
+            if (main != null) {
+                main.post(() -> {
+                    if (discovery != null) refreshAutoResolution(false);
+                });
+            }
+            return;
+        }
+        WearConnectionDiagnostics.AutoEnvironmentProbe probed =
+                WearConnectionDiagnostics.collectAutoEnvironment(ctx);
+        if (main != null) {
+            main.post(() -> {
+                if (discovery == null) return;
+                lastEnvironmentProbe = probed;
+                environmentProbedOnce = true;
+                refreshAutoResolution(false);
+            });
+        }
     }
 
     private void syncModeTransports(WearDeviceMode mode) {
@@ -1125,17 +1168,6 @@ final class WearLink {
         return WearVersionTracker.isBlueOsLiteActive(
                 WearVersionTracker.prefsStore(prefs),
                 deviceMode(),
-                hasBlueOsTarget());
-    }
-
-    boolean isBlueOsCarFetchSupported() {
-        WearDeviceMode mode = deviceMode();
-        if (mode == WearDeviceMode.BLUEOS && sessionRegistry.hasLiveBlueOsCarFetchSession()) {
-            return true;
-        }
-        return WearVersionTracker.isBlueOsCarFetchSupported(
-                WearVersionTracker.prefsStore(prefs),
-                mode,
                 hasBlueOsTarget());
     }
 

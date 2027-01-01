@@ -3,14 +3,25 @@ name: Release Train Orchestrator
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: '目标版本号（SemVer，例如 0.7.3）'
-        required: true
-        type: string
       channels:
-        description: '发布通道（逗号分隔：phone, wear, vivo；默认 phone,wear）'
+        description: '发布通道（默认 auto = 按各端上次 Tag 至今 git diff 自动推断；或显式列表：phone, wear, vivo, installer, zepp）'
         required: true
-        default: 'phone,wear'
+        default: 'auto'
+        type: string
+      version:
+        description: '可选全局目标版本号（SemVer，留空则各变更通道按当前版本自动递增 patch +1，或由 channel_versions 覆盖）'
+        required: false
+        default: ''
+        type: string
+      channel_versions:
+        description: '可选：按端版本号覆盖（如 phone=1.2.0,installer=1.0.6,zepp=1.0.2）'
+        required: false
+        default: ''
+        type: string
+      channel_version_codes:
+        description: '可选：按端 versionCode 覆盖（如 phone=274,installer=111,zepp=10；留空自动 +1）'
+        required: false
+        default: ''
         type: string
       phone_version_code:
         description: '可选：phone versionCode（留空则自动 +1，填写则须严格大于当前值）'
@@ -60,22 +71,36 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      targets_json: ${{ steps.plan.outputs.targets_json }}
+      release_branch: ${{ steps.plan.outputs.release_branch }}
+      release_title: ${{ steps.plan.outputs.release_title }}
+      release_commit_msg: ${{ steps.plan.outputs.release_commit_msg }}
       channels_csv: ${{ steps.plan.outputs.channels_csv }}
       run_phone: ${{ steps.plan.outputs.run_phone }}
       run_wear: ${{ steps.plan.outputs.run_wear }}
       run_vivo: ${{ steps.plan.outputs.run_vivo }}
+      run_installer: ${{ steps.plan.outputs.run_installer }}
+      run_zepp: ${{ steps.plan.outputs.run_zepp }}
+      phone_version: ${{ steps.plan.outputs.phone_version }}
+      wear_version: ${{ steps.plan.outputs.wear_version }}
+      vivo_version: ${{ steps.plan.outputs.vivo_version }}
+      installer_version: ${{ steps.plan.outputs.installer_version }}
+      zepp_version: ${{ steps.plan.outputs.zepp_version }}
       phone_code: ${{ steps.plan.outputs.phone_code }}
       wear_code: ${{ steps.plan.outputs.wear_code }}
       vivo_code: ${{ steps.plan.outputs.vivo_code }}
+      installer_code: ${{ steps.plan.outputs.installer_code }}
+      zepp_code: ${{ steps.plan.outputs.zepp_code }}
       run_sign_brand_packs: ${{ steps.plan.outputs.run_sign_brand_packs }}
       brand_packs: ${{ steps.plan.outputs.brand_packs }}
       has_brandpack_key: ${{ steps.hooks.outputs.has_brandpack_key }}
       main_ci_ok: ${{ steps.ci.outputs.main_ci_ok }}
     steps:
-      - name: Checkout main
+      - name: Checkout main with full history and tags
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -89,10 +114,13 @@ jobs:
           BRANDPACK_KEY_SET: ${{ secrets.BRANDPACK_SIGN_KEY_PEM != '' && 'true' || 'false' }}
           VIVO_CERT_SET: ${{ secrets.VIVO_SIGN_CERT_PEM != '' && 'true' || 'false' }}
           VIVO_KEY_SET: ${{ secrets.VIVO_SIGN_PRIVATE_PEM != '' && 'true' || 'false' }}
+          INST_P12_SET: ${{ secrets.INSTALLER_P12_BASE64 != '' && 'true' || 'false' }}
+          INST_PASS_SET: ${{ secrets.INSTALLER_KEYSTORE_PASSWORD != '' && 'true' || 'false' }}
           RELEASE_TRAIN_TOKEN_SET: ${{ secrets.RELEASE_TRAIN_TOKEN != '' && 'true' || 'false' }}
         run: |
           echo "has_brandpack_key=${BRANDPACK_KEY_SET}" >> "$GITHUB_OUTPUT"
           echo "has_vivo_creds=$( [[ "${VIVO_CERT_SET}" == "true" && "${VIVO_KEY_SET}" == "true" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "has_installer_creds=$( [[ "${INST_P12_SET}" == "true" && "${INST_PASS_SET}" == "true" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
           echo "has_release_train_token=${RELEASE_TRAIN_TOKEN_SET}" >> "$GITHUB_OUTPUT"
 
       - name: Check latest main CI status
@@ -126,13 +154,15 @@ jobs:
                   sys.exit(1)
           PY
 
-      - name: Validate inputs and compute release plan
+      - name: Validate inputs and compute per-channel release plan
         id: plan
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_CHANNELS: ${{ inputs.channels }}
+          INPUT_CHANNEL_VERSIONS: ${{ inputs.channel_versions }}
+          INPUT_CHANNEL_CODES: ${{ inputs.channel_version_codes }}
           INPUT_PHONE_CODE: ${{ inputs.phone_version_code }}
           INPUT_WEAR_CODE: ${{ inputs.wear_version_code }}
           INPUT_VIVO_CODE: ${{ inputs.vivo_version_code }}
@@ -141,11 +171,13 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           HAS_BRANDPACK_KEY: ${{ steps.hooks.outputs.has_brandpack_key }}
           HAS_VIVO_CREDS: ${{ steps.hooks.outputs.has_vivo_creds }}
+          HAS_INSTALLER_CREDS: ${{ steps.hooks.outputs.has_installer_creds }}
           HAS_RELEASE_TRAIN_TOKEN: ${{ steps.hooks.outputs.has_release_train_token }}
           MAIN_CI_OK: ${{ steps.ci.outputs.main_ci_ok }}
         run: |
           set -euo pipefail
-          EXISTING_TAGS="$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName --jq '.[].tagName' | tr '\n' ' ' || true)"
+          git fetch --tags --force origin
+          EXISTING_TAGS="$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 150 --json tagName --jq '.[].tagName' | tr '\n' ' ' || true)"
           EXISTING_TAGS="${EXISTING_TAGS}" node scripts/lib/release-plan.mjs plan
 
   sign-brand-packs:
@@ -220,19 +252,31 @@ jobs:
           rm -rf /tmp/signed-brand-packs && gh run download "${SIGN_RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n signed-brand-packs --dir /tmp/signed-brand-packs && cp -f /tmp/signed-brand-packs/* brand-packs/
           ls -la brand-packs/ | grep -E 'aion|arcfox|\.brandpack' || true
 
-      - name: Apply version bumps and open atomic release PR
+      - name: Apply version bumps for selected channels only and open atomic release PR
         id: pr
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TRAIN_TOKEN || github.token }}
           TOKEN_SOURCE: ${{ secrets.RELEASE_TRAIN_TOKEN != '' && 'RELEASE_TRAIN_TOKEN' || 'GITHUB_TOKEN' }}
-          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          TARGETS_JSON: ${{ needs.preflight.outputs.targets_json }}
+          RELEASE_BRANCH: ${{ needs.preflight.outputs.release_branch }}
+          RELEASE_TITLE: ${{ needs.preflight.outputs.release_title }}
+          RELEASE_COMMIT_MSG: ${{ needs.preflight.outputs.release_commit_msg }}
           RUN_PHONE: ${{ needs.preflight.outputs.run_phone }}
           RUN_WEAR: ${{ needs.preflight.outputs.run_wear }}
           RUN_VIVO: ${{ needs.preflight.outputs.run_vivo }}
+          RUN_INSTALLER: ${{ needs.preflight.outputs.run_installer }}
+          RUN_ZEPP: ${{ needs.preflight.outputs.run_zepp }}
+          PHONE_VERSION: ${{ needs.preflight.outputs.phone_version }}
+          WEAR_VERSION: ${{ needs.preflight.outputs.wear_version }}
+          VIVO_VERSION: ${{ needs.preflight.outputs.vivo_version }}
+          INSTALLER_VERSION: ${{ needs.preflight.outputs.installer_version }}
+          ZEPP_VERSION: ${{ needs.preflight.outputs.zepp_version }}
           PHONE_CODE: ${{ needs.preflight.outputs.phone_code }}
           WEAR_CODE: ${{ needs.preflight.outputs.wear_code }}
           VIVO_CODE: ${{ needs.preflight.outputs.vivo_code }}
+          INSTALLER_CODE: ${{ needs.preflight.outputs.installer_code }}
+          ZEPP_CODE: ${{ needs.preflight.outputs.zepp_code }}
           CHANNELS_CSV: ${{ needs.preflight.outputs.channels_csv }}
           BRAND_PACKS: ${{ needs.preflight.outputs.brand_packs }}
         run: |
@@ -241,48 +285,61 @@ jobs:
           import json, os, re
           from pathlib import Path
 
-          ver = os.environ["TARGET_VERSION"]
-          run_phone = os.environ["RUN_PHONE"] == "true"
-          run_wear = os.environ["RUN_WEAR"] == "true"
-          run_vivo = os.environ["RUN_VIVO"] == "true"
-
           def bump_gradle(path: str, code: str, name: str):
               p = Path(path)
-              text = p.read_text(encoding="utf-8")
+              orig = p.read_text(encoding="utf-8")
               # Only update top-level defaultConfig entries (count=1) to preserve legacy flavor overrides.
-              text, n1 = re.subn(r"(?m)^(\s*versionCode\s+)\d+\b", rf"\g<1>{code}", text, count=1)
+              text, n1 = re.subn(r"(?m)^(\s*versionCode\s+)\d+\b", rf"\g<1>{code}", orig, count=1)
               text, n2 = re.subn(r"(?m)^(\s*versionName\s+)'[^']+'", rf"\g<1>'{name}'", text, count=1)
               if n1 != 1 or n2 != 1:
                   raise RuntimeError(f"Failed to update {path} (n1={n1}, n2={n2})")
-              p.write_text(text, encoding="utf-8")
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
 
-          if run_phone:
-              bump_gradle("android/app/build.gradle", os.environ["PHONE_CODE"], ver)
+          def write_json_if_changed(path: str, data: dict):
+              p = Path(path)
+              orig = p.read_text(encoding="utf-8")
+              updated = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+              if updated != orig:
+                  p.write_text(updated, encoding="utf-8")
 
-          if run_wear:
+          if os.environ["RUN_PHONE"] == "true":
+              bump_gradle("android/app/build.gradle", os.environ["PHONE_CODE"], os.environ["PHONE_VERSION"])
+
+          if os.environ["RUN_WEAR"] == "true":
+              wear_ver = os.environ["WEAR_VERSION"]
               wear_code = int(os.environ["WEAR_CODE"])
-              bump_gradle("android/watch/build.gradle", str(wear_code), ver)
+              bump_gradle("android/watch/build.gradle", str(wear_code), wear_ver)
               for jp in ("band/src/manifest.json", "band/lite-version.json"):
-                  p = Path(jp)
-                  data = json.loads(p.read_text(encoding="utf-8"))
-                  data["versionName"] = ver
+                  data = json.loads(Path(jp).read_text(encoding="utf-8"))
+                  data["versionName"] = wear_ver
                   data["versionCode"] = wear_code
-                  p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-              pkg_p = Path("band/package.json")
-              pkg = json.loads(pkg_p.read_text(encoding="utf-8"))
-              pkg["version"] = ver
-              pkg_p.write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                  write_json_if_changed(jp, data)
+              pkg = json.loads(Path("band/package.json").read_text(encoding="utf-8"))
+              pkg["version"] = wear_ver
+              write_json_if_changed("band/package.json", pkg)
 
-          if run_vivo:
-              vp = Path("vivo/watch/src/manifest.json")
-              vdata = json.loads(vp.read_text(encoding="utf-8"))
-              vdata["versionName"] = ver
-              vdata["versionCode"] = int(os.environ["VIVO_CODE"])
-              vp.write_text(json.dumps(vdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-              vpkg_p = Path("vivo/watch/package.json")
-              vpkg = json.loads(vpkg_p.read_text(encoding="utf-8"))
-              vpkg["version"] = ver
-              vpkg_p.write_text(json.dumps(vpkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          if os.environ["RUN_VIVO"] == "true":
+              vivo_ver = os.environ["VIVO_VERSION"]
+              vivo_code = int(os.environ["VIVO_CODE"])
+              vdata = json.loads(Path("vivo/watch/src/manifest.json").read_text(encoding="utf-8"))
+              vdata["versionName"] = vivo_ver
+              vdata["versionCode"] = vivo_code
+              write_json_if_changed("vivo/watch/src/manifest.json", vdata)
+              vpkg = json.loads(Path("vivo/watch/package.json").read_text(encoding="utf-8"))
+              vpkg["version"] = vivo_ver
+              write_json_if_changed("vivo/watch/package.json", vpkg)
+
+          if os.environ["RUN_INSTALLER"] == "true":
+              bump_gradle("android/installer/build.gradle", os.environ["INSTALLER_CODE"], os.environ["INSTALLER_VERSION"])
+
+          if os.environ["RUN_ZEPP"] == "true":
+              zepp_ver = os.environ["ZEPP_VERSION"]
+              zepp_code = int(os.environ["ZEPP_CODE"])
+              zdata = json.loads(Path("zepp/app.json").read_text(encoding="utf-8"))
+              zdata["app"]["version"]["name"] = zepp_ver
+              zdata["app"]["version"]["code"] = zepp_code
+              write_json_if_changed("zepp/app.json", zdata)
           PY
 
           git status --short
@@ -299,11 +356,11 @@ jobs:
             exit 0
           fi
 
-          BRANCH="release/v${TARGET_VERSION}"
+          BRANCH="${RELEASE_BRANCH}"
           git checkout -B "$BRANCH"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "release(${CHANNELS_CSV}): bump version to ${TARGET_VERSION}"
+          git commit -m "${RELEASE_COMMIT_MSG}"
           HEAD_SHA="$(git rev-parse HEAD)"
           git push --force origin "HEAD:refs/heads/${BRANCH}"
 
@@ -314,16 +371,16 @@ jobs:
           else
             PR_BODY_FILE="/tmp/release-train-pr-body.md"
             {
-              echo "Automated release PR created by \`release-train.yml\` (compatible with \`main\` branch protection)."
+              echo "Automated per-channel release PR created by \`release-train.yml\` (compatible with \`main\` branch protection)."
               echo ""
-              echo "- Target version: \`${TARGET_VERSION}\`"
               echo "- Channels: \`${CHANNELS_CSV}\`"
+              echo "- Per-channel targets: \`${TARGETS_JSON}\`"
               if [[ -n "${BRAND_PACKS}" ]]; then
                 echo "- Atomically includes signed brand packs: \`${BRAND_PACKS}\`"
               fi
             } > "${PR_BODY_FILE}"
             PR_URL="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${BRANCH}" \
-              --title "release(${CHANNELS_CSV}): v${TARGET_VERSION}" \
+              --title "${RELEASE_TITLE}" \
               --body-file "${PR_BODY_FILE}")"
             PR_NUM="$(gh pr view "${PR_URL}" --repo "${GITHUB_REPOSITORY}" --json number --jq '.number')"
           fi
@@ -367,12 +424,12 @@ jobs:
           set -euo pipefail
           MERGED="false"
           LAST_ERR=""
-          for attempt in 1 2 3 4; do
+          for attempt in 1 2 3 4 5 6; do
             STATE_JSON="$(gh pr view "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --json state,mergeable,mergeStateStatus || echo '{}')"
             PR_STATE="$(printf '%s' "${STATE_JSON}" | jq -r '.state // "UNKNOWN"')"
             MERGEABLE="$(printf '%s' "${STATE_JSON}" | jq -r '.mergeable // "UNKNOWN"')"
             MERGE_STATUS="$(printf '%s' "${STATE_JSON}" | jq -r '.mergeStateStatus // "UNKNOWN"')"
-            echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S UTC+8')] [merge attempt ${attempt}/4] PR #${PR_NUM} (head=${HEAD_SHA:0:8}): state=${PR_STATE}, mergeable=${MERGEABLE}, mergeStateStatus=${MERGE_STATUS}, token_source=${TOKEN_SOURCE}"
+            echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S UTC+8')] [merge attempt ${attempt}/6] PR #${PR_NUM} (head=${HEAD_SHA:0:8}): state=${PR_STATE}, mergeable=${MERGEABLE}, mergeStateStatus=${MERGE_STATUS}, token_source=${TOKEN_SOURCE}"
             if [[ "${PR_STATE}" == "MERGED" ]]; then
               MERGED="true"
               break
@@ -384,8 +441,8 @@ jobs:
               break
             else
               LAST_ERR="$(printf '%s' "${OUT}" | sed -E 's/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/[REDACTED_TOKEN]/g')"
-              echo "::warning::[attempt ${attempt}/4] gh pr merge 暂未成功：${LAST_ERR}"
-              if [[ "${attempt}" -lt 4 ]]; then
+              echo "::warning::[attempt ${attempt}/6] gh pr merge 暂未成功：${LAST_ERR}"
+              if [[ "${attempt}" -lt 6 ]]; then
                 sleep 5
               fi
             fi
@@ -416,7 +473,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.phone_version }}
         run: |
           set -euo pipefail
           START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -450,7 +507,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.wear_version }}
         run: |
           set -euo pipefail
           START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -473,10 +530,197 @@ jobs:
           gh release view "wear-v${TARGET_VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null
           echo "- **wear 通道发布完成**：\`wear-v${TARGET_VERSION}\` (run ${RUN_ID})" >> "$GITHUB_STEP_SUMMARY"
 
+  release-installer:
+    name: Release Installer
+    needs: [preflight, bump-and-tag, release-phone, release-wear]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && needs.preflight.outputs.run_installer == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android platform 36 & build-tools 36.0.0
+        shell: bash
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Restore persistent installer signing credentials
+        shell: bash
+        env:
+          INST_P12_B64: ${{ secrets.INSTALLER_P12_BASE64 }}
+          INST_KEYSTORE_PASS: ${{ secrets.INSTALLER_KEYSTORE_PASSWORD }}
+          INST_KEY_ALIAS: ${{ secrets.INSTALLER_KEY_ALIAS }}
+          INST_STORE_TYPE: ${{ secrets.INSTALLER_STORE_TYPE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${INST_P12_B64// /}" || -z "${INST_KEYSTORE_PASS// /}" ]]; then
+            echo "::error::发布 installer 通道需要配置 INSTALLER_P12_BASE64 与 INSTALLER_KEYSTORE_PASSWORD。"
+            exit 1
+          fi
+          mkdir -p .local
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+
+          p12_bytes = base64.b64decode(os.environ["INST_P12_B64"].strip())
+          Path(".local/installer.p12").write_bytes(p12_bytes)
+          alias = (os.environ.get("INST_KEY_ALIAS") or "").strip() or "androiddebugkey"
+          store_type = (os.environ.get("INST_STORE_TYPE") or "").strip() or "PKCS12"
+          pw = os.environ["INST_KEYSTORE_PASS"].strip()
+          props = f"storeType={store_type}\nalias={alias}\npassword={pw}\nkeyPassword={pw}\n"
+          Path(".local/installer-signing.properties").write_text(props, encoding="ascii")
+          print(f"Restored persistent installer signing keystore (alias={alias}, storeType={store_type}).")
+          PY
+
+      - name: Download latest published wear release assets for -PwearablePackageDir
+        id: wear_assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_WEAR: ${{ needs.preflight.outputs.run_wear }}
+          WEAR_VERSION: ${{ needs.preflight.outputs.wear_version }}
+        run: |
+          set -euo pipefail
+          WEAR_PKG_DIR="/tmp/latest-wear-packages"
+          rm -rf "${WEAR_PKG_DIR}"
+          mkdir -p "${WEAR_PKG_DIR}"
+
+          if [[ "${RUN_WEAR}" == "true" && -n "${WEAR_VERSION}" ]]; then
+            WEAR_TAG="wear-v${WEAR_VERSION}"
+          else
+            WEAR_TAG="$(node -e '
+              const { execFileSync } = require("node:child_process");
+              const repo = process.env.GITHUB_REPOSITORY;
+              const raw = execFileSync("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | {tag_name,draft,prerelease,assets:[.assets[]|{name}]} | @json"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+              const required = ["wrist-car-control.rpk", "wrist-car-control-lite.rpk", "wrist-car-control-watch.apk", "SHA256SUMS.txt"];
+              const cmp = (a, b) => {
+                const pa = a.split(".").map(Number);
+                const pb = b.split(".").map(Number);
+                for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+                return 0;
+              };
+              let bestWear = null;
+              let bestCompanion = null;
+              for (const line of raw.split(/\r?\n/)) {
+                if (!line.trim()) continue;
+                const rel = JSON.parse(line);
+                if (rel.draft || rel.prerelease) continue;
+                const names = new Set((rel.assets || []).map((a) => a.name));
+                if (!required.every((r) => names.has(r))) continue;
+                const tag = String(rel.tag_name || "");
+                const wm = tag.match(/^wear-v(\d+\.\d+\.\d+)$/);
+                if (wm) {
+                  if (!bestWear || cmp(wm[1], bestWear.ver) > 0) bestWear = { tag, ver: wm[1] };
+                  continue;
+                }
+                const cm = tag.match(/^v(\d+\.\d+\.\d+)$/);
+                if (cm) {
+                  if (!bestCompanion || cmp(cm[1], bestCompanion.ver) > 0) bestCompanion = { tag, ver: cm[1] };
+                }
+              }
+              const chosen = bestWear || bestCompanion;
+              if (!chosen) {
+                console.error("No published stable wear-v* or companion v* release with full wearable assets found.");
+                process.exit(1);
+              }
+              process.stdout.write(chosen.tag);
+            ')"
+          fi
+
+          echo "Resolved wear assets tag '${WEAR_TAG}' for installer -PwearablePackageDir=${WEAR_PKG_DIR}"
+          gh release download "${WEAR_TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${WEAR_PKG_DIR}" \
+            --pattern 'wrist-car-control.rpk' \
+            --pattern 'wrist-car-control-lite.rpk' \
+            --pattern 'wrist-car-control-watch.apk' \
+            --pattern 'SHA256SUMS.txt'
+          ls -lh "${WEAR_PKG_DIR}"
+          {
+            echo "wear_pkg_dir=${WEAR_PKG_DIR}"
+            echo "wear_tag=${WEAR_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build, test, sign, and publish installer release (installer-v*)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.installer_version }}
+          INSTALLER_CODE: ${{ needs.preflight.outputs.installer_code }}
+          WEAR_PKG_DIR: ${{ steps.wear_assets.outputs.wear_pkg_dir }}
+          WEAR_TAG: ${{ steps.wear_assets.outputs.wear_tag }}
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          ./android/gradlew -p android/installer \
+            "-PwearablePackageDir=${WEAR_PKG_DIR}" \
+            :testDebugUnitTest :testReleaseUnitTest :lintRelease :assembleRelease
+
+          APK_DIR="android/installer/build/outputs/apk/release"
+          BUILT_APK="$(node -e '
+            const fs = require("node:fs");
+            const meta = JSON.parse(fs.readFileSync("android/installer/build/outputs/apk/release/output-metadata.json", "utf8"));
+            const el = meta.elements && meta.elements[0];
+            if (!el || !el.outputFile) throw new Error("Missing installer outputFile in output-metadata.json");
+            if (String(el.versionName) !== process.env.TARGET_VERSION) {
+              throw new Error(`Installer versionName mismatch: built=${el.versionName}, expected=${process.env.TARGET_VERSION}`);
+            }
+            process.stdout.write(String(el.outputFile));
+          ')"
+
+          STAGE_DIR="artifacts/installer-v${TARGET_VERSION}"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}"
+          OUT_APK="${STAGE_DIR}/wrist-car-control-installer.apk"
+          cp -f "${APK_DIR}/${BUILT_APK}" "${OUT_APK}"
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          AAPT="${ANDROID_HOME}/build-tools/36.0.0/aapt"
+          "${APKSIGNER}" verify --verbose --print-certs "${OUT_APK}"
+          if "${AAPT}" dump badging "${OUT_APK}" | grep -q '^application-debuggable'; then
+            echo "::error::Debuggable installer APK forbidden: ${OUT_APK}"
+            exit 1
+          fi
+
+          (cd "${STAGE_DIR}" && sha256sum "wrist-car-control-installer.apk" > SHA256SUMS.txt)
+          node scripts/lib/quick-release.mjs verify-sums --file "${STAGE_DIR}/SHA256SUMS.txt"
+
+          TAG="installer-v${TARGET_VERSION}"
+          TITLE="车控安装助手 ${TARGET_VERSION}（构建号 ${INSTALLER_CODE}）"
+          NOTES_FILE="/tmp/installer-release-notes.md"
+          node scripts/lib/release-notes.mjs extract \
+            --file CHANGELOG.md \
+            --channel installer \
+            --version "${TARGET_VERSION}" \
+            --fallback-title "${TITLE}" \
+            --output "${NOTES_FILE}" >/dev/null
+
+          gh release create "${TAG}" "${OUT_APK}" "${STAGE_DIR}/SHA256SUMS.txt" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target main \
+            --title "${TITLE}" \
+            --notes-file "${NOTES_FILE}" \
+            --latest=false
+          echo "- **installer 通道发布完成**：\`${TAG}\`（通过 \`-PwearablePackageDir\` 内置 \`${WEAR_TAG}\` 穿戴包）" >> "$GITHUB_STEP_SUMMARY"
+
   release-vivo:
     name: Release Vivo Watch (Isolated Prerelease)
-    needs: [preflight, bump-and-tag, release-phone, release-wear]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && needs.preflight.outputs.run_vivo == 'true' }}
+    needs: [preflight, bump-and-tag, release-phone, release-wear, release-installer]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && (needs.release-installer.result == 'success' || needs.release-installer.result == 'skipped') && needs.preflight.outputs.run_vivo == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -512,7 +756,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.vivo_version }}
           VIVO_CODE: ${{ needs.preflight.outputs.vivo_code }}
         run: |
           set -euo pipefail
@@ -523,6 +767,7 @@ jobs:
           test -f "${RPK}"
           test -f "${RPK_LITE}"
           test -f "${SUM}"
+          node scripts/lib/quick-release.mjs verify-sums --file "${SUM}"
           TITLE="腕上车控 vivo BlueOS 内测版 ${TARGET_VERSION}（构建号 ${VIVO_CODE}）"
           NOTES_FILE="/tmp/vivo-release-notes.md"
           VIVO_CHANGELOG_NOTES="/tmp/vivo-changelog-notes.md"
@@ -551,10 +796,75 @@ jobs:
             --latest=false
           echo "- **vivo 通道预发布完成**：\`${TAG}\`（严格 \`--prerelease --latest=false\` 隔离）" >> "$GITHUB_STEP_SUMMARY"
 
+  release-zepp:
+    name: Release Zepp Watch (Isolated Prerelease)
+    needs: [preflight, bump-and-tag, release-phone, release-wear, release-installer, release-vivo]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && (needs.release-installer.result == 'success' || needs.release-installer.result == 'skipped') && (needs.release-vivo.result == 'success' || needs.release-vivo.result == 'skipped') && needs.preflight.outputs.run_zepp == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Zepp OS .zab package and unit tests
+        run: node scripts/build-zepp-watch.mjs
+
+      - name: Stage English-only ZAB & SHA256SUMS and publish isolated prerelease (zepp-v*)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.zepp_version }}
+          ZEPP_CODE: ${{ needs.preflight.outputs.zepp_code }}
+        run: |
+          set -euo pipefail
+          RAW_ZAB="$(find zepp/dist -maxdepth 1 -type f -name '*.zab' | sort | head -n 1)"
+          if [[ -z "${RAW_ZAB}" || ! -s "${RAW_ZAB}" ]]; then
+            echo "::error::未在 zepp/dist/ 下找到构建产物 *.zab。"
+            exit 1
+          fi
+
+          STAGE_DIR="artifacts/zepp"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}"
+          ZAB_NAME="wrist-car-control-zepp-${TARGET_VERSION}.zab"
+          ZAB_PATH="${STAGE_DIR}/${ZAB_NAME}"
+          SUM_PATH="${STAGE_DIR}/SHA256SUMS.txt"
+          cp -f "${RAW_ZAB}" "${ZAB_PATH}"
+
+          # Only write canonical ASCII English asset filename to SHA256SUMS.txt (no Chinese filename lines).
+          (cd "${STAGE_DIR}" && sha256sum "${ZAB_NAME}" > SHA256SUMS.txt)
+          cat "${SUM_PATH}"
+          node scripts/lib/quick-release.mjs verify-sums --file "${SUM_PATH}"
+
+          TAG="zepp-v${TARGET_VERSION}"
+          TITLE="华米 Amazfit 端 ${TARGET_VERSION}（构建号 ${ZEPP_CODE}）"
+          NOTES_FILE="/tmp/zepp-release-notes.md"
+          node scripts/lib/release-notes.mjs extract \
+            --file CHANGELOG.md \
+            --channel zepp \
+            --version "${TARGET_VERSION}" \
+            --fallback-title "${TITLE}" \
+            --output "${NOTES_FILE}" >/dev/null
+
+          gh release create "${TAG}" "${ZAB_PATH}" "${SUM_PATH}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target main \
+            --title "${TITLE}" \
+            --notes-file "${NOTES_FILE}" \
+            --prerelease \
+            --latest=false
+          echo "- **zepp 通道预发布完成**：\`${TAG}\`（仅英文包名 \`${ZAB_NAME}\`，严格 \`--prerelease --latest=false\` 隔离）" >> "$GITHUB_STEP_SUMMARY"
+
   sync-and-verify:
     name: Sync Cloudflare Dual-Site & Verify
-    needs: [preflight, bump-and-tag, release-phone, release-wear, release-vivo]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && (needs.release-vivo.result == 'success' || needs.release-vivo.result == 'skipped') }}
+    needs: [preflight, bump-and-tag, release-phone, release-wear, release-installer, release-vivo, release-zepp]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && (needs.release-installer.result == 'success' || needs.release-installer.result == 'skipped') && (needs.release-vivo.result == 'success' || needs.release-vivo.result == 'skipped') && (needs.release-zepp.result == 'success' || needs.release-zepp.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -592,9 +902,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify live manifests and channel isolation
+      - name: Verify live manifests and per-channel freshness & isolation
         shell: bash
         env:
+          TARGETS_JSON: ${{ needs.preflight.outputs.targets_json }}
           TARGET_VERSION: ${{ needs.preflight.outputs.version }}
           RUN_VIVO: ${{ needs.preflight.outputs.run_vivo }}
         run: |

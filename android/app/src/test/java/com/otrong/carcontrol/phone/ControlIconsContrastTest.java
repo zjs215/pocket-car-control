@@ -18,6 +18,14 @@ public final class ControlIconsContrastTest {
     }
 
     @Test
+    public void keepsDayAndNightLuminanceCutoffsExclusive() {
+        assertNull(ControlIcons.targetInkRgb(new int[]{0xff7d7d7d}, true)); // 125
+        assertEquals(Integer.valueOf(0x152c3c), ControlIcons.targetInkRgb(new int[]{0xff7e7e7e}, true));
+        assertEquals(Integer.valueOf(0xeef7f5), ControlIcons.targetInkRgb(new int[]{0xffaeaeae}, false));
+        assertNull(ControlIcons.targetInkRgb(new int[]{0xffafafaf}, false)); // 175
+    }
+
+    @Test
     public void adaptsNinebotMidGrayAndCoolSlateMonochromeIconsAcrossDarkAndLightThemes() {
         // Ninebot day-mode mid-gray line icon (#848B98, lum ~138, previously trapped in 115..165 dead zone)
         int[] midGrayIcon = new int[100];

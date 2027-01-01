@@ -9,8 +9,27 @@ const srcDir = path.join(bandDir, 'src')
 const stageSrc = path.join(stageDir, 'src')
 const stageRoundCommon = path.join(stageDir, 'common-round')
 
-function filterLiteCss(cssText, { dropRound = false, dropRectBand = false } = {}) {
-  const blocks = []
+function fullOnlyClass(cls) {
+  return cls.endsWith('-day') || cls.includes('-day-')
+    || cls.startsWith('theme-') || cls.startsWith('settings-')
+    || cls.startsWith('flat-') || cls.startsWith('square-')
+    || cls.startsWith('sb-cperim-') || cls.startsWith('sb-range-') || cls === 'range-sb-clear'
+}
+
+function roundOnlyClass(cls) {
+  return cls.startsWith('round-') || cls.startsWith('ring-arc-') || cls.startsWith('ring-tick-')
+    || cls.endsWith('-circle') || cls.includes('-circle-')
+}
+
+function rectOnlyClass(cls) {
+  return cls.startsWith('sb-perim-') || cls.startsWith('sb-parc') || cls.startsWith('sb-cap-')
+    || cls.startsWith('sb-crown-') || cls.startsWith('sb-watch-') || cls.startsWith('sb-halo-')
+    || cls.startsWith('sb-pill-') || cls.startsWith('sb-fill-') || cls.startsWith('sb-badge-')
+}
+
+function litePageStyles(cssText) {
+  const rectRules = []
+  const roundRules = []
   let i = 0
   while (i < cssText.length) {
     while (i < cssText.length && /\s/.test(cssText[i])) i++
@@ -27,28 +46,20 @@ function filterLiteCss(cssText, { dropRound = false, dropRectBand = false } = {}
     const selectorRaw = cssText.slice(i, open).trim()
     const body = cssText.slice(open, close + 1)
     i = close + 1
-    const keptSelectors = selectorRaw.split(',').map(s => s.trim()).filter(sel => {
-      if (!sel) return false
-      const classes = (sel.match(/\.[a-zA-Z0-9_-]+/g) || []).map(c => c.slice(1))
-      if (classes.length === 0) return true
-      return !classes.some(cls => {
-        if (cls.endsWith('-day') || cls.includes('-day-')) return true
-        if (cls.startsWith('theme-') || cls.startsWith('settings-')) return true
-        if (cls.startsWith('flat-') || cls.startsWith('square-')) return true
-        if (cls.startsWith('sb-cperim-') || cls.startsWith('sb-range-') || cls === 'range-sb-clear') return true
-        if (dropRound && (cls.startsWith('round-') || cls.startsWith('ring-arc-') || cls.startsWith('ring-tick-')
-            || cls.endsWith('-circle') || cls.includes('-circle-'))) return true
-        if (dropRectBand && (cls.startsWith('sb-perim-') || cls.startsWith('sb-parc') || cls.startsWith('sb-cap-')
-            || cls.startsWith('sb-crown-') || cls.startsWith('sb-watch-') || cls.startsWith('sb-halo-')
-            || cls.startsWith('sb-pill-') || cls.startsWith('sb-fill-') || cls.startsWith('sb-badge-'))) return true
-        return false
-      })
-    })
-    if (keptSelectors.length > 0) {
-      blocks.push(keptSelectors.join(', ') + ' ' + body)
+    const rectSelectors = []
+    const roundSelectors = []
+    for (const raw of selectorRaw.split(',')) {
+      const selector = raw.trim()
+      if (!selector) continue
+      const classes = (selector.match(/\.[a-zA-Z0-9_-]+/g) || []).map(c => c.slice(1))
+      if (classes.some(fullOnlyClass)) continue
+      if (!classes.some(roundOnlyClass)) rectSelectors.push(selector)
+      if (!classes.some(rectOnlyClass)) roundSelectors.push(selector)
     }
+    if (rectSelectors.length) rectRules.push(rectSelectors.join(', ') + ' ' + body)
+    if (roundSelectors.length) roundRules.push(roundSelectors.join(', ') + ' ' + body)
   }
-  return blocks.join('\n') + '\n'
+  return { rect: rectRules.join('\n') + '\n', round: roundRules.join('\n') + '\n' }
 }
 
 const LITE_ONLINE_THEME_STUB = [
@@ -169,7 +180,7 @@ fs.writeFileSync(path.join(stageSrc, 'pages/round/index.ux'), liteRoundUx)
 // Copy common scripts and icons without bundled theme wallpapers, day icons, or dead Lite modules.
 const stageCommon = path.join(stageSrc, 'common')
 fs.mkdirSync(stageCommon, { recursive: true })
-const baseCssRaw = fs.readFileSync(path.join(srcDir, 'common', 'garage-base.css'), 'utf8')
+const styles = litePageStyles(fs.readFileSync(path.join(srcDir, 'common', 'garage-base.css'), 'utf8'))
 for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes: true })) {
   const from = path.join(srcDir, 'common', entry.name)
   const to = path.join(stageCommon, entry.name)
@@ -211,12 +222,12 @@ for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes:
 fs.writeFileSync(path.join(stageCommon, 'online-theme.js'), LITE_ONLINE_THEME_STUB)
 fs.writeFileSync(path.join(stageCommon, 'theme.js'), LITE_THEME_STUB)
 fs.writeFileSync(path.join(stageCommon, 'circular-ring.js'), LITE_RECT_CIRCULAR_RING_STUB)
-fs.writeFileSync(path.join(stageCommon, 'garage-base.css'), filterLiteCss(baseCssRaw, { dropRound: true }))
+fs.writeFileSync(path.join(stageCommon, 'garage-base.css'), styles.rect)
 
 fs.writeFileSync(path.join(stageRoundCommon, 'online-theme.js'), LITE_ONLINE_THEME_STUB)
 fs.writeFileSync(path.join(stageRoundCommon, 'theme.js'), LITE_THEME_STUB)
 fs.writeFileSync(path.join(stageRoundCommon, 'square-band-dial.js'), LITE_ROUND_SQUARE_BAND_STUB)
-fs.writeFileSync(path.join(stageRoundCommon, 'garage-base.css'), filterLiteCss(baseCssRaw, { dropRectBand: true }))
+fs.writeFileSync(path.join(stageRoundCommon, 'garage-base.css'), styles.round)
 
 fs.writeFileSync(path.join(stageCommon, 'lite-router.js'), [
   'export function redirectToLiteRound() {',

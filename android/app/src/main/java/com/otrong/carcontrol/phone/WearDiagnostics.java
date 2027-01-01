@@ -4,9 +4,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -411,6 +413,24 @@ final class WearDiagnostics {
             String invalidReadingReason,
             boolean armed,
             Map<CarAction, BrandAdapter.Control> controls) {
+        return formatWidgetSnapshot(
+                brand,
+                hasPrimaryCard,
+                hasValidReading,
+                invalidReadingReason,
+                armed,
+                controls,
+                Collections.emptySet());
+    }
+
+    static String formatWidgetSnapshot(
+            BrandConfig brand,
+            boolean hasPrimaryCard,
+            boolean hasValidReading,
+            String invalidReadingReason,
+            boolean armed,
+            Map<CarAction, BrandAdapter.Control> controls,
+            Set<String> droppedDuplicateLockSlots) {
         StringBuilder out = new StringBuilder();
         out.append("品牌: ").append(brand == null ? "未选择" : brand.brand.name())
                 .append(" (").append(brand == null ? "-" : brand.name).append(')')
@@ -420,6 +440,11 @@ final class WearDiagnostics {
             out.append(" (").append(sanitizeText(invalidReadingReason)).append(')');
         }
         out.append(" | 允许车控: ").append(armed).append('\n');
+        if (droppedDuplicateLockSlots != null && !droppedDuplicateLockSlots.isEmpty()) {
+            out.append("槽位诊断: ").append(WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT)
+                    .append(" (slots=").append(sanitizeText(String.join(",", droppedDuplicateLockSlots)))
+                    .append(")\n");
+        }
         if (controls == null || controls.isEmpty()) {
             out.append("槽位快照: 无可用控件\n");
             return out.toString();

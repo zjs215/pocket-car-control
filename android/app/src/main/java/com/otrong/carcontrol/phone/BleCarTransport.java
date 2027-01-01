@@ -161,9 +161,17 @@ final class BleCarTransport implements CarTransport {
     }
 
     /** Filtered scans let Android deliver results with the display off. */
-    @SuppressLint("MissingPermission")
     void startScanning(Context context, String address, String reconnectName, int mode,
                        BiConsumer<ScanResult, Sample> samples, IntConsumer error) {
+        startScanning(context, address, reconnectName, List.of(), mode, samples, null, error);
+    }
+
+    @SuppressLint("MissingPermission")
+    void startScanning(Context context, String address, String reconnectName,
+                       List<ScanFilter> auxiliaryFilters, int mode,
+                       BiConsumer<ScanResult, Sample> samples,
+                       Consumer<ScanResult> unmatchedAuxiliary,
+                       IntConsumer error) {
         stopScanning();
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         adapter = manager == null ? null : manager.getAdapter();
@@ -181,7 +189,10 @@ final class BleCarTransport implements CarTransport {
                     return;
                 }
                 if (!address.equalsIgnoreCase(seen)
-                        && !KeyReconnectDiscovery.matchesName(reconnectName, advertisedName(result))) return;
+                        && !KeyReconnectDiscovery.matchesName(reconnectName, advertisedName(result))) {
+                    if (unmatchedAuxiliary != null) unmatchedAuxiliary.accept(result);
+                    return;
+                }
                 long timestamp = result.getTimestampNanos();
                 long at = timestamp / 1_000_000;
                 long now = SystemClock.elapsedRealtime();
@@ -202,7 +213,9 @@ final class BleCarTransport implements CarTransport {
         };
         var settings = new ScanSettings.Builder().setScanMode(mode).setReportDelay(0).build();
         try {
-            scanner.startScan(scanFilters(address, reconnectName), settings, scanCallback);
+            List<ScanFilter> mergedFilters = MultiVehicleKeyStandbyRouter.appendAuxiliaryScanFilters(
+                    scanFilters(address, reconnectName), auxiliaryFilters);
+            scanner.startScan(mergedFilters, settings, scanCallback);
             if (scanCallback != null) KeyRuntimeHistory.INSTANCE.scan(scanTiming, mode);
         } catch (RuntimeException failed) {
             stopScanning();

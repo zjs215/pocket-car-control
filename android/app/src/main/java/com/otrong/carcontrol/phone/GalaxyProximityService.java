@@ -275,6 +275,7 @@ public final class GalaxyProximityService extends Service {
             registerWindowReceiver();
             runtime.startEnvironmentObservers(this, main, this::evaluate, this::requestEvaluation);
             proximity.setMonitoringObserver(this::requestEvaluation);
+            proximity.setBusyStateSupplier(this::snapshotBusyState);
             evaluate();
         }
         return START_STICKY;
@@ -868,9 +869,13 @@ public final class GalaxyProximityService extends Service {
             scanRetryAtMs = 0L;
             scanErrorCode = 0;
             SCAN_START_BUDGET.started(startedAt);
-            scanner.startScan(
-                    BleCarTransport.galaxyScanFilters(selected.address(), reconnectName, !hardwareScanFilterFallback),
-                    settings, attempt);
+            java.util.List<android.bluetooth.le.ScanFilter> baseGalaxyFilters =
+                    BleCarTransport.galaxyScanFilters(selected.address(), reconnectName, !hardwareScanFilterFallback);
+            java.util.List<android.bluetooth.le.ScanFilter> mergedGalaxyFilters = hardwareScanFilterFallback || app == null
+                    ? baseGalaxyFilters
+                    : MultiVehicleKeyStandbyRouter.appendAuxiliaryScanFilters(
+                            baseGalaxyFilters, app.auxiliaryStandbyScanFilters());
+            scanner.startScan(mergedGalaxyFilters, settings, attempt);
             if (callback == attempt) {
                 KeyRuntimeHistory.INSTANCE.scan(scanTiming, desiredMode);
                 if (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER) {
@@ -976,7 +981,10 @@ public final class GalaxyProximityService extends Service {
                 onDiscoveryHint(result, address, sampledAtMs, now);
                 return;
             }
-            if (evaluation.verdict() != VehicleBeaconVerifier.Verdict.MATCHED) return;
+            if (evaluation.verdict() != VehicleBeaconVerifier.Verdict.MATCHED) {
+                if (!bound && app != null) app.onAuxiliaryKeyScanResult(result);
+                return;
+            }
             if (!bound) {
                 recordReconnectAdvertisement(result, address, sampledAtMs, now);
                 return;
@@ -1571,6 +1579,9 @@ public final class GalaxyProximityService extends Service {
         adoptMigratedBindingIfSamePeer();
         if (selected != proximity.binding()) selectRangingTarget(proximity.binding(), false);
         GalaxyProximity.SignatureState cardState = signatureState();
+        if (cardState == GalaxyProximity.SignatureState.MATCHED && !app.washMode.active()) {
+            maybeConsumeStandbySeed(lastEvaluatedAt);
+        }
         if (cardState == GalaxyProximity.SignatureState.CHANGED) {
             stopWithReason("车辆图或官方 App 版本已变化，请重新核对绑定", true);
             return;
@@ -2105,10 +2116,11 @@ public final class GalaxyProximityService extends Service {
         }
         long noticePostedAt = app.actions.consumeLastNotificationLockPostedAt();
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
+            boolean hadCarAudioDeparture = runtime.hasPendingCarAudioDeparture() || runtime.carAudioConnected();
             runtime.clearCarAudioDeparture();
-            engine.suppressPocketVisit(postDispatchElapsedMs);
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
-            engine.onLocalLockTriggered();
+            if (engine.recordAutoLockOutcome(delivered, hadCarAudioDeparture, postDispatchElapsedMs)) {
+                runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
+            }
         }
         if (delivered) {
             if (direction == ControlDirection.UNLOCK) {
@@ -2612,7 +2624,10 @@ public final class GalaxyProximityService extends Service {
         discoveryBoost.reset();
         runtime.stopEnvironmentObservers(this);
         main.removeCallbacks(tick);
-        if (proximity != null) proximity.setMonitoringObserver(null);
+        if (proximity != null) {
+            proximity.setMonitoringObserver(null);
+            proximity.setBusyStateSupplier(null);
+        }
         if (windowReceiverRegistered) {
             ProximityMonitorRuntime.safeUnregisterReceiver(this, windowReceiver);
             windowReceiverRegistered = false;
@@ -2720,6 +2735,41 @@ public final class GalaxyProximityService extends Service {
         stopScan();
         if (proximity != null) proximity.ended(session, "监测已停止");
         super.onDestroy();
+    }
+
+    private void maybeConsumeStandbySeed(long now) {
+        if (app == null || selected == null) return;
+        MultiVehicleKeyStandbyRouter.SeedHandoff seed =
+                app.consumeStandbyKeySeed(app.activeVehicleId(), now);
+        if (seed == null) return;
+        if (seed.lastRawScanResult() != null) {
+            record(seed.lastRawScanResult());
+            return;
+        }
+        for (MultiVehicleKeyStandbyRouter.SeedSample s : seed.samples()) {
+            long at = Math.max(now - 1_500L, Math.min(s.atElapsedMs(), now));
+            recordSample(SampleSource.BROADCAST, s.rssi(), at);
+        }
+    }
+
+    private MultiVehicleKeyStandbyRouter.ActiveKeyBusyState snapshotBusyState() {
+        long now = SystemClock.elapsedRealtime();
+        boolean inCabin = hasLiveKeyLink()
+                || (keyAcl != null && !keyAcl.disconnected() && keyAcl.recentlyConnected(now))
+                || runtime.carAudioConnected();
+        boolean lockOrCtrlBusy = pendingLockRetry != null
+                || (engine.observed() != null)
+                || runtime.hasPendingCarAudioDeparture()
+                || refreshCoordinator.inFlight()
+                || (app != null && app.actions != null
+                        && app.actions.controlPause() != ActionRouter.ControlPause.NONE);
+        boolean fresh = sampleFresh(now);
+        int rssi = fresh ? engine.lastRssi() : -127;
+        int unlockDbm = (proximity != null && proximity.unlockProfiles() != null)
+                ? proximity.unlockProfiles().defaults().unlockDbm()
+                : MultiVehicleKeyStandbyRouter.DEFAULT_UNLOCK_DBM;
+        return new MultiVehicleKeyStandbyRouter.ActiveKeyBusyState(
+                proximity != null && proximity.running(), inCabin, lockOrCtrlBusy, fresh, rssi, unlockDbm);
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }

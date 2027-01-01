@@ -44,6 +44,8 @@ import java.util.function.Predicate;
  * </ul>
  */
 final class VehicleGarageController {
+    static final int CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST =
+            MainActivityRequestCodes.CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST;
 
     static final String GARAGE_TITLE = "我的车库";
     static final int GARAGE_SHEET_TOP_PADDING_DP = 4;
@@ -1112,7 +1114,7 @@ final class VehicleGarageController {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 activity.requestPermissions(
                         new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},
-                        SmartVehicleAlerts.LOW_BATTERY_ALERT_NOTIFICATION_ID);
+                        CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST);
             }
             host.toast("请先授予附近设备（蓝牙连接）权限后再选择车载蓝牙");
             return;

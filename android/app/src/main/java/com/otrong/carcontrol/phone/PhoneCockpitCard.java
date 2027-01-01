@@ -469,11 +469,19 @@ final class PhoneCockpitCard extends LinearLayout {
             Map<CarAction, BrandAdapter.Control> liveControls,
             boolean manualRefreshSupported,
             RefreshState refreshState) {
+        return resolveArmStripState(model, liveControls, manualRefreshSupported, refreshState, false);
+    }
+
+    static ArmStripState resolveArmStripState(
+            Model model,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            boolean manualRefreshSupported,
+            RefreshState refreshState,
+            boolean duplicateLockIconsDropped) {
         if (model == null
                 || model.readOnly()
                 || model.armed()
-                || model.tiles() == null
-                || model.tiles().isEmpty()) {
+                || ((model.tiles() == null || model.tiles().isEmpty()) && !duplicateLockIconsDropped)) {
             return ArmStripState.HIDDEN;
         }
         if (model.antiCrossoverBanner() != null && !model.antiCrossoverBanner().isEmpty()) {
@@ -483,6 +491,12 @@ final class PhoneCockpitCard extends LinearLayout {
                 && liveControls.values().stream().anyMatch(c -> c != null && c.ready());
         if (hasArmableControl) {
             return new ArmStripState(true, ARM_READY_PROMPT_TEXT, ArmStripAction.REQUEST_ARM);
+        }
+        if (duplicateLockIconsDropped) {
+            return new ArmStripState(
+                    true,
+                    WidgetConfigurationPolicy.DUPLICATE_LOCK_ICONS_HINT,
+                    ArmStripAction.REVEAL_OFFICIAL_CARD);
         }
         boolean hasMarkableLynkTile = model.tiles().stream().anyMatch(
                 t -> t != null
@@ -1152,7 +1166,8 @@ final class PhoneCockpitCard extends LinearLayout {
             BrandAdapter.Control ctrl,
             boolean switchStateCheck,
             boolean hasDedicatedUnlockControl) {
-        boolean directionUnknownBypass = !switchStateCheck && GarageApp.isDirectionUnknownBlock(ctrl);
+        boolean directionUnknownBlock = GarageApp.isDirectionUnknownBlock(ctrl);
+        boolean directionUnknownBypass = !switchStateCheck && directionUnknownBlock;
         boolean ready = ctrl != null && ctrl.target() != null && (ctrl.ready() || directionUnknownBypass);
 
         CarAction iconAction = resolveSemanticIconAction(brand, slotAction, ctrl);
@@ -1211,13 +1226,32 @@ final class PhoneCockpitCard extends LinearLayout {
             subtitle = "点此标记";
         }
 
-        String blockedReason = ready
+        String rawBlockedReason = ready
                 ? ""
                 : (ctrl != null && !ctrl.blockedReason().isEmpty()
                         ? ctrl.blockedReason()
-                        : (!verifiedLynk ? "请先识别或手动标记领克按钮" : "当前按钮暂不可用，请刷新车况"));
+                        : (directionUnknownBlock
+                                ? "当前按钮方向待确认，请先刷新车况"
+                                : (!verifiedLynk ? "请先识别或手动标记领克按钮" : "当前按钮暂不可用，请刷新车况")));
+        String blockedReason = ready
+                ? ""
+                : ControlPolicy.decoratePhoneDirectionBlockReason(
+                        rawBlockedReason, directionUnknownBlock, switchStateCheck);
 
         return new TileModel(slotAction, iconAction, label, subtitle, ready, active, unlockedIcon, blockedReason);
+    }
+
+    static String resolveBlockedTileClickHint(TileModel tile,
+                                              BrandAdapter.Control liveControl,
+                                              boolean switchStateCheck) {
+        boolean dirUnknown = GarageApp.isDirectionUnknownBlock(liveControl)
+                || (tile != null && tile.blockedReason() != null && tile.blockedReason().contains("开关状态确认"));
+        String raw = (liveControl != null && liveControl.blockedReason() != null && !liveControl.blockedReason().isEmpty())
+                ? liveControl.blockedReason()
+                : (tile != null && tile.blockedReason() != null && !tile.blockedReason().isEmpty()
+                        ? tile.blockedReason()
+                        : (dirUnknown ? "当前按钮方向待确认，请先刷新车况" : "该车控按钮当前不可用，请刷新车况"));
+        return ControlPolicy.decoratePhoneDirectionBlockReason(raw, dirUnknown, switchStateCheck);
     }
 
     private static CarAction resolveSemanticIconAction(
@@ -2197,6 +2231,7 @@ final class PhoneCockpitCard extends LinearLayout {
     private ThemeStyles.Palette activePalette;
     private GarageApp lastRenderedApp;
     private Model lastRenderedModel;
+    private boolean lastDuplicateLockIconsDropped;
     private Map<CarAction, BrandAdapter.Control> lastRenderedControls = Map.of();
     private StatusTone currentTone = StatusTone.NORMAL;
     private String cachedCarBitmapKey = "";
@@ -2471,6 +2506,9 @@ final class PhoneCockpitCard extends LinearLayout {
         this.lastRenderedApp = app;
         this.lastRenderedModel = model;
         this.lastRenderedControls = liveControls == null ? Map.of() : liveControls;
+        this.lastDuplicateLockIconsDropped = app != null
+                && app.widgets != null
+                && app.widgets.hasDroppedDuplicateLockIcons(app.widgets.primary());
         float scale = model.textScaleFactor();
         currentTone = model.statusTone();
 
@@ -3404,7 +3442,11 @@ final class PhoneCockpitCard extends LinearLayout {
     private void syncArmStripVisuals() {
         if (armHintStrip == null) return;
         ArmStripState state = resolveArmStripState(
-                lastRenderedModel, lastRenderedControls, manualRefreshSupported, refreshState);
+                lastRenderedModel,
+                lastRenderedControls,
+                manualRefreshSupported,
+                refreshState,
+                lastDuplicateLockIconsDropped);
         this.activeArmStripAction = state.action();
         if (!state.visible()) {
             armHintStrip.setVisibility(View.GONE);

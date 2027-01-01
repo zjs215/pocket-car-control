@@ -437,6 +437,9 @@ final class BrandConfig {
     static final String BENDA_NAMESPACE = "BENDA_EXTERNAL";
     static final String FREELANDER_NAMESPACE = "FREELANDER_EXTERNAL";
     static final String SUNDIROHONDA_NAMESPACE = "SUNDIROHONDA_EXTERNAL";
+    static final String HYPTEC_NAMESPACE = "HYPTEC_EXTERNAL";
+    static final String CYCLONE_NAMESPACE = "CYCLONE_EXTERNAL";
+    static final String AITO_NAMESPACE = "AITO_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

@@ -58,6 +58,8 @@
         <package android:name="com.xiaomi.smarthome" />
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.xiaomi.subscreencenter" />
+        <package android:name="com.miui.personalassistant" />
+        <package android:name="com.xiaomi.trustservice" />
         <package android:name="com.coloros.shortcuts" />
         <package android:name="com.oplus.safecenter" />
         <package android:name="com.oplus.securitypermission" />
@@ -191,6 +193,8 @@
             android:foregroundServiceType="connectedDevice|location" />
         <service android:name=".GenericKeyService" android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
+        <service android:name=".StandbyKeyMonitorService" android:exported="false"
+            android:foregroundServiceType="connectedDevice|location" />
         <receiver android:name=".KeyMonitorRestartReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -318,7 +322,7 @@
             android:turnScreenOn="true" />
         <activity
             android:name=".XiaomiRearHostActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|colorMode|fontScale|layoutDirection|locale|touchscreen|mcc|mnc|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
@@ -353,6 +357,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <meta-data
+            android:name="isEnableForSubScreen"
+            android:value="1" />
+        <service
+            android:name=".XiaomiRearTrustFaceService"
+            android:exported="false"
+            android:process="com.xiaomi.subscreencenter" />
+        <provider
+            android:name=".XiaomiRearContentProvider"
+            android:authorities="${applicationId}.rearscreen"
+            android:exported="true"
+            android:multiprocess="false" />
         <provider
             android:name=".UpdateApkProvider"
             android:authorities="${applicationId}.updates"

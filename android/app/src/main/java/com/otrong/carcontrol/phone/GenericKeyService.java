@@ -341,6 +341,8 @@ public final class GenericKeyService extends Service {
             runtime.startEnvironmentObservers(this, main, this::tick, () -> main.post(this::scheduleNow));
             app.genericKey.setMonitorObserver(this::scheduleNow);
             app.genericKey.setOfficialFailureObserver(this::onOfficialControlFailure);
+            app.genericKey.setCarAudioConnectedObserver(runtime::carAudioConnected);
+            app.genericKey.setBusyStateSupplier(this::snapshotBusyState);
             syncAuxiliaryMonitors(now);
         } catch (SecurityException | IllegalStateException unavailable) {
             stop("请检查附近设备权限后重新启动监测");
@@ -732,7 +734,39 @@ public final class GenericKeyService extends Service {
                     home, true);
         }
         engine.syncUnlockSelection(profiles.selectionRevision());
+        if (!btOff && !passiveStandby && !app.washMode.active()) {
+            maybeConsumeStandbySeed(now);
+        }
         evaluate(now);
+    }
+
+    private void maybeConsumeStandbySeed(long now) {
+        if (app == null || engine == null) return;
+        MultiVehicleKeyStandbyRouter.SeedHandoff seed =
+                app.consumeStandbyKeySeed(app.activeVehicleId(), now);
+        if (seed == null) return;
+        for (MultiVehicleKeyStandbyRouter.SeedSample s : seed.samples()) {
+            long at = Math.max(now - 1_500L, Math.min(s.atElapsedMs(), now));
+            recordBroadcast(new CarTransport.Sample(s.address(), s.rssi(), at, now, SOURCE_BLE_SCAN));
+        }
+    }
+
+    private MultiVehicleKeyStandbyRouter.ActiveKeyBusyState snapshotBusyState() {
+        long now = SystemClock.elapsedRealtime();
+        boolean inCabin = gattConnected
+                || (connectedRssi != null && connectedRssi.connected() && !connectedRssi.probeMode())
+                || runtime.carAudioConnected();
+        boolean lockOrCtrlBusy = hasPendingProximityProposal()
+                || refreshCoordinator.inFlight()
+                || (app != null && app.actions != null
+                        && app.actions.controlPause() != ActionRouter.ControlPause.NONE);
+        boolean fresh = engine != null && engine.sampleFresh(now);
+        int rssi = fresh ? engine.lastRssi() : -127;
+        int unlockDbm = profiles != null
+                ? profiles.defaults().unlockDbm()
+                : MultiVehicleKeyStandbyRouter.DEFAULT_UNLOCK_DBM;
+        return new MultiVehicleKeyStandbyRouter.ActiveKeyBusyState(
+                run != null, inCabin, lockOrCtrlBusy, fresh, rssi, unlockDbm);
     }
 
     private boolean isSelfProbeOwnedLink(String address, long nowElapsedMs) {
@@ -1329,11 +1363,13 @@ public final class GenericKeyService extends Service {
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
             long lockWall = System.currentTimeMillis();
-            engine.suppressPocketVisit(SystemClock.elapsedRealtime());
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, SystemClock.elapsedRealtime());
-            engine.onLocalLockTriggered();
+            long lockElapsed = SystemClock.elapsedRealtime();
+            boolean hadCarAudioDeparture = runtime.hasPendingCarAudioDeparture() || runtime.carAudioConnected();
+            if (engine.recordAutoLockOutcome(delivered, hadCarAudioDeparture, lockElapsed)) {
+                runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, lockElapsed);
+                runtime.latchCarAudioDepartureAttempt();
+            }
             if (!stateful) separateLockGuard.onAutoLockDispatched(lockWall, delivered);
-            runtime.latchCarAudioDepartureAttempt();
             runtime.clearCarAudioDeparture();
         }
         reportAction(action, result);
@@ -1421,11 +1457,17 @@ public final class GenericKeyService extends Service {
         var time = LocalDateTime.now();
         var lockPlan = chooseLockProfile(engine, time, chooseUnlockProfile(time));
         runtime.armKeyDisconnect(app, engine, lockPlan, now);
+        if (lockPlan != null && app.actions != null) {
+            app.actions.prewarmProximityJumpIfNeeded();
+        }
     }
 
     private void evaluateDepartureAssist(long now) {
         PowerOffDepartureGuard guard = runtime.departure();
         if (guard == null) return;
+        if (run.lock() && app.actions != null) {
+            app.actions.prewarmProximityJumpIfNeeded();
+        }
         switch (runtime.evaluateDeparture(app, engine, now)) {
             case NONE, WAIT_FOR_GRACE, WAIT_WALK_AWAY, DEFERRED_DOOR_AJAR, ABANDON -> { return; }
             case HANDOFF_TO_BLE_NEAR -> {
@@ -1551,6 +1593,10 @@ public final class GenericKeyService extends Service {
             status = "洗车已结束 · 确认远离后恢复靠近解锁";
         } else if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) {
             status = runtime.arbiter.status();
+        }
+        String shizukuStandby = app.genericKey.shizukuRuntimeStandbyHint();
+        if (!shizukuStandby.isEmpty()) {
+            status = shizukuStandby + (status == null || status.isEmpty() ? "" : "\n" + status);
         }
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, run.unlock(), profiles,
                 choice, runtime.location(), this, time);
@@ -1908,6 +1954,8 @@ public final class GenericKeyService extends Service {
             engine.onLocalLockFailed();
             runtime.arbiter.lockFailed();
             runtime.latchCarAudioDepartureAttempt();
+        } else if (direction == ControlDirection.UNLOCK) {
+            engine.onLocalUnlockFailed();
         }
         separateLockGuard.onOfficialControlFailure(direction, System.currentTimeMillis());
         scheduleNow();
@@ -1920,6 +1968,8 @@ public final class GenericKeyService extends Service {
         if (app != null && app.genericKey != null) {
             app.genericKey.setMonitorObserver(null);
             app.genericKey.setOfficialFailureObserver(null);
+            app.genericKey.setCarAudioConnectedObserver(null);
+            app.genericKey.setBusyStateSupplier(null);
         }
         separateLockGuard.reset();
         windowAlarm = ProximityMonitorRuntime.cancelWindowAlarm(this, windowAlarm);

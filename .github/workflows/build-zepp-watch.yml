@@ -23,6 +23,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   build:
+    name: build-zepp-watch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

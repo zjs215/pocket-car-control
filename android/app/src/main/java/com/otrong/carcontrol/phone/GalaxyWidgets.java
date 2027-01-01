@@ -40,6 +40,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,8 +50,8 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 class GalaxyWidgets implements BrandAdapter {
-    static final int BIND_REQUEST = 71;
-    static final int CONFIGURE_REQUEST = 72;
+    static final int BIND_REQUEST = MainActivityRequestCodes.WIDGET_BIND_REQUEST;
+    static final int CONFIGURE_REQUEST = MainActivityRequestCodes.WIDGET_CONFIGURE_REQUEST;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
     private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
     // A setup broadcast or a delayed Lynk button may start a fresh timeout after the initial wait.
@@ -112,6 +113,7 @@ class GalaxyWidgets implements BrandAdapter {
         final List<Binding> bindings;
         private Map<String, CarAction> lastMapped = Map.of();
         private Map<String, String> lastSlotLabels = Map.of();
+        private Set<String> lastDroppedDuplicateLockSlots = Collections.emptySet();
         private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private final VehiclePlugState plug = new VehiclePlugState();
@@ -189,7 +191,33 @@ class GalaxyWidgets implements BrandAdapter {
         String headlightCropSourceHash = "";
         private String canonicalCarKeyHash = "";
         private Set<String> compatibleCarKeyHashes = Set.of();
+        private long controlStateRenderUntilElapsed = -1L;
+        private String controlStateRenderVehicleName = "";
         private final CarImage.Cache carImageCache = new CarImage.Cache(8);
+
+        void markControlStateRenderWindow(long untilElapsed, String vehicleName) {
+            this.controlStateRenderUntilElapsed = untilElapsed;
+            this.controlStateRenderVehicleName = vehicleName == null ? "" : vehicleName.trim();
+        }
+
+        void clearControlStateRenderWindow() {
+            this.controlStateRenderUntilElapsed = -1L;
+            this.controlStateRenderVehicleName = "";
+        }
+
+        boolean isWithinControlStateRenderWindow(long nowElapsed, String liveVehicleName) {
+            if (controlStateRenderUntilElapsed <= 0L || nowElapsed > controlStateRenderUntilElapsed) {
+                clearControlStateRenderWindow();
+                return false;
+            }
+            String live = liveVehicleName == null ? "" : liveVehicleName.trim();
+            if (!controlStateRenderVehicleName.isEmpty() && !live.isEmpty()
+                    && !controlStateRenderVehicleName.equals(live)) {
+                clearControlStateRenderWindow();
+                return false;
+            }
+            return true;
+        }
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
@@ -211,6 +239,7 @@ class GalaxyWidgets implements BrandAdapter {
             carImage = null;
             canonicalCarKeyHash = "";
             compatibleCarKeyHashes = Set.of();
+            clearControlStateRenderWindow();
             carImageRejected = false;
             carImageRevision = -1;
             carImageCache.clear();
@@ -563,6 +592,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private boolean allowForegroundLaunchClick;
+    private boolean suppressDirectActivityClick;
     private volatile boolean sawActivityIntentSender;
     private volatile boolean observedActivityRedirectInSession;
     private volatile ForegroundLaunchPolicy.ClickTargetKind lastClickTargetKind =
@@ -633,6 +663,9 @@ class GalaxyWidgets implements BrandAdapter {
                 jumpCaller.startActivity(intent, jumpOptions(null));
                 return;
             }
+            if (suppressDirectActivityClick) {
+                return;
+            }
             if (allowForegroundLaunchClick) {
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
@@ -649,6 +682,9 @@ class GalaxyWidgets implements BrandAdapter {
                 jumpCaller.startActivity(intent, jumpOptions(options));
                 return;
             }
+            if (suppressDirectActivityClick) {
+                return;
+            }
             super.startActivity(intent, allowForegroundLaunchClick
                     ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
                     : options);
@@ -657,9 +693,13 @@ class GalaxyWidgets implements BrandAdapter {
         @Override public void startIntentSender(IntentSender intent, Intent fillInIntent,
                                                 int flagsMask, int flagsValues, int extraFlags)
                 throws IntentSender.SendIntentException {
-            recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
+            ForegroundLaunchPolicy.ClickTargetKind targetKind = ForegroundLaunchPolicy.classifyIntentSender(intent);
+            recordObservedClickTarget(targetKind);
             if (jumpCaller != null) {
                 jumpCaller.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, jumpOptions(null));
+                return;
+            }
+            if (suppressDirectActivityClick && targetKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
                 return;
             }
             if (allowForegroundLaunchClick) {
@@ -676,9 +716,13 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags,
                                                 Bundle options)
                 throws IntentSender.SendIntentException {
-            recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
+            ForegroundLaunchPolicy.ClickTargetKind targetKind = ForegroundLaunchPolicy.classifyIntentSender(intent);
+            recordObservedClickTarget(targetKind);
             if (jumpCaller != null) {
                 jumpCaller.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, jumpOptions(options));
+                return;
+            }
+            if (suppressDirectActivityClick && targetKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
                 return;
             }
             super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags,
@@ -1037,6 +1081,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
+            card.lastDroppedDuplicateLockSlots = Collections.emptySet();
             card.overlaySettleUntilElapsed = 0L;
             card.slotDispatchSettle.clear();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
@@ -1065,12 +1110,37 @@ class GalaxyWidgets implements BrandAdapter {
         return card == null || card.view == null || card.view.layout == null ? "" : card.view.layout;
     }
 
-    List<WidgetTree.Button> buttons(Card card) {
-        if (!hasNormalLayout(card)) return Collections.emptyList();
+    WidgetTree.ButtonScan scanButtons(Card card) {
+        if (!hasNormalLayout(card)) return WidgetTree.ButtonScan.EMPTY;
         String version = providerVersion();
-        if (version == null) return Collections.emptyList();
+        if (version == null) return WidgetTree.ButtonScan.EMPTY;
         layoutForScan(card);
-        return tree.buttons(card.view, version, card.validReading, icons);
+        WidgetTree.ButtonScan scan = tree.scanButtons(card.view, version, card.validReading, icons);
+        card.lastDroppedDuplicateLockSlots = scan.droppedDuplicateLockSlots();
+        return scan;
+    }
+
+    List<WidgetTree.Button> buttons(Card card) {
+        return scanButtons(card).buttons();
+    }
+
+    Set<String> droppedDuplicateLockSlots(Card card) {
+        if (card == null
+                || !hasNormalLayout(card)
+                || !card.validReading
+                || showsSetup(card)
+                || showsUnavailable(card)
+                || effectiveCardLoading(card)
+                || tree.confirmationVisible(card.view)) {
+            return Collections.emptySet();
+        }
+        return card.lastDroppedDuplicateLockSlots == null
+                ? Collections.emptySet()
+                : card.lastDroppedDuplicateLockSlots;
+    }
+
+    boolean hasDroppedDuplicateLockIcons(Card card) {
+        return !droppedDuplicateLockSlots(card).isEmpty();
     }
 
     boolean bindButton(Card card, WidgetTree.Button original, String action, String lockState) {
@@ -1150,14 +1220,25 @@ class GalaxyWidgets implements BrandAdapter {
             var view = tree.vehicleImage(card.view);
             CarImage.ExtractionResult result = CarImage.extractResult(view);
             if (result.packaged() != null) {
+                String previousCanonical = card.canonicalCarKeyHash;
+                Set<String> previousCompatible = card.compatibleCarKeyHashes;
+                String nextCanonical = result.canonicalKeyHash() == null || result.canonicalKeyHash().isEmpty()
+                        ? result.packaged().hash() : result.canonicalKeyHash();
+                Set<String> freshCompatible = result.compatibleKeyHashes() == null || result.compatibleKeyHashes().isEmpty()
+                        ? Set.of(nextCanonical) : result.compatibleKeyHashes();
+                boolean preserveStateRenderHistory = !showsSetup(card)
+                        && !showsUnavailable(card)
+                        && card.isWithinControlStateRenderWindow(
+                                SystemClock.elapsedRealtime(), officialCardVehicleName());
                 card.carImage = result.packaged();
                 card.liteCarImage = result.litePackaged();
                 card.headlightCropCarImage = null;
                 card.headlightCropSourceHash = "";
-                card.canonicalCarKeyHash = result.canonicalKeyHash() == null || result.canonicalKeyHash().isEmpty()
-                        ? result.packaged().hash() : result.canonicalKeyHash();
-                card.compatibleCarKeyHashes = result.compatibleKeyHashes() == null || result.compatibleKeyHashes().isEmpty()
-                        ? Set.of(card.canonicalCarKeyHash) : result.compatibleKeyHashes();
+                card.canonicalCarKeyHash = nextCanonical;
+                card.compatibleCarKeyHashes = preserveStateRenderHistory
+                        ? mergeCompatibleStateRenderHashes(
+                                previousCompatible, previousCanonical, freshCompatible, MAX_STATE_RENDER_COMPATIBLE_HASHES)
+                        : freshCompatible;
                 card.carImageRejected = false;
                 card.carImageRevision = card.view.revision;
                 card.carImageCache.remember(result.packaged());
@@ -1171,6 +1252,7 @@ class GalaxyWidgets implements BrandAdapter {
                 card.headlightCropSourceHash = "";
                 card.canonicalCarKeyHash = "";
                 card.compatibleCarKeyHashes = Set.of();
+                card.clearControlStateRenderWindow();
                 card.carImageRejected = true;
                 card.carImageRevision = card.view.revision;
             }
@@ -1464,6 +1546,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
+            card.lastDroppedDuplicateLockSlots = Collections.emptySet();
             card.overlaySettleUntilElapsed = 0L;
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
@@ -1590,7 +1673,7 @@ class GalaxyWidgets implements BrandAdapter {
             if (responding) retryLynkRefreshButton(card);
             return null;
         }
-        boolean genericKeyCard = !primaryKeyCard && card == primary() && GenericKeyEligibility.supportsBrand(config);
+        boolean genericKeyCard = !primaryKeyCard && card == primary() && GenericKeyEligibility.supportsBrand(config, true);
         String lockSignature = normal && (primaryKeyCard || genericKeyCard) ? lockReadingSignature(card) : "";
         boolean lockStateFlipped = !previousLockSignature.isEmpty() && !lockSignature.isEmpty()
                 && !lockSignature.equals(previousLockSignature);
@@ -1689,7 +1772,7 @@ class GalaxyWidgets implements BrandAdapter {
             if (!passive) {
                 if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
                     card.confirmReadingAt(receivedAt);
-                } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config)) {
+                } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config, true)) {
                     card.confirmReadingAt(readingAt);
                 }
             } else if (liveEvent) {
@@ -1741,7 +1824,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     private String lockReadingSignature(Card card) {
         StringBuilder out = new StringBuilder();
-        if (config == BrandConfig.GALAXY || GenericKeyEligibility.supportsBrand(config)) {
+        if (config == BrandConfig.GALAXY || GenericKeyEligibility.supportsBrand(config, true)) {
             for (WidgetTree.Button button : buttons(card)) {
                 if (!button.role().isEmpty() || button.match() == null) continue;
                 CarAction matchedAction = button.match().action();
@@ -1806,7 +1889,8 @@ class GalaxyWidgets implements BrandAdapter {
 
         Map<CarAction, Control> live = new LinkedHashMap<>();
         Map<String, CarAction> liveSlots = new LinkedHashMap<>();
-        List<WidgetTree.Button> buttons = buttons(card);
+        WidgetTree.ButtonScan buttonScan = scanButtons(card);
+        List<WidgetTree.Button> buttons = buttonScan.buttons();
         boolean dualLockButtons = hasDualDirectionalLockButtons(config, buttons);
         boolean companionSeparateLockButtons = !dualLockButtons
                 && hasCompanionSeparateUnlockAndLockButtons(config, buttons);
@@ -2006,6 +2090,13 @@ class GalaxyWidgets implements BrandAdapter {
         }
         Map<String, Control> coldLoadingControls = resolveColdLoadingSlotControls(
                 config, coldLoadingMatches, live, buttons);
+        Set<String> coldDroppedLockSlots = collectColdLoadingDroppedDuplicateLockSlots(
+                config, coldLoadingMatches, buttons);
+        if (!coldDroppedLockSlots.isEmpty()) {
+            Set<String> mergedDropped = new LinkedHashSet<>(buttonScan.droppedDuplicateLockSlots());
+            mergedDropped.addAll(coldDroppedLockSlots);
+            card.lastDroppedDuplicateLockSlots = Collections.unmodifiableSet(mergedDropped);
+        }
         Map<String, CarAction> mapped = new LinkedHashMap<>();
         Map<String, String> slotLabels = new LinkedHashMap<>();
         for (String slot : config.slots) {
@@ -2074,6 +2165,58 @@ class GalaxyWidgets implements BrandAdapter {
         CarAction resolved = resolveSlotAction(config, baseAction, dir, match.variantLabel(), combined);
         return (resolved != null && config.vehicleType().allowsAction(resolved) && !combined.containsKey(resolved))
                 ? resolved : null;
+    }
+
+    static Set<String> collectColdLoadingDroppedDuplicateLockSlots(
+            BrandConfig config,
+            Map<String, WidgetIcons.Match> coldLoadingMatches,
+            List<WidgetTree.Button> liveButtons) {
+        if (config == null || coldLoadingMatches == null || coldLoadingMatches.isEmpty()) {
+            return Collections.emptySet();
+        }
+        int totalLockIcons = 0;
+        int unlockDirIcons = 0;
+        int closeDirIcons = 0;
+        if (liveButtons != null) {
+            for (WidgetTree.Button btn : liveButtons) {
+                if (btn != null && btn.role().isEmpty() && btn.match() != null && btn.match().action() == CarAction.LOCK) {
+                    totalLockIcons++;
+                    ControlDirection d = WidgetTree.effectiveLockDirection(btn.match());
+                    if (d == ControlDirection.UNLOCK) unlockDirIcons++;
+                    else if (d == ControlDirection.LOCK) closeDirIcons++;
+                }
+            }
+        }
+        for (WidgetIcons.Match m : coldLoadingMatches.values()) {
+            if (m != null && m.action() == CarAction.LOCK) {
+                totalLockIcons++;
+                ControlDirection d = WidgetTree.effectiveLockDirection(m);
+                if (d == ControlDirection.UNLOCK) unlockDirIcons++;
+                else if (d == ControlDirection.LOCK) closeDirIcons++;
+            }
+        }
+        boolean iconButtonsProfile = config.controls != null && config.controls.isIconButtons();
+        if (!WidgetTree.shouldDropDuplicateLockIcons(
+                iconButtonsProfile, totalLockIcons, unlockDirIcons, closeDirIcons)) {
+            return Collections.emptySet();
+        }
+        Set<String> dropped = new LinkedHashSet<>();
+        if (liveButtons != null) {
+            for (WidgetTree.Button btn : liveButtons) {
+                if (btn != null && btn.role().isEmpty() && btn.match() != null
+                        && btn.match().action() == CarAction.LOCK
+                        && btn.slot() != null && !btn.slot().isEmpty()) {
+                    dropped.add(btn.slot());
+                }
+            }
+        }
+        for (Map.Entry<String, WidgetIcons.Match> entry : coldLoadingMatches.entrySet()) {
+            WidgetIcons.Match m = entry.getValue();
+            if (m != null && m.action() == CarAction.LOCK && entry.getKey() != null && !entry.getKey().isEmpty()) {
+                dropped.add(entry.getKey());
+            }
+        }
+        return dropped.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(dropped);
     }
 
     static Map<String, Control> resolveColdLoadingSlotControls(
@@ -2422,25 +2565,95 @@ class GalaxyWidgets implements BrandAdapter {
         return genericKeyCardSignature(providerIdentity());
     }
 
-    String genericKeyCardSignature(String identity) {
-        if (identity == null || !GenericKeyEligibility.supportsBrand(config)) return "";
-        Card card = primary();
-        if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) return "";
-        if (config.external() && !config.mileageValue.isEmpty()) {
-            String vehicle = liVehicle().trim();
-            if (!vehicle.isEmpty()) {
-                return identity + ":veh_" + vehicle.replace(':', '_');
+    static String resolveGenericKeyCardSignature(
+            String identity,
+            int cardId,
+            String vehicleText,
+            CarImage.Packaged retainedOrLiveImage,
+            String canonicalCarKeyHash,
+            boolean carImageRejected,
+            boolean disablesCarImage,
+            boolean validReading,
+            boolean loading) {
+        if (identity == null || identity.isEmpty()
+                || cardId <= 0 || cardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            return "";
+        }
+        if (vehicleText != null && !vehicleText.trim().isEmpty()) {
+            return identity + ":veh_" + vehicleText.trim().replace(':', '_');
+        }
+        if (!loading && !disablesCarImage && !carImageRejected && retainedOrLiveImage != null) {
+            String hash = (canonicalCarKeyHash == null || canonicalCarKeyHash.isEmpty())
+                    ? retainedOrLiveImage.hash()
+                    : canonicalCarKeyHash;
+            if (hash != null && !hash.isEmpty()) {
+                return identity + ":" + hash;
             }
         }
-        CarImage.Packaged image = carImage();
-        if (image != null && card.carImageRevision == card.view.revision) {
-            String hash = card.canonicalCarKeyHash.isEmpty() ? image.hash() : card.canonicalCarKeyHash;
-            return identity + ":" + hash;
-        }
-        if ((currentCardDisablesCarImage() || card.validReading) && !effectiveCardLoading(card)) {
-            return identity + ":card_" + card.id;
+        if ((disablesCarImage || validReading) && !loading) {
+            return identity + ":card_" + cardId;
         }
         return "";
+    }
+
+    String genericKeyCardSignature(String identity) {
+        if (identity == null || !GenericKeyEligibility.supportsBrand(config, true)) return "";
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) return "";
+        String vehicle = (config.external() && !config.mileageValue.isEmpty()) ? liVehicle().trim() : "";
+        boolean loading = effectiveCardLoading(card);
+        CarImage.Packaged image = carImage();
+        return resolveGenericKeyCardSignature(
+                identity,
+                card.id,
+                vehicle,
+                image,
+                card.canonicalCarKeyHash,
+                card.carImageRejected,
+                currentCardDisablesCarImage(),
+                card.validReading,
+                loading);
+    }
+
+    static final long CONTROL_STATE_RENDER_WINDOW_MS = 25_000L;
+    static final int MAX_STATE_RENDER_COMPATIBLE_HASHES = 12;
+
+    static Set<String> mergeCompatibleStateRenderHashes(
+            Set<String> previousCompatible,
+            String previousCanonical,
+            Set<String> freshCompatible,
+            int maxEntries) {
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        if (freshCompatible != null) {
+            for (String h : freshCompatible) {
+                if (h != null && !h.isEmpty()) merged.add(h);
+            }
+        }
+        if (previousCanonical != null && !previousCanonical.isEmpty()
+                && (maxEntries <= 0 || merged.size() < maxEntries)) {
+            merged.add(previousCanonical);
+        }
+        if (previousCompatible != null) {
+            for (String h : previousCompatible) {
+                if (maxEntries > 0 && merged.size() >= maxEntries) break;
+                if (h != null && !h.isEmpty()) merged.add(h);
+            }
+        }
+        return Collections.unmodifiableSet(merged);
+    }
+
+    Boolean separateLockSlotsExplicitState(Map<CarAction, Control> controls) {
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || effectiveCardLoading(card)) return null;
+        Map<CarAction, Control> resolved = controls != null ? controls : resolve();
+        if (resolved == null || resolved.isEmpty()) return null;
+        Control unlock = resolved.get(CarAction.UNLOCK);
+        Control lock = resolved.get(CarAction.LOCK);
+        String unlockSlot = unlock == null ? "" : unlock.effectiveSlot();
+        String lockSlot = lock == null ? "" : lock.effectiveSlot();
+        String unlockLabel = !unlockSlot.isEmpty() ? tree.slotVisibleLabelText(card.view, unlockSlot) : "";
+        String lockLabel = !lockSlot.isEmpty() ? tree.slotVisibleLabelText(card.view, lockSlot) : "";
+        return WidgetReadBackJudge.parseSeparateLockSlotsExplicitState(unlockLabel, lockLabel);
     }
 
     record GenericLockCheck(CarAction action, Target target, Boolean locked, ControlDirection direction,
@@ -2475,7 +2688,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     boolean usesSeparateLockControls() {
-        if (GenericKeyEligibility.lockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+        if (GenericKeyEligibility.widgetLockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
             return true;
         }
         Card card = primary();
@@ -2495,7 +2708,7 @@ class GalaxyWidgets implements BrandAdapter {
                                                ControlDirection desiredDirection,
                                                ControlDirection allowStaleDirection,
                                                boolean allowInferredStaleUnlock) {
-        GenericKeyEligibility.LockMode mode = GenericKeyEligibility.lockMode(config);
+        GenericKeyEligibility.LockMode mode = GenericKeyEligibility.widgetLockMode(config);
         boolean separate = mode == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
                 || (mode == GenericKeyEligibility.LockMode.STATEFUL_SINGLE && usesSeparateLockControls());
         Card card = primary();
@@ -2626,9 +2839,84 @@ class GalaxyWidgets implements BrandAdapter {
         return savedParts.length >= 3 && liveParts.length >= 3 && savedParts[0].equals(liveParts[0]);
     }
 
+    static boolean isCardFallbackSignatureToken(String token, int cardId) {
+        return cardId > 0
+                && cardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                && token != null
+                && token.equals("card_" + cardId);
+    }
+
+    static boolean isVehicleImageSignatureToken(String token) {
+        return token != null
+                && !token.isEmpty()
+                && !token.startsWith("card_")
+                && !token.startsWith("veh_");
+    }
+
+    static boolean hasDistinctVehicleImageSignatureTokens(String saved, String live) {
+        if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) {
+            return false;
+        }
+        String[] savedParts = saved.split(":");
+        String[] liveParts = live.split(":");
+        if ((savedParts.length != 3 && savedParts.length != 4) || liveParts.length != 3) {
+            return false;
+        }
+        String savedToken = savedParts[savedParts.length - 1];
+        String liveToken = liveParts[2];
+        return isVehicleImageSignatureToken(savedToken)
+                && isVehicleImageSignatureToken(liveToken)
+                && !savedToken.equals(liveToken);
+    }
+
+    static boolean canAutoMigrateSingleGarageCarArtwork(
+            String saved,
+            String live,
+            boolean singleGarageAntiCrossoverAllowed,
+            boolean lockControlsRecognized) {
+        return singleGarageAntiCrossoverAllowed
+                && lockControlsRecognized
+                && hasDistinctVehicleImageSignatureTokens(saved, live);
+    }
+
+    static boolean canAutoHealSingleVehicleCarImageSignature(GarageApp app) {
+        if (app == null) return false;
+        VehicleProfileStore store = app.vehicleProfiles();
+        VehicleProfileStore.Fleet fleet = store == null ? VehicleProfileStore.Fleet.EMPTY : store.fleet();
+        if (fleet.vehicles.size() > 1) return false;
+        if (fleet.active != null && fleet.brandCount(fleet.active) >= 2) return false;
+        return app.evaluateActiveAntiCrossover().verdict() == VehicleIdentityAnchor.VerdictKind.ALLOW;
+    }
+
+    static boolean isRecognizedSeparateUnlockControl(Control unlock) {
+        if (unlock == null) return false;
+        if (unlock.ready() && unlock.target() != null) return true;
+        return "loading".equals(unlock.slotState()) && !unlock.effectiveSlot().isEmpty();
+    }
+
+    static boolean isRecognizedSeparateLockControl(Control lock) {
+        if (lock == null) return false;
+        if (lock.ready() && lock.target() != null && lock.target().direction() == ControlDirection.LOCK) {
+            return true;
+        }
+        return "loading".equals(lock.slotState()) && !lock.effectiveSlot().isEmpty();
+    }
+
     static KeySignatureMatch evaluateKeySignature(String saved, String live,
                                                   Set<String> liveCompatibleImageHashes,
                                                   boolean lockControlsRecognized) {
+        return evaluateKeySignature(
+                saved,
+                live,
+                liveCompatibleImageHashes,
+                lockControlsRecognized,
+                AppWidgetManager.INVALID_APPWIDGET_ID);
+    }
+
+    static KeySignatureMatch evaluateKeySignature(String saved, String live,
+                                                  Set<String> liveCompatibleImageHashes,
+                                                  boolean lockControlsRecognized,
+                                                  int boundCardId) {
         if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) {
             return KeySignatureMatch.MISMATCH;
         }
@@ -2644,26 +2932,47 @@ class GalaxyWidgets implements BrandAdapter {
         String liveToken = liveParts[2];
         if (savedToken.isEmpty() || liveToken.isEmpty()) return KeySignatureMatch.MISMATCH;
 
+        boolean sameVersion = savedVersion.equals(liveVersion);
         boolean exactToken = savedToken.equals(liveToken);
         boolean compatibleImageToken = !exactToken
                 && liveCompatibleImageHashes != null
                 && liveCompatibleImageHashes.contains(savedToken)
                 && liveCompatibleImageHashes.contains(liveToken);
-        if (!exactToken && !compatibleImageToken) {
-            return KeySignatureMatch.MISMATCH;
+        if (exactToken || compatibleImageToken) {
+            if (sameVersion) {
+                return exactToken && savedParts.length == 3
+                        ? KeySignatureMatch.EXACT
+                        : KeySignatureMatch.MIGRATABLE;
+            }
+            return lockControlsRecognized ? KeySignatureMatch.MIGRATABLE : KeySignatureMatch.MISMATCH;
         }
-        if (savedVersion.equals(liveVersion)) {
-            return exactToken && savedParts.length == 3
+
+        if (isCardFallbackSignatureToken(savedToken, boundCardId)
+                && isVehicleImageSignatureToken(liveToken)) {
+            return (sameVersion || lockControlsRecognized)
+                    ? KeySignatureMatch.MIGRATABLE
+                    : KeySignatureMatch.MISMATCH;
+        }
+        if (isVehicleImageSignatureToken(savedToken)
+                && isCardFallbackSignatureToken(liveToken, boundCardId)) {
+            return (sameVersion || lockControlsRecognized)
                     ? KeySignatureMatch.EXACT
-                    : KeySignatureMatch.MIGRATABLE;
+                    : KeySignatureMatch.MISMATCH;
         }
-        return lockControlsRecognized ? KeySignatureMatch.MIGRATABLE : KeySignatureMatch.MISMATCH;
+
+        return KeySignatureMatch.MISMATCH;
     }
 
     boolean isLoadingPrimaryCard() {
         Card card = primary();
         return card == null || !hasNormalLayout(card) || effectiveCardLoading(card)
                 || (config.external() && !card.validReading);
+    }
+
+    boolean isAnyControlOrPrimaryCardLoading() {
+        if (isLoadingPrimaryCard()) return true;
+        Card card = primary();
+        return card != null && tree.anyControlSlotLoading(card.view);
     }
 
     boolean hasRecognizedKeyLockControl() {
@@ -2677,13 +2986,12 @@ class GalaxyWidgets implements BrandAdapter {
             return controls.values().stream()
                     .anyMatch(c -> c != null && c.ready() && c.target() != null && c.target().isLynkLock());
         }
-        if (GenericKeyEligibility.lockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
+        if (GenericKeyEligibility.widgetLockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
                 || hasResolvedSeparateLockControls(controls)) {
             Control unlock = controls.get(CarAction.UNLOCK);
             Control lock = controls.get(CarAction.LOCK);
-            return unlock != null && unlock.ready() && unlock.target() != null
-                    && lock != null && lock.ready() && lock.target() != null
-                    && lock.target().direction() == ControlDirection.LOCK;
+            return isRecognizedSeparateUnlockControl(unlock)
+                    && isRecognizedSeparateLockControl(lock);
         }
         Control lock = controls.get(CarAction.LOCK);
         if (lock != null && lock.ready() && lock.target() != null && lock.target().direction() != null) {
@@ -2696,7 +3004,8 @@ class GalaxyWidgets implements BrandAdapter {
     KeySignatureMatch evaluatePrimaryKeySignature(String saved, String live) {
         Card card = primary();
         Set<String> compatibleHashes = card == null ? Set.of() : card.compatibleCarKeyHashes;
-        return evaluateKeySignature(saved, live, compatibleHashes, hasRecognizedKeyLockControl());
+        int cardId = card == null ? AppWidgetManager.INVALID_APPWIDGET_ID : card.id;
+        return evaluateKeySignature(saved, live, compatibleHashes, hasRecognizedKeyLockControl(), cardId);
     }
 
     boolean hasPersistedCard(int cardId) {
@@ -2959,7 +3268,10 @@ class GalaxyWidgets implements BrandAdapter {
             View accept = tree.confirmOverlayAcceptTarget(card.view, action);
             boolean clicked = accept != null && performWidgetClick(accept, allowForegroundLaunch);
             if (clicked) {
-                card.overlaySettleUntilElapsed = SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS;
+                long nowElapsed = SystemClock.elapsedRealtime();
+                card.overlaySettleUntilElapsed = nowElapsed + OVERLAY_SETTLE_WINDOW_MS;
+                card.markControlStateRenderWindow(
+                        nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
             }
             return clicked;
         }
@@ -3011,9 +3323,14 @@ class GalaxyWidgets implements BrandAdapter {
                 && card.view.revision == authorized.revision()) {
             WidgetTree.Button button = findButton(buttons(card), authorized);
             boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch);
-            if (clicked && config.externalControl()) {
-                card.markSlotDispatchSettling(authorized.slot(), card.view.revision,
-                        SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+            if (clicked) {
+                long nowElapsed = SystemClock.elapsedRealtime();
+                card.markControlStateRenderWindow(
+                        nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
+                if (config.externalControl()) {
+                    card.markSlotDispatchSettling(authorized.slot(), card.view.revision,
+                            nowElapsed + OVERLAY_SETTLE_WINDOW_MS);
+                }
             }
             return clicked;
         }
@@ -3021,9 +3338,14 @@ class GalaxyWidgets implements BrandAdapter {
                 && card.lastLockTarget != null && card.lastLockTarget.slot().equals(authorized.slot())) {
             View slotView = tree.slotClickTarget(card.view, authorized.slot());
             boolean clicked = slotView != null && performWidgetClick(slotView, allowForegroundLaunch);
-            if (clicked && config.externalControl()) {
-                card.markSlotDispatchSettling(authorized.slot(), card.view.revision,
-                        SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+            if (clicked) {
+                long nowElapsed = SystemClock.elapsedRealtime();
+                card.markControlStateRenderWindow(
+                        nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
+                if (config.externalControl()) {
+                    card.markSlotDispatchSettling(authorized.slot(), card.view.revision,
+                            nowElapsed + OVERLAY_SETTLE_WINDOW_MS);
+                }
             }
             return clicked;
         }
@@ -3089,8 +3411,11 @@ class GalaxyWidgets implements BrandAdapter {
         WidgetTree.Button button = findButton(buttons(card), currentTarget);
         boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch);
         if (!clicked) return SecondTapOutcome.ABORTED;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        card.markControlStateRenderWindow(
+                nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
         card.markSlotDispatchSettling(currentTarget.slot(), card.view.revision,
-                SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+                nowElapsed + OVERLAY_SETTLE_WINDOW_MS);
         return SecondTapOutcome.CLICKED_SECOND_TAP;
     }
 
@@ -3531,9 +3856,20 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private void clickRefresh(View button) {
+        boolean backgroundProximityRefresh = refresh != null
+                && refresh.proximityRefresh
+                && !refresh.userInitiatedForeground;
+        boolean prevSuppress = suppressDirectActivityClick;
+        suppressDirectActivityClick = backgroundProximityRefresh;
+        sawActivityIntentSender = false;
         try {
             if (!button.performClick()) {
                 finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
+            } else if (backgroundProximityRefresh && sawActivityIntentSender) {
+                Card primaryCard = primary();
+                if (primaryCard == null || !requestProviderWidgetUpdate(primaryCard)) {
+                    finishRefresh("cached", config.name + "刷新需拉起页面，已跳过后台弹屏");
+                }
             } else if (config.hasCollectionSlots()) {
                 Card primaryCard = primary();
                 if (primaryCard != null) {
@@ -3542,6 +3878,8 @@ class GalaxyWidgets implements BrandAdapter {
             }
         } catch (RuntimeException unavailable) {
             finishRefresh("cached", config.name + "卡片刷新暂不可用");
+        } finally {
+            suppressDirectActivityClick = prevSuppress;
         }
     }
 

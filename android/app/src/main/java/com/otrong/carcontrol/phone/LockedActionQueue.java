@@ -546,6 +546,7 @@ final class LockedActionQueue {
 
     static boolean jumpEligible(QueuedContinuation slot) {
         return slot != null && slot.shouldClickWidget() && !slot.awaitingPostUnlockConfirm()
+                && !ForegroundLaunchPolicy.requiresTailgOfficialConfirm(slot.brandId(), slot.action())
                 && !slot.requiresExplicitConfirmOnUnlock(false)
                 && !shouldBlockInUnlockedOnlyMode(slot.riskTier(), slot.highRiskMode(), true);
     }

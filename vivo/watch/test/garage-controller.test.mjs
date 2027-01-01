@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readPageStyles } from './helpers/page-styles.mjs'
 
 import { buildPhoneCursorFrame, buildPhoneResetFrame, createChunkAssembler, CURSOR_DONE, packetizeMessage, TYPE_PHONE_CHUNK, TYPE_WATCH_CHUNK } from '../src/lib/frames.mjs'
 import { createBleMailboxServer, RESUME_STALE_SESSION_MS } from '../src/lib/ble-server-core.mjs'
@@ -1975,4 +1976,156 @@ test('BlueOS renders estimated fuel progress bar for Deepal km-only fuel reading
   assert.equal(view.energyItems[1].text, '油 225 km')
   assert.equal(view.energyItems[1].hasBar, true)
   assert.equal(view.energyItems[1].percent, 28)
+})
+
+test('FB-261231-PWQ6: BlueOS compacts verbose multi-segment charging ETA without truncating remaining hours/minutes and preserves lock/window alerts', async () => {
+  const { compactWearChargingMotion } = await import('../src/lib/garage-controller.mjs')
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+
+  assert.equal(compactWearChargingMotion('已驻车'), '已驻车')
+  assert.equal(compactWearChargingMotion('正在充电'), '正在充电')
+  assert.equal(compactWearChargingMotion('已充满'), '已充满')
+  assert.equal(compactWearChargingMotion('正在充电 · 预计剩余 1 小时 25 分钟充满'), '充电 · 剩1小时25分')
+  assert.equal(compactWearChargingMotion('站岗中 · 正在充电 · 预计剩余 2 小时 10 分钟充满'), '充电 · 剩2小时10分')
+  assert.equal(compactWearChargingMotion('站岗中 · 充电中，需25分'), '充电 · 剩25分')
+  assert.equal(compactWearChargingMotion('充电中 · 快充 · 28分钟后充满'), '快充 · 剩28分')
+  assert.equal(compactWearChargingMotion('已驻车 · 超充中 · 预计剩余 1 小时 05 分钟充满'), '超充 · 剩1小时5分')
+  assert.equal(compactWearChargingMotion('车门未锁 · 正在充电 · 预计剩余 1 小时 25 分钟充满'), '车门未锁 · 充1小时25分')
+  assert.equal(compactWearChargingMotion('正在充电 · 预计 22:30 充满'), '充电 · 22:30充满')
+
+  const h = createHarness({ deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '1.1.6',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车'
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝 S07',
+    dial: { rev: 2, ring: 'dual_split', meta: 'min' },
+    vehicle: {
+      electricKm: 135,
+      electricPercent: 62,
+      fuelKm: 310,
+      motion: '正在充电 · 预计剩余 1 小时 25 分钟充满',
+      updatedAt: 1767150000000,
+      updatedLabel: '13:26'
+    }
+  })
+  const view = h.getRender()
+  assert.equal(view.motion, '正在充电 · 预计剩余 1 小时 25 分钟充满')
+  assert.equal(view.motionDisplay, '充电 · 剩1小时25分')
+  assert.equal(view.motionLong, true)
+  assert.equal(view.motionWrap, false)
+  assert.equal(view.motionDotColor, '#c7a7ff')
+  assert.equal(view.outerRingEnabled, true)
+
+  for (const rel of ['../src/Garage/index.ux', '../src/Garage/lite.ux']) {
+    const ux = fs.readFileSync(path.join(testDir, rel), 'utf8')
+    assert.equal(ux.includes('{{motionDisplay}}'), true, `${rel} must render {{motionDisplay}}`)
+    assert.equal(ux.includes('square-motion-text-long'), true, `${rel} must define square-motion-text-long`)
+    assert.equal(ux.includes('round-motion-long'), true, `${rel} must define round-motion-long`)
+    assert.equal(ux.includes('tp-motion-text-long'), true, `${rel} must define tp-motion-text-long`)
+  }
+})
+
+test('FB-261231-KJPF: BlueOS Garage/index.ux hardens two-page tp-home & squircle_halo daylight scrim and dark-ink contrast under themeDay=true', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const pagePath = path.join(testDir, '../src/Garage/index.ux')
+  const ux = fs.readFileSync(pagePath, 'utf8')
+
+  // 1. Frosted daylight scrim covers both bezel-bg-layer (under squircle_halo/outerRing on page 0) and twopage-shell
+  assert.match(ux, /themeDay\s*\?\s*\(useTwoPage\s*\?\s*'bezel-bg-layer tp-shell-day'/)
+  assert.match(ux, /'twopage-shell tp-shell-day'/)
+  assert.match(readPageStyles(pagePath), /\.tp-shell-day\s*\{\s*background-color:\s*rgba\(231,\s*244,\s*247,\s*0\.85\);/)
+  assert.match(ux, /sq-perim-track-day/)
+  assert.match(ux, /tp-home-halo/)
+  assert.match(ux, /watch-swiper-day/)
+
+  // 2. Extract tp-home block and verify every text/pill/energy/chevron surface binds themeDay contrast classes/icons
+  const tpHomeStart = ux.indexOf("tp-home tp-home-round")
+  const tpControlsStart = ux.indexOf("tp-controls tp-controls-round")
+  assert.ok(tpHomeStart > 0 && tpControlsStart > tpHomeStart)
+  const tpHomeSlice = ux.slice(tpHomeStart, tpControlsStart)
+
+  assert.match(tpHomeSlice, /tp-model-left[\s\S]{0,120}ink-day/)
+  assert.match(tpHomeSlice, /tp-conn-pill-day/)
+  assert.match(tpHomeSlice, /dot-online-day/)
+  assert.match(tpHomeSlice, /tp-conn-text ink-day/)
+  assert.match(tpHomeSlice, /tp-model-center[\s\S]{0,90}ink-day/)
+  assert.match(tpHomeSlice, /tp-hero-num[\s\S]{0,90}ink-day/)
+  assert.match(tpHomeSlice, /tp-hero-unit muted-day/)
+  assert.match(tpHomeSlice, /themeIconDir \+ 'energy-' \+ item\.id \+ '\.png'/)
+  assert.match(tpHomeSlice, /tp-track track-day/)
+  assert.match(tpHomeSlice, /fill-elec-day/)
+  assert.match(tpHomeSlice, /fill-fuel-day/)
+  assert.match(tpHomeSlice, /tp-motion-pill-day/)
+  assert.match(tpHomeSlice, /themeDay \? motionDotColor : photoMotionDotColor/)
+  assert.match(tpHomeSlice, /tp-motion-text-day ink-day/)
+  assert.match(tpHomeSlice, /themeIconDir \+ 'chevron-down\.png'/)
+
+  // 3. Controller in watch-square + twoPage + squircle_halo + fixed day theme resolves daylight halo & motionDotColor
+  const h = createHarness({ deviceType: 'watch-square' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '1.1.6',
+    brand: 'CHERY',
+    brandName: '奇瑞汽车',
+    bandDisplay: { twoPage: true, revision: 2 },
+    theme: { themeId: 'sky', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 },
+    features: ['confirm', 'cancel', 'refresh', 'theme_v1', 'band_display']
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'CHERY',
+    brandName: '奇瑞汽车',
+    vehicleName: '风云 T9',
+    dial: { rev: 2, sqStyle: 'squircle_halo', sqLayout: 'bento_2x2' },
+    mapped: ['lock', 'climate', 'trunk', 'find'],
+    available: ['lock', 'climate', 'trunk', 'find'],
+    vehicle: {
+      totalKm: 960,
+      electricKm: 130,
+      electricPercent: 78,
+      fuelKm: 830,
+      fuelPercent: 85,
+      motion: '正在充电 · 预计剩余 1 小时 15 分钟充满',
+      updatedAt: 1767150200000,
+      updatedLabel: '13:52'
+    }
+  })
+  const dayHalo = h.getRender()
+  assert.equal(dayHalo.themeDay, true)
+  assert.equal(dayHalo.useTwoPage, true)
+  assert.equal(dayHalo.squareHaloEnabled, true)
+  assert.match(dayHalo.squareHaloClass, /sq-halo-charging-day/)
+  assert.equal(dayHalo.squarePerim.trackColor, '#c6d5e6')
+  assert.equal(dayHalo.themeIconDir, '/common/day-icons/')
+  assert.equal(dayHalo.motionDotColor, '#683bbc')
+  assert.equal(dayHalo.motionDisplay, '充电 · 剩1小时15分')
 })

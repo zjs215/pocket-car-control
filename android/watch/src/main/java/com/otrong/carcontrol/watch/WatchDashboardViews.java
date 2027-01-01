@@ -30,6 +30,7 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.appearance.ControlIconContrast;
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
@@ -799,9 +800,15 @@ final class WatchDashboardViews {
                 : state.controlPending() ? "同步中…"
                 : state.nonStatusRequestPending() ? "请稍候…"
                 : readingTime;
+        String displayMotion = WatchProtocol.compactChargingMotion(state.motionLabel());
+        boolean longMotion = displayMotion.codePointCount(0, displayMotion.length()) > 6;
         connectionLabel.setText(state.modeLabel());
-        vehicleMotionView.setText(state.motionLabel());
-        vehicleMotionGroup.setVisibility(state.motionLabel().isEmpty() ? View.GONE : View.VISIBLE);
+        applyTextSize(connectionLabel, longMotion ? 14 : 16, longMotion ? 13 : 15);
+        vehicleMotionView.setText(displayMotion);
+        vehicleMotionView.setSingleLine(!longMotion);
+        vehicleMotionView.setMaxLines(longMotion ? 2 : 1);
+        applyTextSize(vehicleMotionView, longMotion ? 13 : 16, longMotion ? 12 : 15);
+        vehicleMotionGroup.setVisibility(displayMotion.isEmpty() ? View.GONE : View.VISIBLE);
         updateMotionDot(vehicleMotionDot, state.daylight());
         String pullText = homePager.pullRefreshText();
         controlsRefreshView.setText(pullText.isEmpty() ? refreshText : pullText);
@@ -1844,9 +1851,11 @@ final class WatchDashboardViews {
         carParams.topMargin = r(roundScreen ? 8 : 4);
         if (roundScreen) carParams.bottomMargin = r(4);
         page.addView(carImageView, carParams);
-        LinearLayout.LayoutParams motionParams = new LinearLayout.LayoutParams(-2, u(25, 24));
+        View homeStatusView = buildHomeStatus();
+        homeStatusView.setMinimumHeight(u(25, 24));
+        LinearLayout.LayoutParams motionParams = new LinearLayout.LayoutParams(-2, -2);
         motionParams.bottomMargin = r(6);
-        page.addView(buildHomeStatus(), motionParams);
+        page.addView(homeStatusView, motionParams);
 
         if (roundScreen) {
             orbitalDockRow = new LinearLayout(activity);
@@ -1908,7 +1917,7 @@ final class WatchDashboardViews {
         dotBounds.setMarginEnd(r(4));
         motion.addView(vehicleMotionDot, dotBounds);
         vehicleMotionView = homeStatusText("");
-        vehicleMotionView.setMaxWidth(u(120, narrowScreen ? 56 : 120));
+        vehicleMotionView.setMaxWidth(u(184, narrowScreen ? 116 : 192));
         motion.addView(vehicleMotionView);
         return motion;
     }
@@ -2231,8 +2240,8 @@ final class WatchDashboardViews {
     private static void applyIconColorFilter(ImageView image, ThemeStyles.Palette palette) {
         Object tag = image.getTag();
         boolean day = palette == ThemeStyles.DAY;
-        if (tag instanceof WatchIconContrast.Profile) {
-            Integer tint = ((WatchIconContrast.Profile) tag).targetInkArgb(day, ThemeStyles.DAY.ink());
+        if (tag instanceof ControlIconContrast contrast) {
+            Integer tint = WatchIconContrast.targetInkArgb(contrast, day, ThemeStyles.DAY.ink());
             if (tint != null) {
                 image.setColorFilter(tint.intValue(), PorterDuff.Mode.SRC_IN);
             } else {

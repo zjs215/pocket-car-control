@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,6 +38,7 @@ final class XiaomiRearScreenModel {
     static final String KEY_PREVIEW_PAGE = "rear.stage.previewEnabled";
     static final String KEY_PREVIEW_PAGE_MIGRATED_V2 = "rear.stage.previewMigratedV2";
     static final String KEY_CLEAN_PAYLOAD_MIGRATED_V3 = "rear.card.cleanPayloadMigratedV3";
+    static final String KEY_CLEAN_PAYLOAD_MIGRATED_V4 = "rear.card.cleanPayloadMigratedV4";
     static final String KEY_DOUBLE_TAP = "rear.card.doubleTapConfirm";
     static final String KEY_ALLOW_LOCKED = "rear.card.allowWhileLocked";
     static final String KEY_BG_STYLE = "rear.card.bgStyle";
@@ -103,10 +105,57 @@ final class XiaomiRearScreenModel {
     static final String ACTION_KEY_NEXT = "miui.rear.action_next";
 
     static final int MAX_QUICK_SLOTS = 4;
+    static final String SLOT_ID_REFRESH = "refresh";
+    static final String REFRESH_ACTION_LABEL = "刷新车况";
+    static final String REFRESH_SHORT_LABEL = "刷新";
     static final String QUARK_REAR_UPDATE_FOLDER = "小米背屏官方软件更新包";
 
+    static String formatSubScreenSettingsToast(boolean directOverlayActive, boolean openedDirectly) {
+        if (directOverlayActive) {
+            return "无通知直显不依赖系统背屏通知 · 建议在「背屏通知」中取消勾选口袋车控，避免后台提醒弹「你有一条新消息」";
+        }
+        return openedDirectly
+                ? "请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控"
+                : "请在系统「设置 → 妙享背屏（或百变背屏）→ 背屏通知」中开启并勾选口袋车控";
+    }
+
+    static String formatSubScreenSettingsToast(
+            XiaomiRearEnhancementPolicy.CarrierMode mode,
+            boolean openedDirectly) {
+        XiaomiRearEnhancementPolicy.CarrierMode safe = mode == null
+                ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD : mode;
+        if (safe.usesDirectRearOverlay()) {
+            return formatSubScreenSettingsToast(true, openedDirectly);
+        }
+        if (safe.requiresOngoingNotification()) {
+            return formatSubScreenSettingsToast(false, openedDirectly);
+        }
+        return openedDirectly
+                ? "系统应用卡不走通知栏 · 可在「背屏卡片」排序，并在「背屏通知」取消勾选口袋车控防消息横幅"
+                : "请在系统「设置 → 妙享背屏（或百变背屏）」管理「我的应用」卡片顺序，并在「背屏通知」取消勾选口袋车控";
+    }
+
+    static String buildStep2SubScreenNotificationGuideBody(boolean directOverlayActive) {
+        if (directOverlayActive) {
+            return "当前为「无通知直显」模式：副屏直显宿主不走系统通知通道，建议进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知」将「口袋车控」取消勾选，避免其他后台状态或系统锁屏隐藏内容在背屏弹出「你有一条新消息」。若后续切回「原生卡片」模式，再开启「背屏常亮显示」与「背屏通知」并勾选口袋车控。";
+        }
+        return "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。使用「原生卡片」模式时，请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」，确认已开启「背屏常亮显示（息屏显示）」与「背屏通知 / 动态通知」总开关并勾选「口袋车控」（系统锁屏通知格式请设为显示通知内容；若改用「系统应用卡」或「无通知直显」模式则建议在背屏通知中取消勾选口袋车控防消息横幅）。";
+    }
+
+    static String buildStep2SubScreenNotificationGuideBody(XiaomiRearEnhancementPolicy.CarrierMode mode) {
+        XiaomiRearEnhancementPolicy.CarrierMode safe = mode == null
+                ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD : mode;
+        if (safe.usesDirectRearOverlay()) {
+            return buildStep2SubScreenNotificationGuideBody(true);
+        }
+        if (safe.requiresOngoingNotification()) {
+            return buildStep2SubScreenNotificationGuideBody(false);
+        }
+        return "当前为「系统应用卡」模式：卡片直接驻留系统背屏「我的应用」列表，主屏零常驻通知。进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」可调整「我的应用」卡片顺序并开启「背屏常亮显示（息屏显示）」；同时建议在「背屏通知」中将「口袋车控」取消勾选，避免弹出「你有一条新消息」横幅（若切换回「原生卡片」模式再重新勾选）。";
+    }
+
     static String buildStep4VersionGuideBody() {
-        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持第三方动态卡片（请在「设置 → 百变背屏」同时开启「背屏常亮显示」与「背屏通知」；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退原生卡片保底）；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x）。"
+        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持背屏应用卡、动态通知卡与后摄刷脸；小米 17 Pro 建议前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统、智能助理与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退系统应用卡或原生卡片保底）。"
                 + "背屏软件不是最新版的，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
                 + "』目录下载官方更新包（" + BrandCatalog.QUARK_SHARE_URL + "）。";
     }
@@ -388,6 +437,237 @@ final class XiaomiRearScreenModel {
         DISABLED
     }
 
+    static final String SLOT_ID_SWITCH_VEHICLE = "switch_vehicle";
+    static final String SWITCH_VEHICLE_ACTION_LABEL = "切换车辆";
+    static final String SWITCH_VEHICLE_SHORT_LABEL = "切车";
+    static final String NATIVE_PICKER_TITLE = "选择座驾 ✕";
+    static final String NATIVE_PICKER_CANCEL_LABEL = "取消";
+    static final long INLINE_PICKER_WINDOW_MS = 4_500L;
+    static final long POST_SWITCH_CONTROL_GUARD_MS = 600L;
+    static final int MAX_SWITCHABLE_VEHICLES = 6;
+    static final int MAX_NATIVE_PICKER_SLOTS = 4;
+
+    /**
+     * Represents a selectable rear-screen dock slot option—a vehicle {@link CarAction}, the
+     * read-only {@link #REFRESH} telemetry trigger, or the multi-vehicle {@link #SWITCH_VEHICLE}
+     * switcher—without mutating the 26-action cross-device {@link CarAction} wire contract.
+     */
+    record RearSlotOption(String id, CarAction carAction, boolean refresh, boolean switchVehicle) {
+        static final RearSlotOption REFRESH = new RearSlotOption(SLOT_ID_REFRESH, null, true, false);
+        static final RearSlotOption SWITCH_VEHICLE =
+                new RearSlotOption(SLOT_ID_SWITCH_VEHICLE, null, false, true);
+
+        RearSlotOption(String id, CarAction carAction, boolean refresh) {
+            this(id, carAction, refresh, false);
+        }
+
+        static RearSlotOption ofAction(CarAction action) {
+            if (action == null) return null;
+            return new RearSlotOption(action.id, action, false, false);
+        }
+
+        static RearSlotOption fromId(String rawId) {
+            if (rawId == null) return null;
+            String trimmed = rawId.trim();
+            if (trimmed.isEmpty()) return null;
+            if (SLOT_ID_REFRESH.equalsIgnoreCase(trimmed)) {
+                return REFRESH;
+            }
+            if (SLOT_ID_SWITCH_VEHICLE.equalsIgnoreCase(trimmed)) {
+                return SWITCH_VEHICLE;
+            }
+            CarAction action = CarAction.fromId(trimmed);
+            return action == null ? null : ofAction(action);
+        }
+
+        static List<RearSlotOption> fromActions(List<CarAction> actions) {
+            if (actions == null || actions.isEmpty()) return Collections.emptyList();
+            List<RearSlotOption> out = new ArrayList<>();
+            for (CarAction a : actions) {
+                if (a == null) continue;
+                RearSlotOption opt = ofAction(a);
+                if (opt != null && !out.contains(opt)) {
+                    out.add(opt);
+                    if (out.size() >= MAX_QUICK_SLOTS) break;
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+
+        static List<CarAction> extractActions(List<RearSlotOption> options) {
+            if (options == null || options.isEmpty()) return Collections.emptyList();
+            List<CarAction> out = new ArrayList<>();
+            for (RearSlotOption opt : options) {
+                if (opt != null
+                        && !opt.refresh()
+                        && !opt.switchVehicle()
+                        && opt.carAction() != null
+                        && !out.contains(opt.carAction())) {
+                    out.add(opt.carAction());
+                    if (out.size() >= MAX_QUICK_SLOTS) break;
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+    }
+
+    /**
+     * Compact, DPI-invariant summary of a garage vehicle eligible for rear-screen switching.
+     */
+    record RearSwitchableVehicle(
+            String vehicleId,
+            String displayName,
+            String compactSlotName,
+            String brandId,
+            VehicleType vehicleType,
+            String compactMetric,
+            boolean active,
+            String guardToken) {
+
+        boolean isTwoWheel() {
+            return vehicleType != null && vehicleType.isTwoWheel();
+        }
+    }
+
+    /**
+     * Represents one of the 4 bottom capsule targets temporarily displayed on {@code miui.rear.rv}
+     * while 3+ car inline vehicle picking is active in {@code SYSTEM_APP_CARD} mode.
+     */
+    record NativePickerSlot(
+            RearSwitchableVehicle vehicle,
+            String label,
+            boolean cancelSlot) {
+
+        static final NativePickerSlot CANCEL = new NativePickerSlot(null, NATIVE_PICKER_CANCEL_LABEL, true);
+
+        static NativePickerSlot forVehicle(RearSwitchableVehicle v) {
+            String lbl = (v == null || v.compactSlotName() == null || v.compactSlotName().isEmpty())
+                    ? "座驾"
+                    : v.compactSlotName();
+            return new NativePickerSlot(v, lbl, false);
+        }
+
+        SlotVisualState visualState() {
+            if (cancelSlot || vehicle == null) {
+                return SlotVisualState.READY_IDLE;
+            }
+            return vehicle.active() ? SlotVisualState.ACTIVE : SlotVisualState.READY_IDLE;
+        }
+
+        String signature() {
+            if (cancelSlot || vehicle == null) return "cancel";
+            return vehicle.vehicleId() + ":" + label + ":" + vehicle.active() + ":" + vehicle.isTwoWheel();
+        }
+    }
+
+    /**
+     * Bounded 4.5-second state machine temporarily repurposing the 4 existing {@code RemoteViews}
+     * quick-action slots as 1-tap vehicle targets for 3+ car garages in {@code SYSTEM_APP_CARD} mode
+     * (zero extra XML views, zero extra notification IDs, zero extra bitmap budget).
+     */
+    static final class InlineVehiclePickerGate {
+        private List<NativePickerSlot> activeSlots = Collections.emptyList();
+        private String openedForScope = "";
+        private long expiresAtElapsedMs;
+
+        synchronized void open(String vehicleScope, List<NativePickerSlot> slots, long nowElapsedMs) {
+            if (slots == null || slots.isEmpty()) {
+                clear();
+                return;
+            }
+            List<NativePickerSlot> copy = new ArrayList<>(Math.min(MAX_NATIVE_PICKER_SLOTS, slots.size()));
+            for (int i = 0; i < slots.size() && copy.size() < MAX_NATIVE_PICKER_SLOTS; i++) {
+                NativePickerSlot item = slots.get(i);
+                if (item != null) {
+                    copy.add(item);
+                }
+            }
+            if (copy.isEmpty()) {
+                clear();
+                return;
+            }
+            this.activeSlots = Collections.unmodifiableList(copy);
+            this.openedForScope = vehicleScope == null ? "" : vehicleScope;
+            this.expiresAtElapsedMs = nowElapsedMs + INLINE_PICKER_WINDOW_MS;
+        }
+
+        synchronized List<NativePickerSlot> activeSlots(String currentScope, long nowElapsedMs) {
+            String safeScope = currentScope == null ? "" : currentScope;
+            if (activeSlots.isEmpty()
+                    || nowElapsedMs >= expiresAtElapsedMs
+                    || !safeScope.equals(openedForScope)) {
+                if (nowElapsedMs >= expiresAtElapsedMs || !safeScope.equals(openedForScope)) {
+                    clear();
+                }
+                return null;
+            }
+            return activeSlots;
+        }
+
+        synchronized boolean isActive(String currentScope, long nowElapsedMs) {
+            return activeSlots(currentScope, nowElapsedMs) != null;
+        }
+
+        synchronized String signature(String currentScope, long nowElapsedMs) {
+            List<NativePickerSlot> live = activeSlots(currentScope, nowElapsedMs);
+            if (live == null) return "off";
+            StringBuilder sb = new StringBuilder("on:");
+            for (NativePickerSlot s : live) {
+                sb.append(s.signature()).append(';');
+            }
+            return sb.toString();
+        }
+
+        synchronized void clear() {
+            activeSlots = Collections.emptyList();
+            openedForScope = "";
+            expiresAtElapsedMs = 0L;
+        }
+    }
+
+    /**
+     * 3.5-second two-tap rear-screen confirmation gate for Tier-3 same-brand twin vehicles
+     * ({@link VehicleIdentityAnchor.VerdictKind#REQUIRE_SWITCH_CONFIRMATION}) so face-down rear
+     * users can confirm they already switched the official car App without flipping the phone,
+     * while Tier-2 {@link VehicleIdentityAnchor.VerdictKind#FREEZE_MISMATCHED_VEHICLE} remains
+     * strictly circuit-broken.
+     */
+    static final class TwinSwitchConfirmGate {
+        private String pendingVehicleScope = "";
+        private long expiresAtElapsedMs;
+
+        synchronized TapOutcome onConfirmTapped(String vehicleScope, long nowElapsedMs) {
+            String safeScope = vehicleScope == null ? "" : vehicleScope;
+            if (safeScope.isEmpty()) {
+                clear();
+                return TapOutcome.ARMED_WAIT_SECOND_TAP;
+            }
+            if (safeScope.equals(pendingVehicleScope) && nowElapsedMs < expiresAtElapsedMs) {
+                clear();
+                return TapOutcome.EXECUTE_NOW;
+            }
+            pendingVehicleScope = safeScope;
+            expiresAtElapsedMs = nowElapsedMs + DOUBLE_TAP_WINDOW_MS;
+            return TapOutcome.ARMED_WAIT_SECOND_TAP;
+        }
+
+        synchronized boolean isPending(String vehicleScope, long nowElapsedMs) {
+            String safeScope = vehicleScope == null ? "" : vehicleScope;
+            if (pendingVehicleScope.isEmpty() || nowElapsedMs >= expiresAtElapsedMs) {
+                if (nowElapsedMs >= expiresAtElapsedMs) {
+                    clear();
+                }
+                return false;
+            }
+            return safeScope.equals(pendingVehicleScope);
+        }
+
+        synchronized void clear() {
+            pendingVehicleScope = "";
+            expiresAtElapsedMs = 0L;
+        }
+    }
+
     record Config(
             boolean enabled,
             boolean previewPageEnabled,
@@ -398,7 +678,33 @@ final class XiaomiRearScreenModel {
             LensRingMode lensRingMode,
             LensRingScale lensRingScale,
             LensRingOffset lensRingOffset,
-            boolean showButtonBackground) {
+            boolean showButtonBackground,
+            List<RearSlotOption> preferredSlotOptions) {
+
+        Config(
+                boolean enabled,
+                boolean previewPageEnabled,
+                boolean doubleTapConfirm,
+                boolean allowWhileLocked,
+                BackgroundStyle backgroundStyle,
+                List<CarAction> preferredSlots,
+                LensRingMode lensRingMode,
+                LensRingScale lensRingScale,
+                LensRingOffset lensRingOffset,
+                boolean showButtonBackground) {
+            this(
+                    enabled,
+                    previewPageEnabled,
+                    doubleTapConfirm,
+                    allowWhileLocked,
+                    backgroundStyle,
+                    preferredSlots,
+                    lensRingMode,
+                    lensRingScale,
+                    lensRingOffset,
+                    showButtonBackground,
+                    RearSlotOption.fromActions(preferredSlots));
+        }
 
         Config(
                 boolean enabled,
@@ -487,7 +793,8 @@ final class XiaomiRearScreenModel {
                     Config.DEFAULT.lensRingMode(),
                     Config.DEFAULT.lensRingScale(),
                     Config.DEFAULT.lensRingOffset(),
-                    Config.DEFAULT.showButtonBackground());
+                    Config.DEFAULT.showButtonBackground(),
+                    Config.DEFAULT.preferredSlotOptions());
         }
         if (defaultPreviewPageEnabled) {
             migrateLegacyPreviewPrefIfNeeded(prefs, true);
@@ -504,10 +811,11 @@ final class XiaomiRearScreenModel {
         LensRingOffset ringOffset = LensRingOffset.fromId(prefs.getString(KEY_LENS_RING_OFFSET, LensRingOffset.CENTER.id));
         boolean showButtonBg = prefs.getBoolean(KEY_SHOW_BUTTON_BG, true);
         String rawSlots = prefs.getString(KEY_SLOTS_PREFIX + sanitizeScope(vehicleScopeKey), "");
-        List<CarAction> parsed = parseSlotCsv(rawSlots);
+        List<RearSlotOption> parsedOptions = parseSlotOptionsCsv(rawSlots);
+        List<CarAction> parsedActions = RearSlotOption.extractActions(parsedOptions);
         return new Config(
-                enabled, preview, doubleTap, allowLocked, style, parsed,
-                ringMode, ringScale, ringOffset, showButtonBg);
+                enabled, preview, doubleTap, allowLocked, style, parsedActions,
+                ringMode, ringScale, ringOffset, showButtonBg, parsedOptions);
     }
 
     static void saveEnabled(SharedPreferences prefs, boolean enabled) {
@@ -572,12 +880,20 @@ final class XiaomiRearScreenModel {
     }
 
     static void savePreferredSlots(SharedPreferences prefs, String vehicleScopeKey, List<CarAction> slots) {
+        savePreferredSlotOptions(prefs, vehicleScopeKey, RearSlotOption.fromActions(slots));
+    }
+
+    static void savePreferredSlotOptions(
+            SharedPreferences prefs,
+            String vehicleScopeKey,
+            List<RearSlotOption> slots) {
         if (prefs == null) return;
         List<String> ids = new ArrayList<>();
         if (slots != null) {
-            for (CarAction a : slots) {
-                if (a != null && !ids.contains(a.id) && ids.size() < MAX_QUICK_SLOTS) {
-                    ids.add(a.id);
+            for (RearSlotOption opt : slots) {
+                if (opt != null && opt.id() != null && !opt.id().isEmpty()
+                        && !ids.contains(opt.id()) && ids.size() < MAX_QUICK_SLOTS) {
+                    ids.add(opt.id());
                 }
             }
         }
@@ -589,19 +905,21 @@ final class XiaomiRearScreenModel {
         return scope.trim().replaceAll("[^A-Za-z0-9_#-]", "_");
     }
 
-    static List<CarAction> parseSlotCsv(String csv) {
+    static List<RearSlotOption> parseSlotOptionsCsv(String csv) {
         if (csv == null || csv.trim().isEmpty()) return Collections.emptyList();
-        List<CarAction> result = new ArrayList<>();
+        List<RearSlotOption> result = new ArrayList<>();
         for (String token : csv.split(",")) {
-            String t = token.trim();
-            if (t.isEmpty()) continue;
-            CarAction action = CarAction.fromId(t);
-            if (action != null && !result.contains(action)) {
-                result.add(action);
+            RearSlotOption opt = RearSlotOption.fromId(token);
+            if (opt != null && !result.contains(opt)) {
+                result.add(opt);
                 if (result.size() >= MAX_QUICK_SLOTS) break;
             }
         }
         return Collections.unmodifiableList(result);
+    }
+
+    static List<CarAction> parseSlotCsv(String csv) {
+        return RearSlotOption.extractActions(parseSlotOptionsCsv(csv));
     }
 
     /**
@@ -1175,25 +1493,229 @@ final class XiaomiRearScreenModel {
         return carBytes + bgBytes + iconBytes + ringBytes;
     }
 
+    static PhoneCockpitCard.TileModel createRefreshTile(boolean refreshReady) {
+        return new PhoneCockpitCard.TileModel(
+                null,
+                null,
+                REFRESH_ACTION_LABEL,
+                "",
+                refreshReady,
+                false,
+                false,
+                refreshReady ? "" : "正在刷新或控车中");
+    }
+
+    static boolean isRefreshTile(PhoneCockpitCard.TileModel tile) {
+        if (tile == null || tile.slotAction() != null || tile.iconAction() != null) {
+            return false;
+        }
+        String lbl = tile.label() == null ? "" : tile.label().trim();
+        return REFRESH_ACTION_LABEL.equals(lbl) || REFRESH_SHORT_LABEL.equals(lbl);
+    }
+
+    static PhoneCockpitCard.TileModel createSwitchVehicleTile(boolean switchReady) {
+        return new PhoneCockpitCard.TileModel(
+                null,
+                null,
+                SWITCH_VEHICLE_ACTION_LABEL,
+                "",
+                switchReady,
+                false,
+                false,
+                switchReady ? "" : "车库仅单辆可见座驾");
+    }
+
+    static boolean isSwitchVehicleTile(PhoneCockpitCard.TileModel tile) {
+        if (tile == null || tile.slotAction() != null || tile.iconAction() != null) {
+            return false;
+        }
+        String lbl = tile.label() == null ? "" : tile.label().trim();
+        return SWITCH_VEHICLE_ACTION_LABEL.equals(lbl) || SWITCH_VEHICLE_SHORT_LABEL.equals(lbl);
+    }
+
+    static RearSlotOption slotOptionOfTile(PhoneCockpitCard.TileModel tile) {
+        if (tile == null) return null;
+        if (isRefreshTile(tile)) return RearSlotOption.REFRESH;
+        if (isSwitchVehicleTile(tile)) return RearSlotOption.SWITCH_VEHICLE;
+        return tile.slotAction() == null ? null : RearSlotOption.ofAction(tile.slotAction());
+    }
+
+    static String slotSignatureId(PhoneCockpitCard.TileModel tile) {
+        if (isRefreshTile(tile)) return SLOT_ID_REFRESH;
+        if (isSwitchVehicleTile(tile)) return SLOT_ID_SWITCH_VEHICLE;
+        if (tile != null && tile.slotAction() != null) return tile.slotAction().id;
+        return "none";
+    }
+
+    static List<RearSlotOption> buildSelectableSlotOptions(
+            VehicleType vehicleType,
+            List<PhoneCockpitCard.TileModel> liveTiles) {
+        return buildSelectableSlotOptions(vehicleType, liveTiles, false);
+    }
+
+    static List<RearSlotOption> buildSelectableSlotOptions(
+            VehicleType vehicleType,
+            List<PhoneCockpitCard.TileModel> liveTiles,
+            boolean multiVehicleSwitchable) {
+        List<RearSlotOption> options = new ArrayList<>();
+        if (liveTiles != null) {
+            for (PhoneCockpitCard.TileModel tile : liveTiles) {
+                if (tile != null && tile.slotAction() != null) {
+                    RearSlotOption opt = RearSlotOption.ofAction(tile.slotAction());
+                    if (opt != null && !options.contains(opt)) {
+                        options.add(opt);
+                    }
+                }
+            }
+        }
+        if (options.isEmpty()) {
+            VehicleType vt = vehicleType == null ? VehicleType.CAR : vehicleType;
+            for (CarAction fallback : List.of(
+                    CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK, CarAction.WINDOW_VENT)) {
+                if (vt.allowsAction(fallback)) {
+                    RearSlotOption opt = RearSlotOption.ofAction(fallback);
+                    if (opt != null && !options.contains(opt)) {
+                        options.add(opt);
+                    }
+                }
+            }
+        }
+        if (!options.contains(RearSlotOption.REFRESH)) {
+            options.add(RearSlotOption.REFRESH);
+        }
+        if (multiVehicleSwitchable && !options.contains(RearSlotOption.SWITCH_VEHICLE)) {
+            options.add(RearSlotOption.SWITCH_VEHICLE);
+        }
+        return Collections.unmodifiableList(options);
+    }
+
+    static String resolveSlotOptionPickerLabel(
+            BrandConfig brand,
+            RearSlotOption option,
+            java.util.Map<CarAction, BrandAdapter.Control> liveControls) {
+        if (option == null) return "未设";
+        if (option.refresh()) return REFRESH_ACTION_LABEL;
+        if (option.switchVehicle()) return SWITCH_VEHICLE_ACTION_LABEL;
+        CarAction action = option.carAction();
+        if (action == null) return "未设";
+        if (brand != null && brand.isTwoWheel()) {
+            return VehicleType.TWO_WHEEL.sanitizeActionLabel(action, action.label);
+        }
+        return WearDialStudioModel.resolveBaseActionLabel(brand, action, liveControls);
+    }
+
+    /**
+     * Assigns {@code picked} to {@code slotIndex} (swapping in-place when {@code picked} already
+     * occupies another slot so the tapped slot always receives {@code picked} regardless of index
+     * order) and fills any remaining capacity up to {@link #MAX_QUICK_SLOTS} from {@code candidates}.
+     */
+    static List<RearSlotOption> assignSlotAtIndex(
+            List<PhoneCockpitCard.TileModel> currentSlots,
+            int slotIndex,
+            RearSlotOption picked,
+            List<RearSlotOption> candidates) {
+        List<RearSlotOption> working = new ArrayList<>(MAX_QUICK_SLOTS);
+        if (currentSlots != null) {
+            for (PhoneCockpitCard.TileModel t : currentSlots) {
+                RearSlotOption opt = slotOptionOfTile(t);
+                if (opt != null && !working.contains(opt) && working.size() < MAX_QUICK_SLOTS) {
+                    working.add(opt);
+                }
+            }
+        }
+        if (picked != null) {
+            int clampedTarget = Math.max(0, Math.min(MAX_QUICK_SLOTS - 1, slotIndex));
+            int existingIdx = working.indexOf(picked);
+            if (clampedTarget < working.size()) {
+                if (existingIdx >= 0 && existingIdx != clampedTarget) {
+                    RearSlotOption displaced = working.get(clampedTarget);
+                    working.set(clampedTarget, picked);
+                    working.set(existingIdx, displaced);
+                } else if (existingIdx < 0) {
+                    working.set(clampedTarget, picked);
+                }
+            } else {
+                if (existingIdx >= 0) {
+                    working.remove(existingIdx);
+                }
+                working.add(picked);
+            }
+        }
+        if (candidates != null) {
+            for (RearSlotOption cand : candidates) {
+                if (working.size() >= MAX_QUICK_SLOTS) break;
+                if (cand != null && !working.contains(cand)) {
+                    working.add(cand);
+                }
+            }
+        }
+        return Collections.unmodifiableList(working);
+    }
+
     static List<PhoneCockpitCard.TileModel> resolveDisplaySlots(
             BrandConfig brand,
             PhoneCockpitCard.Model cockpitModel,
             List<CarAction> preferredSlots) {
-        if (cockpitModel == null || cockpitModel.readOnly()) return Collections.emptyList();
+        return resolveDisplaySlotOptions(brand, cockpitModel, RearSlotOption.fromActions(preferredSlots));
+    }
+
+    static List<PhoneCockpitCard.TileModel> resolveDisplaySlotOptions(
+            BrandConfig brand,
+            PhoneCockpitCard.Model cockpitModel,
+            List<RearSlotOption> preferredOptions) {
+        return resolveDisplaySlotOptions(brand, cockpitModel, preferredOptions, true);
+    }
+
+    static List<PhoneCockpitCard.TileModel> resolveDisplaySlotOptions(
+            BrandConfig brand,
+            PhoneCockpitCard.Model cockpitModel,
+            List<RearSlotOption> preferredOptions,
+            boolean multiVehicleSwitchable) {
+        if (cockpitModel == null) return Collections.emptyList();
+        if (cockpitModel.readOnly()) {
+            if (multiVehicleSwitchable && preferredOptions != null
+                    && preferredOptions.contains(RearSlotOption.SWITCH_VEHICLE)) {
+                return Collections.singletonList(createSwitchVehicleTile(true));
+            }
+            return Collections.emptyList();
+        }
         List<PhoneCockpitCard.TileModel> tiles = cockpitModel.tiles() == null
                 ? Collections.emptyList()
                 : cockpitModel.tiles();
-        if (tiles.isEmpty()) return Collections.emptyList();
+        if (tiles.isEmpty()) {
+            if (multiVehicleSwitchable && preferredOptions != null
+                    && preferredOptions.contains(RearSlotOption.SWITCH_VEHICLE)) {
+                return Collections.singletonList(createSwitchVehicleTile(true));
+            }
+            return Collections.emptyList();
+        }
 
         VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
+        boolean refreshReady = cockpitModel.refreshEnabled();
         List<PhoneCockpitCard.TileModel> selected = new ArrayList<>(MAX_QUICK_SLOTS);
-        Set<CarAction> used = new LinkedHashSet<>();
+        Set<String> usedIds = new LinkedHashSet<>();
 
-        if (preferredSlots != null) {
-            for (CarAction pref : preferredSlots) {
-                if (pref == null || !vType.allowsAction(pref)) continue;
-                PhoneCockpitCard.TileModel match = findMatchingTile(tiles, pref);
-                if (match != null && used.add(match.slotAction())) {
+        if (preferredOptions != null) {
+            for (RearSlotOption pref : preferredOptions) {
+                if (pref == null) continue;
+                if (pref.refresh()) {
+                    if (usedIds.add(SLOT_ID_REFRESH)) {
+                        selected.add(createRefreshTile(refreshReady));
+                        if (selected.size() >= MAX_QUICK_SLOTS) return selected;
+                    }
+                    continue;
+                }
+                if (pref.switchVehicle()) {
+                    if (multiVehicleSwitchable && usedIds.add(SLOT_ID_SWITCH_VEHICLE)) {
+                        selected.add(createSwitchVehicleTile(true));
+                        if (selected.size() >= MAX_QUICK_SLOTS) return selected;
+                    }
+                    continue;
+                }
+                CarAction act = pref.carAction();
+                if (act == null || (!vType.allowsAction(act) && !act.id.startsWith("lynk_"))) continue;
+                PhoneCockpitCard.TileModel match = findMatchingTile(tiles, act);
+                if (match != null && match.slotAction() != null && usedIds.add(match.slotAction().id)) {
                     selected.add(match);
                     if (selected.size() >= MAX_QUICK_SLOTS) return selected;
                 }
@@ -1203,10 +1725,20 @@ final class XiaomiRearScreenModel {
         for (PhoneCockpitCard.TileModel tile : tiles) {
             if (tile == null || tile.slotAction() == null) continue;
             if (!vType.allowsAction(tile.slotAction()) && !tile.slotAction().id.startsWith("lynk_")) continue;
-            if (used.add(tile.slotAction())) {
+            if (usedIds.add(tile.slotAction().id)) {
                 selected.add(tile);
                 if (selected.size() >= MAX_QUICK_SLOTS) break;
             }
+        }
+
+        if (!selected.isEmpty() && selected.size() < MAX_QUICK_SLOTS && usedIds.add(SLOT_ID_REFRESH)) {
+            selected.add(createRefreshTile(refreshReady));
+        }
+        if (!selected.isEmpty()
+                && selected.size() < MAX_QUICK_SLOTS
+                && multiVehicleSwitchable
+                && usedIds.add(SLOT_ID_SWITCH_VEHICLE)) {
+            selected.add(createSwitchVehicleTile(true));
         }
         return selected;
     }
@@ -1226,6 +1758,269 @@ final class XiaomiRearScreenModel {
         if (model == null) return "等待绑定车辆";
         if (!model.showTitle()) return "";
         return model.title() == null ? "" : model.title().trim();
+    }
+
+    static String formatRearSwitchableTitle(
+            PhoneCockpitCard.Model model,
+            int switchableVehicleCount,
+            boolean pickerOpen) {
+        if (pickerOpen) {
+            return NATIVE_PICKER_TITLE;
+        }
+        String base = formatRearTitle(model);
+        if (base.isEmpty() || switchableVehicleCount < 2) {
+            return base;
+        }
+        return switchableVehicleCount == 2 ? (base + " ⇄") : (base + " ▾");
+    }
+
+    static String stripInteractiveTitleIndicator(String title) {
+        if (title == null) return "";
+        String trimmed = title.trim();
+        if (NATIVE_PICKER_TITLE.equals(trimmed)) {
+            return "";
+        }
+        for (String suffix : new String[]{" ⇄", " ▾", " ✕"}) {
+            if (trimmed.endsWith(suffix)) {
+                return trimmed.substring(0, trimmed.length() - suffix.length()).trim();
+            }
+        }
+        return trimmed;
+    }
+
+    static int countSwitchableVehicles(List<VehicleProfile> allVehicles, String activeVehicleId) {
+        if (allVehicles == null || allVehicles.size() < 2) return allVehicles == null ? 0 : allVehicles.size();
+        String resolvedActiveId = activeVehicleId == null ? "" : activeVehicleId.trim();
+        int count = 0;
+        for (VehicleProfile v : allVehicles) {
+            if (v == null) continue;
+            boolean isActive = !resolvedActiveId.isEmpty() && resolvedActiveId.equals(v.vehicleId());
+            if (v.wearVisible() || isActive) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static List<RearSwitchableVehicle> resolveSwitchableVehicles(
+            List<VehicleProfile> allVehicles,
+            String activeVehicleId,
+            String liveActiveDisplayName,
+            VehicleStatus liveActiveReading,
+            VehicleIdentityAnchor.Evaluation activeEval,
+            Function<String, VehicleStatus> cachedReadingLookup,
+            Function<VehicleProfile, VehicleIdentityAnchor.ProtectionDescriptor> protectionLookup) {
+        if (allVehicles == null || allVehicles.size() < 2) {
+            return Collections.emptyList();
+        }
+        String resolvedActiveId = activeVehicleId == null ? "" : activeVehicleId.trim();
+        List<VehicleProfile> visible = new ArrayList<>(allVehicles.size());
+        for (VehicleProfile v : allVehicles) {
+            if (v == null) continue;
+            boolean isActive = !resolvedActiveId.isEmpty() && resolvedActiveId.equals(v.vehicleId());
+            if (v.wearVisible() || isActive) {
+                visible.add(v);
+            }
+        }
+        if (visible.size() < 2) {
+            return Collections.emptyList();
+        }
+
+        List<VehicleProfile> bounded;
+        if (visible.size() <= MAX_SWITCHABLE_VEHICLES) {
+            bounded = visible;
+        } else {
+            bounded = new ArrayList<>(MAX_SWITCHABLE_VEHICLES);
+            VehicleProfile activeObj = null;
+            for (VehicleProfile v : visible) {
+                if (resolvedActiveId.equals(v.vehicleId())) {
+                    activeObj = v;
+                    break;
+                }
+            }
+            for (VehicleProfile v : visible) {
+                if (bounded.size() >= MAX_SWITCHABLE_VEHICLES) break;
+                bounded.add(v);
+            }
+            if (activeObj != null && !bounded.contains(activeObj) && !bounded.isEmpty()) {
+                bounded.set(bounded.size() - 1, activeObj);
+            }
+        }
+
+        List<String> rawNames = new ArrayList<>(bounded.size());
+        for (VehicleProfile v : bounded) {
+            boolean isActive = !resolvedActiveId.isEmpty() && resolvedActiveId.equals(v.vehicleId());
+            String raw = (isActive && liveActiveDisplayName != null && !liveActiveDisplayName.trim().isEmpty())
+                    ? liveActiveDisplayName.trim()
+                    : v.displayName();
+            rawNames.add(WearVehicleSwitchProtocol.truncateWireName(raw));
+        }
+
+        List<RearSwitchableVehicle> result = new ArrayList<>(bounded.size());
+        for (int i = 0; i < bounded.size(); i++) {
+            VehicleProfile v = bounded.get(i);
+            boolean isActive = !resolvedActiveId.isEmpty() && resolvedActiveId.equals(v.vehicleId());
+            String dispName = rawNames.get(i);
+            String slotShort = compactPickerSlotName(dispName, rawNames);
+            VehicleStatus reading;
+            if (isActive) {
+                reading = (liveActiveReading != null && liveActiveReading.updatedAt() > 0L)
+                        ? liveActiveReading
+                        : (cachedReadingLookup == null ? VehicleStatus.EMPTY : cachedReadingLookup.apply(v.vehicleId()));
+            } else {
+                reading = cachedReadingLookup == null ? VehicleStatus.EMPTY : cachedReadingLookup.apply(v.vehicleId());
+            }
+            String metric = WearVehicleSwitchProtocol.compactMetric(reading, v.vehicleType());
+            String guard = isActive
+                    ? WearVehicleSwitchProtocol.guardToken(activeEval)
+                    : (protectionLookup == null ? "" : WearVehicleSwitchProtocol.guardToken(protectionLookup.apply(v)));
+            result.add(new RearSwitchableVehicle(
+                    v.vehicleId(),
+                    dispName,
+                    slotShort,
+                    v.brandId(),
+                    v.vehicleType(),
+                    metric,
+                    isActive,
+                    guard));
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /**
+     * Produces a crisp 2..4 character label for 64x64 {@code RemoteViews} picker capsules, preserving
+     * distinguishing suffixes when two garage vehicles share a common brand prefix (e.g. "吉利银河E5"
+     * vs. "吉利银河L7" -> "银河E5" / "银河L7").
+     */
+    static String compactPickerSlotName(String rawName, List<String> siblingNames) {
+        if (rawName == null) return "座驾";
+        String clean = rawName.replaceAll("\s+", "").trim();
+        if (clean.isEmpty()) return "座驾";
+        int cpLen = clean.codePointCount(0, clean.length());
+        if (cpLen <= 3 || measureTextEmUnits(clean) <= 3.4f) {
+            return clean;
+        }
+        int bestSharedPrefixCp = 0;
+        if (siblingNames != null) {
+            for (String otherRaw : siblingNames) {
+                if (otherRaw == null) continue;
+                String other = otherRaw.replaceAll("\s+", "").trim();
+                if (other.equals(clean) || other.isEmpty()) continue;
+                int shared = sharedPrefixCodePoints(clean, other);
+                if (shared > bestSharedPrefixCp) {
+                    bestSharedPrefixCp = shared;
+                }
+            }
+        }
+        if (bestSharedPrefixCp >= 2 && bestSharedPrefixCp < cpLen) {
+            int keepTailCp = Math.min(cpLen, Math.max(2, Math.min(4, cpLen - bestSharedPrefixCp + 1)));
+            // Include 1 context char before suffix if tail alone is <=2 chars (e.g. "吉利银河E5" -> "银河E5" or "河E5")
+            int startCp = Math.max(0, cpLen - keepTailCp);
+            String tail = sliceCodePoints(clean, startCp, cpLen);
+            while (tail.codePointCount(0, tail.length()) > 2 && measureTextEmUnits(tail) > 3.6f) {
+                tail = sliceCodePoints(tail, 1, tail.codePointCount(0, tail.length()));
+            }
+            return tail;
+        }
+        int takeCp = Math.min(cpLen, 4);
+        String head = sliceCodePoints(clean, 0, takeCp);
+        while (head.codePointCount(0, head.length()) > 2 && measureTextEmUnits(head) > 3.6f) {
+            head = sliceCodePoints(head, 0, head.codePointCount(0, head.length()) - 1);
+        }
+        return head;
+    }
+
+    private static int sharedPrefixCodePoints(String a, String b) {
+        int aLen = a.codePointCount(0, a.length());
+        int bLen = b.codePointCount(0, b.length());
+        int limit = Math.min(aLen, bLen);
+        int i = 0;
+        int ai = 0;
+        int bi = 0;
+        while (i < limit) {
+            int cpA = a.codePointAt(ai);
+            int cpB = b.codePointAt(bi);
+            if (cpA != cpB) break;
+            ai += Character.charCount(cpA);
+            bi += Character.charCount(cpB);
+            i++;
+        }
+        return i;
+    }
+
+    private static String sliceCodePoints(String s, int startCp, int endCp) {
+        int startIdx = s.offsetByCodePoints(0, startCp);
+        int endIdx = s.offsetByCodePoints(0, endCp);
+        return s.substring(startIdx, endIdx);
+    }
+
+    static RearSwitchableVehicle resolveNextDirectSwitchTarget(List<RearSwitchableVehicle> switchable) {
+        if (switchable == null || switchable.size() < 2) return null;
+        int activeIdx = -1;
+        for (int i = 0; i < switchable.size(); i++) {
+            RearSwitchableVehicle v = switchable.get(i);
+            if (v != null && v.active()) {
+                activeIdx = i;
+                break;
+            }
+        }
+        int start = activeIdx >= 0 ? activeIdx + 1 : 0;
+        for (int offset = 0; offset < switchable.size(); offset++) {
+            RearSwitchableVehicle cand = switchable.get((start + offset) % switchable.size());
+            if (cand != null && !cand.active()) {
+                return cand;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Maps 3..6 switchable vehicles onto the 4 physical bottom capsules of {@code miui.rear.rv}:
+     * <ul>
+     *   <li>3 vehicles: {@code [v0, v1, v2, CANCEL]} — all 3 vehicles in order + symmetrical Cancel pill;</li>
+     *   <li>4 vehicles: {@code [v0, v1, v2, v3]} — all 4 vehicles in order (active highlighted);</li>
+     *   <li>5+ vehicles: 4 non-active target vehicles rotating forward from the active vehicle index
+     *       so every target car is reachable in 1 tap (tapping header {@code "选择座驾 ✕"} cancels).</li>
+     * </ul>
+     */
+    static List<NativePickerSlot> selectNativePickerCandidates(List<RearSwitchableVehicle> switchable) {
+        if (switchable == null || switchable.size() < 2) {
+            return Collections.emptyList();
+        }
+        List<NativePickerSlot> out = new ArrayList<>(MAX_NATIVE_PICKER_SLOTS);
+        if (switchable.size() <= MAX_NATIVE_PICKER_SLOTS) {
+            for (RearSwitchableVehicle v : switchable) {
+                if (v != null) {
+                    out.add(NativePickerSlot.forVehicle(v));
+                }
+            }
+            if (out.size() < MAX_NATIVE_PICKER_SLOTS) {
+                out.add(NativePickerSlot.CANCEL);
+            }
+            return Collections.unmodifiableList(out);
+        }
+
+        int activeIdx = 0;
+        for (int i = 0; i < switchable.size(); i++) {
+            RearSwitchableVehicle v = switchable.get(i);
+            if (v != null && v.active()) {
+                activeIdx = i;
+                break;
+            }
+        }
+        for (int step = 1; step < switchable.size() && out.size() < MAX_NATIVE_PICKER_SLOTS; step++) {
+            RearSwitchableVehicle cand = switchable.get((activeIdx + step) % switchable.size());
+            if (cand != null && !cand.active()) {
+                out.add(NativePickerSlot.forVehicle(cand));
+            }
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    static boolean isWithinPostSwitchControlGuard(long lastSwitchElapsedMs, long nowElapsedMs) {
+        return lastSwitchElapsedMs > 0L
+                && nowElapsedMs >= lastSwitchElapsedMs
+                && (nowElapsedMs - lastSwitchElapsedMs) < POST_SWITCH_CONTROL_GUARD_MS;
     }
 
     static String formatRearHeroLine(PhoneCockpitCard.Model model) {
@@ -1337,13 +2132,42 @@ final class XiaomiRearScreenModel {
         }
     }
 
+    /**
+     * Resolves the authoritative physical pixel dimensions of Xiaomi's secondary rear display,
+     * strictly prioritizing hardware {@code Display.Mode} physical pixels over deprecated
+     * {@code Display.getRealMetrics} (which on HyperOS Application contexts can leak the primary
+     * 1220x2656 front-display metrics and blow up RemoteViews fonts/buttons by 2.05x).
+     */
+    static int[] resolveAuthoritativeRearDisplayDimensionsPx(
+            int modeWidthPx,
+            int modeHeightPx,
+            int fallbackMetricsWidthPx,
+            int fallbackMetricsHeightPx) {
+        int modeMax = Math.max(modeWidthPx, modeHeightPx);
+        int modeMin = Math.min(modeWidthPx, modeHeightPx);
+        if (modeWidthPx > 0 && modeHeightPx > 0 && modeMax <= 1440 && modeMin <= 900) {
+            return new int[]{modeMax, modeMin};
+        }
+        int fbMax = Math.max(fallbackMetricsWidthPx, fallbackMetricsHeightPx);
+        int fbMin = Math.min(fallbackMetricsWidthPx, fallbackMetricsHeightPx);
+        if (fallbackMetricsWidthPx > 0 && fallbackMetricsHeightPx > 0 && fbMax <= 1440 && fbMin <= 900) {
+            return new int[]{fbMax, fbMin};
+        }
+        return new int[]{DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX};
+    }
+
     static RearPhysicalLayoutSpec resolveRearPhysicalLayout(int rawDisplayWidthPx, int rawDisplayHeightPx) {
-        boolean valid = rawDisplayWidthPx > 0 && rawDisplayHeightPx > 0;
-        int w = valid
-                ? clampInt(Math.max(rawDisplayWidthPx, rawDisplayHeightPx), 480, 2560)
+        int rawMax = Math.max(rawDisplayWidthPx, rawDisplayHeightPx);
+        int rawMin = Math.min(rawDisplayWidthPx, rawDisplayHeightPx);
+        boolean validCompact = rawDisplayWidthPx > 0
+                && rawDisplayHeightPx > 0
+                && rawMax <= 1440
+                && rawMin <= 900;
+        int w = validCompact
+                ? clampInt(rawMax, 480, 1120)
                 : DEFAULT_REAR_WIDTH_PX;
-        int h = valid
-                ? clampInt(Math.min(rawDisplayWidthPx, rawDisplayHeightPx), 300, 1600)
+        int h = validCompact
+                ? clampInt(rawMin, 300, 720)
                 : DEFAULT_REAR_HEIGHT_PX;
         if (w < h) {
             int tmp = w;
@@ -1363,7 +2187,7 @@ final class XiaomiRearScreenModel {
 
         int clockMarginEndPx = scaleRefDpToPx(56f, scale);
         int clockSafeHeaderWidthPx = Math.max(96, innerWidthPx - clockMarginEndPx);
-        int titleHeightPx = scaleRefDpToPx(16f, scale);
+        int titleHeightPx = scaleRefDpToPx(19f, scale);
         int heroHeightPx = scaleRefDpToPx(22f, scale);
         int heroMarginTopPx = scaleRefDpToPx(1f, scale);
         int statusRowHeightPx = scaleRefDpToPx(22f, scale);
@@ -1585,6 +2409,9 @@ final class XiaomiRearScreenModel {
             boolean armed,
             boolean waitingSecondTap) {
         if (tile == null) return SlotVisualState.DISABLED;
+        if (isRefreshTile(tile) || isSwitchVehicleTile(tile)) {
+            return tile.ready() ? SlotVisualState.READY_IDLE : SlotVisualState.DISABLED;
+        }
         if (waitingSecondTap) return SlotVisualState.CONFIRM_WAIT;
         if (!armed || !tile.ready()) return SlotVisualState.DISABLED;
         if (tile.active()) return SlotVisualState.ACTIVE;
@@ -1600,6 +2427,12 @@ final class XiaomiRearScreenModel {
 
     static String formatSlotButtonText(PhoneCockpitCard.TileModel tile, boolean waitingSecondTap) {
         if (tile == null) return "--";
+        if (isRefreshTile(tile)) {
+            return REFRESH_SHORT_LABEL;
+        }
+        if (isSwitchVehicleTile(tile)) {
+            return SWITCH_VEHICLE_SHORT_LABEL;
+        }
         if (waitingSecondTap) {
             return "再确认";
         }
@@ -1626,6 +2459,12 @@ final class XiaomiRearScreenModel {
 
     static String formatSlotAssignmentTitle(PhoneCockpitCard.TileModel tile) {
         if (tile == null) return "未设";
+        if (isRefreshTile(tile)) {
+            return REFRESH_SHORT_LABEL;
+        }
+        if (isSwitchVehicleTile(tile)) {
+            return SWITCH_VEHICLE_SHORT_LABEL;
+        }
         if (tile.slotAction() == CarAction.LOCK && tile.iconAction() == CarAction.LOCK) {
             return "车锁";
         }
@@ -1734,22 +2573,50 @@ final class XiaomiRearScreenModel {
                     urgentInteractiveState);
         }
 
+        boolean hasSameVisualContent(CardSnapshotKey other) {
+            if (other == null) return false;
+            return hasSameSubstantiveTelemetry(other)
+                    && Objects.equals(subtitleLine, other.subtitleLine);
+        }
+
+        boolean hasSameSubstantiveTelemetry(CardSnapshotKey other) {
+            if (other == null) return false;
+            return Objects.equals(vehicleScope, other.vehicleScope)
+                    && Objects.equals(title, other.title)
+                    && Objects.equals(heroLine, other.heroLine)
+                    && Objects.equals(slotsSignature, other.slotsSignature)
+                    && Objects.equals(carBitmapKey, other.carBitmapKey)
+                    && bgStyle == other.bgStyle
+                    && Objects.equals(lensRingsKey, other.lensRingsKey);
+        }
+
         static boolean shouldRepost(
                 CardSnapshotKey previous,
                 CardSnapshotKey next,
                 boolean rearDisplayActive) {
+            return shouldRepost(previous, next, rearDisplayActive, false);
+        }
+
+        static boolean shouldRepost(
+                CardSnapshotKey previous,
+                CardSnapshotKey next,
+                boolean rearDisplayActive,
+                boolean deviceLocked) {
             if (next == null) return false;
             if (previous == null) return true;
-            if (previous.equals(next)) return false;
-            if (rearDisplayActive || next.urgentInteractiveState() || previous.urgentInteractiveState()) {
+            if (previous.hasSameVisualContent(next)) return false;
+            if (next.urgentInteractiveState() || previous.urgentInteractiveState()) {
                 return true;
             }
-            return !Objects.equals(previous.vehicleScope, next.vehicleScope)
-                    || !Objects.equals(previous.title, next.title)
-                    || !Objects.equals(previous.heroLine, next.heroLine)
-                    || !Objects.equals(previous.slotsSignature, next.slotsSignature)
-                    || !Objects.equals(previous.carBitmapKey, next.carBitmapKey)
-                    || !Objects.equals(previous.lensRingsKey, next.lensRingsKey);
+            if (!previous.hasSameSubstantiveTelemetry(next)) {
+                return true;
+            }
+            if (deviceLocked) {
+                // Suppress passive timestamp-only notification updates while Keyguard is locked so
+                // HyperOS subscreencenter does not pop up its 20s full-screen app-icon toast banner.
+                return false;
+            }
+            return rearDisplayActive;
         }
     }
 }

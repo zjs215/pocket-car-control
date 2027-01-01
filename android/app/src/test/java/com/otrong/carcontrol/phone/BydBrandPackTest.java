@@ -34,12 +34,16 @@ public final class BydBrandPackTest {
         assertEquals(1, v1.version());
         assertFalse(v1.controls().icons().containsKey("shutdown_car"));
 
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("byd-v2.brandpack"));
+        BrandPack v2 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("byd-v2.brandpack")));
+        assertEquals("BYD", v2.id());
+        assertEquals(2, v2.version());
+
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("byd-v3.brandpack"));
         BrandPack pack = BrandPackStore.verified(signed);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("BYD", pack.id());
         assertEquals("比亚迪", pack.name());
-        assertEquals(2, pack.version());
+        assertEquals(3, pack.version());
         assertEquals(199, pack.minPhoneVersionCode());
         assertEquals("9.18.1", pack.officialVersionName());
         assertEquals("com.byd.aeri.caranywhere", pack.packageName());
@@ -81,6 +85,8 @@ public final class BydBrandPackTest {
         assertEquals(new WidgetIcons.Match(CarAction.ENGINE, "", ControlDirection.CLOSE), icons.get("shutdown_car_white"));
         assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.OPEN), icons.get("open_backdoor"));
         assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.CLOSE), icons.get("close_backdoor"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.CLOSE), icons.get("back_door"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.CLOSE), icons.get("back_door_white"));
         assertEquals(new WidgetIcons.Match(CarAction.WINDOW_OPEN, "", ControlDirection.CLOSE), icons.get("close_window"));
         assertEquals(new WidgetIcons.Match(CarAction.FIND, "", null), icons.get("bb"));
         assertEquals(new WidgetIcons.Match(CarAction.FIND, "", null), icons.get("open_light"));

@@ -3,7 +3,9 @@ package com.otrong.carcontrol.phone;
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Pure-Java policy and lifecycle state machine for official widgets that declare an
@@ -18,6 +20,9 @@ final class WidgetConfigurationPolicy {
     static final long SETUP_RESUME_BROADCAST_COOLDOWN_MS = 3_000L;
     static final String INCOMPLETE_RECOGNITION_ACTION_LABEL = "反馈快照 ›";
     static final String INCOMPLETE_RECOGNITION_SUMMARY_MARKER = "小组件功能识别不全（";
+    static final String DUPLICATE_LOCK_ICONS_HINT =
+            "检测到官方小组件配置了重复的同向车锁图标，请在官方 App 小组件设置中改为一锁一解或单锁键";
+    static final String DUPLICATE_LOCK_SLOT_SUMMARY_LABEL = "重复车锁";
 
     record IncompleteRecognitionGuide(
             boolean visible,
@@ -83,13 +88,27 @@ final class WidgetConfigurationPolicy {
     }
 
     static String setupHint(boolean needsConfiguration, boolean showsSetup, String appName) {
+        return setupHint(needsConfiguration, showsSetup, false, appName);
+    }
+
+    static String setupHint(boolean needsConfiguration,
+                            boolean showsSetup,
+                            boolean duplicateLockIconsDropped,
+                            String appName) {
         if (needsConfiguration) {
             return "请点击下方「配置小组件」，在" + appName + "选择车辆与车控按钮";
         }
         if (showsSetup) {
             return "请点击上方卡片打开" + appName + "，进入车控页刷新一次车况后切回";
         }
+        if (duplicateLockIconsDropped) {
+            return DUPLICATE_LOCK_ICONS_HINT;
+        }
         return "请刷新车况或在" + appName + " App 核对小组件按钮";
+    }
+
+    static String duplicateLockIconsHint(boolean duplicateLockIconsDropped) {
+        return duplicateLockIconsDropped ? DUPLICATE_LOCK_ICONS_HINT : "";
     }
 
     static String setupRefreshBlockedNote(String appName) {
@@ -119,6 +138,48 @@ final class WidgetConfigurationPolicy {
             String appName,
             String mappingStatusText,
             List<String> slotRecognitionLabels) {
+        return resolveIncompleteRecognitionGuide(
+                hasCard,
+                readOnly,
+                strictRefreshStale,
+                layoutPending,
+                showsUnavailable,
+                showsSetup,
+                needsConfiguration,
+                hasUnsupportedLegacyCard,
+                cardLoading,
+                hasOfficialConfirmation,
+                isLynk,
+                recognizedControlCount,
+                matchedDisplaySlotCount,
+                totalSlotCount,
+                brandName,
+                appName,
+                mappingStatusText,
+                slotRecognitionLabels,
+                Collections.emptySet());
+    }
+
+    static IncompleteRecognitionGuide resolveIncompleteRecognitionGuide(
+            boolean hasCard,
+            boolean readOnly,
+            boolean strictRefreshStale,
+            boolean layoutPending,
+            boolean showsUnavailable,
+            boolean showsSetup,
+            boolean needsConfiguration,
+            boolean hasUnsupportedLegacyCard,
+            boolean cardLoading,
+            boolean hasOfficialConfirmation,
+            boolean isLynk,
+            int recognizedControlCount,
+            int matchedDisplaySlotCount,
+            int totalSlotCount,
+            String brandName,
+            String appName,
+            String mappingStatusText,
+            List<String> slotRecognitionLabels,
+            Set<String> droppedDuplicateLockSlots) {
         if (!hasCard
                 || readOnly
                 || strictRefreshStale
@@ -135,21 +196,30 @@ final class WidgetConfigurationPolicy {
         int effectiveRecognized = isLynk
                 ? Math.max(0, Math.min(recognizedControlCount, totalSlotCount))
                 : Math.max(0, Math.min(Math.min(recognizedControlCount, matchedDisplaySlotCount), totalSlotCount));
+        int droppedDuplicateLocks = droppedDuplicateLockSlots == null ? 0 : droppedDuplicateLockSlots.size();
         if (effectiveRecognized >= totalSlotCount) {
+            return IncompleteRecognitionGuide.HIDDEN;
+        }
+        if (droppedDuplicateLocks > 0 && effectiveRecognized + droppedDuplicateLocks >= totalSlotCount) {
+            // All missing slots are explained by the owner configuring duplicate same-direction lock icons
+            // (e.g. BYD F4PX 2/4); surface explicit diagnostic guidance instead of false "反馈快照" bug reports.
             return IncompleteRecognitionGuide.HIDDEN;
         }
         String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前品牌" : brandName.trim();
         String safeApp = (appName == null || appName.trim().isEmpty()) ? safeBrand : appName.trim();
-        String zeroReadyHint = "请刷新车况或在" + safeApp
-                + " App 核对小组件按钮；若功能仍识别不全，可点击右上角「反馈快照」一键提交组件快照适配";
+        String zeroReadyHint = droppedDuplicateLocks > 0
+                ? (DUPLICATE_LOCK_ICONS_HINT + "；其余未识别槽位可点击右上角「反馈快照」一键提交组件快照适配")
+                : ("请刷新车况或在" + safeApp
+                        + " App 核对小组件按钮；若功能仍识别不全，可点击右上角「反馈快照」一键提交组件快照适配");
         String statusPart = (mappingStatusText != null && !mappingStatusText.trim().isEmpty())
                 ? mappingStatusText.trim()
                 : ("功能已同步 · " + effectiveRecognized + "/" + totalSlotCount);
         String slotsPart = (slotRecognitionLabels != null && !slotRecognitionLabels.isEmpty())
                 ? ("；自动识别 · " + String.join("、", slotRecognitionLabels))
                 : "";
+        String dupPart = droppedDuplicateLocks > 0 ? "；含重复同向车锁剔除" : "";
         String prefill = "【现象：无按钮或灰显】 " + safeBrand + INCOMPLETE_RECOGNITION_SUMMARY_MARKER
-                + statusPart + slotsPart
+                + statusPart + slotsPart + dupPart
                 + "），附当前组件快照申请核对适配。可补充卡片上从左到右的实际按钮名称：";
         return new IncompleteRecognitionGuide(
                 true,

@@ -20,7 +20,6 @@ import {
   resolveThemeArt,
   resolveThemeVariant
 } from './appearance.mjs'
-import { createCarImageCache } from './car-image-cache.mjs'
 import {
   ACTIONS,
   HOLD_STEPS,
@@ -31,6 +30,7 @@ import {
   REQUEST_TIMEOUT_MS,
   TIER3_CONFIRM_ACTION,
   TIER3_CONFIRM_TOKEN,
+  compactWearChargingMotion,
   createWearGarageSession,
   formatControlLabel,
   formatVehicleDisplay,
@@ -49,6 +49,7 @@ export {
   REQUEST_TIMEOUT_MS,
   TIER3_CONFIRM_ACTION,
   TIER3_CONFIRM_TOKEN,
+  compactWearChargingMotion,
   formatControlLabel,
   formatVehicleDisplay,
   parseWearVehicleList,
@@ -104,8 +105,6 @@ export function createGarageController(options) {
   let lastSquareDialVehicleId = ''
   let lastSquareDialSig = ''
   let lastSquareHudSig = ''
-  let activeCarImageUri = ''
-  let carCache = null
   const diagnostics = []
   const initialOuterRing = createDisabledCircularOuterRingSpec()
   const initialSquareDial = createDisabledSquareDialSpec()
@@ -177,6 +176,9 @@ export function createGarageController(options) {
     heroUnit: '',
     heroCompact: false,
     motion: '',
+    motionDisplay: '',
+    motionLong: false,
+    motionWrap: false,
     motionDotColor: '#8999a6',
     photoMotionDotColor: '#8999a6',
     energyItems: [],
@@ -246,7 +248,6 @@ export function createGarageController(options) {
     now: clock,
     appVersion: appVersion,
     alwaysSendBandApp: false,
-    advertiseCarFetch: !isLite && !!(cfg.fileStore && cfg.httpFetch),
     resolveScreenFormFactor: function () {
       return isRound ? 'round' : 'square'
     },
@@ -274,12 +275,6 @@ export function createGarageController(options) {
     },
     onHandshakeResult: function (ok, bName) {
       recordDiagnostic(ok ? ('已连接手机' + (bName ? ' · ' + bName : '')) : '版本不匹配')
-    },
-    onStateCarImageHint: function (hint) {
-      if (carCache) carCache.onStateHint(hint)
-    },
-    resolveSnapshotCarMeta: function () {
-      return carCache ? carCache.snapshotMeta() : null
     },
     refreshPlatformAppearance: function (ctx) {
       function syncCircularDialAppearance(dayMode) {
@@ -407,10 +402,9 @@ export function createGarageController(options) {
       view.themeDay = isDay
       view.themeIconDir = isDay ? '/common/day-icons/' : '/common/images/'
       view.themeSummary = describeThemeSummary(ctx.followPhoneTheme, ctx.activeTheme, variant)
-      const showCar = !!activeCarImageUri && !(ctx.dialConfig && ctx.dialConfig.car === 'off') && !view.needsSetupCard
-      view.carImage = showCar ? activeCarImageUri : ''
-      view.roundCarImage = showCar ? activeCarImageUri : ''
-      view.showCarImage = showCar
+      view.carImage = ''
+      view.roundCarImage = ''
+      view.showCarImage = false
       view.motionDotColor = resolveMotionDot(view.motion, isDay)
       view.photoMotionDotColor = resolveMotionDot(view.motion, false)
       view.heroCompact = view.heroValue.length >= 4
@@ -444,31 +438,6 @@ export function createGarageController(options) {
       } catch (_e) {}
     }
   })
-
-  if (!isLite && cfg.fileStore) {
-    carCache = createCarImageCache({
-      lite: isLite,
-      storage: storage,
-      fileStore: cfg.fileStore,
-      httpFetch: cfg.httpFetch || null,
-      schedule: schedule,
-      cancelSchedule: cancelSchedule,
-      now: clock,
-      onDiagnostic: recordDiagnostic,
-      sendBleJson: function (payload) {
-        if (transport && bleConnected) transport.sendJson(payload)
-      },
-      isReadyToFetch: function () {
-        return !!(transport && bleConnected && session.isVisible() && session.isHandshakeDone() && session.isControlIdle())
-      },
-      onResolvedUri: function (uri) {
-        if (activeCarImageUri === uri) return
-        activeCarImageUri = uri || ''
-        session.rebuildSlots()
-        session.emit()
-      }
-    })
-  }
 
   function loadPrefs() {
     if (!storage || typeof storage.get !== 'function') return
@@ -518,7 +487,6 @@ export function createGarageController(options) {
       session.emit()
       session.requestHello()
     } else {
-      if (carCache) carCache.onDisconnectOrHide()
       view.connectionText = view.isCached || view.heroValue !== '—' ? '离线缓存' : '等待连接'
       recordDiagnostic('蓝牙连接已断开')
       session.rebuildSlots()
@@ -552,7 +520,6 @@ export function createGarageController(options) {
 
   function onShow() {
     cancelAutoExit()
-    if (carCache) carCache.onShow()
     if (!prefsLoaded) {
       prefsLoaded = true
       loadPrefs()
@@ -580,7 +547,6 @@ export function createGarageController(options) {
   }
 
   function leaveForeground() {
-    if (carCache) carCache.onDisconnectOrHide()
     session.leaveForeground()
     if (transport) transport.prepareExit()
     cancelAutoExit()
@@ -605,7 +571,6 @@ export function createGarageController(options) {
   }
 
   function tapRefresh() {
-    if (carCache) carCache.notifyControlActivity()
     session.renewKeepScreenOn()
     if (!bleConnected) {
       if (transport) {
@@ -627,7 +592,6 @@ export function createGarageController(options) {
   }
 
   function tapEmptySetup() {
-    if (carCache) carCache.notifyControlActivity()
     session.renewKeepScreenOn()
     if (!bleConnected || !session.isHandshakeDone()) {
       tapRefresh()
@@ -653,19 +617,7 @@ export function createGarageController(options) {
     recordDiagnostic: recordDiagnostic,
     onHide: onHide,
     onDestroy: onDestroy,
-    onPhoneMessage: function (rawText) {
-      if (carCache) {
-        let parsed = null
-        try {
-          parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText
-        } catch (_e) {}
-        if (parsed && parsed.type === 'car_fetch_reply') {
-          carCache.handleCarFetchReply(parsed)
-          return
-        }
-      }
-      session.onPhoneMessage(rawText)
-    },
+    onPhoneMessage: session.onPhoneMessage,
     onConnectionChange: onConnectionChange,
     onSessionReset: onSessionReset,
     setDeviceType: setDeviceType,
@@ -680,31 +632,13 @@ export function createGarageController(options) {
     onHomeTouchStart: session.onHomeTouchStart,
     onHomeTouchEnd: session.onHomeTouchEnd,
     onHomeTouchCancel: session.onHomeTouchCancel,
-    selectVehicle: function (targetId) {
-      if (carCache) carCache.notifyControlActivity()
-      return session.selectVehicle(targetId)
-    },
-    cycleNextVehicle: function () {
-      if (carCache) carCache.notifyControlActivity()
-      return session.cycleNextVehicle()
-    },
-    tapSlot: function (actionId) {
-      if (carCache) carCache.notifyControlActivity()
-      return session.tapSlot(actionId)
-    },
-    holdStart: function (actionId) {
-      if (carCache) carCache.notifyControlActivity()
-      return session.holdStart(actionId)
-    },
+    selectVehicle: session.selectVehicle,
+    cycleNextVehicle: session.cycleNextVehicle,
+    tapSlot: session.tapSlot,
+    holdStart: session.holdStart,
     holdCancel: session.holdCancel,
-    confirmExecute: function () {
-      if (carCache) carCache.notifyControlActivity()
-      return session.confirmExecute()
-    },
-    dismissConfirm: function () {
-      if (carCache) carCache.notifyControlActivity()
-      return session.dismissConfirm()
-    },
+    confirmExecute: session.confirmExecute,
+    dismissConfirm: session.dismissConfirm,
     setWatchPage: session.setWatchPage,
     openSettings: session.openSettings,
     closeSettings: session.closeSettings,

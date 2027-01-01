@@ -57,8 +57,8 @@ final class LedgerScreen {
     static final int HEADER_ICON_BUTTON_SIZE_DP = 40;
     static final int PAGE_SCROLL_BOTTOM_PADDING_DP = 92;
     private static final int MAX_INITIAL_TIMELINE_ITEMS = 120;
-    private static final int IMPORT_REQUEST = 4022;
-    private static final int EXPORT_REQUEST = 4023;
+    static final int IMPORT_REQUEST = MainActivityRequestCodes.LEDGER_IMPORT_CSV_REQUEST;
+    static final int EXPORT_REQUEST = MainActivityRequestCodes.LEDGER_EXPORT_CSV_REQUEST;
     private static final DateTimeFormatter MONTH_TEXT = DateTimeFormatter.ofPattern("uuuu 年 M 月", Locale.ROOT);
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("M月d日", Locale.ROOT);
     private static final DateTimeFormatter TIME_ONLY = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);

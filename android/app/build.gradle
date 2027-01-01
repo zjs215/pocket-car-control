@@ -68,8 +68,8 @@ android {
         applicationId 'com.otrong.carcontrol.phone'
         minSdk 28
         targetSdk 35
-        versionCode 267
-        versionName '1.1.6'
+        versionCode 275
+        versionName '1.1.11'
         buildConfigField 'String', 'THEME_CATALOG_URL', '"https://otrong.com/themes/catalog.json"'
         buildConfigField 'String', 'BRAND_CATALOG_URL', '"https://otrong.com/brands/catalog.json"'
         buildConfigField 'String', 'HUAWEI_APP_ID', '"' + huaweiAppId + '"'
@@ -113,6 +113,14 @@ android {
     buildFeatures {
         buildConfig = true
         aidl = true
+    }
+    packaging {
+        jniLibs {
+            // 安装时由系统 PackageManager 将 libpocketrear*.so 解压至 nativeLibraryDir (0755 全局可读)，
+            // 供小米智能助理 BackScreenDetailActivity 直接读取注册至系统背屏「我的应用」卡片列表。
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/libpocketrear*.so']
+        }
     }
     sourceSets {
         main.java.srcDir '../shared/src/main/java'

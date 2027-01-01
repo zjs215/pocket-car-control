@@ -615,11 +615,11 @@ final class BrandResourceCenter {
                         && ((pack.controls().actionLabels() != null
                                 && pack.controls().actionLabels().keySet().stream()
                                         .filter(type::allowsAction)
-                                        .anyMatch(QuickTiles.supportedActions()::contains))
+                                        .anyMatch(a -> a == CarAction.UNLOCK || QuickTiles.supportedActions().contains(a)))
                         || (pack.controls().labels() != null
                                 && pack.controls().labels().values().stream()
                                         .filter(type::allowsAction)
-                                        .anyMatch(QuickTiles.supportedActions()::contains))));
+                                        .anyMatch(a -> a == CarAction.UNLOCK || QuickTiles.supportedActions().contains(a)))));
         if (hasQuickTileAction && !features.contains("快捷磁贴")) {
             features.add("快捷磁贴");
         }

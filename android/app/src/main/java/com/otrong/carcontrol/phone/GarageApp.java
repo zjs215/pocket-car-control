@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import android.app.Application;
 import android.appwidget.AppWidgetManager;
 import android.content.SharedPreferences;
@@ -90,6 +92,8 @@ public final class GarageApp extends Application {
     GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
     final KeyJourneyHistory keyJourneys = new KeyJourneyHistory();
+    final MultiVehicleKeyStandbyRouter multiVehicleKeyStandby = new MultiVehicleKeyStandbyRouter();
+    private boolean standbyPausedForSession;
     private VehicleProfileStore vehicleProfiles;
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
@@ -138,8 +142,17 @@ public final class GarageApp extends Application {
     private XiaomiRearCardController xiaomiRearCard;
     private PhoneWatchSelfUpdateCoordinator watchSelfUpdate;
 
+    static boolean isPrimaryApplicationProcess(String packageName, String processName) {
+        if (packageName == null || packageName.isEmpty()) return true;
+        if (processName == null || processName.isEmpty()) return true;
+        return packageName.equals(processName);
+    }
+
     @Override public void onCreate() {
         super.onCreate();
+        if (!isPrimaryApplicationProcess(getPackageName(), Application.getProcessName())) {
+            return;
+        }
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
         crashRecovery = new CrashRecoveryStore(this);
         crashRecovery.installGlobalHandler(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT,
@@ -615,7 +628,10 @@ public final class GarageApp extends Application {
         if (isActive) {
             if (genericKey != null) genericKey.recheckMonitoring();
             if (smartAlerts != null) smartAlerts.syncManifestReceiver();
+        } else {
+            syncStandbyKeyMonitorService();
         }
+        syncRestartReceiver();
         changed();
         return saved;
     }
@@ -1005,6 +1021,8 @@ public final class GarageApp extends Application {
         long nowMs = System.currentTimeMillis();
         if (manualTrigger) {
             vehicleProfiles.recordManualVehicleSwitch(target.vehicleId(), nowMs);
+            standbyPausedForSession = false;
+            multiVehicleKeyStandby.resetRuntimeState();
         }
         BrandConfig previous = brand;
 
@@ -1138,6 +1156,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
     }
 
     boolean smartNetworkSuppression() {
@@ -1153,6 +1172,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1163,6 +1183,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1181,6 +1202,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1189,6 +1211,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1305,15 +1328,8 @@ public final class GarageApp extends Application {
         return theme;
     }
 
-    private final BlueOsCarImageTransfer.Coordinator blueOsCarTransfer =
-            new BlueOsCarImageTransfer.Coordinator();
-
     boolean isBlueOsLiteActive() {
         return link != null && link.isBlueOsLiteActive();
-    }
-
-    boolean isBlueOsCarImageSupported() {
-        return link != null && !isBlueOsLiteActive() && link.isBlueOsCarFetchSupported();
     }
 
     BandDisplay bandDisplay() { return bandDisplay; }
@@ -1359,6 +1375,26 @@ public final class GarageApp extends Application {
 
     WearDialConfig.Snapshot wearDialSnapshot() {
         return wearDialSnapshot(activeVehicleId());
+    }
+
+    WearDeviceClassifier.ScreenFormFactor wearDialBezelOverride() {
+        return wearDialConfig == null
+                ? WearDeviceClassifier.ScreenFormFactor.UNKNOWN
+                : wearDialConfig.loadBezelOverride();
+    }
+
+    boolean saveWearDialBezelOverride(WearDeviceClassifier.ScreenFormFactor override) {
+        return wearDialConfig != null && wearDialConfig.saveBezelOverride(override);
+    }
+
+    WearDeviceClassifier.ScreenFormFactor effectiveWearScreenFormFactor() {
+        WearDialStudioModel.PreviewFrame frame = WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                wearDeviceMode(),
+                connectedWearDevices(),
+                wearRememberedOrLiveScreenForm(),
+                wearFallbackDeviceModelHint(),
+                wearDialBezelOverride().wireToken);
+        return WearDeviceClassifier.ScreenFormFactor.fromWireToken(frame.wireToken());
     }
 
     private WearDialConfig.Snapshot wearDialSnapshot(String vehicleId) {
@@ -1481,7 +1517,13 @@ public final class GarageApp extends Application {
             WearDialConfig.Snapshot dial = wearDialSnapshot();
             JSONObject rawVehicle = widgets == null ? null : widgets.read().json();
             int slotBudget = WearDialConfig.maxAllowedSlots(wireBrand.id, dial.brandProfile());
-            JSONObject dialJson = dial.toDialJson(rawVehicle, slotBudget);
+            JSONObject dialJson = dial.toDialJson(
+                    rawVehicle,
+                    slotBudget,
+                    wireBrand.vehicleType(),
+                    wearDialBezelOverride(),
+                    effectiveWearScreenFormFactor(),
+                    wearRememberedOrLiveScreenForm());
             WearConfig config = new WearConfig(wearableTriggerMode, wearableHaptics, dialJson,
                     wireBrand.id, wireBrand.name, wearableThemeReply(), bandDisplay.json(),
                     activeVehicleId(), vehicleName);
@@ -1543,13 +1585,18 @@ public final class GarageApp extends Application {
         GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
         boolean validReading = card != null && widgets.hasValidReading(card.id);
         String invalidReason = card != null && !validReading ? widgets.invalidReadingReason() : "";
+        Map<CarAction, BrandAdapter.Control> resolvedControls =
+                widgets == null ? java.util.Map.of() : widgets.resolve();
+        java.util.Set<String> droppedDuplicateLockSlots =
+                (widgets == null || card == null) ? java.util.Set.of() : widgets.droppedDuplicateLockSlots(card);
         String snapshot = WearDiagnostics.formatWidgetSnapshot(
                 brand,
                 card != null,
                 validReading,
                 invalidReason,
                 isArmed(),
-                widgets == null ? java.util.Map.of() : widgets.resolve());
+                resolvedControls,
+                droppedDuplicateLockSlots);
         if (brand == BrandConfig.LYNKCO) snapshot += lynkKey.diagnostic();
         else if (genericKey.supportedForCurrentBrand()) snapshot += genericKey.diagnostic();
         GalaxyProximity key = loadedCarKey();
@@ -1876,21 +1923,52 @@ public final class GarageApp extends Application {
         return false;
     }
 
-    List<VehicleProfile> backgroundMiHomeOnlineVehicles() {
-        if (vehicleProfiles == null) return List.of();
+    record BackgroundMiHomeSnapshot(
+            List<VehicleProfile> online,
+            List<VehicleProfile> voiceOnUnarmed,
+            List<VehicleProfile> voiceOffEligible) {
+        static final BackgroundMiHomeSnapshot EMPTY =
+                new BackgroundMiHomeSnapshot(List.of(), List.of(), List.of());
+    }
+
+    BackgroundMiHomeSnapshot backgroundMiHomeFleetSnapshot() {
+        if (vehicleProfiles == null) return BackgroundMiHomeSnapshot.EMPTY;
         var fleet = currentFleet();
-        if (fleet.vehicles.size() < 2) return List.of();
+        if (fleet.vehicles.size() < 2) return BackgroundMiHomeSnapshot.EMPTY;
         String activeId = fleet.activeId();
-        List<VehicleProfile> out = new ArrayList<>();
+        List<VehicleProfile> online = new ArrayList<>();
+        List<VehicleProfile> voiceOnUnarmed = new ArrayList<>();
+        List<VehicleProfile> voiceOffEligible = new ArrayList<>();
         for (VehicleProfile v : fleet.vehicles) {
             if (v.vehicleId().equals(activeId)) continue;
-            if (!v.hasBoundWidget() || !v.armed()) continue;
             BrandConfig vBrand = findBrandConfigById(v.brandId());
-            if (vehicleProfiles.isVehicleVoiceEnabled(v.vehicleId(), vBrand, ModuleRegistry.Voice.MI_HOME)) {
-                out.add(v);
+            if (vBrand == null || vBrand.readOnly() || !MiHomeVoice.supported(vBrand.namespace)) {
+                continue;
+            }
+            boolean voiceOn = vehicleProfiles.isVehicleVoiceEnabled(
+                    v.vehicleId(), vBrand, ModuleRegistry.Voice.MI_HOME);
+            if (voiceOn) {
+                boolean officialOk = !vBrand.external()
+                        || (vBrand.pack != null && vBrand.pack.matchesInstalled(getPackageManager()));
+                boolean armedReady = v.hasBoundWidget()
+                        && v.canRestoreArmedState(vBrand, v.appWidgetId(), "", officialOk);
+                if (armedReady) {
+                    online.add(v);
+                } else {
+                    voiceOnUnarmed.add(v);
+                }
+            } else {
+                voiceOffEligible.add(v);
             }
         }
-        return List.copyOf(out);
+        return new BackgroundMiHomeSnapshot(
+                List.copyOf(online),
+                List.copyOf(voiceOnUnarmed),
+                List.copyOf(voiceOffEligible));
+    }
+
+    List<VehicleProfile> backgroundMiHomeOnlineVehicles() {
+        return backgroundMiHomeFleetSnapshot().online();
     }
 
     static boolean shouldNeedNotificationListener(boolean voiceEnabled, boolean oppoEnabled,
@@ -2416,7 +2494,6 @@ public final class GarageApp extends Application {
             if (widgets != null) widgets.cancelRefresh("穿戴通信已停止");
             actions.finishControlObservation();
             if (watchSelfUpdate != null) watchSelfUpdate.stop();
-            blueOsCarTransfer.resetActiveTicket();
             link.stop();
         }
         syncNotificationListener();
@@ -2438,7 +2515,9 @@ public final class GarageApp extends Application {
     private void syncRestartReceiver() {
         KeyMonitorRestartReceiver.syncEnabled(this,
                 KeyMonitorRestartReceiver.shouldEnable(
-                        wearServiceEnabled(), wantsAnyKeyMonitoring(), needsNotificationListener()));
+                        wearServiceEnabled(),
+                        wantsAnyKeyMonitoring() || hasAnyStandbyKeyCandidate(),
+                        needsNotificationListener()));
     }
 
     void updateWidgetListening() {
@@ -2462,6 +2541,7 @@ public final class GarageApp extends Application {
     void galaxyProximityChanged() {
         syncNotificationListener();
         updateWidgetListening();
+        syncStandbyKeyMonitorService();
         changed();
     }
 
@@ -2535,21 +2615,210 @@ public final class GarageApp extends Application {
     }
 
     void tryResumeKeyMonitoring() {
-        if (widgets == null || needsBrandSelection()) return;
+        if (widgets == null || needsBrandSelection()) {
+            syncStandbyKeyMonitorService();
+            return;
+        }
         if (widgets.primary() == null && armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 && matchesControlAuthorization(armedCardId)
                 && widgets.hasPersistedCard(armedCardId)) {
             widgets.restore();
         }
-        if (!isArmed()) return;
-        if (brand == BrandConfig.LYNKCO) {
-            lynkKey.resumeMonitoring();
-        } else if (hasCarKey()) {
-            GalaxyProximity key = openCarKey();
-            if (key != null) key.resumeMonitoring();
-        } else if (genericKey.supportedForCurrentBrand()) {
-            genericKey.resumeMonitoring();
+        if (isArmed()) {
+            if (brand == BrandConfig.LYNKCO) {
+                lynkKey.resumeMonitoring();
+            } else if (hasCarKey()) {
+                GalaxyProximity key = openCarKey();
+                if (key != null) key.resumeMonitoring();
+            } else if (genericKey.supportedForCurrentBrand()) {
+                genericKey.resumeMonitoring();
+            }
         }
+        syncStandbyKeyMonitorService();
+    }
+
+    boolean isActiveVehicleKeyServiceRunning() {
+        return (carKey != null && carKey.running())
+                || (lynkKey != null && lynkKey.run() != null)
+                || (genericKey != null && genericKey.run() != null);
+    }
+
+    List<MultiVehicleKeyStandbyRouter.StandbyCandidate> resolveStandbyKeyCandidates() {
+        if (vehicleProfiles == null || prefs == null) return List.of();
+        boolean shizukuOn = actions != null && actions.jump != null && actions.jump.enabled();
+        boolean activeFollowerMatched = evaluateActiveAntiCrossover().verdict()
+                == VehicleIdentityAnchor.VerdictKind.ALLOW;
+        return MultiVehicleKeyStandbyRouter.resolveStandbyCandidates(
+                prefs, vehicleProfiles, this::findBrandConfigById, shizukuOn, activeFollowerMatched);
+    }
+
+    boolean hasAnyStandbyKeyCandidate() {
+        return !resolveStandbyKeyCandidates().isEmpty();
+    }
+
+    boolean shouldRunStandbyKeyMonitorService() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || standbyPausedForSession
+                || isActiveVehicleKeyServiceRunning()
+                || GalaxyKeyScan.missingPermissions(this).length != 0) {
+            return false;
+        }
+        if (vehicleProfiles != null && vehicleProfiles.isPrimaryVehicleLocked()) {
+            return false;
+        }
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        return !MultiVehicleKeyStandbyRouter.buildMergedFilterSpecs(
+                candidates, MultiVehicleKeyStandbyRouter.MAX_TOTAL_STANDBY_FILTERS).isEmpty();
+    }
+
+    void syncStandbyKeyMonitorService() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        syncRestartReceiver();
+        if (!shouldRunStandbyKeyMonitorService()) {
+            if (StandbyKeyMonitorService.isRunning()) {
+                try {
+                    stopService(new android.content.Intent(this, StandbyKeyMonitorService.class));
+                } catch (RuntimeException ignored) {
+                }
+            }
+            return;
+        }
+        try {
+            startForegroundService(new android.content.Intent(this, StandbyKeyMonitorService.class)
+                    .setAction(StandbyKeyMonitorService.ACTION_REFRESH));
+        } catch (RuntimeException restricted) {
+            // Will auto-resume on next foreground visibility, boot, or Bluetooth state recovery.
+        }
+    }
+
+    private void notifyStandbyServiceRefresh() {
+        if (StandbyKeyMonitorService.isRunning()) {
+            syncStandbyKeyMonitorService();
+        }
+    }
+
+    void pauseStandbyMonitoringForSession() {
+        standbyPausedForSession = true;
+        multiVehicleKeyStandby.resetRuntimeState();
+        appendEvent("后台多车无感待命已暂停", "切换座驾或重新开启无感钥匙监测后自动恢复", false);
+        changed();
+    }
+
+    void clearStandbySessionPause() {
+        standbyPausedForSession = false;
+    }
+
+    List<GenericKeyBroadcastParser.FilterSpec> auxiliaryStandbyFilterSpecsForActiveScan() {
+        if (vehicleProfiles != null && vehicleProfiles.isPrimaryVehicleLocked()) {
+            return List.of();
+        }
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        if (candidates.isEmpty()) return List.of();
+        return MultiVehicleKeyStandbyRouter.buildMergedFilterSpecs(candidates, 4);
+    }
+
+    List<android.bluetooth.le.ScanFilter> auxiliaryStandbyScanFilters() {
+        return MultiVehicleKeyStandbyRouter.toAndroidScanFilters(auxiliaryStandbyFilterSpecsForActiveScan());
+    }
+
+    MultiVehicleKeyStandbyRouter.ActiveKeyBusyState currentActiveKeyBusyState() {
+        if (carKey != null && carKey.running()) {
+            MultiVehicleKeyStandbyRouter.ActiveKeyBusyState s = carKey.activeBusyState();
+            if (s != null) return s;
+        }
+        if (lynkKey != null && lynkKey.run() != null) {
+            MultiVehicleKeyStandbyRouter.ActiveKeyBusyState s = lynkKey.activeBusyState();
+            if (s != null) return s;
+        }
+        if (genericKey != null && genericKey.run() != null) {
+            MultiVehicleKeyStandbyRouter.ActiveKeyBusyState s = genericKey.activeBusyState();
+            if (s != null) return s;
+        }
+        boolean ctrlBusy = actions != null && actions.controlPause() != ActionRouter.ControlPause.NONE;
+        return new MultiVehicleKeyStandbyRouter.ActiveKeyBusyState(
+                false, false, ctrlBusy, false, -127, MultiVehicleKeyStandbyRouter.DEFAULT_UNLOCK_DBM);
+    }
+
+    MultiVehicleKeyStandbyRouter.SeedHandoff consumeStandbyKeySeed(String vehicleId, long nowElapsedMs) {
+        return multiVehicleKeyStandby.consumeSeedForVehicle(vehicleId, nowElapsedMs);
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    void onBluetoothAclConnectedForKeyStandby(android.bluetooth.BluetoothDevice device) {
+        if (device == null) return;
+        String address;
+        try {
+            address = GenericKeyProfile.normalizeMac(device.getAddress());
+        } catch (SecurityException denied) {
+            return;
+        }
+        if (address.isEmpty()) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> handleCarAudioStandbyConnectedOnMain(address));
+            return;
+        }
+        handleCarAudioStandbyConnectedOnMain(address);
+    }
+
+    private void handleCarAudioStandbyConnectedOnMain(String normalizedAddress) {
+        if (vehicleProfiles == null) return;
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        if (candidates.isEmpty()) return;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        MultiVehicleKeyStandbyRouter.RouteDecision decision =
+                multiVehicleKeyStandby.evaluateCarAudioConnected(
+                        normalizedAddress,
+                        candidates,
+                        currentActiveKeyBusyState(),
+                        (candId, audio) -> vehicleProfiles.canAutoSwitchActiveVehicle(candId, nowWall, audio),
+                        nowElapsed);
+        if (!decision.shouldSwitch()) return;
+        String targetId = decision.target().vehicleId();
+        standbyPausedForSession = false;
+        multiVehicleKeyStandby.markAutoSwitchCompleted(targetId, null, nowElapsed);
+        if (tryAutoSwitchToVehicle(targetId, true)) {
+            appendEvent("多车无感自动归位", decision.detail(), false);
+            changed();
+        }
+    }
+
+    boolean onAuxiliaryKeyScanResult(android.bluetooth.le.ScanResult result) {
+        if (result == null || vehicleProfiles == null) return false;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> onAuxiliaryKeyScanResult(result));
+            return false;
+        }
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        if (candidates.isEmpty()) return false;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        MultiVehicleKeyStandbyRouter.ObservedAdFrame frame =
+                multiVehicleKeyStandby.parseScanResult(result, nowElapsed);
+        if (frame == null) return false;
+        Set<String> fleetAudio = MultiVehicleKeyStandbyRouter.collectAllFleetCarAudioAddresses(
+                prefs, vehicleProfiles, this::findBrandConfigById);
+        MultiVehicleKeyStandbyRouter.RouteDecision decision =
+                multiVehicleKeyStandby.evaluateBleFrame(
+                        frame,
+                        candidates,
+                        fleetAudio,
+                        currentActiveKeyBusyState(),
+                        (candId, audio) -> vehicleProfiles.canAutoSwitchActiveVehicle(candId, nowWall, audio),
+                        nowElapsed);
+        if (decision.prewarmShizuku() && actions != null && actions.jump != null) {
+            actions.jump.prewarmForProximityApproach();
+        }
+        if (!decision.shouldSwitch()) return false;
+        String targetId = decision.target().vehicleId();
+        multiVehicleKeyStandby.markAutoSwitchCompleted(targetId, decision.seedHandoff(), nowElapsed);
+        if (tryAutoSwitchToVehicle(targetId, false)) {
+            appendEvent("多车无感自动归位", decision.detail(), false);
+            changed();
+            return true;
+        }
+        multiVehicleKeyStandby.consumeSeedForVehicle(targetId, nowElapsed);
+        return false;
     }
 
     private void restoreControlAuthorization() {
@@ -2752,6 +3021,8 @@ public final class GarageApp extends Application {
         }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();
+        if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.READY) lynkKey.recheckMonitoring();
+        if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.READY) genericKey.recheckMonitoring();
         evaluateOfficialAppUpgradeHealth();
         actions.onWidgetChange(id);
         tryDrainPendingCrossVehicleVoice(false);
@@ -2869,12 +3140,10 @@ public final class GarageApp extends Application {
             if (widgets == null) return;
             link.confirm(session);
             if (!"car_image".equals(request.type())
-                    && !BandMessage.CAR_FETCH_FEATURE.equals(request.type())
                     && !"control_icon".equals(request.type())
                     && !BandMessage.THEME_ASSET_FEATURE.equals(request.type())) {
                 String reqDetail = "hello".equals(request.type())
-                        ? ("ver=" + request.bandApp() + " lite=" + request.lite()
-                                + (request.carFetch() ? " carFetch=true" : ""))
+                        ? ("ver=" + request.bandApp() + " lite=" + request.lite())
                         : (request.action() != null ? ("action=" + request.action().id)
                                 : (!request.vehicleId().isEmpty() ? "vehicleSwitch" : ""));
                 diagnosticProbes.wearWireRing().recordInbound(
@@ -2890,9 +3159,8 @@ public final class GarageApp extends Application {
                             request.bandApp(),
                             request.lite(),
                             request.screenForm(),
-                            request.carFetch(),
                             helloNowMs);
-                    link.sessions().recordHello(session, request.bandApp(), request.lite(), request.carFetch(), helloNowMs);
+                    link.sessions().recordHello(session, request.bandApp(), request.lite(), helloNowMs);
                     link.sessions().recordScreenForm(session, request.screenForm());
                     link.refreshAutoResolution(false);
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
@@ -2961,7 +3229,6 @@ public final class GarageApp extends Application {
                 }
                 case "cancel" -> handleWearCancelRequest(session, request);
                 case "car_image" -> sendCarImageChunk(session, request);
-                case BandMessage.CAR_FETCH_FEATURE -> handleBlueOsCarFetchRequest(session, request);
                 case "control_icon" -> sendControlIconChunk(session, request);
                 case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
                 case BandMessage.OPEN_PHONE_FEATURE -> handleWearOpenPhoneRequest(session, request);
@@ -3098,7 +3365,6 @@ public final class GarageApp extends Application {
         ModuleRegistry.Wear transport = session.transport();
         boolean blueOs = transport == ModuleRegistry.Wear.BLUEOS_BLE;
         boolean lite = blueOs && link.sessions().isLiteSession(session);
-        boolean blueOsCarFetch = blueOs && !lite && link.sessions().isBlueOsCarFetchSession(session);
         boolean compact = blueOs && !link.isBlueOsDynamicMtuActive();
         JSONObject hello = BandMessage.helloReply(id, BuildConfig.VERSION_NAME)
                 .put("brand", brand.id).put("brandName", brand.name);
@@ -3108,22 +3374,24 @@ public final class GarageApp extends Application {
                     .put("haptics", wearableHaptics)
                     .put("trigger", wearableTriggerMode)
                     .put("theme", lite ? null : wearableThemeReply())
-                    .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile())));
+                    .put("dial", dial.toDialJson(
+                            null,
+                            WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile()),
+                            brand.vehicleType(),
+                            wearDialBezelOverride(),
+                            effectiveWearScreenFormFactor(),
+                            wearRememberedOrLiveScreenForm()));
         }
         String vehicleId = activeVehicleId();
         if (!vehicleId.isEmpty()) hello.put("vehicleId", vehicleId);
 
         if (compact) {
-            WearWireState.applyBlueOsHelloFields(hello, null, null, lite, blueOsCarFetch);
+            applyBlueOsHelloFields(hello, null, null, lite);
             return compactBlueOsHelloReplyFor20B(hello);
         }
         if (blueOs || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
-            return WearWireState.applyBlueOsHelloFields(
-                    hello,
-                    WearConfig.sanitizeBlueOsTheme(hello.optJSONObject("theme")),
-                    bandDisplay.json(),
-                    lite,
-                    blueOsCarFetch);
+            return applyBlueOsHelloFields(hello, WearConfig.sanitizeBlueOsTheme(hello.optJSONObject("theme")),
+                    bandDisplay.json(), lite);
         }
         if (transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) {
             return applyHuaweiHelloFields(hello, hello.optJSONObject("theme"), bandDisplay.json());
@@ -3169,68 +3437,6 @@ public final class GarageApp extends Application {
     static boolean shouldLogCarImageSyncStart(String previousKey, long previousAtMs, String nextKey, long nowMs) {
         return nextKey != null && !nextKey.isEmpty()
                 && (!nextKey.equals(previousKey) || nowMs - previousAtMs >= CAR_IMAGE_LOG_DEDUP_MS);
-    }
-
-    private void handleBlueOsCarFetchRequest(WearTransport.Session session, BandMessage request) {
-        if (session.transport() != ModuleRegistry.Wear.BLUEOS_BLE
-                || !link.sessions().isBlueOsCarFetchSession(session)) {
-            return;
-        }
-        // Absolute Car-Control Priority: never enqueue car_fetch_reply or run transfer prep while control is active.
-        if (actions.wearControlPause() != ActionRouter.ControlPause.NONE) {
-            return;
-        }
-        WearDialConfig.Snapshot dialSnap = wearDialSnapshot();
-        WearDialConfig.CarMode carMode = dialSnap.brandProfile().carMode();
-        String requestedHash = request.imageHash();
-        if (carMode.disablesCarImage()) {
-            sendBlueOsCarFetchError(session, request.id(), requestedHash, "disabled");
-            return;
-        }
-        String vehId = activeVehicleId();
-        CarImage.Packaged override = customCarImages == null
-                ? null : customCarImages.packagedByHashForVehicle(vehId, brand.id, carMode, requestedHash);
-        CarImage.Packaged image = override != null ? override : widgets.carImage(requestedHash);
-        byte[] pngBytes = BlueOsCarImageTransfer.extractPngBytes(image);
-        if (image == null || pngBytes == null) {
-            sendBlueOsCarFetchError(session, request.id(), requestedHash, "not_found");
-            return;
-        }
-        boolean isCustom = override != null;
-        String brandIdSnap = brand.id;
-        blueOsCarTransfer.prepareAsync(image.hash(), pngBytes, ticket -> main.post(() -> {
-            if (link == null || !link.isCurrent(session)) return;
-            // Re-verify control idle right before touching BLE attQueue.
-            if (actions.wearControlPause() != ActionRouter.ControlPause.NONE) return;
-            if (ticket == null || ticket.urls().isEmpty()) {
-                sendBlueOsCarFetchError(session, request.id(), requestedHash, "relay_unavailable");
-                return;
-            }
-            long now = System.currentTimeMillis();
-            String logKey = "BLUEOS_PROXY:" + brandIdSnap + ":" + ticket.hash();
-            if (shouldLogCarImageSyncStart(lastLoggedCarImageKey, lastLoggedCarImageAtMs, logKey, now)) {
-                lastLoggedCarImageKey = logKey;
-                lastLoggedCarImageAtMs = now;
-                String kind = isCustom ? "自定义相册车图" : "官方卡片车图";
-                String routeLabel = ticket.urls().size() >= 2 ? "局域网直连 + 加密中转双通道"
-                        : (ticket.urls().get(0).startsWith("http://") ? "局域网直连通道" : "端到端加密中转通道");
-                appendEvent("同步蓝河手表车图", "已为蓝河手表就绪" + kind + "（" + routeLabel + "，表端一次性落盘缓存）", false);
-            }
-            String text = BandMessage.encodeReply(
-                    request.id(),
-                    () -> BandMessage.carFetchReply(request.id(), ticket.hash(), ticket.urls(), ticket.keyB64Url(), ""),
-                    error -> Log.e(TAG, "event=car_fetch_reply_failed id=" + request.id(), error)).text();
-            link.send(session, text, reason -> Log.i(TAG, "event=car_fetch_send_failed id=" + request.id() + " reason=" + reason));
-        }));
-    }
-
-    private void sendBlueOsCarFetchError(WearTransport.Session session, String id, String hash, String errorCode) {
-        if (actions.wearControlPause() != ActionRouter.ControlPause.NONE) return;
-        String text = BandMessage.encodeReply(
-                id,
-                () -> BandMessage.carFetchReply(id, hash, java.util.Collections.emptyList(), "", errorCode),
-                error -> Log.e(TAG, "event=car_fetch_err_failed id=" + id, error)).text();
-        link.send(session, text, reason -> Log.i(TAG, "event=car_fetch_err_send_failed id=" + id));
     }
 
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
@@ -3307,8 +3513,7 @@ public final class GarageApp extends Application {
             boolean huawei = transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
             if ((blueOs || huawei) && isBlueOsCompactConfirmReply(base)) return base;
             boolean lite = (blueOs || transport == ModuleRegistry.Wear.VELA) && link.sessions().isLiteSession(session);
-            boolean blueOsCarFetch = blueOs && !lite && link.sessions().isBlueOsCarFetchSession(session);
-            JSONObject response = wireState(base, themeDay, transport, lite, blueOsCarFetch);
+            JSONObject response = wireState(base, themeDay, transport, lite);
             if (transport == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
             } else if (huawei) {
@@ -3316,7 +3521,7 @@ public final class GarageApp extends Application {
             } else if (blueOs || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                 JSONObject stateTheme = WearConfig.sanitizeBlueOsTheme(response.optJSONObject("theme"));
                 if (blueOs) stateTheme = link.sessions().filterUnchangedBlueOsStateTheme(session, stateTheme);
-                WearWireState.applyBlueOsStateFields(response, stateTheme, bandDisplay.json(), blueOsCarFetch);
+                applyBlueOsStateFields(response, stateTheme, bandDisplay.json());
             }
             return response;
         };
@@ -3348,15 +3553,14 @@ public final class GarageApp extends Application {
     }
 
     JSONObject wireState(JSONObject response, Boolean themeDay) throws JSONException {
-        return wireState(response, themeDay, ModuleRegistry.Wear.SPP, false, false);
+        return wireState(response, themeDay, ModuleRegistry.Wear.SPP, false);
     }
 
     private JSONObject wireState(JSONObject response, Boolean themeDay, ModuleRegistry.Wear transport,
-                                 boolean lite, boolean blueOsCarFetch) throws JSONException {
-        boolean includeChunkedRasterAssets = transport == ModuleRegistry.Wear.SPP
+                                 boolean lite) throws JSONException {
+        boolean includeRasterAssets = transport == ModuleRegistry.Wear.SPP
                 || transport == ModuleRegistry.Wear.VELA
                 || transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
-        boolean includeRasterAssets = includeChunkedRasterAssets || blueOsCarFetch;
         boolean velaLiteSession = transport == ModuleRegistry.Wear.VELA && lite;
         var fleet = currentFleet();
         BrandConfig wireBrand = effectiveWireBrand(fleet.active);
@@ -3410,7 +3614,7 @@ public final class GarageApp extends Application {
         CarImage.Packaged overrideCarImage = !includeRasterAssets || customCarImages == null || dialSnapshot == null ? null
                 : customCarImages.packagedForVehicleMode(activeVehId, wireBrand.id,
                         dialSnapshot.brandProfile().carMode(), velaLiteSession);
-        boolean wantsHeadlightCrop = includeChunkedRasterAssets
+        boolean wantsHeadlightCrop = includeRasterAssets
                 && dialSnapshot != null
                 && dialSnapshot.brandProfile().hasHeadlightCropEnabled()
                 && !dialSnapshot.brandProfile().carMode().disablesCarImage();
@@ -3428,7 +3632,8 @@ public final class GarageApp extends Application {
             response.put("mapped", new JSONArray())
                     .put("controlNotice", "当前品牌仅支持读取车况");
             return WearDialConfig.applyToWireReply(
-                    brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                    brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                    wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
         }
         ActionRouter.ControlPause pause = actions.wearControlPause();
         String status = response.optString("status");
@@ -3436,13 +3641,16 @@ public final class GarageApp extends Application {
             JSONObject saved = widgets.cachedWearReading("cached".equals(status));
             if (saved != null) {
                 return WearDialConfig.applyToWireReply(
-                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                        wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
             }
             if (widgets.wearRefreshTimedOut() && widgets.read().updatedAt() == 0) {
                 response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
                         .put("mapped", new JSONArray()).put("vehicleCached", true)
                         .put("controlNotice", "请在手机刷新官方卡片");
-                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                return WearDialConfig.applyToWireReply(
+                        brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                        wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
             }
         }
         String initialNotice = actions.liveControlNotice(pause, true);
@@ -3454,7 +3662,7 @@ public final class GarageApp extends Application {
             }
         }
         boolean dialDisablesCar = dialSnapshot != null && dialSnapshot.brandProfile().carMode().disablesCarImage();
-        Map<String, CarImage.Packaged> icons = includeChunkedRasterAssets
+        Map<String, CarImage.Packaged> icons = includeRasterAssets
                 ? widgets.controlIcons(controls, themeDay)
                 : Map.of();
         CarImage.Packaged wearCarImage = (includeRasterAssets && !dialDisablesCar
@@ -3497,7 +3705,8 @@ public final class GarageApp extends Application {
             appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
         }
         return WearDialConfig.applyToWireReply(
-                brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
     }
 
     JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {

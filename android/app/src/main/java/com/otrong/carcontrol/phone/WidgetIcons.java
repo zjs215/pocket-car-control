@@ -263,7 +263,7 @@ final class WidgetIcons {
                 catalogs.put(resources, catalog);
             }
             Match exact = uniqueMatch(bitmapDrawable.getBitmap(), catalog);
-            if (exact != null) return exact;
+            if (exact != null) return exact.action() != null ? exact : null;
         }
         if (allowsRenderedFallback(config)) {
             boolean allowRasterAlpha = config.hasCollectionSlots()
@@ -574,9 +574,13 @@ final class WidgetIcons {
             new Match(CarAction.TRUNK, "", ControlDirection.CLOSE);
     private static final double BYD_SUPPLEMENTAL_BACK_DOOR_MAX_L1 = 3.2;
     private static final double BYD_SUPPLEMENTAL_BACK_DOOR_MIN_GAP = 2.0;
-    private static final String BYD_BACK_DOOR_WHITE_DIGEST16 =
+    static final String BYD_BACK_DOOR_DAY_DIGEST16 =
+            "0000000000001c001f8001e0003800080008018c03cc1e781e7003c000000000:00300e0109150600";
+    static final String BYD_OPEN_BACKDOOR_DAY_DIGEST16 =
+            "0000000000381ce01f8001e0003800080008018c03cc1e781e7003c000000000:00230e0109150600";
+    static final String BYD_BACK_DOOR_WHITE_DIGEST16 =
             "0000000000001c001f0001e0003800080008018c03cc1e781e7003c000000000:00300e010d150700";
-    private static final String BYD_OPEN_BACKDOOR_WHITE_DIGEST16 =
+    static final String BYD_OPEN_BACKDOOR_WHITE_DIGEST16 =
             "0000000000001c001f0001e0003800080008018c03cc1e781e7003c000000000:00230e010d150700";
 
     private static Match matchRenderedBydSupplementalBackDoorDigest16(Drawable drawable) {
@@ -592,20 +596,28 @@ final class WidgetIcons {
 
     static Match matchBydSupplementalBackDoorDigest16(String digest16) {
         if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return null;
-        if (BYD_BACK_DOOR_WHITE_DIGEST16.equals(digest16)) {
+        if (BYD_BACK_DOOR_WHITE_DIGEST16.equals(digest16) || BYD_BACK_DOOR_DAY_DIGEST16.equals(digest16)) {
             return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
         }
         String alphaHex = digest16.substring(0, 64);
         String dhashHex = digest16.substring(65);
-        int closeAlpha = hexHammingDistance(alphaHex, BYD_BACK_DOOR_WHITE_DIGEST16.substring(0, 64));
-        int closeDhash = hexHammingDistance(dhashHex, BYD_BACK_DOOR_WHITE_DIGEST16.substring(65));
-        int openDhash = hexHammingDistance(dhashHex, BYD_OPEN_BACKDOOR_WHITE_DIGEST16.substring(65));
-        if (closeAlpha >= 0 && closeAlpha <= 4
-                && closeDhash >= 0 && closeDhash <= 1
-                && openDhash - closeDhash >= 2) {
+        if (matchesBydBackDoorDigestPair(alphaHex, dhashHex, BYD_BACK_DOOR_WHITE_DIGEST16, BYD_OPEN_BACKDOOR_WHITE_DIGEST16)
+                || matchesBydBackDoorDigestPair(alphaHex, dhashHex, BYD_BACK_DOOR_DAY_DIGEST16, BYD_OPEN_BACKDOOR_DAY_DIGEST16)) {
             return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
         }
         return null;
+    }
+
+    private static boolean matchesBydBackDoorDigestPair(
+            String alphaHex, String dhashHex, String closeRef, String openRef) {
+        int closeAlpha = hexHammingDistance(alphaHex, closeRef.substring(0, 64));
+        int openAlpha = hexHammingDistance(alphaHex, openRef.substring(0, 64));
+        int closeDhash = hexHammingDistance(dhashHex, closeRef.substring(65));
+        int openDhash = hexHammingDistance(dhashHex, openRef.substring(65));
+        return closeAlpha >= 0 && closeAlpha <= 4
+                && (openAlpha < 0 || closeAlpha <= openAlpha)
+                && closeDhash >= 0 && closeDhash <= 1
+                && openDhash - closeDhash >= 2;
     }
 
     @SuppressLint("DiscouragedApi")
@@ -659,11 +671,15 @@ final class WidgetIcons {
             return null;
         }
         double bestBackDoor = Double.POSITIVE_INFINITY;
+        int[] bestBackRef = null;
         for (int[] ref : backDoorRefs) {
             double avg = premultipliedL1Average(sample, ref);
-            if (avg < bestBackDoor) bestBackDoor = avg;
+            if (avg < bestBackDoor) {
+                bestBackDoor = avg;
+                bestBackRef = ref;
+            }
         }
-        if (bestBackDoor > BYD_SUPPLEMENTAL_BACK_DOOR_MAX_L1) {
+        if (bestBackRef == null || bestBackDoor > BYD_SUPPLEMENTAL_BACK_DOOR_MAX_L1) {
             return null;
         }
         if (excludeRefs != null && !excludeRefs.isEmpty()) {
@@ -673,7 +689,14 @@ final class WidgetIcons {
                 if (avg < bestExclude) bestExclude = avg;
             }
             if (bestExclude - bestBackDoor < BYD_SUPPLEMENTAL_BACK_DOOR_MIN_GAP) {
-                return null;
+                for (int[] ex : excludeRefs) {
+                    double avg = premultipliedL1Average(sample, ex);
+                    if (avg - bestBackDoor >= BYD_SUPPLEMENTAL_BACK_DOOR_MIN_GAP) continue;
+                    if (!localizedPremultipliedStrokeSeparated(sample, bestBackRef, ex)
+                            && !localizedStrokeSeparated(sample, bestBackRef, ex)) {
+                        return null;
+                    }
+                }
             }
         }
         return BYD_SUPPLEMENTAL_BACK_DOOR_CLOSE_MATCH;
@@ -1322,6 +1345,11 @@ final class WidgetIcons {
                 }
             }
         }
+        for (String dis : brandDisabledCandidates(config.id)) {
+            if (!config.controls.icons().containsKey(dis) && seenDisabled.add(dis)) {
+                addRenderedControlIcon(icons, resources, dis, DISABLED, width, height);
+            }
+        }
         return icons;
     }
 
@@ -1361,6 +1389,29 @@ final class WidgetIcons {
             candidates.add("remote_start_on");
         }
         return candidates;
+    }
+
+    static List<String> brandDisabledCandidates(String brandId) {
+        if ("GWM".equals(brandId)) {
+            return List.of(
+                    "engine",
+                    "engine_hight_light",
+                    "engine_high_light",
+                    "front_hood_unlock",
+                    "front_hood_unlock_open",
+                    "front_door",
+                    "front_door_hight_light",
+                    "front_door_high_light",
+                    "skylight",
+                    "skylight_high_light",
+                    "skylight_hight_light",
+                    "skylight_open",
+                    "skylight_open_high_light",
+                    "skylight_open_hight_light",
+                    "window_status_not_learn",
+                    "function_config");
+        }
+        return List.of();
     }
 
     @SuppressLint("DiscouragedApi")
@@ -1796,6 +1847,11 @@ final class WidgetIcons {
         if (config.controls != null) {
             for (var entry : config.controls.icons().entrySet()) {
                 add(icons, resources, entry.getValue(), entry.getKey());
+            }
+            for (String dis : brandDisabledCandidates(config.id)) {
+                if (!config.controls.icons().containsKey(dis)) {
+                    add(icons, resources, DISABLED, dis);
+                }
             }
             return icons;
         }

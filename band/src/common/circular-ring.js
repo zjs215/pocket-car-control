@@ -14,7 +14,7 @@ export function isChargingMotionText(motion) {
   const value = typeof motion === 'string' ? motion.trim() : ''
   if (!value) return false
   const cleaned = value.replace(/未充电|未插枪|已充满|充电完成|充电结束|补能完成/g, '')
-  return /正在充电|充电中|^充电$|充电剩余|(?:预计|剩余|还需|约|\d).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪/.test(cleaned)
+  return /正在充电|充电中|^充电$|充电\s*·|充电剩余|(?:预计|剩余|还需|约|\d).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪/.test(cleaned)
 }
 
 export function createDisabledOuterRingSpec() {

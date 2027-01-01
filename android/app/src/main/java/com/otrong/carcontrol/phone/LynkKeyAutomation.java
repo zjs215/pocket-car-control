@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /** Owns the reviewed vehicle and the explicitly started monitoring session. */
 final class LynkKeyAutomation {
@@ -75,6 +76,7 @@ final class LynkKeyAutomation {
     private GalaxyProximity.Signal signal;
     private GalaxyProximity.ScanState scanState = GalaxyProximity.ScanState.STOPPED;
     private Runnable monitorObserver;
+    private Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> busyStateSupplier;
     private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
     private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
 
@@ -111,6 +113,26 @@ final class LynkKeyAutomation {
     GalaxyProximity.Signal signal() { return signal; }
     GalaxyProximity.ScanState scanState() { return scanState; }
     void setMonitorObserver(Runnable observer) { monitorObserver = observer; }
+
+    void setBusyStateSupplier(Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> supplier) {
+        this.busyStateSupplier = supplier;
+    }
+
+    MultiVehicleKeyStandbyRouter.ActiveKeyBusyState activeBusyState() {
+        Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> s = busyStateSupplier;
+        if (run == null || s == null) return null;
+        return s.get();
+    }
+
+    List<GenericKeyBroadcastParser.FilterSpec> auxiliaryStandbyFilterSpecs() {
+        return app == null ? List.of() : app.auxiliaryStandbyFilterSpecsForActiveScan();
+    }
+
+    void forwardAuxiliaryAdvertisement(android.bluetooth.le.ScanResult result) {
+        if (app != null && result != null) {
+            app.onAuxiliaryKeyScanResult(result);
+        }
+    }
     void recheckMonitoring() {
         if (run != null && monitorObserver != null) monitorObserver.run();
         app.changed();
@@ -457,6 +479,14 @@ final class LynkKeyAutomation {
             if (CardState.NEEDS_REVIEW.hint.equals(status)) status = "";
             return CardState.READY;
         }
+        if (match != GalaxyWidgets.KeySignatureMatch.MIGRATABLE
+                && GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                        savedSig,
+                        liveSig,
+                        GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app),
+                        app.widgets.hasRecognizedKeyLockControl())) {
+            match = GalaxyWidgets.KeySignatureMatch.MIGRATABLE;
+        }
         if (match == GalaxyWidgets.KeySignatureMatch.MIGRATABLE) {
             if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
                 return CardState.LOADING;
@@ -469,7 +499,12 @@ final class LynkKeyAutomation {
             }
             return CardState.READY;
         }
-        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
+        if (GalaxyWidgets.hasDistinctVehicleImageSignatureTokens(savedSig, liveSig)
+                && GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app)
+                && app.widgets.isAnyControlOrPrimaryCardLoading()) {
+            return CardState.LOADING;
+        }
+        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isAnyControlOrPrimaryCardLoading()) {
             return CardState.LOADING;
         }
         return CardState.NEEDS_REVIEW;
@@ -697,6 +732,7 @@ final class LynkKeyAutomation {
     }
 
     private String beginRun(boolean clearIntentOnError) {
+        if (clearIntentOnError && app != null) app.clearStandbySessionPause();
         boolean replacing = run != null;
         link.clear();
         scanState = GalaxyProximity.ScanState.STARTING;
@@ -710,6 +746,7 @@ final class LynkKeyAutomation {
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
         try {
             app.startForegroundService(new Intent(app, LynkKeyService.class).putExtra(RUN_ID, selected.id()));
+            app.syncStandbyKeyMonitorService();
             app.updateWidgetListening();
             app.changed();
             return "";

@@ -35,11 +35,39 @@ import java.util.function.Consumer;
  */
 final class RuntimeLogSectionController {
     private static final int LOG_VIEW_HEIGHT_DP = 220;
+    static final String LOG_JUMP_CTA = "前往设置 ›";
 
     static final int LOG_TOUCH_UNDECIDED = 0;
     static final int LOG_TOUCH_VERTICAL_INNER = 1;
     static final int LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF = 2;
     static final int LOG_TOUCH_HORIZONTAL_SWIPE = -1;
+
+    enum LogSettingTarget {
+        CONFIRMATION_SETTINGS,
+        COCKPIT_ARM,
+        SEAMLESS_QUICK_TILES,
+        OVERLAY_PERMISSION,
+        NOTIFICATION_ACCESS
+    }
+
+    interface SettingsRouter {
+        void openControlConfirmationSettings();
+        void switchToCockpit();
+        void switchToSeamlessQuickTiles();
+        void openOverlayPermissionSettings();
+        void openNotificationAccessSettings();
+
+        default void route(LogSettingTarget target) {
+            if (target == null) return;
+            switch (target) {
+                case CONFIRMATION_SETTINGS -> openControlConfirmationSettings();
+                case COCKPIT_ARM -> switchToCockpit();
+                case SEAMLESS_QUICK_TILES -> switchToSeamlessQuickTiles();
+                case OVERLAY_PERMISSION -> openOverlayPermissionSettings();
+                case NOTIFICATION_ACCESS -> openNotificationAccessSettings();
+            }
+        }
+    }
 
     private final Activity activity;
     private final GarageApp app;
@@ -49,6 +77,7 @@ final class RuntimeLogSectionController {
     private final int exportRequestCode;
     private final BooleanSupplier isResumed;
     private final Consumer<String> toast;
+    private final SettingsRouter settingsRouter;
 
     private final NetworkSuppressionGate screenWifi = new NetworkSuppressionGate();
     private int shownWifiThreshold;
@@ -61,6 +90,13 @@ final class RuntimeLogSectionController {
     RuntimeLogSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui,
                                 WidgetProbeSandbox probeSandbox, int exportRequestCode,
                                 BooleanSupplier isResumed, Consumer<String> toast) {
+        this(activity, app, dialogs, ui, probeSandbox, exportRequestCode, isResumed, toast, null);
+    }
+
+    RuntimeLogSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui,
+                                WidgetProbeSandbox probeSandbox, int exportRequestCode,
+                                BooleanSupplier isResumed, Consumer<String> toast,
+                                SettingsRouter settingsRouter) {
         this.activity = activity;
         this.app = app;
         this.dialogs = dialogs;
@@ -69,6 +105,53 @@ final class RuntimeLogSectionController {
         this.exportRequestCode = exportRequestCode;
         this.isResumed = isResumed;
         this.toast = toast;
+        this.settingsRouter = settingsRouter;
+    }
+
+    static LogSettingTarget resolveLogSettingTarget(GarageApp.UiEvent event) {
+        if (event == null) return null;
+        return resolveLogSettingTarget(event.title(), event.detail(), event.warning());
+    }
+
+    static LogSettingTarget resolveLogSettingTarget(String title, String detail, boolean warning) {
+        String safeTitle = title == null ? "" : title.trim();
+        String safeDetail = detail == null ? "" : detail.trim();
+        if (safeTitle.isEmpty() && safeDetail.isEmpty()) {
+            return null;
+        }
+        if (!warning && (safeTitle.endsWith("已保存")
+                || safeTitle.startsWith("免状态确认已直发")
+                || safeTitle.startsWith("权限自愈"))) {
+            return null;
+        }
+        String combined = safeTitle + "\n" + safeDetail;
+        if (combined.contains("悬浮窗")) {
+            return LogSettingTarget.OVERLAY_PERMISSION;
+        }
+        if (combined.contains("通知使用权")) {
+            return LogSettingTarget.NOTIFICATION_ACCESS;
+        }
+        if (combined.contains("授权确认")
+                || combined.contains("开关状态确认")
+                || combined.contains("控车前强制刷新")
+                || combined.contains("允许跳转官方 App")) {
+            return LogSettingTarget.CONFIRMATION_SETTINGS;
+        }
+        if (combined.contains("控制中心磁贴")) {
+            return LogSettingTarget.SEAMLESS_QUICK_TILES;
+        }
+        if (combined.contains("允许车控")) {
+            return LogSettingTarget.COCKPIT_ARM;
+        }
+        return null;
+    }
+
+    static boolean isTapWithinTouchSlop(float dx, float dy, int touchSlop, int nestedTouchDecision) {
+        if (nestedTouchDecision != LOG_TOUCH_UNDECIDED) {
+            return false;
+        }
+        int safeSlop = Math.max(1, touchSlop);
+        return Math.abs(dx) <= safeSlop && Math.abs(dy) <= safeSlop;
     }
 
     /**
@@ -158,11 +241,16 @@ final class RuntimeLogSectionController {
         private float downX;
         private float downY;
         private int touchDecision = LOG_TOUCH_UNDECIDED;
+        private int activeGestureDecision = LOG_TOUCH_UNDECIDED;
 
         NestedLogScrollView(Context context) {
             super(context);
             this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
             setNestedScrollingEnabled(true);
+        }
+
+        int activeGestureDecision() {
+            return activeGestureDecision;
         }
 
         private boolean canScrollEitherVerticalDirection() {
@@ -177,6 +265,7 @@ final class RuntimeLogSectionController {
                     downX = ev.getX();
                     downY = ev.getY();
                     touchDecision = LOG_TOUCH_UNDECIDED;
+                    activeGestureDecision = LOG_TOUCH_UNDECIDED;
                     MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(
                             this, canScrollEitherVerticalDirection());
                 }
@@ -205,6 +294,7 @@ final class RuntimeLogSectionController {
                     downX = ev.getX();
                     downY = ev.getY();
                     touchDecision = LOG_TOUCH_UNDECIDED;
+                    activeGestureDecision = LOG_TOUCH_UNDECIDED;
                     MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(
                             this, canScrollEitherVerticalDirection());
                 }
@@ -237,6 +327,7 @@ final class RuntimeLogSectionController {
                         touchSlop,
                         canScrollVertically(-1),
                         canScrollVertically(1));
+                activeGestureDecision = touchDecision;
             }
             if (touchDecision == LOG_TOUCH_VERTICAL_INNER) {
                 float dy = ev.getY() - downY;
@@ -280,6 +371,7 @@ final class RuntimeLogSectionController {
         renderedLogs = signature;
         int previousScrollY = logScroll.getScrollY();
         boolean atTop = previousScrollY <= ui.dp(4);
+        int rowTouchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
         logRows.removeAllViews();
         if (events.isEmpty()) {
             logScroll.scrollTo(0, 0);
@@ -291,17 +383,30 @@ final class RuntimeLogSectionController {
             GarageApp.UiEvent event = events.get(i);
             boolean latest = i == events.size() - 1;
             int color = event.warning() ? 0xffffbd69 : latest ? PhoneUiKit.MINT : PhoneUiKit.INK;
+            LogSettingTarget target = settingsRouter == null ? null : resolveLogSettingTarget(event);
             LinearLayout item = ui.column();
             item.setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9));
-            if (latest) ui.bindSurface(item, event.warning() ? 0xff3a3028 : PhoneUiKit.PRIMARY_CONTROL, 10);
+            if (latest) {
+                ui.bindSurface(item, event.warning() ? 0xff3a3028 : PhoneUiKit.PRIMARY_CONTROL, 10);
+            } else if (target != null) {
+                ui.bindSurface(item, PhoneUiKit.CONTROL, 10);
+            }
             LinearLayout heading = ui.row();
             TextView title = ui.text("•  " + event.title(), 14, color, latest);
             heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            if (target != null) {
+                TextView jumpLink = ui.text(LOG_JUMP_CTA, 12, PhoneUiKit.MINT, true);
+                jumpLink.setPadding(ui.dp(8), 0, 0, 0);
+                heading.addView(jumpLink);
+            }
             TextView stamp = ui.text(time.format(new Date(event.time())), 11, PhoneUiKit.MUTED, false);
             stamp.setPadding(ui.dp(8), 0, 0, 0);
             heading.addView(stamp);
             ui.add(item, heading, 0);
             if (!event.detail().isEmpty()) ui.add(item, ui.text(event.detail(), 12, PhoneUiKit.MUTED, false), 3);
+            if (target != null) {
+                attachScrollSafeRowJump(item, target, rowTouchSlop);
+            }
             ui.add(logRows, item, latest ? 0 : 3);
         }
         if (atTop) {
@@ -309,6 +414,44 @@ final class RuntimeLogSectionController {
         } else {
             logScroll.post(() -> logScroll.scrollTo(0, previousScrollY));
         }
+    }
+
+    private void attachScrollSafeRowJump(LinearLayout item, LogSettingTarget target, int rowTouchSlop) {
+        boolean[] dragSuppressed = {false};
+        float[] downRaw = {0f, 0f};
+        item.setFocusable(true);
+        item.setClickable(true);
+        item.setOnTouchListener((v, ev) -> {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downRaw[0] = ev.getRawX();
+                downRaw[1] = ev.getRawY();
+                dragSuppressed[0] = false;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                int decision = (logScroll instanceof NestedLogScrollView nested)
+                        ? nested.activeGestureDecision()
+                        : LOG_TOUCH_UNDECIDED;
+                if (!isTapWithinTouchSlop(
+                        ev.getRawX() - downRaw[0],
+                        ev.getRawY() - downRaw[1],
+                        rowTouchSlop,
+                        decision)) {
+                    dragSuppressed[0] = true;
+                    v.setPressed(false);
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                dragSuppressed[0] = true;
+                v.setPressed(false);
+            }
+            return false;
+        });
+        item.setOnClickListener(v -> {
+            boolean suppressed = dragSuppressed[0];
+            dragSuppressed[0] = false;
+            if (!suppressed && settingsRouter != null) {
+                settingsRouter.route(target);
+            }
+        });
     }
 
     void copyDiagnostics() {

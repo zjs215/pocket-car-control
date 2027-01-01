@@ -9,7 +9,7 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses, wireScreenFormFactor } from './layout.js'
 import manifest from '../manifest.json'
-import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
+import { compactWearChargingMotion, vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
 import { buildVelaSquareHudSlots, createDisabledSquareBandSpec, resolveVelaSquareBandSpec } from './square-band-dial.js'
 
@@ -584,6 +584,15 @@ export function createGaragePage(options = {}) {
     hasDisplayMotion() {
       return !!(this.motion && this.motion !== '等待车况')
     },
+    motionDisplay() {
+      return this.hasDisplayMotion ? compactWearChargingMotion(this.motion) : ''
+    },
+    isLongMotion() {
+      return Array.from(this.motionDisplay).length > 6
+    },
+    isWrapMotion() {
+      return Array.from(this.motionDisplay).length > 13
+    },
     isReadOnlyNotice() {
       return this.controlNotice === '当前品牌仅支持读取车况' || this.emptyLabel === '当前品牌仅支持读取车况'
     },
@@ -752,6 +761,7 @@ export function createGaragePage(options = {}) {
       if (this.layoutProfile === 'circle') return createDisabledSquareBandSpec()
       return resolveVelaSquareBandSpec({
         profile: this.layoutProfile,
+        shortRect: this.shortRect,
         lite: LITE,
         twoPage: this.useTwoPageShell,
         screenWidth: this.deviceScreenWidth,
@@ -769,11 +779,11 @@ export function createGaragePage(options = {}) {
       })
     },
     isSquareBentoLayout() {
-      return this.layoutProfile === 'square' && !this.compatibilityNotice
+      return this.layoutProfile !== 'circle' && !this.compatibilityNotice
         && this.squareBandDial.sqLayout === 'bento_2x2'
     },
     isSquareHudLayout() {
-      return this.layoutProfile === 'square' && !this.compatibilityNotice
+      return this.layoutProfile !== 'circle' && !this.compatibilityNotice
         && this.squareBandDial.sqLayout === 'hud_dock'
     },
     squareHudSlots() {
@@ -1075,12 +1085,19 @@ export function createGaragePage(options = {}) {
 
   prefersCropCarImage(dialOverride) {
     const d = dialOverride !== undefined ? dialOverride : (this.dialRingCfg || this.dial)
-    if (!d || typeof d !== 'object') return false
-    if (this.layoutProfile === 'capsule') {
+    if (!d || typeof d !== 'object' || this.layoutProfile === 'circle') return false
+    const bezel = typeof d.bezel === 'string' ? d.bezel.trim().toLowerCase() : ''
+    if (bezel === 'square') return false
+    if (bezel === 'capsule' || (!bezel && this.layoutProfile === 'capsule')) {
       const capCar = typeof d.capCar === 'string' ? d.capCar : d.bdCar
       return capCar === 'headlight_crop'
     }
-    if (this.layoutProfile === 'rect') {
+    if (bezel === 'rect' || (!bezel && this.layoutProfile === 'rect' && !this.shortRect)) {
+      const rectCar = typeof d.rectCar === 'string' ? d.rectCar : d.bdCar
+      return rectCar === 'headlight_crop'
+    }
+    if (!bezel && this.layoutProfile === 'rect' && this.shortRect) {
+      if (typeof d.sqStyle === 'string' && d.sqStyle !== 'none') return false
       const rectCar = typeof d.rectCar === 'string' ? d.rectCar : d.bdCar
       return rectCar === 'headlight_crop'
     }
@@ -3282,7 +3299,7 @@ export function createGaragePage(options = {}) {
       request.minPhoneApp = MIN_PHONE_APP
       if (LITE) request.lite = true
       if (this.deviceScreenConfirmed) {
-        const screen = wireScreenFormFactor(this.layoutProfile)
+        const screen = wireScreenFormFactor(this.layoutProfile, this.shortRect)
         if (screen) request.screen = screen
       }
     }

@@ -973,8 +973,11 @@ public final class XiaomiRearScreenCockpitTest {
 
         File studioFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
         String studioSrc = new String(Files.readAllBytes(studioFile.toPath()), StandardCharsets.UTF_8);
-        assertTrue("Studio rear-screen tab must wire rearButtonBgSwitch and save setShowButtonBackground",
-                studioSrc.contains("rearCtrl.setShowButtonBackground(draftRearShowButtonBg)"));
+        assertTrue("Studio rear-screen tab must wire rearButtonBgSwitch and save draftRearShowButtonBg atomically",
+                studioSrc.contains("rearCtrl.setShowButtonBackground(draftRearShowButtonBg)")
+                        || (studioSrc.contains("rearCtrl.applyStudioBatchSettings(")
+                        && studioSrc.contains("draftRearShowButtonBg")
+                        && ctrlSrc.contains("XiaomiRearScreenModel.saveShowButtonBackground(rearPrefs, showButtonBackground)")));
     }
 
     @Test
@@ -1090,5 +1093,82 @@ public final class XiaomiRearScreenCockpitTest {
         assertTrue("DisplayHelper must track rear densityDpi and fire callback on live density/resolution change",
                 helperSrc.contains("matchedRearDensityDpi")
                         && helperSrc.contains("if (prevActive != nowActive || metricsChanged)"));
+    }
+
+    @Test
+    public void rejectsPrimaryDisplayMetricsPollutionAndSuppressesLockscreenWakeNotificationPopupSpam() throws Exception {
+        // 1. Display.Mode (912x596 / 596x912 / 904x572) always wins over polluted Application Display.getRealMetrics (1220x2656)
+        int[] dims18Pro = XiaomiRearScreenModel.resolveAuthoritativeRearDisplayDimensionsPx(596, 912, 1220, 2656);
+        assertEquals(912, dims18Pro[0]);
+        assertEquals(596, dims18Pro[1]);
+
+        int[] dims17Pro = XiaomiRearScreenModel.resolveAuthoritativeRearDisplayDimensionsPx(904, 572, 1220, 2656);
+        assertEquals(904, dims17Pro[0]);
+        assertEquals(572, dims17Pro[1]);
+
+        int[] dimsSanitizedWhenModeZero = XiaomiRearScreenModel.resolveAuthoritativeRearDisplayDimensionsPx(0, 0, 1220, 2656);
+        assertEquals(XiaomiRearScreenModel.DEFAULT_REAR_WIDTH_PX, dimsSanitizedWhenModeZero[0]);
+        assertEquals(XiaomiRearScreenModel.DEFAULT_REAR_HEIGHT_PX, dimsSanitizedWhenModeZero[1]);
+
+        // Even if leaked primary dimensions (1220x2656) reach resolveRearPhysicalLayout directly, it must sanitize to 904x572
+        // instead of scaling buttonRowHeightPx to 242px (2.05x blowup overlapping status_row onto buttons)
+        XiaomiRearScreenModel.RearPhysicalLayoutSpec sanitizedSpec =
+                XiaomiRearScreenModel.resolveRearPhysicalLayout(1220, 2656);
+        assertEquals(XiaomiRearScreenModel.DEFAULT_REAR_WIDTH_PX, sanitizedSpec.displayWidthPx());
+        assertEquals(XiaomiRearScreenModel.DEFAULT_REAR_HEIGHT_PX, sanitizedSpec.displayHeightPx());
+        assertEquals(113, sanitizedSpec.buttonRowHeightPx());
+
+        // 2. Lockscreen wake anti-popup deduplication (fixes 20s full-screen purple app-icon banner on rear wake)
+        XiaomiRearScreenModel.CardSnapshotKey postedWithUrgentFlag = new XiaomiRearScreenModel.CardSnapshotKey(
+                "XPENG#v1", "G7Ultra", "514 km · 82%", "已上锁 · 12/31 16:24",
+                "lock:READY_IDLE:false:true:h1|", "auto:xpeng1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:82+track", true);
+        XiaomiRearScreenModel.CardSnapshotKey passiveWakeSameVisuals = new XiaomiRearScreenModel.CardSnapshotKey(
+                "XPENG#v1", "G7Ultra", "514 km · 82%", "已上锁 · 12/31 16:24",
+                "lock:READY_IDLE:false:true:h1|", "auto:xpeng1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:82+track", false);
+
+        assertFalse("Identical visual content must never repost merely because urgentInteractiveState flipped true->false",
+                XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                        postedWithUrgentFlag, passiveWakeSameVisuals, true, true));
+        assertFalse(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                postedWithUrgentFlag, passiveWakeSameVisuals, true, false));
+
+        XiaomiRearScreenModel.CardSnapshotKey baseIdle = new XiaomiRearScreenModel.CardSnapshotKey(
+                "LYNK#v1", "领克大宝贝", "185 km · 电53% 油54%", "已上锁 · 12/31 16:24",
+                "lock:READY_IDLE:false:true:h1|", "auto:lynk1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:53+FUEL_AMBER:54", false);
+        XiaomiRearScreenModel.CardSnapshotKey passiveTimeTickWhileLocked = new XiaomiRearScreenModel.CardSnapshotKey(
+                "LYNK#v1", "领克大宝贝", "185 km · 电53% 油54%", "已上锁 · 12/31 16:25",
+                "lock:READY_IDLE:false:true:h1|", "auto:lynk1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:53+FUEL_AMBER:54", false);
+
+        assertFalse("Passive minute tick while phone is locked must NOT fire nm.notify(70588) popup on rear screen",
+                XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                        baseIdle, passiveTimeTickWhileLocked, true, true));
+        assertTrue("Unlocked interactive rear screen still refreshes timestamp normally",
+                XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                        baseIdle, passiveTimeTickWhileLocked, true, false));
+
+        XiaomiRearScreenModel.CardSnapshotKey userDoubleTapOnLockedRear = new XiaomiRearScreenModel.CardSnapshotKey(
+                "LYNK#v1", "领克大宝贝", "185 km · 电53% 油54%", "再点一次确认「解锁」",
+                "lock:CONFIRM_WAIT:false:true:h1|", "auto:lynk1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:53+FUEL_AMBER:54", true);
+        assertTrue("Explicit rear-screen button tap while locked must immediately update card",
+                XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                        baseIdle, userDoubleTapOnLockedRear, true, true));
+
+        XiaomiRearScreenModel.CardSnapshotKey rangeChangedWhileLocked = new XiaomiRearScreenModel.CardSnapshotKey(
+                "LYNK#v1", "领克大宝贝", "180 km · 电51% 油54%", "已上锁 · 12/31 16:25",
+                "lock:READY_IDLE:false:true:h1|", "auto:lynk1",
+                XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, "ELECTRIC_MINT:51+FUEL_AMBER:54", false);
+        assertTrue("Substantive vehicle range/energy/slot state change must still update card while locked",
+                XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                        baseIdle, rangeChangedWhileLocked, false, true));
+
+        File helperFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearDisplayHelper.java");
+        String helperSrc = new String(Files.readAllBytes(helperFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("DisplayHelper must use resolveAuthoritativeRearDisplayDimensionsPx to block primary-screen getRealMetrics pollution",
+                helperSrc.contains("resolveAuthoritativeRearDisplayDimensionsPx("));
     }
 }

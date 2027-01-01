@@ -332,6 +332,7 @@ public final class LynkKeyService extends Service {
             observingBtState = true;
             runtime.startEnvironmentObservers(this, main, this::tick, () -> main.post(this::scheduleNow));
             app.lynkKey.setMonitorObserver(this::scheduleNow);
+            app.lynkKey.setBusyStateSupplier(this::snapshotBusyState);
             transport.observeConnection(this, run.address(), connected -> {
                 if (!app.lynkKey.current(selected) || runtime.environmentPaused()) return;
                 if (!connected) loseConnection(SystemClock.elapsedRealtime());
@@ -587,8 +588,45 @@ public final class LynkKeyService extends Service {
                 broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
                 broadcastDistance.resetRanging(now);
             }
+            if (!app.washMode.active()) {
+                maybeConsumeStandbySeed(now);
+            }
             evaluate(now);
         }
+    }
+
+    private void maybeConsumeStandbySeed(long now) {
+        if (app == null || run == null) return;
+        MultiVehicleKeyStandbyRouter.SeedHandoff seed =
+                app.consumeStandbyKeySeed(app.activeVehicleId(), now);
+        if (seed == null) return;
+        for (MultiVehicleKeyStandbyRouter.SeedSample s : seed.samples()) {
+            long at = Math.max(now - 1_500L, Math.min(s.atElapsedMs(), now));
+            String addr = s.address().isEmpty() ? run.address() : s.address();
+            recordBroadcast(new CarTransport.Sample(addr, s.rssi(), at, now, "ble_scan"));
+        }
+    }
+
+    private MultiVehicleKeyStandbyRouter.ActiveKeyBusyState snapshotBusyState() {
+        long now = SystemClock.elapsedRealtime();
+        boolean inCabin = sameVehicle
+                || (connectedRssi != null && connectedRssi.connected())
+                || runtime.carAudioConnected();
+        boolean lockOrCtrlBusy = (engine != null && engine.observed() != null)
+                || runtime.hasPendingCarAudioDeparture()
+                || refreshCoordinator.inFlight()
+                || (app != null && app.actions != null
+                        && app.actions.controlPause() != ActionRouter.ControlPause.NONE);
+        boolean fresh = (engine != null && engine.sampleFresh(now))
+                || (broadcastDistance != null && broadcastDistance.sampleFresh(now));
+        int rssi = (engine != null && engine.sampleFresh(now)) ? engine.lastRssi()
+                : ((broadcastDistance != null && broadcastDistance.sampleFresh(now))
+                        ? broadcastDistance.lastRssi() : -127);
+        int unlockDbm = profiles != null
+                ? profiles.defaults().unlockDbm()
+                : MultiVehicleKeyStandbyRouter.DEFAULT_UNLOCK_DBM;
+        return new MultiVehicleKeyStandbyRouter.ActiveKeyBusyState(
+                run != null, inCabin, lockOrCtrlBusy, fresh, rssi, unlockDbm);
     }
 
     private void recordBroadcast(CarTransport.Sample sample) {
@@ -1399,9 +1437,11 @@ public final class LynkKeyService extends Service {
             }
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
-            engine.suppressPocketVisit(SystemClock.elapsedRealtime());
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
-            engine.onLocalLockTriggered();
+            long lockElapsed = SystemClock.elapsedRealtime();
+            boolean hadCarAudioDeparture = runtime.hasPendingCarAudioDeparture() || runtime.carAudioConnected();
+            if (engine.recordAutoLockOutcome(delivered, hadCarAudioDeparture, lockElapsed)) {
+                runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), lockElapsed);
+            }
             runtime.clearCarAudioDeparture();
         }
         reportAction(action, result);
@@ -1728,7 +1768,10 @@ public final class LynkKeyService extends Service {
         main.removeCallbacks(tick);
         if (pocket != null) pocket.reset();
         reconnectDiscovery.clear();
-        if (app != null) app.lynkKey.setMonitorObserver(null);
+        if (app != null) {
+            app.lynkKey.setMonitorObserver(null);
+            app.lynkKey.setBusyStateSupplier(null);
+        }
         windowAlarm = ProximityMonitorRuntime.cancelWindowAlarm(this, windowAlarm);
         scheduledWake = null;
         if (observingClock) {

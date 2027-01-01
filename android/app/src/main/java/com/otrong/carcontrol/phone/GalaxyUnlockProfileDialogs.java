@@ -49,7 +49,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class GalaxyUnlockProfileDialogs {
-    static final int LOCATION_REQUEST = 77;
+    static final int LOCATION_REQUEST = MainActivityRequestCodes.PROXIMITY_LOCATION_PERMISSION_REQUEST;
     static final String PREFERENCES_DIALOG_TITLE = "测距、防误触与反馈";
     private static final String[] DAYS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
@@ -244,10 +244,11 @@ final class GalaxyUnlockProfileDialogs {
         addWashSettings(guardCard, app);
         add(content, guardCard, 8);
 
-        // Group 3: Unlock Confirmation Feedback
-        if (app.trip != null && app.trip.current()) {
-            add(content, heading("控锁回执反馈"), 16);
-            LinearLayout feedbackCard = surface();
+        // Group 3: Unlock Feedback & Progressive Blind Volume Control (single compact card)
+        add(content, heading("控锁回执与盲操"), 16);
+        LinearLayout feedbackCard = surface();
+        boolean hasTripFeedback = app.trip != null && app.trip.current();
+        if (hasTripFeedback) {
             Switch vibrateToggle = addActionToggleWithInfo(
                     feedbackCard,
                     "解锁回读后轻震",
@@ -260,16 +261,17 @@ final class GalaxyUnlockProfileDialogs {
                 app.trip.reload();
                 onChanged.run();
             });
-            add(content, feedbackCard, 8);
+            View blindDivider = new View(dialogs.context());
+            blindDivider.setBackgroundColor(MiuixUiPrimitives.isDayPalette(dialogs.palette()) ? 0x140F172A : 0x1FFFFFFF);
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
+            divLp.topMargin = dp(6);
+            divLp.bottomMargin = dp(4);
+            feedbackCard.addView(blindDivider, divLp);
         }
-
-        // Group 4: Pocket Screen-Off Volume Key Blind Control (Shizuku F6 - visual gesture mapping)
-        add(content, heading("揣兜熄屏音量键盲操"), 18);
-        LinearLayout blindSection = group();
         Runnable[] refreshBlindRef = new Runnable[1];
         ShizukuVolumeKeySettingsDialog.populateInteractiveBody(
-                activity, app, dialogs, blindSection, true, onChanged, openShizukuSettings, null, refreshBlindRef);
-        add(content, blindSection, 8);
+                activity, app, dialogs, feedbackCard, true, onChanged, openShizukuSettings, null, refreshBlindRef);
+        add(content, feedbackCard, 8);
 
         ScrollView scroll = scroll(content);
         AlertDialog dialog = planDialog(PREFERENCES_DIALOG_TITLE + " · " + app.vehicleName())

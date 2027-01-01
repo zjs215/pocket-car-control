@@ -1048,3 +1048,23 @@ test('Zepp circular outer-ring spec supports arc_270, dual_split, ticks_360, cac
   assert.ok(centers[0].cy < centers[1].cy, 'outer orbital buttons curve upward along circular bezel')
   ctrl.onDestroy()
 })
+
+test('FB-261231-PWQ6: Zepp formatVehicleDisplay compacts verbose charging ETA into motionDisplay while keeping raw motion and alerts intact', () => {
+  const disp = formatVehicleDisplay({
+    totalKm: 350,
+    electricPercent: 53,
+    motion: '正在充电 · 预计剩余 1 小时 45 分钟充满',
+    updatedLabel: '刚刚'
+  })
+  assert.equal(disp.motion, '正在充电 · 预计剩余 1 小时 45 分钟充满')
+  assert.equal(disp.motionDisplay, '充电 · 剩1小时45分')
+  assert.equal(resolveMotionDotColor(disp.motion, false), 0xc7a7ff)
+  assert.equal(resolveMotionDotColor(disp.motionDisplay, false), 0xc7a7ff)
+
+  const unlockedDisp = formatVehicleDisplay({
+    totalKm: 350,
+    electricPercent: 53,
+    motion: '车门未锁 · 正在充电 · 预计剩余 40 分钟充满'
+  })
+  assert.equal(unlockedDisp.motionDisplay, '车门未锁 · 充40分')
+})

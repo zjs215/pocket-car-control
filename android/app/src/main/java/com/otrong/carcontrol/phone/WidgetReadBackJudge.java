@@ -213,6 +213,40 @@ final class WidgetReadBackJudge {
             boolean externalTargetConfirmed,
             boolean separateButtonsMode,
             boolean periodicRedrawNoise) {
+        return evaluateControl(
+                dispatched,
+                currentVehicleId,
+                updatedControl,
+                currentCardRevision,
+                currentReadingUpdatedAt,
+                baselineCoreSignature,
+                currentCoreSignature,
+                currentMotionText,
+                hasValidReading,
+                cardOrSlotLoading,
+                externalTargetConfirmed,
+                separateButtonsMode,
+                periodicRedrawNoise,
+                null,
+                null);
+    }
+
+    static Verdict evaluateControl(
+            ActionRouter.Dispatch dispatched,
+            String currentVehicleId,
+            BrandAdapter.Control updatedControl,
+            long currentCardRevision,
+            long currentReadingUpdatedAt,
+            String baselineCoreSignature,
+            String currentCoreSignature,
+            String currentMotionText,
+            boolean hasValidReading,
+            boolean cardOrSlotLoading,
+            boolean externalTargetConfirmed,
+            boolean separateButtonsMode,
+            boolean periodicRedrawNoise,
+            Boolean preSeparateSlotLocked,
+            Boolean currentSeparateSlotLocked) {
         if (dispatched == null) {
             return Verdict.NO_UPDATE;
         }
@@ -266,8 +300,13 @@ final class WidgetReadBackJudge {
             }
         }
         if (!targetMatched && separateButtonsMode && hasValidReading && !cardOrSlotLoading) {
-            targetMatched = matchesSeparateButtonMotionTransition(
-                    dispatched, revisionAdvanced, readingAdvanced, currentMotionText);
+            targetMatched = matchesSeparateButtonLockTransition(
+                    dispatched,
+                    revisionAdvanced,
+                    readingAdvanced,
+                    currentMotionText,
+                    preSeparateSlotLocked,
+                    currentSeparateSlotLocked);
         }
 
         // Only evaluate targetMatched on a settled slot when no external lock confirmation was supplied
@@ -329,6 +368,62 @@ final class WidgetReadBackJudge {
         return revisionAdvanced
                 && Boolean.FALSE.equals(preLocked)
                 && (currentMotionText == null || currentMotionText.trim().isEmpty());
+    }
+
+    static boolean matchesSeparateButtonLockTransition(
+            ActionRouter.Dispatch dispatched,
+            boolean revisionAdvanced,
+            boolean readingAdvanced,
+            String currentMotionText,
+            Boolean preSlotExplicitLocked,
+            Boolean postSlotExplicitLocked) {
+        if (matchesSeparateButtonMotionTransition(
+                dispatched, revisionAdvanced, readingAdvanced, currentMotionText)) {
+            return true;
+        }
+        if (dispatched == null
+                || (!revisionAdvanced && !readingAdvanced)
+                || !ActionRouter.extractOfficialControlFailure(currentMotionText).isEmpty()) {
+            return false;
+        }
+        ControlDirection desired = ActionRouter.resolveLockOrUnlockDirection(
+                dispatched.action(),
+                dispatched.phoneLockDirection(),
+                dispatched.targetDirection(),
+                GenericKeyEligibility.LockMode.SEPARATE_BUTTONS);
+        if (desired != ControlDirection.LOCK && desired != ControlDirection.UNLOCK) {
+            return false;
+        }
+        Boolean postMotionLocked = parseExplicitMotionLockState(currentMotionText);
+        if (desired == ControlDirection.UNLOCK) {
+            if (Boolean.TRUE.equals(postMotionLocked)) {
+                return false;
+            }
+            if (Boolean.FALSE.equals(postSlotExplicitLocked)) {
+                return !Boolean.FALSE.equals(preSlotExplicitLocked) || readingAdvanced;
+            }
+            return revisionAdvanced
+                    && Boolean.TRUE.equals(preSlotExplicitLocked)
+                    && postSlotExplicitLocked == null;
+        }
+        if (Boolean.FALSE.equals(postMotionLocked)) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(postSlotExplicitLocked)) {
+            return !Boolean.TRUE.equals(preSlotExplicitLocked) || readingAdvanced;
+        }
+        return revisionAdvanced
+                && Boolean.FALSE.equals(preSlotExplicitLocked)
+                && postSlotExplicitLocked == null;
+    }
+
+    static Boolean parseSeparateLockSlotsExplicitState(String unlockSlotLabel, String lockSlotLabel) {
+        Boolean unlockExplicit = parseExplicitMotionLockState(unlockSlotLabel);
+        Boolean lockExplicit = parseExplicitMotionLockState(lockSlotLabel);
+        if (unlockExplicit != null && lockExplicit != null && !unlockExplicit.equals(lockExplicit)) {
+            return null;
+        }
+        return lockExplicit != null ? lockExplicit : unlockExplicit;
     }
 
     static Boolean parseExplicitMotionLockState(String motion) {

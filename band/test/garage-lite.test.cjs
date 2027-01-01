@@ -1889,3 +1889,46 @@ test('Issue #674: Band 8 Pro (336x480 Vela 1000) cold boot mounts zero hidden lv
   assert.equal(translated.color, '#34d399')
   assert.equal(translated.layerColor, '#192b40')
 })
+
+test('FB-261231-PWQ6: Vela Lite & Lite Round compact long charging ETA across capsule scroll, rect two-page, and round single/two-page without adding cold-boot progress nodes', () => {
+  const longCharging = '站岗中 · 正在充电 · 预计剩余 2 小时 15 分钟充满'
+  const expectedCompact = '充电 · 剩2小时15分'
+
+  // Capsule scroll Lite
+  const cap = startLite({ deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' } })
+  cap.hello({ brand: 'DEEPAL', bandDisplay: { twoPage: false, revision: 1 } })
+  cap.reply({ brand: 'DEEPAL', vehicleName: '深蓝L07', vehicle: { totalKm: 350, electricPercent: 53, motion: longCharging, updatedAt: 1767150000000 } })
+  const capNodes = walk([cap.page.template(cap.page)])
+  assert.equal(capNodes.filter(n => n.tag === 'progress').length, 0)
+  const capMotion = capNodes.find(n => n.classes && n.classes.includes('motion-capsule-long'))
+  assert.ok(capMotion)
+  assert.equal(capMotion.text, expectedCompact)
+
+  // Round Lite single-screen & two-page
+  const rl = startLiteRound({ stored: { 'circle-two-page': 'off' } })
+  rl.hello({ brand: 'DEEPAL' })
+  rl.reply({ brand: 'DEEPAL', vehicleName: '深蓝L07', vehicle: { totalKm: 350, electricPercent: 53, motion: longCharging, updatedAt: 1767150000000 } })
+  assert.equal(rl.page.useTwoPageShell, false)
+  const rlSingleNodes = walkVisible([rl.page.template(rl.page)])
+  const rlSingleMotion = rlSingleNodes.find(n => n.classes && n.classes.includes('round-motion-long'))
+  assert.ok(rlSingleMotion)
+  assert.equal(rlSingleMotion.text, expectedCompact)
+
+  // Round Lite two-page (default) & Rect two-page Lite
+  const rlTwo = startLiteRound()
+  rlTwo.hello({ brand: 'DEEPAL' })
+  rlTwo.reply({ brand: 'DEEPAL', vehicleName: '深蓝L07', vehicle: { totalKm: 350, electricPercent: 53, motion: longCharging, updatedAt: 1767150000000 } })
+  assert.equal(rlTwo.page.useTwoPageShell, true)
+  const rlTwoNodes = walkVisible([rlTwo.page.template(rlTwo.page)])
+  const rlTwoMotion = rlTwoNodes.find(n => n.classes && n.classes.includes('watch-motion-long'))
+  assert.ok(rlTwoMotion)
+  assert.equal(rlTwoMotion.text, expectedCompact)
+
+  const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' } })
+  rect.hello({ brand: 'DEEPAL', bandDisplay: { twoPage: true, revision: 1 } })
+  rect.reply({ brand: 'DEEPAL', vehicleName: '深蓝L07', vehicle: { totalKm: 350, electricPercent: 53, motion: '车门未锁 · 正在充电 · 预计剩余 1 小时 25 分钟充满', updatedAt: 1767150000000 } })
+  const rectNodes = walkVisible([rect.page.template(rect.page)])
+  const rectMotion = rectNodes.find(n => n.classes && n.classes.includes('watch-motion-wrap'))
+  assert.ok(rectMotion)
+  assert.equal(rectMotion.text, '车门未锁 · 充1小时25分')
+})

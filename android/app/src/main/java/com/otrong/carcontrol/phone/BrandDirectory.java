@@ -104,7 +104,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_FAW = new AutomakerGroup(
             "faw", "中国一汽集团", "中国一汽", "红旗 · 一汽奔腾 · 一汽-大众", 60);
     static final AutomakerGroup GROUP_GAC = new AutomakerGroup(
-            "gac", "广汽集团", "广汽集团", "广汽埃安 · 广汽传祺 · 广汽丰田（丰云行）", 70);
+            "gac", "广汽集团", "广汽集团", "广汽埃安 · 广汽昊铂 · 广汽传祺 · 广汽丰田（丰云行）", 70);
     static final AutomakerGroup GROUP_NIO = new AutomakerGroup(
             "nio", "蔚来集团", "蔚来集团", "蔚来 · 乐道 · 萤火虫", 80);
     static final AutomakerGroup GROUP_BAIC = new AutomakerGroup(
@@ -144,7 +144,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_FORD = new AutomakerGroup(
             "ford", "福特汽车集团", "福特/林肯", "福特派互联（长安福特 · 江铃福特）· 林肯之道", 229);
     static final AutomakerGroup GROUP_TWO_WHEEL = new AutomakerGroup(
-            "two-wheel", "两轮电动车与摩托车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动 · 金箭智行 · 奔达摩托", 230);
+            "two-wheel", "两轮电动车与摩托车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动 · 金箭智行 · 奔达摩托 · 新大洲本田 · 赛科龙", 230);
     static final AutomakerGroup GROUP_OTHER = new AutomakerGroup(
             "other", "其他车企", "其他车企", "其他已验签车控品牌", 999);
 
@@ -374,6 +374,8 @@ final class BrandDirectory {
                 "奔达 奔达摩托 拾伍机车 benda bendamotor 金吉拉 灰石 拿破仑 黑旗 燎 两轮 摩托 机车", 10);
         register(map, "sundirohonda", GROUP_TWO_WHEEL, "新大洲本田摩托官方车联（两轮燃油/电动）",
                 "新大洲本田 新大洲 新本 sundiro sundirohonda sdhonda ns125la ns125rx ns150g s07 ugo 两轮 摩托 踏板 电动车 电摩", 11);
+        register(map, "cyclone", GROUP_TWO_WHEEL, "赛科龙摩托官方车联（重庆宗申机车）",
+                "赛科龙 宗申 宗申机车 cyclone zongshen jczy rx600 ra401 rc401 rt3 rt2 re3 两轮 摩托 机车 踏板", 12);
 
         return Map.copyOf(map);
     }
@@ -413,7 +415,7 @@ final class BrandDirectory {
     }
 
     private static AutomakerGroup inferGroup(String combined) {
-        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "benda", "sundiro", "sundirohonda", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀", "奔达", "新大洲", "新大洲本田")) {
+        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "benda", "sundiro", "sundirohonda", "cyclone", "jczy", "zongshen", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀", "奔达", "新大洲", "新大洲本田", "赛科龙", "宗申")) {
             return GROUP_TWO_WHEEL;
         }
         if (containsAny(combined, "geely", "lynk", "zeekr", "volvo", "jidu", "jiyue", "polestar", "吉利", "领克", "极氪", "沃尔沃", "极越", "极星")) {
@@ -470,7 +472,7 @@ final class BrandDirectory {
         if (containsAny(combined, "leapmotor", "零跑")) {
             return GROUP_LEAPMOTOR;
         }
-        if (containsAny(combined, "seres", "landian", "赛力斯", "蓝电")) {
+        if (containsAny(combined, "seres", "landian", "aito", "app.huawei.auto", "赛力斯", "蓝电", "问界")) {
             return GROUP_SERES;
         }
         if (containsAny(combined, "hezhong", "nezha", "neta", "哪吒", "合众")) {
@@ -836,6 +838,9 @@ final class BrandDirectory {
         registerPublishedTwoWheel(map, "benda", "奔达", "com.benda.motor");
         registerPublished(map, "freelander", "FREELANDER神行者", "com.chery.app.fr");
         registerPublishedTwoWheel(map, "sundirohonda", "新大洲本田", "com.sundirohonda.app");
+        registerPublished(map, "hyptec", "广汽昊铂", "com.aion.hyperapp");
+        registerPublishedTwoWheel(map, "cyclone", "赛科龙", "com.jczy.cyclone");
+        registerPublished(map, "aito", "AITO 问界", "app.huawei.auto");
         return Map.copyOf(map);
     }
 

@@ -24,8 +24,8 @@ import java.util.function.Consumer;
  * configuration backup and device migration under {@code 设置 → 数据管理 → 配置备份与迁移}.
  */
 final class ConfigBackupController {
-    static final int EXPORT_CONFIG_BACKUP_REQUEST = 4028;
-    static final int IMPORT_CONFIG_BACKUP_REQUEST = 4029;
+    static final int EXPORT_CONFIG_BACKUP_REQUEST = MainActivityRequestCodes.EXPORT_CONFIG_BACKUP_REQUEST;
+    static final int IMPORT_CONFIG_BACKUP_REQUEST = MainActivityRequestCodes.IMPORT_CONFIG_BACKUP_REQUEST;
     static final String[] BACKUP_SCOPE_TAGS = new String[]{
             "✓ 多车品牌与表盘布局",
             "✓ 授权策略与语音指令",
@@ -35,6 +35,17 @@ final class ConfigBackupController {
             "ⓘ 恢复后需重绑一次组件"
     };
 
+    @FunctionalInterface
+    interface StreamOpener<T> {
+        T open() throws IOException;
+    }
+
+    interface BackupPayloadBridge {
+        byte[] exportBytes() throws IOException;
+
+        String importBytes(byte[] raw) throws IOException;
+    }
+
     private final Activity activity;
     private final GarageApp app;
     private final SharedPreferences homeDisplay;
@@ -42,6 +53,7 @@ final class ConfigBackupController {
     private final PhoneUiKit ui;
     private final Consumer<String> toast;
     private final Runnable onRestored;
+    private final BackupPayloadBridge payloadBridge;
 
     ConfigBackupController(Activity activity,
                            GarageApp app,
@@ -50,6 +62,28 @@ final class ConfigBackupController {
                            PhoneUiKit ui,
                            Consumer<String> toast,
                            Runnable onRestored) {
+        this(activity, app, homeDisplay, dialogs, ui, toast, onRestored, new BackupPayloadBridge() {
+            @Override
+            public byte[] exportBytes() throws IOException {
+                return app.exportConfigBackupBytes(homeDisplay);
+            }
+
+            @Override
+            public String importBytes(byte[] raw) throws IOException {
+                GarageApp.BackupRestoreSummary summary = app.importConfigBackupBytes(raw, homeDisplay);
+                return summary.activeBrandName();
+            }
+        });
+    }
+
+    ConfigBackupController(Activity activity,
+                           GarageApp app,
+                           SharedPreferences homeDisplay,
+                           ThemeDialogs dialogs,
+                           PhoneUiKit ui,
+                           Consumer<String> toast,
+                           Runnable onRestored,
+                           BackupPayloadBridge payloadBridge) {
         this.activity = activity;
         this.app = app;
         this.homeDisplay = homeDisplay;
@@ -57,6 +91,7 @@ final class ConfigBackupController {
         this.ui = ui;
         this.toast = toast;
         this.onRestored = onRestored;
+        this.payloadBridge = payloadBridge;
     }
 
     void showBackupDialog() {
@@ -123,22 +158,38 @@ final class ConfigBackupController {
         if (requestCode != EXPORT_CONFIG_BACKUP_REQUEST && requestCode != IMPORT_CONFIG_BACKUP_REQUEST) {
             return false;
         }
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+        Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        return handleDocumentResult(
+                requestCode,
+                resultCode,
+                uri != null,
+                () -> activity.getContentResolver().openOutputStream(uri),
+                () -> activity.getContentResolver().openInputStream(uri));
+    }
+
+    boolean handleDocumentResult(int requestCode,
+                                 int resultCode,
+                                 boolean hasTargetDocument,
+                                 StreamOpener<OutputStream> exportOpener,
+                                 StreamOpener<InputStream> importOpener) {
+        if (requestCode != EXPORT_CONFIG_BACKUP_REQUEST && requestCode != IMPORT_CONFIG_BACKUP_REQUEST) {
+            return false;
+        }
+        if (resultCode != Activity.RESULT_OK || !hasTargetDocument) {
             return true;
         }
-        Uri uri = data.getData();
         if (requestCode == EXPORT_CONFIG_BACKUP_REQUEST) {
-            handleExport(uri);
+            handleExport(exportOpener);
         } else {
-            handleImport(uri);
+            handleImport(importOpener);
         }
         return true;
     }
 
-    private void handleExport(Uri uri) {
+    private void handleExport(StreamOpener<OutputStream> exportOpener) {
         try {
-            byte[] payload = app.exportConfigBackupBytes(homeDisplay);
-            try (OutputStream out = activity.getContentResolver().openOutputStream(uri)) {
+            byte[] payload = payloadBridge.exportBytes();
+            try (OutputStream out = exportOpener.open()) {
                 if (out == null) throw new IOException("无法写入目标文件");
                 out.write(payload);
             }
@@ -148,29 +199,33 @@ final class ConfigBackupController {
         }
     }
 
-    private void handleImport(Uri uri) {
+    private void handleImport(StreamOpener<InputStream> importOpener) {
         final byte[] raw;
-        try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+        try (InputStream in = importOpener.open()) {
             raw = AppConfigBackup.readBoundedStream(in);
         } catch (IOException | RuntimeException failed) {
-            dialogs.builder()
-                    .setTitle("读取备份失败")
-                    .setMessage(failed.getMessage() == null ? "无法打开所选备份文件" : failed.getMessage())
-                    .setPositiveButton("知道了", null)
-                    .show();
+            showErrorDialog("读取备份失败", failed.getMessage() == null ? "无法打开所选备份文件" : failed.getMessage());
             return;
         }
 
         try {
-            GarageApp.BackupRestoreSummary summary = app.importConfigBackupBytes(raw, homeDisplay);
-            toast.accept("已恢复配置备份（" + summary.activeBrandName() + "）");
+            String activeBrandName = payloadBridge.importBytes(raw);
+            toast.accept("已恢复配置备份（" + activeBrandName + "）");
             if (onRestored != null) onRestored.run();
         } catch (IOException | RuntimeException failed) {
-            dialogs.builder()
-                    .setTitle("恢复配置未完成")
-                    .setMessage(failed.getMessage() == null ? "备份文件格式无效" : failed.getMessage())
-                    .setPositiveButton("知道了", null)
-                    .show();
+            showErrorDialog("恢复配置未完成", failed.getMessage() == null ? "备份文件格式无效" : failed.getMessage());
         }
+    }
+
+    private void showErrorDialog(String title, String message) {
+        if (dialogs == null) {
+            toast.accept(title + "：" + message);
+            return;
+        }
+        dialogs.builder()
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("知道了", null)
+                .show();
     }
 }

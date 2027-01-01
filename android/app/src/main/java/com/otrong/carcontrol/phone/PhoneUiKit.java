@@ -22,6 +22,8 @@ import com.otrong.carcontrol.handheld.HandheldMotion;
 import com.otrong.carcontrol.handheld.SquircleDrawable;
 import com.otrong.carcontrol.handheld.SuperSwitchDrawables;
 
+import java.util.function.IntConsumer;
+
 /**
  * Shared MIUIX (Xiaomi HyperOS) palette constants, frosted-glass state coordinator, and theme-bound
  * pure-Java View builders for phone home and settings controllers.
@@ -40,6 +42,64 @@ final class PhoneUiKit {
         READY,
         WARNING,
         INFO
+    }
+
+    static final class SegmentedTabBar {
+        final LinearLayout root;
+        final TextView[] tabs;
+        private final PhoneUiKit kit;
+        private final ThemeStyles themeStyles;
+        private final IntConsumer onTabSelected;
+        private int selectedIndex;
+
+        SegmentedTabBar(PhoneUiKit kit,
+                        ThemeStyles themeStyles,
+                        LinearLayout root,
+                        TextView[] tabs,
+                        int initialSelectedIndex,
+                        IntConsumer onTabSelected) {
+            this.kit = kit;
+            this.themeStyles = themeStyles;
+            this.root = root;
+            this.tabs = tabs;
+            this.onTabSelected = onTabSelected;
+            this.selectedIndex = clampIndex(initialSelectedIndex, tabs.length);
+        }
+
+        int selectedIndex() {
+            return selectedIndex;
+        }
+
+        void select(int index, boolean notify) {
+            int clamped = clampIndex(index, tabs.length);
+            boolean changed = clamped != selectedIndex;
+            selectedIndex = clamped;
+            refreshStyles();
+            if (notify && changed && onTabSelected != null) {
+                onTabSelected.accept(selectedIndex);
+            }
+        }
+
+        void setTabLabel(int index, String label) {
+            if (index < 0 || index >= tabs.length) return;
+            tabs[index].setText(label == null ? "" : label);
+        }
+
+        void refreshStyles() {
+            themeStyles.bind(root, (target, palette) -> kit.applySegmentedTrackSurface(target, palette));
+            for (int i = 0; i < tabs.length; i++) {
+                final boolean active = (i == selectedIndex);
+                themeStyles.bind(tabs[i], (target, palette) ->
+                        kit.applySegmentedTabStyle((TextView) target, active, palette));
+            }
+        }
+
+        private static int clampIndex(int index, int count) {
+            if (count <= 0) return 0;
+            if (index < 0) return 0;
+            if (index >= count) return count - 1;
+            return index;
+        }
     }
 
     static final class CompactSwitchRow {
@@ -410,6 +470,89 @@ final class PhoneUiKit {
         pill.setOnClickListener(v -> banner.invokeCurrentAction());
         banner.update(initialTone, initialSummary, initialActionLabel, initialAction);
         return banner;
+    }
+
+    /**
+     * Builds a HyperOS MIUIX concentric capsule segmented switcher track (15dp outer trough +
+     * 12dp inner floating active pill, zero nested double borders).
+     */
+    SegmentedTabBar segmentedTabBar(String[] labels,
+                                    int initialSelectedIndex,
+                                    IntConsumer onTabSelected) {
+        String[] safeLabels = (labels == null || labels.length == 0) ? new String[]{""} : labels;
+        LinearLayout track = row();
+        track.setGravity(Gravity.CENTER_VERTICAL);
+        int trackPad = dp(3);
+        track.setPadding(trackPad, trackPad, trackPad, trackPad);
+
+        TextView[] tabViews = new TextView[safeLabels.length];
+        for (int i = 0; i < safeLabels.length; i++) {
+            TextView tab = new TextView(activity);
+            tab.setText(safeLabels[i] == null ? "" : safeLabels[i]);
+            tab.setTextSize(13f);
+            tab.setSingleLine(true);
+            tab.setEllipsize(TextUtils.TruncateAt.END);
+            tab.setGravity(Gravity.CENTER);
+            tab.setMinHeight(dp(36));
+            tab.setMinimumHeight(dp(36));
+            tab.setPadding(dp(10), dp(5), dp(10), dp(5));
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            HandheldMotion.attachSpringPress(tab);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            if (i > 0) {
+                lp.setMarginStart(dp(3));
+            }
+            track.addView(tab, lp);
+            tabViews[i] = tab;
+        }
+
+        final SegmentedTabBar bar = new SegmentedTabBar(
+                this, themeStyles, track, tabViews, initialSelectedIndex, onTabSelected);
+        for (int i = 0; i < tabViews.length; i++) {
+            final int tabIdx = i;
+            tabViews[i].setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    bar.select(tabIdx, true);
+                }
+            });
+        }
+        bar.refreshStyles();
+        return bar;
+    }
+
+    private void applySegmentedTrackSurface(View target, ThemeStyles.Palette palette) {
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        int trackFill = day ? 0x0F0F172A : 0x1AFFFFFF;
+        target.setBackground(new SquircleDrawable(trackFill, 0, dp(15), 0f));
+    }
+
+    private void applySegmentedTabStyle(TextView tab, boolean active, ThemeStyles.Palette palette) {
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        int radiusPx = dp(12);
+        int ripple = rippleColor(palette);
+        tab.setSelected(active);
+        if (active) {
+            float density = activity.getResources().getDisplayMetrics().density;
+            int fill = day
+                    ? 0xFFFFFFFF
+                    : (glassEffectEnabled ? 0x33599CFF : surfaceColor(PRIMARY_CONTROL, palette));
+            int stroke = day ? 0x160F172A : 0x36599CFF;
+            float strokePx = Math.max(1f, density * 0.75f);
+            int dayAccent = (palette != null && palette != ThemeStyles.DAY) ? palette.accent() : MiuixUiPrimitives.HYPER_BLUE_DAY;
+            int textColor = day ? dayAccent : Color.WHITE;
+            tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tab.setTextColor(textColor);
+            Drawable surface = new SquircleDrawable(fill, stroke, radiusPx, strokePx);
+            Drawable mask = new SquircleDrawable(Color.WHITE, 0, radiusPx, 0f);
+            tab.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
+        } else {
+            tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tab.setTextColor(day ? 0xFF556173 : foreground(MUTED, palette));
+            Drawable mask = new SquircleDrawable(Color.WHITE, 0, radiusPx, 0f);
+            tab.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, mask));
+        }
     }
 
     /**

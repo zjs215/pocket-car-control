@@ -29,6 +29,8 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.ParcelUuid;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -169,11 +171,79 @@ final class BlueOsWatchLink implements WearTransport {
         }
     }
 
+    interface TaskScheduler {
+        void post(Runnable task);
+        void postDelayed(Runnable task, long delayMs);
+        void removeCallbacks(Runnable task);
+        boolean isCurrentThread();
+    }
+
+    static final String WORKER_THREAD_NAME = "PocketCar-BlueOsBle";
+    private static Handler sharedWorker;
+
+    static synchronized Handler sharedWorkerHandler() {
+        if (sharedWorker != null) {
+            return sharedWorker;
+        }
+        try {
+            HandlerThread thread = new HandlerThread(WORKER_THREAD_NAME);
+            thread.setDaemon(true);
+            thread.start();
+            Looper looper = thread.getLooper();
+            if (looper != null) {
+                sharedWorker = new Handler(looper);
+            }
+        } catch (RuntimeException unmockedHostJvm) {
+            // Host JVM unit tests without Android Looper use injected TaskScheduler.
+        }
+        return sharedWorker;
+    }
+
+    static TaskScheduler handlerScheduler(final Handler handler) {
+        return new TaskScheduler() {
+            @Override public void post(Runnable task) {
+                if (task == null) return;
+                if (handler != null) {
+                    handler.post(task);
+                } else {
+                    task.run();
+                }
+            }
+
+            @Override public void postDelayed(Runnable task, long delayMs) {
+                if (task == null) return;
+                if (handler != null) {
+                    handler.postDelayed(task, delayMs);
+                } else if (delayMs <= 0L) {
+                    task.run();
+                }
+            }
+
+            @Override public void removeCallbacks(Runnable task) {
+                if (handler != null && task != null) {
+                    handler.removeCallbacks(task);
+                }
+            }
+
+            @Override public boolean isCurrentThread() {
+                if (handler == null) return true;
+                try {
+                    Looper looper = handler.getLooper();
+                    return looper != null && Looper.myLooper() == looper;
+                } catch (RuntimeException unmockedHostJvm) {
+                    return false;
+                }
+            }
+        };
+    }
+
     private record UnnamedProbeSelection(String address, int totalCandidates) {}
 
     private final Context context;
     private final SharedPreferences prefs;
-    private final Handler main;
+    private final Handler workerHandler;
+    private final TaskScheduler main;
+    private final TaskScheduler uiScheduler;
     private final Receiver receiver;
     private final Consumer<String> onDisconnect;
     private final Runnable onChange;
@@ -193,9 +263,7 @@ final class BlueOsWatchLink implements WearTransport {
     private final BroadcastReceiver systemReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context ctx, Intent intent) {
             if (intent == null) return;
-            String action = intent.getAction();
-            if (action == null) return;
-            main.post(() -> handleSystemBroadcast(action, intent));
+            dispatchSystemBroadcast(intent.getAction(), intent);
         }
     };
 
@@ -204,7 +272,7 @@ final class BlueOsWatchLink implements WearTransport {
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
                 @Override public void onActivityStarted(Activity a) {}
                 @Override public void onActivityResumed(Activity a) {
-                    main.post(BlueOsWatchLink.this::onHostUiForeground);
+                    runOnWorker(BlueOsWatchLink.this::onHostUiForeground);
                 }
                 @Override public void onActivityPaused(Activity a) {}
                 @Override public void onActivityStopped(Activity a) {}
@@ -212,6 +280,10 @@ final class BlueOsWatchLink implements WearTransport {
                 @Override public void onActivityDestroyed(Activity a) {}
             };
 
+    private volatile boolean wantActive;
+    private volatile boolean sessionOpenSnapshot;
+    private volatile String activeSessionNodeSnapshot = "";
+    private volatile String confirmedNodeSnapshot = "";
     private boolean active;
     private boolean receiversRegistered;
     private boolean lifecycleRegistered;
@@ -246,7 +318,7 @@ final class BlueOsWatchLink implements WearTransport {
     private Runnable connectWatchdogTask;
     private Runnable rediscoverTask;
     private BlueOsHandshake handshake;
-    private boolean peerConfirmedDynamicMtu;
+    private volatile boolean peerConfirmedDynamicMtu;
     private boolean dynamicMtuDisabledForTarget;
     private boolean sessionAttemptedDynamicMtu;
     private boolean sessionReceivedValidWatchFrame;
@@ -255,7 +327,7 @@ final class BlueOsWatchLink implements WearTransport {
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
     private final Map<String, Long> unnamedPeerProbeCooldownUntilMs = new HashMap<>();
-    private String status = "";
+    private volatile String status = "";
     private int consecutiveServiceMissing;
     private boolean loggedUnnamedCoexistPeer;
     private boolean probingUnverifiedUnnamedPeer;
@@ -265,15 +337,61 @@ final class BlueOsWatchLink implements WearTransport {
     private long lastUnnamedPeerRefreshMs;
     private long lastForegroundWakeMs;
 
-    BlueOsWatchLink(Context context, Handler main, Receiver receiver,
+    BlueOsWatchLink(Context context, Handler uiMain, Receiver receiver,
                     Consumer<String> onDisconnect, Runnable onChange, DiagnosticSink diagnostics) {
+        this(
+                context,
+                context == null ? null : context.getSharedPreferences("garage", Context.MODE_PRIVATE),
+                context == null ? null : sharedWorkerHandler(),
+                handlerScheduler(context == null ? uiMain : sharedWorkerHandler()),
+                handlerScheduler(uiMain),
+                receiver,
+                onDisconnect,
+                onChange,
+                diagnostics);
+    }
+
+    BlueOsWatchLink(Context context,
+                    SharedPreferences prefs,
+                    Handler workerHandler,
+                    TaskScheduler workerScheduler,
+                    TaskScheduler uiScheduler,
+                    Receiver receiver,
+                    Consumer<String> onDisconnect,
+                    Runnable onChange,
+                    DiagnosticSink diagnostics) {
         this.context = context;
-        this.prefs = context.getSharedPreferences("garage", Context.MODE_PRIVATE);
-        this.main = main;
+        this.prefs = prefs;
+        this.workerHandler = workerHandler;
+        this.main = workerScheduler;
+        this.uiScheduler = uiScheduler;
         this.receiver = receiver;
         this.onDisconnect = onDisconnect;
         this.onChange = onChange;
         this.diagnostics = diagnostics;
+    }
+
+    private void runOnWorker(Runnable task) {
+        if (task == null) return;
+        if (main.isCurrentThread()) {
+            task.run();
+        } else {
+            main.post(task);
+        }
+    }
+
+    private void dispatchToUi(Runnable task) {
+        if (task == null) return;
+        if (uiScheduler == null || uiScheduler.isCurrentThread()) {
+            task.run();
+        } else {
+            uiScheduler.post(task);
+        }
+    }
+
+    void dispatchSystemBroadcast(String action, Intent intent) {
+        if (action == null || action.isEmpty()) return;
+        main.post(() -> handleSystemBroadcast(action, intent));
     }
 
     static String logicalNodeId(String boundTargetAddress) {
@@ -998,15 +1116,15 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     String targetAddress() {
-        return prefs.getString(PREF_ADDRESS, "").trim();
+        return prefs == null ? "" : prefs.getString(PREF_ADDRESS, "").trim();
     }
 
     String targetName() {
-        return prefs.getString(PREF_NAME, "").trim();
+        return prefs == null ? "" : prefs.getString(PREF_NAME, "").trim();
     }
 
     private String savedBleAddress() {
-        return prefs.getString(PREF_BLE_ADDRESS, "").trim();
+        return prefs == null ? "" : prefs.getString(PREF_BLE_ADDRESS, "").trim();
     }
 
     private String effectiveCachedBleAddress() {
@@ -1026,17 +1144,36 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     boolean isConnected() {
-        return connected && handshake != null && handshake.applicationConfirmed();
+        if (main.isCurrentThread()) {
+            return active && connected && handshake != null && handshake.applicationConfirmed();
+        }
+        String activeNode = activeSessionNodeSnapshot;
+        return wantActive
+                && sessionOpenSnapshot
+                && !activeNode.isEmpty()
+                && activeNode.equals(confirmedNodeSnapshot);
     }
 
     boolean isDynamicMtuConfirmed() {
-        return peerConfirmedDynamicMtu
-                && handshake != null
-                && handshake.attBytes() > BlueOsBleFrames.MAX_ATT_BYTES;
+        if (main.isCurrentThread()) {
+            return peerConfirmedDynamicMtu
+                    && handshake != null
+                    && handshake.attBytes() > BlueOsBleFrames.MAX_ATT_BYTES;
+        }
+        return sessionOpenSnapshot && peerConfirmedDynamicMtu;
     }
 
     void confirmApplication(String node) {
+        if (node == null || node.isEmpty()) return;
+        if (sessionOpenSnapshot && node.equals(activeSessionNodeSnapshot)) {
+            confirmedNodeSnapshot = node;
+        }
+        runOnWorker(() -> confirmApplicationOnWorker(node));
+    }
+
+    private void confirmApplicationOnWorker(String node) {
         if (!connected || handshake == null || !handshake.confirmApplication(node)) return;
+        confirmedNodeSnapshot = handshake.node();
         lastConfirmedBleAddress = currentAttemptAddress;
         setStatus(handshake.applicationStatus());
         logEvent("app_message_confirmed", false);
@@ -1045,11 +1182,24 @@ final class BlueOsWatchLink implements WearTransport {
     void bindTarget(String address, String name) {
         String cleanedAddress = address == null ? "" : address.trim();
         String cleanedName = name == null ? "" : name.trim();
-        prefs.edit()
-                .putString(PREF_ADDRESS, cleanedAddress)
-                .putString(PREF_NAME, cleanedName)
-                .remove(PREF_BLE_ADDRESS)
-                .apply();
+        if (prefs != null) {
+            prefs.edit()
+                    .putString(PREF_ADDRESS, cleanedAddress)
+                    .putString(PREF_NAME, cleanedName)
+                    .remove(PREF_BLE_ADDRESS)
+                    .apply();
+        }
+        confirmedNodeSnapshot = "";
+        if (cleanedAddress.isEmpty()) {
+            sessionOpenSnapshot = false;
+            activeSessionNodeSnapshot = "";
+            peerConfirmedDynamicMtu = false;
+            status = "";
+        }
+        runOnWorker(() -> bindTargetOnWorker(cleanedAddress));
+    }
+
+    private void bindTargetOnWorker(String cleanedAddress) {
         lastConnectedBleAddress = "";
         lastConfirmedBleAddress = "";
         interruptedCursor = null;
@@ -1078,8 +1228,8 @@ final class BlueOsWatchLink implements WearTransport {
                 stopBleScan();
                 setStatus("");
             }
-        } else {
-            onChange.run();
+        } else if (onChange != null) {
+            dispatchToUi(onChange);
         }
     }
 
@@ -1088,6 +1238,11 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     void reconnectNow() {
+        if (!hasTarget()) return;
+        runOnWorker(this::reconnectNowOnWorker);
+    }
+
+    private void reconnectNowOnWorker() {
         if (!hasTarget()) return;
         lastGattCacheRefreshMs = 0L;
         lastActiveScanEndMs = 0L;
@@ -1133,7 +1288,12 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     @Override public void connect() {
-        if (active) return;
+        wantActive = true;
+        runOnWorker(this::connectOnWorker);
+    }
+
+    private void connectOnWorker() {
+        if (!wantActive || active) return;
         active = true;
         generation++;
         lastConnectedBleAddress = savedBleAddress();
@@ -1160,6 +1320,16 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     @Override public void close() {
+        wantActive = false;
+        sessionOpenSnapshot = false;
+        activeSessionNodeSnapshot = "";
+        confirmedNodeSnapshot = "";
+        peerConfirmedDynamicMtu = false;
+        status = "";
+        runOnWorker(this::closeOnWorker);
+    }
+
+    private void closeOnWorker() {
         if (!active) return;
         active = false;
         lastConfirmedBleAddress = "";
@@ -1176,6 +1346,20 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     @Override public void send(String node, String text, Runnable onComplete, Consumer<String> onFailure) {
+        Runnable uiComplete = onComplete == null ? null : () -> dispatchToUi(onComplete);
+        Consumer<String> uiFailure = reason -> {
+            if (onFailure != null) {
+                dispatchToUi(() -> onFailure.accept(reason));
+            }
+        };
+        if (!wantActive) {
+            uiFailure.accept("not_connected");
+            return;
+        }
+        runOnWorker(() -> sendOnWorker(node, text, uiComplete, uiFailure));
+    }
+
+    private void sendOnWorker(String node, String text, Runnable onComplete, Consumer<String> onFailure) {
         if (!active || !isConnected() || gatt == null || mailbox == null || !handshake.node().equals(node)) {
             onFailure.accept("not_connected");
             return;
@@ -1251,6 +1435,7 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     private void registerSystemObservers() {
+        if (context == null) return;
         if (!receiversRegistered) {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -1260,9 +1445,18 @@ final class BlueOsWatchLink implements WearTransport {
             filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
             try {
                 if (Build.VERSION.SDK_INT >= 33) {
-                    context.registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                    if (workerHandler != null) {
+                        context.registerReceiver(
+                                systemReceiver, filter, null, workerHandler, Context.RECEIVER_NOT_EXPORTED);
+                    } else {
+                        context.registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                    }
                 } else {
-                    context.registerReceiver(systemReceiver, filter);
+                    if (workerHandler != null) {
+                        context.registerReceiver(systemReceiver, filter, null, workerHandler);
+                    } else {
+                        context.registerReceiver(systemReceiver, filter);
+                    }
                 }
                 receiversRegistered = true;
             } catch (RuntimeException ignored) {
@@ -1448,6 +1642,7 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     private boolean queryScreenInteractive() {
+        if (context == null) return true;
         try {
             PowerManager pm = context.getSystemService(PowerManager.class);
             return pm == null || pm.isInteractive();
@@ -1785,7 +1980,15 @@ final class BlueOsWatchLink implements WearTransport {
         currentAttemptTargetBleConnected = targetBleConnected;
         setStatus(connectingStatus);
         try {
-            gatt = device.connectGatt(context, false, createCallback(sessionGen), BluetoothDevice.TRANSPORT_LE);
+            gatt = workerHandler != null
+                    ? device.connectGatt(
+                            context,
+                            false,
+                            createCallback(sessionGen),
+                            BluetoothDevice.TRANSPORT_LE,
+                            BluetoothDevice.PHY_LE_1M_MASK,
+                            workerHandler)
+                    : device.connectGatt(context, false, createCallback(sessionGen), BluetoothDevice.TRANSPORT_LE);
             if (gatt == null) {
                 if (unnamedProbe) {
                     recordUnnamedProbeCooldown(currentAttemptAddress, SystemClock.elapsedRealtime());
@@ -1896,6 +2099,8 @@ final class BlueOsWatchLink implements WearTransport {
     private void activateMailboxSession(BluetoothGatt client, BluetoothGattCharacteristic found) {
         mailbox = found;
         connected = true;
+        activeSessionNodeSnapshot = handshake.node();
+        sessionOpenSnapshot = true;
         watchInStandby = false;
         consecutiveAttFailures = 0;
         consecutiveServiceMissing = 0;
@@ -2456,7 +2661,9 @@ final class BlueOsWatchLink implements WearTransport {
                 enqueueAtt(new AttOp(OpKind.WRITE, doneFrame, () -> {
                     if (!active || generation != sessionGen) return;
                     interruptedCursor = null;
-                    receiver.onMessage(node, payload);
+                    if (receiver != null) {
+                        dispatchToUi(() -> receiver.onMessage(node, payload));
+                    }
                     schedulePoll(FAST_POLL_MS);
                 }, reason -> {}));
             }
@@ -2627,6 +2834,9 @@ final class BlueOsWatchLink implements WearTransport {
         String previousNode = handshake == null ? null : handshake.node();
         if (handshake != null) handshake.close();
         handshake = null;
+        sessionOpenSnapshot = false;
+        activeSessionNodeSnapshot = "";
+        confirmedNodeSnapshot = "";
         peerConfirmedDynamicMtu = false;
         mailboxNotifyActive = false;
         generation++;
@@ -2659,8 +2869,8 @@ final class BlueOsWatchLink implements WearTransport {
         // On an existing system link unregister only this client. Health and notifications
         // can outlive many BlueOS page sessions on the same connection.
         closeGattQuietly(existing, !sharedLink);
-        if (wasConnected && notifyDisconnect && previousNode != null) {
-            onDisconnect.accept(previousNode);
+        if (wasConnected && notifyDisconnect && previousNode != null && onDisconnect != null) {
+            dispatchToUi(() -> onDisconnect.accept(previousNode));
         }
     }
 
@@ -3136,13 +3346,20 @@ final class BlueOsWatchLink implements WearTransport {
 
     private void logEvent(String code, boolean warning) {
         // Fixed event codes only: never record raw Bluetooth MAC addresses or device names.
-        Log.i(TAG, "BlueOS: " + code);
-        diagnostics.log("蓝河手表", code, warning);
+        if (context != null) {
+            Log.i(TAG, "BlueOS: " + code);
+        }
+        if (diagnostics != null) {
+            dispatchToUi(() -> diagnostics.log("蓝河手表", code, warning));
+        }
     }
 
     private void setStatus(String next) {
-        if (next.equals(status)) return;
-        status = next;
-        onChange.run();
+        String safe = next == null ? "" : next;
+        if (safe.equals(status)) return;
+        status = safe;
+        if (onChange != null) {
+            dispatchToUi(onChange);
+        }
     }
 }
