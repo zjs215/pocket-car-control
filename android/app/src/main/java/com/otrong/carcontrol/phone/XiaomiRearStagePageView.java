@@ -73,6 +73,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final Button carrierModeButton;
     private final Button confirmModeButton;
     private final Button wakePresentationButton;
+    private final LinearLayout autoCollapseRow;
+    private final Switch autoCollapseSwitch;
     private final Button bgStyleButton;
     private final Button lensRingButton;
     private final List<Button> slotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
@@ -144,7 +146,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 context,
                 this::promptSlotPicker,
                 this::triggerPreviewRefresh,
-                this::cycleLensRingMode);
+                this::cycleLensRingMode,
+                this::promptPreviewVehicleSwitch);
         LayoutParams mockupLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         mockupLp.topMargin = ui.dp(10);
         addView(mockupView, mockupLp);
@@ -256,6 +259,25 @@ final class XiaomiRearStagePageView extends LinearLayout {
         LayoutParams wakeBtnLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(32));
         wakeBtnLp.topMargin = ui.dp(6);
         addView(wakePresentationButton, wakeBtnLp);
+
+        autoCollapseRow = ui.row();
+        autoCollapseRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView autoCollapseLabel = ui.text("控车完成后自动收起回灵动条（2.5 秒无触控）", 12, PhoneUiKit.INK, false);
+        autoCollapseLabel.setTextSize(12.2f);
+        autoCollapseLabel.setSingleLine(true);
+        autoCollapseLabel.setEllipsize(TextUtils.TruncateAt.END);
+        autoCollapseRow.addView(autoCollapseLabel, new LayoutParams(0, -2, 1f));
+        autoCollapseSwitch = ui.styledSwitch("控车完成后自动收起");
+        autoCollapseSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncingUi || lastApp == null || lastApp.xiaomiRearCard() == null) return;
+            lastApp.xiaomiRearCard().setAutoCollapseAfterVerified(checked);
+            this.onConfigMutated.run();
+        });
+        autoCollapseRow.addView(autoCollapseSwitch, new LayoutParams(-2, -2));
+        autoCollapseRow.setVisibility(View.GONE);
+        LayoutParams autoCollapseLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        autoCollapseLp.topMargin = ui.dp(5);
+        addView(autoCollapseRow, autoCollapseLp);
 
         // 4A. Lockscreen Direct Rear Control Switch Row (surfaced directly on Stage Page 3)
         LinearLayout lockDirectRow = ui.row();
@@ -602,6 +624,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             doubleTapSwitch.setChecked(enhOpts.confirmMode() != XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP);
             buttonBgSwitch.setChecked(cfg.showButtonBackground());
             buttonLabelSwitch.setChecked(enhOpts.showButtonLabels());
+            autoCollapseSwitch.setChecked(enhOpts.autoCollapseAfterVerified());
         } finally {
             syncingUi = false;
         }
@@ -610,6 +633,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
         confirmModeButton.setText("防误触 · " + enhOpts.confirmMode().label);
         boolean showWakeBtn = enhOpts.carrierMode().usesDirectRearOverlay();
         wakePresentationButton.setVisibility(showWakeBtn ? View.VISIBLE : View.GONE);
+        boolean showAutoCollapse = showWakeBtn
+                && enhOpts.wakePresentation() == XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE;
+        autoCollapseRow.setVisibility(showAutoCollapse ? View.VISIBLE : View.GONE);
         wakePresentationButton.setText(
                 enhOpts.wakePresentation() == XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE
                         ? "点亮呼出 · 底部上滑（类应用卡，不挡时钟与原生卡片）"
@@ -637,13 +663,15 @@ final class XiaomiRearStagePageView extends LinearLayout {
         bgStyleButton.setText("底色 · " + cfg.backgroundStyle().label);
         lensRingButton.setText("镜头环 · " + cfg.lensRingMode().label);
 
+        int switchableCount = ctrl.switchableVehicleCount();
+        boolean multiSwitchable = switchableCount >= 2;
         List<PhoneCockpitCard.TileModel> resolvedSlots = XiaomiRearScreenModel.resolveDisplaySlotOptions(
-                app.brand, cockpitModel, cfg.preferredSlotOptions());
+                app.brand, cockpitModel, cfg.preferredSlotOptions(), multiSwitchable);
         for (int i = 0; i < slotButtons.size(); i++) {
             Button btn = slotButtons.get(i);
             PhoneCockpitCard.TileModel mappedTile = i < resolvedSlots.size() ? resolvedSlots.get(i) : null;
             btn.setText(XiaomiRearScreenModel.formatCompactSlotPillLabel(i, mappedTile));
-            btn.setEnabled(mappedTile != null || (cockpitModel != null && !cockpitModel.readOnly()));
+            btn.setEnabled(mappedTile != null || multiSwitchable || (cockpitModel != null && !cockpitModel.readOnly()));
         }
 
         shizukuFallbackBannerActive = false;
@@ -719,7 +747,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         XiaomiRearScreenModel.LensGeometry lensGeo = ctrl.currentLensGeometry(cfg.lensRingScale(), cfg.lensRingOffset());
         VehicleStatus rawReading = app.cockpitEffectiveReading(app.evaluateActiveAntiCrossover());
         mockupView.updatePreview(
-                XiaomiRearScreenModel.formatRearTitle(cockpitModel),
+                XiaomiRearScreenModel.formatRearSwitchableTitle(cockpitModel, switchableCount, false),
                 XiaomiRearScreenModel.formatRearHeroLine(cockpitModel, rawReading),
                 XiaomiRearScreenModel.formatRearSubtitle(cockpitModel, "", ""),
                 carBmp,
@@ -730,14 +758,57 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 modelArmed,
                 cfg.showButtonBackground(),
                 enhOpts.showButtonLabels(),
+                multiSwitchable,
                 lensGeo,
                 ringsSpec);
     }
 
+    private void promptPreviewVehicleSwitch() {
+        if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
+        XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+        VehicleIdentityAnchor.Evaluation eval = lastApp.evaluateActiveAntiCrossover();
+        VehicleStatus reading = lastApp.cockpitEffectiveReading(eval);
+        List<XiaomiRearScreenModel.RearSwitchableVehicle> switchable =
+                ctrl.currentSwitchableVehicles(eval, reading);
+        if (switchable.size() < 2) {
+            return;
+        }
+        if (switchable.size() == 2) {
+            XiaomiRearScreenModel.RearSwitchableVehicle next =
+                    XiaomiRearScreenModel.resolveNextDirectSwitchTarget(switchable);
+            if (next != null) {
+                ctrl.executeRearVehicleSwitch(next.vehicleId());
+                toast.accept("已切换当前座驾至「" + next.displayName() + "」");
+                onConfigMutated.run();
+            }
+            return;
+        }
+        if (dialogs == null) return;
+        String[] items = new String[switchable.size()];
+        for (int i = 0; i < switchable.size(); i++) {
+            XiaomiRearScreenModel.RearSwitchableVehicle v = switchable.get(i);
+            String metric = v.compactMetric().isEmpty() ? "" : (" · " + v.compactMetric());
+            items[i] = (v.active() ? "● " : "○ ") + v.displayName() + metric;
+        }
+        dialogs.builder()
+                .setTitle("切换当前座驾（背屏同步联动）")
+                .setItems(items, (d, which) -> {
+                    XiaomiRearScreenModel.RearSwitchableVehicle picked = switchable.get(which);
+                    if (picked != null && !picked.active()) {
+                        ctrl.executeRearVehicleSwitch(picked.vehicleId());
+                        toast.accept("已切换当前座驾至「" + picked.displayName() + "」");
+                        onConfigMutated.run();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void promptSlotPicker(int slotIndex) {
         if (lastApp == null || lastApp.xiaomiRearCard() == null || dialogs == null) return;
-        if (lastApp.brand != null && lastApp.brand.readOnly()) return;
         XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+        boolean multiSwitchable = ctrl.hasMultipleSwitchableVehicles();
+        if (lastApp.brand != null && lastApp.brand.readOnly() && !multiSwitchable) return;
         List<XiaomiRearScreenModel.RearSlotOption> candidates = ctrl.selectableSlotOptionsForCurrentVehicle();
         if (candidates.isEmpty()) {
             toast.accept("当前小组件暂无可分配的车控按键");
@@ -756,7 +827,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                     XiaomiRearScreenModel.RearSlotOption picked = candidates.get(which);
                     PhoneCockpitCard.Model model = ctrl.compileCurrentCockpitModel();
                     List<PhoneCockpitCard.TileModel> current = XiaomiRearScreenModel.resolveDisplaySlotOptions(
-                            lastApp.brand, model, ctrl.currentConfig().preferredSlotOptions());
+                            lastApp.brand, model, ctrl.currentConfig().preferredSlotOptions(), multiSwitchable);
                     List<XiaomiRearScreenModel.RearSlotOption> nextOrder =
                             XiaomiRearScreenModel.assignSlotAtIndex(current, slotIndex, picked, candidates);
                     ctrl.setPreferredSlotOptions(nextOrder);
@@ -790,11 +861,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private final RectF ringOvalRect = new RectF();
         private final RectF lensCutoutHitRect = new RectF();
         private final RectF refreshHitRect = new RectF();
+        private final RectF titleSwitchHitRect = new RectF();
         private final RectF[] slotHitRects = {new RectF(), new RectF(), new RectF(), new RectF()};
         private final Matrix shaderMatrix = new Matrix();
         private final Consumer<Integer> onSlotTapped;
         private final Runnable onRefreshTapped;
         private final Runnable onLensAreaTapped;
+        private final Runnable onTitleTapped;
 
         private String title = "口袋车控";
         private String hero = "-- km";
@@ -807,6 +880,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private boolean modelArmed = true;
         private boolean showButtonBackground = true;
         private boolean showButtonLabels = false;
+        private boolean multiVehicleSwitchable = false;
         private XiaomiRearScreenModel.LensGeometry lensGeo =
                 XiaomiRearScreenModel.LensGeometry.baseline(
                         XiaomiRearScreenModel.LensRingScale.STANDARD,
@@ -822,7 +896,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 Context context,
                 Consumer<Integer> onSlotTapped,
                 Runnable onRefreshTapped,
-                Runnable onLensAreaTapped) {
+                Runnable onLensAreaTapped,
+                Runnable onTitleTapped) {
             super(context);
             Drawable icon = context.getDrawable(R.drawable.ic_rear_refresh);
             refreshIcon = icon == null ? null : icon.mutate();
@@ -832,6 +907,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             this.onSlotTapped = onSlotTapped == null ? idx -> {} : onSlotTapped;
             this.onRefreshTapped = onRefreshTapped == null ? () -> {} : onRefreshTapped;
             this.onLensAreaTapped = onLensAreaTapped == null ? () -> {} : onLensAreaTapped;
+            this.onTitleTapped = onTitleTapped == null ? () -> {} : onTitleTapped;
             setClickable(true);
             setContentDescription("小米 17/18 Pro 背屏卡片实时比例预览，轻点镜头切油电光环，轻点图标改背屏按键");
         }
@@ -848,6 +924,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 boolean modelArmed,
                 boolean showButtonBackground,
                 boolean showButtonLabels,
+                boolean multiVehicleSwitchable,
                 XiaomiRearScreenModel.LensGeometry lensGeo,
                 XiaomiRearScreenModel.LensRingsSpec ringsSpec) {
             this.title = title == null ? "" : title;
@@ -861,6 +938,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             this.modelArmed = modelArmed;
             this.showButtonBackground = showButtonBackground;
             this.showButtonLabels = showButtonLabels;
+            this.multiVehicleSwitchable = multiVehicleSwitchable;
             this.lensGeo = lensGeo == null
                     ? XiaomiRearScreenModel.LensGeometry.baseline(
                             XiaomiRearScreenModel.LensRingScale.STANDARD,
@@ -885,6 +963,11 @@ final class XiaomiRearStagePageView extends LinearLayout {
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 float x = event.getX();
                 float y = event.getY();
+                if (multiVehicleSwitchable && !titleSwitchHitRect.isEmpty() && titleSwitchHitRect.contains(x, y)) {
+                    performClick();
+                    onTitleTapped.run();
+                    return true;
+                }
                 if (!refreshHitRect.isEmpty() && refreshHitRect.contains(x, y)) {
                     performClick();
                     onRefreshTapped.run();
@@ -1042,13 +1125,35 @@ final class XiaomiRearStagePageView extends LinearLayout {
             float clockSafeW = Math.max(40f * d, clockPillRect.left - safeLeft - 6f * d);
             float fullAvailW = Math.max(60f * d, safeRight - safeLeft);
 
+            titleSwitchHitRect.setEmpty();
             float heroBaselineY;
             float subBaselineY;
             if (hasTitle) {
                 textPaint.setTypeface(BOLD_TYPEFACE);
                 textPaint.setTextSize(11.2f * d);
-                textPaint.setColor(0xCCFFFFFF);
-                canvas.drawText(ellipsize(title, textPaint, clockSafeW), safeLeft, safeTop + 11.2f * d, textPaint);
+                String drawnTitle = ellipsize(title, textPaint, clockSafeW);
+                if (multiVehicleSwitchable) {
+                    float pillW = Math.min(clockSafeW, textPaint.measureText(drawnTitle) + 9f * d);
+                    RectF titlePill = new RectF(
+                            safeLeft - 2.5f * d,
+                            safeTop - 1.5f * d,
+                            safeLeft + pillW - 2.5f * d,
+                            safeTop + 15.0f * d);
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0x20FFFFFF);
+                    canvas.drawRoundRect(titlePill, 8f * d, 8f * d, paint);
+                    textPaint.setColor(0xEEFFFFFF);
+                    canvas.drawText(drawnTitle, safeLeft + 2.0f * d, safeTop + 11.2f * d, textPaint);
+                    titleSwitchHitRect.set(
+                            safeLeft - 4f * d,
+                            safeTop - 4f * d,
+                            Math.min(safeLeft + clockSafeW, titlePill.right + 5f * d),
+                            safeTop + 18f * d);
+                } else {
+                    textPaint.setColor(0xCCFFFFFF);
+                    canvas.drawText(drawnTitle, safeLeft, safeTop + 11.2f * d, textPaint);
+                }
                 heroBaselineY = safeTop + 30.5f * d;
                 subBaselineY = safeTop + 45f * d;
             } else {

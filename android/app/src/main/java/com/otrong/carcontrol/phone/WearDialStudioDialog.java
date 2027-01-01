@@ -149,6 +149,8 @@ final class WearDialStudioDialog {
     private Switch rearButtonLabelSwitch;
     private Switch rearQuietShadeSwitch;
     private LinearLayout rearQuietShadeRow;
+    private Switch rearAutoCollapseSwitch;
+    private LinearLayout rearAutoCollapseRow;
     private LinearLayout rearWakePresentationBox;
     private final List<Button> rearCarrierModeButtons = new ArrayList<>(2);
     private final List<Button> rearWakePresentationButtons = new ArrayList<>(2);
@@ -167,6 +169,7 @@ final class WearDialStudioDialog {
     private boolean draftRearShowButtonBg = true;
     private boolean draftRearShowButtonLabels = false;
     private boolean draftRearQuietShade = false;
+    private boolean draftRearAutoCollapse = false;
     private XiaomiRearEnhancementPolicy.CarrierMode draftRearCarrierMode =
             XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD;
     private XiaomiRearEnhancementPolicy.WakePresentation draftRearWakePresentation =
@@ -310,6 +313,7 @@ final class WearDialStudioDialog {
             this.draftRearShowButtonBg = rearCfg.showButtonBackground();
             this.draftRearShowButtonLabels = rearEnh.showButtonLabels();
             this.draftRearQuietShade = rearEnh.quietShadeNotice();
+            this.draftRearAutoCollapse = rearEnh.autoCollapseAfterVerified();
             this.draftRearBgStyle = rearCfg.backgroundStyle();
             this.draftRearLensRingMode = rearCfg.lensRingMode();
             this.draftRearLensRingScale = rearCfg.lensRingScale();
@@ -691,6 +695,16 @@ final class WearDialStudioDialog {
             rearWakePresentationButtons.add(pill);
         }
         ui.add(rearWakePresentationBox, rearWakeRow, 5);
+        rearAutoCollapseSwitch = ui.styledSwitch("控车完成后自动收起回灵动条");
+        rearAutoCollapseRow = buildInlineSwitchRow(
+                "控车完成后自动收起回灵动条",
+                "底部上滑模式下收到完成确认 2.5 秒无新触控自动缩回底部灵动条",
+                rearAutoCollapseSwitch,
+                checked -> {
+                    draftRearAutoCollapse = checked;
+                    refreshUiState();
+                });
+        ui.add(rearWakePresentationBox, rearAutoCollapseRow, 6);
         ui.add(rearScreenCard, rearWakePresentationBox, 2);
 
         rearQuietShadeSwitch = ui.styledSwitch("弱化主屏通知栏存在感");
@@ -1692,6 +1706,7 @@ final class WearDialStudioDialog {
             draftRearShowButtonBg = true;
             draftRearShowButtonLabels = false;
             draftRearQuietShade = false;
+            draftRearAutoCollapse = false;
             draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
             draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
             draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
@@ -1767,6 +1782,7 @@ final class WearDialStudioDialog {
                     draftRearShowButtonBg,
                     draftRearShowButtonLabels,
                     draftRearQuietShade,
+                    draftRearAutoCollapse,
                     draftRearLensRingMode,
                     draftRearLensRingScale,
                     draftRearLensRingOffset,
@@ -2208,6 +2224,7 @@ final class WearDialStudioDialog {
                 && draftRearShowButtonBg
                 && !draftRearShowButtonLabels
                 && !draftRearQuietShade
+                && !draftRearAutoCollapse
                 && draftRearBgStyle == XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW
                 && draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.AUTO
                 && draftRearLensRingScale == XiaomiRearScreenModel.LensRingScale.STANDARD
@@ -2346,6 +2363,7 @@ final class WearDialStudioDialog {
             if (rearButtonBgSwitch != null) rearButtonBgSwitch.setChecked(draftRearShowButtonBg);
             if (rearButtonLabelSwitch != null) rearButtonLabelSwitch.setChecked(draftRearShowButtonLabels);
             if (rearQuietShadeSwitch != null) rearQuietShadeSwitch.setChecked(draftRearQuietShade);
+            if (rearAutoCollapseSwitch != null) rearAutoCollapseSwitch.setChecked(draftRearAutoCollapse);
             if (rearQuietShadeRow != null) {
                 rearQuietShadeRow.setVisibility(
                         draftRearCarrierMode.requiresOngoingNotification() ? View.VISIBLE : View.GONE);
@@ -2353,6 +2371,12 @@ final class WearDialStudioDialog {
             if (rearWakePresentationBox != null) {
                 rearWakePresentationBox.setVisibility(
                         draftRearCarrierMode.usesDirectRearOverlay() ? View.VISIBLE : View.GONE);
+            }
+            if (rearAutoCollapseRow != null) {
+                rearAutoCollapseRow.setVisibility(
+                        draftRearCarrierMode.usesDirectRearOverlay()
+                                && draftRearWakePresentation == XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE
+                                ? View.VISIBLE : View.GONE);
             }
             XiaomiRearEnhancementPolicy.CarrierMode[] cModes = XiaomiRearEnhancementPolicy.CarrierMode.values();
             for (int i = 0; i < rearCarrierModeButtons.size() && i < cModes.length; i++) {
@@ -2389,7 +2413,9 @@ final class WearDialStudioDialog {
             }
             if (isRearScope && !rearSlotButtons.isEmpty()) {
                 List<PhoneCockpitCard.TileModel> resolvedRearSlots = resolveDraftRearDisplaySlots();
-                boolean editableSlots = !app.brand.readOnly();
+                boolean multiSwitchable = XiaomiRearScreenModel.countSwitchableVehicles(
+                        app.boundVehicles(), app.activeVehicleId()) >= 2;
+                boolean editableSlots = !app.brand.readOnly() || multiSwitchable;
                 for (int i = 0; i < rearSlotButtons.size(); i++) {
                     Button sb = rearSlotButtons.get(i);
                     PhoneCockpitCard.TileModel mapped = i < resolvedRearSlots.size() ? resolvedRearSlots.get(i) : null;
@@ -2822,11 +2848,18 @@ final class WearDialStudioDialog {
 
     private List<PhoneCockpitCard.TileModel> resolveDraftRearDisplaySlots() {
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
+        boolean multiSwitchable = rearCtrl != null
+                ? rearCtrl.hasMultipleSwitchableVehicles()
+                : (XiaomiRearScreenModel.countSwitchableVehicles(app.boundVehicles(), app.activeVehicleId()) >= 2);
         PhoneCockpitCard.Model liveModel = rearCtrl == null ? null : rearCtrl.compileCurrentCockpitModel();
         if (liveModel != null && liveModel.tiles() != null && !liveModel.tiles().isEmpty()) {
-            return XiaomiRearScreenModel.resolveDisplaySlotOptions(app.brand, liveModel, draftRearSlots);
+            return XiaomiRearScreenModel.resolveDisplaySlotOptions(
+                    app.brand, liveModel, draftRearSlots, multiSwitchable);
         }
         if (app.brand.readOnly()) {
+            if (multiSwitchable && draftRearSlots.contains(XiaomiRearScreenModel.RearSlotOption.SWITCH_VEHICLE)) {
+                return java.util.Collections.singletonList(XiaomiRearScreenModel.createSwitchVehicleTile(true));
+            }
             return List.of();
         }
         List<XiaomiRearScreenModel.RearSlotOption> pool = new ArrayList<>();
@@ -2834,6 +2867,10 @@ final class WearDialStudioDialog {
             if (pref == null || pool.contains(pref)) continue;
             if (pref.refresh()) {
                 pool.add(pref);
+            } else if (pref.switchVehicle()) {
+                if (multiSwitchable) {
+                    pool.add(pref);
+                }
             } else if (pref.carAction() != null && app.brand.vehicleType().allowsAction(pref.carAction())) {
                 pool.add(pref);
             }
@@ -2865,6 +2902,8 @@ final class WearDialStudioDialog {
             XiaomiRearScreenModel.RearSlotOption opt = pool.get(i);
             if (opt.refresh()) {
                 synthetic.add(XiaomiRearScreenModel.createRefreshTile(true));
+            } else if (opt.switchVehicle()) {
+                synthetic.add(XiaomiRearScreenModel.createSwitchVehicleTile(true));
             } else {
                 CarAction act = opt.carAction();
                 String lbl = WearDialStudioModel.resolveBaseActionLabel(app.brand, act, liveControls);
@@ -2878,7 +2917,8 @@ final class WearDialStudioDialog {
 
     private void promptRearSlotPicker(int slotIndex) {
         XiaomiRearCardController ctrl = app.xiaomiRearCard();
-        if (!rearScreenSupported || ctrl == null || app.brand.readOnly()) {
+        if (!rearScreenSupported || ctrl == null
+                || (app.brand.readOnly() && !ctrl.hasMultipleSwitchableVehicles())) {
             return;
         }
         List<XiaomiRearScreenModel.RearSlotOption> candidates = ctrl.selectableSlotOptionsForCurrentVehicle();
@@ -3508,7 +3548,12 @@ final class WearDialStudioDialog {
             float heroBaseY;
             float subBaseY;
             if (draftShowTitle) {
-                String displayTitle = resolvePreviewDisplayTitle();
+                int switchableCount = XiaomiRearScreenModel.countSwitchableVehicles(
+                        app.boundVehicles(), app.activeVehicleId());
+                String basePreviewTitle = resolvePreviewDisplayTitle();
+                String displayTitle = switchableCount < 2
+                        ? basePreviewTitle
+                        : (switchableCount == 2 ? (basePreviewTitle + " ⇄") : (basePreviewTitle + " ▾"));
                 textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
                 textPaint.setTextSize(10.5f * d);
                 textPaint.setColor(0xCCFFFFFF);

@@ -337,6 +337,7 @@ public final class XiaomiRearHostActivity extends Activity {
             collapsedToCapsule = owner.resolveInitialCollapsedState();
         }
         if (hostView != null) {
+            hostView.setVehiclePickerOpen(false);
             hostView.setCollapsed(collapsedToCapsule);
             hostView.setDisplaySleeping(true);
         }
@@ -369,10 +370,17 @@ public final class XiaomiRearHostActivity extends Activity {
         }
     }
 
-    private void setCollapsedCapsuleState(boolean targetCollapsed) {
+    boolean isCollapsedToCapsule() {
+        return collapsedToCapsule;
+    }
+
+    void setCollapsedCapsuleState(boolean targetCollapsed) {
         if (!settledOnRearDisplay || hostView == null) return;
         boolean expandingNow = collapsedToCapsule && !targetCollapsed;
         collapsedToCapsule = targetCollapsed;
+        if (targetCollapsed) {
+            hostView.setVehiclePickerOpen(false);
+        }
         hostView.setCollapsed(collapsedToCapsule);
         if (expandingNow && !displaySleeping) {
             prepareForTopZAssertion();

@@ -374,7 +374,7 @@
                 <android.widget.TextView
                     android:id="@+id/xiaomi_rear_title"
                     android:layout_width="match_parent"
-                    android:layout_height="16dp"
+                    android:layout_height="19dp"
                     android:layout_marginEnd="56dp"
                     android:ellipsize="end"
                     android:fontVariationSettings="'wght' 600"
