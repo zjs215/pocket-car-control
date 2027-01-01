@@ -386,6 +386,9 @@ final class ProximityMonitorRuntime {
                           boolean allowed, long now, String engineTag, long sessionId) {
         departureTag = engineTag;
         departureSession = sessionId;
+        if (carAudio.connected() && engine != null) {
+            engine.clearStationaryLockSuppression();
+        }
         if (skippedVisit && engine.confirmedAbsentSinceMs() > skippedAt) skippedVisit = false;
         if (!allowed || plan == null || skippedVisit || carAudio.connected() || environmentPaused()
                 || arbiter.home() || app.washMode.blocked()) {
@@ -867,8 +870,10 @@ final class ProximityMonitorRuntime {
                     : freshObservedWallMs;
             refreshCoordinator.observeWidgetSnapshot(freshState, effectiveWallMs);
             if (freshState == KeyLockRefreshCoordinator.LockState.UNLOCKED
-                    && engine.currentApproachStartedWallMs() > 0L
-                    && effectiveWallMs >= engine.currentApproachStartedWallMs()) {
+                    && ((engine.currentApproachStartedWallMs() > 0L
+                            && effectiveWallMs >= engine.currentApproachStartedWallMs())
+                        || (engine.lastConfirmedLockedWallMs() > 0L
+                            && effectiveWallMs > engine.lastConfirmedLockedWallMs()))) {
                 engine.onFreshUnlockedObserved();
             }
             return new WidgetSnapshot(freshState, effectiveWallMs);
