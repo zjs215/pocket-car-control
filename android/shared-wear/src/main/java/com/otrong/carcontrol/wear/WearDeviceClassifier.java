@@ -309,7 +309,7 @@ public final class WearDeviceClassifier {
             return vela(ScreenFormFactor.RECT, VelaGeneration.SPP_V1, "BAND_8_PRO", true, "小米手环 8 Pro");
         }
         if (WATCH_H1_PATTERN.matcher(normalized).matches()) {
-            return vela(ScreenFormFactor.ROUND, VelaGeneration.SPP_V1, "WATCH_H1", false, "小米 Watch H1");
+            return vela(ScreenFormFactor.ROUND, VelaGeneration.SPP_V1, "WATCH_H1", true, "小米 Watch H1");
         }
         if (REDMI_WATCH_4_UNSUPPORTED_PATTERN.matcher(normalized).matches()) {
             return unsupported(Ecosystem.UNSUPPORTED_REDMI_WATCH_4, ScreenFormFactor.SQUARE, "REDMI Watch 4");
@@ -523,7 +523,7 @@ public final class WearDeviceClassifier {
                 return vela(ScreenFormFactor.RECT, VelaGeneration.SPP_V1, "BAND_8_PRO", true, "小米手环 8 Pro");
             }
             if (code.startsWith("mijia.watch.n60")) {
-                return vela(ScreenFormFactor.ROUND, VelaGeneration.SPP_V1, "WATCH_H1", false, "小米 Watch H1");
+                return vela(ScreenFormFactor.ROUND, VelaGeneration.SPP_V1, "WATCH_H1", true, "小米 Watch H1");
             }
             if (code.startsWith("miwear.watch.p67")) {
                 return vela(ScreenFormFactor.RECT, VelaGeneration.VELA_V2, "BAND_10_PRO", false, "小米手环 10 Pro");

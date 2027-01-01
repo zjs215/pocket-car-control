@@ -21,7 +21,7 @@ enum WearableProfile {
     WATCH_S3(R.string.watch_s3, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     WATCH_S4(R.string.watch_s4, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     WATCH_S5(R.string.watch_s5, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, true, true),
-    WATCH_H1(R.string.watch_h1, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
+    WATCH_H1(R.string.watch_h1, InstallTarget.BAND_LITE, Category.VELA_LITE_DEFAULT, false, false),
     REDMI_WATCH_5(R.string.redmi_watch_5, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     REDMI_WATCH_6(R.string.redmi_watch_6, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     VELA_WATCH(R.string.vela_watch, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
