@@ -38,7 +38,7 @@ public final class BrandCenterTest {
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea", "baojun", "hondaconnect", "tailg", "niu",
                 "bluelink", "kia", "mazda", "jinjian", "onstar", "vwanhui");
-        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 2, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 3, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 3, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 3, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -545,6 +545,9 @@ public final class BrandCenterTest {
         BrandPack bydV2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("byd-v2.brandpack")));
         assertEquals(List.of("车况", "解锁", "闭锁", "空调", "熄火", "后备箱", "关窗", "寻车", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(bydV2));
+        BrandPack bydV3 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("byd-v3.brandpack")));
+        assertEquals(List.of("车况", "解锁", "闭锁", "空调", "熄火", "后备箱", "关窗", "寻车", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(bydV3));
 
         BrandPack cheryV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("chery-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "发动机", "后备箱", "车窗", "天窗", "寻车", "语音", "快捷磁贴"),
