@@ -342,6 +342,7 @@ public final class GenericKeyService extends Service {
             app.genericKey.setMonitorObserver(this::scheduleNow);
             app.genericKey.setOfficialFailureObserver(this::onOfficialControlFailure);
             app.genericKey.setCarAudioConnectedObserver(runtime::carAudioConnected);
+            app.genericKey.setBusyStateSupplier(this::snapshotBusyState);
             syncAuxiliaryMonitors(now);
         } catch (SecurityException | IllegalStateException unavailable) {
             stop("请检查附近设备权限后重新启动监测");
@@ -733,7 +734,39 @@ public final class GenericKeyService extends Service {
                     home, true);
         }
         engine.syncUnlockSelection(profiles.selectionRevision());
+        if (!btOff && !passiveStandby && !app.washMode.active()) {
+            maybeConsumeStandbySeed(now);
+        }
         evaluate(now);
+    }
+
+    private void maybeConsumeStandbySeed(long now) {
+        if (app == null || engine == null) return;
+        MultiVehicleKeyStandbyRouter.SeedHandoff seed =
+                app.consumeStandbyKeySeed(app.activeVehicleId(), now);
+        if (seed == null) return;
+        for (MultiVehicleKeyStandbyRouter.SeedSample s : seed.samples()) {
+            long at = Math.max(now - 1_500L, Math.min(s.atElapsedMs(), now));
+            recordBroadcast(new CarTransport.Sample(s.address(), s.rssi(), at, now, SOURCE_BLE_SCAN));
+        }
+    }
+
+    private MultiVehicleKeyStandbyRouter.ActiveKeyBusyState snapshotBusyState() {
+        long now = SystemClock.elapsedRealtime();
+        boolean inCabin = gattConnected
+                || (connectedRssi != null && connectedRssi.connected() && !connectedRssi.probeMode())
+                || runtime.carAudioConnected();
+        boolean lockOrCtrlBusy = hasPendingProximityProposal()
+                || refreshCoordinator.inFlight()
+                || (app != null && app.actions != null
+                        && app.actions.controlPause() != ActionRouter.ControlPause.NONE);
+        boolean fresh = engine != null && engine.sampleFresh(now);
+        int rssi = fresh ? engine.lastRssi() : -127;
+        int unlockDbm = profiles != null
+                ? profiles.defaults().unlockDbm()
+                : MultiVehicleKeyStandbyRouter.DEFAULT_UNLOCK_DBM;
+        return new MultiVehicleKeyStandbyRouter.ActiveKeyBusyState(
+                run != null, inCabin, lockOrCtrlBusy, fresh, rssi, unlockDbm);
     }
 
     private boolean isSelfProbeOwnedLink(String address, long nowElapsedMs) {
@@ -1936,6 +1969,7 @@ public final class GenericKeyService extends Service {
             app.genericKey.setMonitorObserver(null);
             app.genericKey.setOfficialFailureObserver(null);
             app.genericKey.setCarAudioConnectedObserver(null);
+            app.genericKey.setBusyStateSupplier(null);
         }
         separateLockGuard.reset();
         windowAlarm = ProximityMonitorRuntime.cancelWindowAlarm(this, windowAlarm);

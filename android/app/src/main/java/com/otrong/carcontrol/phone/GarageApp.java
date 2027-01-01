@@ -90,6 +90,8 @@ public final class GarageApp extends Application {
     GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
     final KeyJourneyHistory keyJourneys = new KeyJourneyHistory();
+    final MultiVehicleKeyStandbyRouter multiVehicleKeyStandby = new MultiVehicleKeyStandbyRouter();
+    private boolean standbyPausedForSession;
     private VehicleProfileStore vehicleProfiles;
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
@@ -615,7 +617,10 @@ public final class GarageApp extends Application {
         if (isActive) {
             if (genericKey != null) genericKey.recheckMonitoring();
             if (smartAlerts != null) smartAlerts.syncManifestReceiver();
+        } else {
+            syncStandbyKeyMonitorService();
         }
+        syncRestartReceiver();
         changed();
         return saved;
     }
@@ -1005,6 +1010,8 @@ public final class GarageApp extends Application {
         long nowMs = System.currentTimeMillis();
         if (manualTrigger) {
             vehicleProfiles.recordManualVehicleSwitch(target.vehicleId(), nowMs);
+            standbyPausedForSession = false;
+            multiVehicleKeyStandby.resetRuntimeState();
         }
         BrandConfig previous = brand;
 
@@ -1138,6 +1145,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
     }
 
     boolean smartNetworkSuppression() {
@@ -1153,6 +1161,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1163,6 +1172,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1181,6 +1191,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -1189,6 +1200,7 @@ public final class GarageApp extends Application {
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
+        notifyStandbyServiceRefresh();
         changed();
     }
 
@@ -2464,7 +2476,9 @@ public final class GarageApp extends Application {
     private void syncRestartReceiver() {
         KeyMonitorRestartReceiver.syncEnabled(this,
                 KeyMonitorRestartReceiver.shouldEnable(
-                        wearServiceEnabled(), wantsAnyKeyMonitoring(), needsNotificationListener()));
+                        wearServiceEnabled(),
+                        wantsAnyKeyMonitoring() || hasAnyStandbyKeyCandidate(),
+                        needsNotificationListener()));
     }
 
     void updateWidgetListening() {
@@ -2488,6 +2502,7 @@ public final class GarageApp extends Application {
     void galaxyProximityChanged() {
         syncNotificationListener();
         updateWidgetListening();
+        syncStandbyKeyMonitorService();
         changed();
     }
 
@@ -2561,21 +2576,210 @@ public final class GarageApp extends Application {
     }
 
     void tryResumeKeyMonitoring() {
-        if (widgets == null || needsBrandSelection()) return;
+        if (widgets == null || needsBrandSelection()) {
+            syncStandbyKeyMonitorService();
+            return;
+        }
         if (widgets.primary() == null && armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 && matchesControlAuthorization(armedCardId)
                 && widgets.hasPersistedCard(armedCardId)) {
             widgets.restore();
         }
-        if (!isArmed()) return;
-        if (brand == BrandConfig.LYNKCO) {
-            lynkKey.resumeMonitoring();
-        } else if (hasCarKey()) {
-            GalaxyProximity key = openCarKey();
-            if (key != null) key.resumeMonitoring();
-        } else if (genericKey.supportedForCurrentBrand()) {
-            genericKey.resumeMonitoring();
+        if (isArmed()) {
+            if (brand == BrandConfig.LYNKCO) {
+                lynkKey.resumeMonitoring();
+            } else if (hasCarKey()) {
+                GalaxyProximity key = openCarKey();
+                if (key != null) key.resumeMonitoring();
+            } else if (genericKey.supportedForCurrentBrand()) {
+                genericKey.resumeMonitoring();
+            }
         }
+        syncStandbyKeyMonitorService();
+    }
+
+    boolean isActiveVehicleKeyServiceRunning() {
+        return (carKey != null && carKey.running())
+                || (lynkKey != null && lynkKey.run() != null)
+                || (genericKey != null && genericKey.run() != null);
+    }
+
+    List<MultiVehicleKeyStandbyRouter.StandbyCandidate> resolveStandbyKeyCandidates() {
+        if (vehicleProfiles == null || prefs == null) return List.of();
+        boolean shizukuOn = actions != null && actions.jump != null && actions.jump.enabled();
+        boolean activeFollowerMatched = evaluateActiveAntiCrossover().verdict()
+                == VehicleIdentityAnchor.VerdictKind.ALLOW;
+        return MultiVehicleKeyStandbyRouter.resolveStandbyCandidates(
+                prefs, vehicleProfiles, this::findBrandConfigById, shizukuOn, activeFollowerMatched);
+    }
+
+    boolean hasAnyStandbyKeyCandidate() {
+        return !resolveStandbyKeyCandidates().isEmpty();
+    }
+
+    boolean shouldRunStandbyKeyMonitorService() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || standbyPausedForSession
+                || isActiveVehicleKeyServiceRunning()
+                || GalaxyKeyScan.missingPermissions(this).length != 0) {
+            return false;
+        }
+        if (vehicleProfiles != null && vehicleProfiles.isPrimaryVehicleLocked()) {
+            return false;
+        }
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        return !MultiVehicleKeyStandbyRouter.buildMergedFilterSpecs(
+                candidates, MultiVehicleKeyStandbyRouter.MAX_TOTAL_STANDBY_FILTERS).isEmpty();
+    }
+
+    void syncStandbyKeyMonitorService() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        syncRestartReceiver();
+        if (!shouldRunStandbyKeyMonitorService()) {
+            if (StandbyKeyMonitorService.isRunning()) {
+                try {
+                    stopService(new android.content.Intent(this, StandbyKeyMonitorService.class));
+                } catch (RuntimeException ignored) {
+                }
+            }
+            return;
+        }
+        try {
+            startForegroundService(new android.content.Intent(this, StandbyKeyMonitorService.class)
+                    .setAction(StandbyKeyMonitorService.ACTION_REFRESH));
+        } catch (RuntimeException restricted) {
+            // Will auto-resume on next foreground visibility, boot, or Bluetooth state recovery.
+        }
+    }
+
+    private void notifyStandbyServiceRefresh() {
+        if (StandbyKeyMonitorService.isRunning()) {
+            syncStandbyKeyMonitorService();
+        }
+    }
+
+    void pauseStandbyMonitoringForSession() {
+        standbyPausedForSession = true;
+        multiVehicleKeyStandby.resetRuntimeState();
+        appendEvent("后台多车无感待命已暂停", "切换座驾或重新开启无感钥匙监测后自动恢复", false);
+        changed();
+    }
+
+    void clearStandbySessionPause() {
+        standbyPausedForSession = false;
+    }
+
+    List<GenericKeyBroadcastParser.FilterSpec> auxiliaryStandbyFilterSpecsForActiveScan() {
+        if (vehicleProfiles != null && vehicleProfiles.isPrimaryVehicleLocked()) {
+            return List.of();
+        }
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        if (candidates.isEmpty()) return List.of();
+        return MultiVehicleKeyStandbyRouter.buildMergedFilterSpecs(candidates, 4);
+    }
+
+    List<android.bluetooth.le.ScanFilter> auxiliaryStandbyScanFilters() {
+        return MultiVehicleKeyStandbyRouter.toAndroidScanFilters(auxiliaryStandbyFilterSpecsForActiveScan());
+    }
+
+    MultiVehicleKeyStandbyRouter.ActiveKeyBusyState currentActiveKeyBusyState() {
+        if (carKey != null && carKey.running()) {
+            MultiVehicleKeyStandbyRouter.ActiveKeyBusyState s = carKey.activeBusyState();
+            if (s != null) return s;
+        }
+        if (lynkKey != null && lynkKey.run() != null) {
+            MultiVehicleKeyStandbyRouter.ActiveKeyBusyState s = lynkKey.activeBusyState();
+            if (s != null) return s;
+        }
+        if (genericKey != null && genericKey.run() != null) {
+            MultiVehicleKeyStandbyRouter.ActiveKeyBusyState s = genericKey.activeBusyState();
+            if (s != null) return s;
+        }
+        boolean ctrlBusy = actions != null && actions.controlPause() != ActionRouter.ControlPause.NONE;
+        return new MultiVehicleKeyStandbyRouter.ActiveKeyBusyState(
+                false, false, ctrlBusy, false, -127, MultiVehicleKeyStandbyRouter.DEFAULT_UNLOCK_DBM);
+    }
+
+    MultiVehicleKeyStandbyRouter.SeedHandoff consumeStandbyKeySeed(String vehicleId, long nowElapsedMs) {
+        return multiVehicleKeyStandby.consumeSeedForVehicle(vehicleId, nowElapsedMs);
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    void onBluetoothAclConnectedForKeyStandby(android.bluetooth.BluetoothDevice device) {
+        if (device == null) return;
+        String address;
+        try {
+            address = GenericKeyProfile.normalizeMac(device.getAddress());
+        } catch (SecurityException denied) {
+            return;
+        }
+        if (address.isEmpty()) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> handleCarAudioStandbyConnectedOnMain(address));
+            return;
+        }
+        handleCarAudioStandbyConnectedOnMain(address);
+    }
+
+    private void handleCarAudioStandbyConnectedOnMain(String normalizedAddress) {
+        if (vehicleProfiles == null) return;
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        if (candidates.isEmpty()) return;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        MultiVehicleKeyStandbyRouter.RouteDecision decision =
+                multiVehicleKeyStandby.evaluateCarAudioConnected(
+                        normalizedAddress,
+                        candidates,
+                        currentActiveKeyBusyState(),
+                        (candId, audio) -> vehicleProfiles.canAutoSwitchActiveVehicle(candId, nowWall, audio),
+                        nowElapsed);
+        if (!decision.shouldSwitch()) return;
+        String targetId = decision.target().vehicleId();
+        standbyPausedForSession = false;
+        multiVehicleKeyStandby.markAutoSwitchCompleted(targetId, null, nowElapsed);
+        if (tryAutoSwitchToVehicle(targetId, true)) {
+            appendEvent("多车无感自动归位", decision.detail(), false);
+            changed();
+        }
+    }
+
+    boolean onAuxiliaryKeyScanResult(android.bluetooth.le.ScanResult result) {
+        if (result == null || vehicleProfiles == null) return false;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> onAuxiliaryKeyScanResult(result));
+            return false;
+        }
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
+        if (candidates.isEmpty()) return false;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        MultiVehicleKeyStandbyRouter.ObservedAdFrame frame =
+                multiVehicleKeyStandby.parseScanResult(result, nowElapsed);
+        if (frame == null) return false;
+        Set<String> fleetAudio = MultiVehicleKeyStandbyRouter.collectAllFleetCarAudioAddresses(
+                prefs, vehicleProfiles, this::findBrandConfigById);
+        MultiVehicleKeyStandbyRouter.RouteDecision decision =
+                multiVehicleKeyStandby.evaluateBleFrame(
+                        frame,
+                        candidates,
+                        fleetAudio,
+                        currentActiveKeyBusyState(),
+                        (candId, audio) -> vehicleProfiles.canAutoSwitchActiveVehicle(candId, nowWall, audio),
+                        nowElapsed);
+        if (decision.prewarmShizuku() && actions != null && actions.jump != null) {
+            actions.jump.prewarmForProximityApproach();
+        }
+        if (!decision.shouldSwitch()) return false;
+        String targetId = decision.target().vehicleId();
+        multiVehicleKeyStandby.markAutoSwitchCompleted(targetId, decision.seedHandoff(), nowElapsed);
+        if (tryAutoSwitchToVehicle(targetId, false)) {
+            appendEvent("多车无感自动归位", decision.detail(), false);
+            changed();
+            return true;
+        }
+        multiVehicleKeyStandby.consumeSeedForVehicle(targetId, nowElapsed);
+        return false;
     }
 
     private void restoreControlAuthorization() {
@@ -2778,6 +2982,8 @@ public final class GarageApp extends Application {
         }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();
+        if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.READY) lynkKey.recheckMonitoring();
+        if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.READY) genericKey.recheckMonitoring();
         evaluateOfficialAppUpgradeHealth();
         actions.onWidgetChange(id);
         tryDrainPendingCrossVehicleVoice(false);

@@ -84,6 +84,7 @@ final class GalaxyProximity {
     private Signal signal;
     private String matchingProfile = "";
     private Runnable monitoringObserver;
+    private Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> busyStateSupplier;
     private String monitoringDetails = "";
     private List<CarProximityEngine.TransitionEntry> recentTransitions = List.of();
 
@@ -720,6 +721,16 @@ final class GalaxyProximity {
 
     void setMonitoringObserver(Runnable observer) { monitoringObserver = observer; }
 
+    void setBusyStateSupplier(Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> supplier) {
+        this.busyStateSupplier = supplier;
+    }
+
+    MultiVehicleKeyStandbyRouter.ActiveKeyBusyState activeBusyState() {
+        Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> s = busyStateSupplier;
+        if (!running() || s == null) return null;
+        return s.get();
+    }
+
     void recheckMonitoring() {
         if (running() && monitoringObserver != null) monitoringObserver.run();
     }
@@ -904,6 +915,7 @@ final class GalaxyProximity {
         if (!hasEnabledAction()) return "请先开启自动动作或近距离车锁通知";
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
         if (GalaxyKeyScan.missingPermissions(activity).length != 0) return "请先授予附近设备权限";
+        if (app != null) app.clearStandbySessionPause();
         session = ++nextSession;
         prefs.edit().putBoolean(MONITORING, true).remove(RESUME_ON_ARM).apply();
         try {

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.Objects;
 
 /**
@@ -95,6 +96,7 @@ final class GenericKeyAutomation {
     private Runnable monitorObserver;
     private OfficialFailureObserver officialFailureObserver;
     private BooleanSupplier carAudioConnectedObserver;
+    private Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> busyStateSupplier;
     private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
     private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
     private UnverifiedCandidateHint lastUnverifiedCandidate;
@@ -783,7 +785,28 @@ final class GenericKeyAutomation {
         return selected;
     }
 
+    void setBusyStateSupplier(Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> supplier) {
+        this.busyStateSupplier = supplier;
+    }
+
+    MultiVehicleKeyStandbyRouter.ActiveKeyBusyState activeBusyState() {
+        Supplier<MultiVehicleKeyStandbyRouter.ActiveKeyBusyState> s = busyStateSupplier;
+        if (run == null || s == null) return null;
+        return s.get();
+    }
+
+    List<GenericKeyBroadcastParser.FilterSpec> auxiliaryStandbyFilterSpecs() {
+        return app == null ? List.of() : app.auxiliaryStandbyFilterSpecsForActiveScan();
+    }
+
+    void forwardAuxiliaryAdvertisement(ScanResult result) {
+        if (app != null && result != null) {
+            app.onAuxiliaryKeyScanResult(result);
+        }
+    }
+
     private String beginRun(boolean clearIntentOnError) {
+        if (clearIntentOnError && app != null) app.clearStandbySessionPause();
         boolean replacing = run != null;
         scanState = GalaxyProximity.ScanState.STARTING;
         signal = null;
@@ -797,6 +820,7 @@ final class GenericKeyAutomation {
         try {
             app.startForegroundService(new Intent(app, GenericKeyService.class).putExtra(RUN_ID, selected.id()));
             if (app.trip != null) app.trip.syncShizukuObservers();
+            app.syncStandbyKeyMonitorService();
             app.updateWidgetListening();
             app.changed();
             return "";
