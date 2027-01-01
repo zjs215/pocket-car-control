@@ -313,7 +313,11 @@ final class ConfirmationCoordinator {
         manager.notify(MI_HOME_NOTICE, new Notification.Builder(app, MI_HOME_CHANNEL)
                 .setSmallIcon(R.drawable.ic_garage).setContentTitle("确认米家语音操作")
                 .setContentText(app.brand.name + " · " + title).setContentIntent(intent)
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(GalaxyLiveIsland.buildLockscreenPublicSummary(
+                        app, MI_HOME_CHANNEL, R.drawable.ic_garage,
+                        "确认米家语音操作", "请解锁打开手机完成语音车控确认", intent))
+                .setAutoCancel(true)
                 .setTimeoutAfter(MI_HOME_TIMEOUT_MS).build());
     }
 
@@ -354,7 +358,11 @@ final class ConfirmationCoordinator {
             manager.notify(OPPO_NOTICE, new Notification.Builder(app, OPPO_CHANNEL)
                     .setSmallIcon(R.drawable.ic_garage).setContentTitle("小布语音试点")
                     .setContentText("点按打开手机确认页").setContentIntent(open)
-                    .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(GalaxyLiveIsland.buildLockscreenPublicSummary(
+                            app, OPPO_CHANNEL, R.drawable.ic_garage,
+                            "小布语音试点", "点按打开手机确认页", open))
+                    .setAutoCancel(true)
                     .setTimeoutAfter(remaining).build());
         } catch (SecurityException denied) {
             // The in-app entry remains available if notification permission is revoked.

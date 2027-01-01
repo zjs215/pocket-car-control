@@ -714,13 +714,26 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
      * (strictly filtering out {@code SubScreenLauncher} display-1 home activities), falling back
      * gracefully to the main system Settings screen with explicit step toast guidance.
      */
+    static String formatSubScreenSettingsToast(boolean directOverlayActive, boolean openedDirectly) {
+        return XiaomiRearScreenModel.formatSubScreenSettingsToast(directOverlayActive, openedDirectly);
+    }
+
+    static String buildStep2SubScreenNotificationGuideBody(boolean directOverlayActive) {
+        return XiaomiRearScreenModel.buildStep2SubScreenNotificationGuideBody(directOverlayActive);
+    }
+
     static boolean openSubScreenSettings(Context context, Consumer<String> toast) {
+        return openSubScreenSettings(context, false, toast);
+    }
+
+    static boolean openSubScreenSettings(Context context, boolean directOverlayActive, Consumer<String> toast) {
         if (context == null) return false;
+        String directToast = formatSubScreenSettingsToast(directOverlayActive, true);
         for (String action : SUBSCREEN_SETTINGS_ACTIONS) {
             Intent byAction = new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (tryStart(context, byAction)) {
                 if (toast != null) {
-                    toast.accept("请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控");
+                    toast.accept(directToast);
                 }
                 return true;
             }
@@ -730,7 +743,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             Intent byComp = new Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (tryStart(context, byComp)) {
                 if (toast != null) {
-                    toast.accept("请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控");
+                    toast.accept(directToast);
                 }
                 return true;
             }
@@ -750,7 +763,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         if (tryStart(context, candidate)) {
                             if (toast != null) {
-                                toast.accept("请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控");
+                                toast.accept(directToast);
                             }
                             return true;
                         }
@@ -761,7 +774,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
 
         if (toast != null) {
-            toast.accept("请在系统「设置 → 妙享背屏（或百变背屏）→ 背屏通知」中开启并勾选口袋车控");
+            toast.accept(formatSubScreenSettingsToast(directOverlayActive, false));
         }
         tryStart(context, new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         return false;
@@ -902,8 +915,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 "1. 开启背屏卡片渠道「锁屏通知」（升级后必核对）",
                 "澎湃系统对新建通知渠道默认关闭锁屏显示。请点击下方「2. 背屏通知渠道」，确认「小米背屏常驻车控卡」已开启「允许通知」与「锁屏通知」，并在应用通知管理中开启焦点通知。");
         appendGuideStep(root, ui,
-                "2. 开启系统「妙享 / 百变背屏」常亮显示与通知开关",
-                "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」，确认已开启「背屏常亮显示（息屏显示）」与「背屏通知 / 动态通知」总开关，并在应用列表中勾选「口袋车控」。");
+                "2. 按运行模式核对系统「妙享 / 百变背屏」通知开关",
+                buildStep2SubScreenNotificationGuideBody(effMode.usesDirectRearOverlay()));
         appendGuideStep(root, ui,
                 "3. 锁屏反扣查看与类应用卡「底部上滑」呼出",
                 "若使用「无通知直显（Shizuku）」模式：解锁态下已自动将车控宿主预驻留至副屏栈，锁屏点亮背屏零通知横幅弹窗；可选「点亮直显」或「底部上滑」（底部灵动条不遮挡时钟与原生应用卡，上滑展开、下滑收起）。若使用「原生卡片」模式：按电源键锁屏后反扣点亮背屏，在默认时钟页滑动即可切到车控卡片。");
@@ -914,7 +927,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         // Inline 1-tap action buttons inside the guide sheet
         LinearLayout actionRow1 = ui.row();
         actionRow1.setGravity(Gravity.CENTER_VERTICAL);
-        Button sysRearBtn = compactSheetButton(ui, "1. 系统背屏设置", () -> openSubScreenSettings(context, safeToast));
+        Button sysRearBtn = compactSheetButton(
+                ui, "1. 系统背屏设置", () -> openSubScreenSettings(context, effMode.usesDirectRearOverlay(), safeToast));
         Button channelBtn = compactSheetButton(ui, "2. 背屏通知渠道", () -> openRearChannelSettings(context, safeToast));
         actionRow1.addView(sysRearBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1f));
         LinearLayout.LayoutParams chBtnLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);

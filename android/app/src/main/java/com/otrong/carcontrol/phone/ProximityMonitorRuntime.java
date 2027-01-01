@@ -814,8 +814,11 @@ final class ProximityMonitorRuntime {
         if (createChannel) {
             NotificationManager manager = context.getSystemService(NotificationManager.class);
             if (manager != null) {
-                manager.createNotificationChannel(
-                        new NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_LOW));
+                NotificationChannel channel =
+                        new NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_LOW);
+                channel.setShowBadge(false);
+                channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+                manager.createNotificationChannel(channel);
             }
         }
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
@@ -827,7 +830,7 @@ final class ProximityMonitorRuntime {
                 .setContentText(contentText)
                 .setContentIntent(open)
                 .setOngoing(true)
-                .setVisibility(Notification.VISIBILITY_PRIVATE);
+                .setVisibility(Notification.VISIBILITY_SECRET);
         if (washIntent != null && washActionLabel != null && !washActionLabel.isEmpty()) {
             PendingIntent wash = PendingIntent.getService(context, noticeId + 50, washIntent, flags);
             builder.addAction(new Notification.Action.Builder(
