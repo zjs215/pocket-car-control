@@ -86,6 +86,15 @@ final class ForegroundLaunchPolicy {
                         || (action == CarAction.LOCK && direction == ControlDirection.UNLOCK));
     }
 
+    static boolean requiresTailgOfficialConfirm(String brandId, CarAction action) {
+        return "TAILG".equals(brandId) && action != null;
+    }
+
+    static boolean requiresOfficialAppManualConfirm(String brandId, CarAction action, ControlDirection direction) {
+        return requiresXiaomiOfficialConfirm(brandId, action, direction)
+                || requiresTailgOfficialConfirm(brandId, action);
+    }
+
     static ExecutionDecision resolveExecution(BrandConfig brand,
                                               CarAction action,
                                               ControlDirection direction,
@@ -93,7 +102,7 @@ final class ForegroundLaunchPolicy {
         if (brand == null) {
             return new ExecutionDecision(false, false, false, false);
         }
-        boolean officialConfirm = requiresXiaomiOfficialConfirm(brand.id, action, direction);
+        boolean officialConfirm = requiresOfficialAppManualConfirm(brand.id, action, direction);
         if (brand.controls == null) {
             return new ExecutionDecision(false, officialConfirm, false, false);
         }

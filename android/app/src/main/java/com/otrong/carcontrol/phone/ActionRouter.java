@@ -2885,7 +2885,9 @@ final class ActionRouter {
             confirmations.clearWearable();
             confirmations.clearMiHome();
         }
-        String note = foregroundLaunch
+        String note = (perActionOfficialConfirm && clickKind != ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN)
+                ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
+                : foregroundLaunch
                 ? (clickKind == ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN
                         ? ForegroundLaunchPolicy.unknownClickTargetNote(externalCarApp())
                         : ForegroundLaunchPolicy.dispatchedNote(
@@ -3470,7 +3472,7 @@ final class ActionRouter {
 
         private void complete(String state) {
             boolean sent = "dispatched".equals(state);
-            boolean official = ForegroundLaunchPolicy.requiresXiaomiOfficialConfirm(
+            boolean official = ForegroundLaunchPolicy.requiresOfficialAppManualConfirm(
                     slot.brandId(), slot.action(), slot.expectedDirection());
             String result = sent ? (official ? "已点按组件，请解锁后前往官方 App 确认" : "已点按官方组件，等待车况回读")
                     : "请解锁后在官方 App 核对，勿重复操作";
@@ -3583,7 +3585,7 @@ final class ActionRouter {
                                                             CarAction action,
                                                             BrandAdapter.Target target) {
         return brand != null
-                && ForegroundLaunchPolicy.requiresXiaomiOfficialConfirm(
+                && ForegroundLaunchPolicy.requiresOfficialAppManualConfirm(
                         brand.id, action, target == null ? null : target.direction());
     }
 
@@ -3953,13 +3955,19 @@ final class ActionRouter {
             boolean excl = meta == null || meta.exclusive();
             observeControl(resumedDispatch, fn, excl, true);
         }
+        boolean officialConfirm = ForegroundLaunchPolicy.requiresOfficialAppManualConfirm(
+                slot.brandId(), slot.action(), slot.expectedDirection());
         postLockedReceiptStageNotice(
-                LockedActionQueue.ReceiptStage.HANDED_OFF,
+                officialConfirm
+                        ? LockedActionQueue.ReceiptStage.HANDED_OFF_PENDING_VERIFY
+                        : LockedActionQueue.ReceiptStage.HANDED_OFF,
                 slot.appName(), slot.actionLabel(), "", launchIntent, CONTROL_WAIT_MS + 3_000L);
 
         if (clickKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
             app.note("手机已解锁 · 已单次转交车控",
-                    "已通过官方小组件打开" + slot.appName() + "执行「" + slot.actionLabel() + "」，正在核对车况回传", false);
+                    officialConfirm
+                            ? "已通过官方小组件打开" + slot.appName() + "确认弹窗，请在屏幕点击确认以执行「" + slot.actionLabel() + "」"
+                            : "已通过官方小组件打开" + slot.appName() + "执行「" + slot.actionLabel() + "」，正在核对车况回传", false);
             return false;
         }
         if (clickKind == ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN) {

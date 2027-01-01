@@ -305,9 +305,7 @@ final class LockscreenExpectationAndSelfTest {
         if (harmonyNextContainer) {
             return BehaviorTier.HARMONY_NEXT_CONTAINER;
         }
-        if ("XIAOMI".equals(brandId)
-                && (action == CarAction.UNLOCK
-                        || (action == CarAction.LOCK && direction == ControlDirection.UNLOCK))) {
+        if (ForegroundLaunchPolicy.requiresOfficialAppManualConfirm(brandId, action, direction)) {
             return BehaviorTier.OFFICIAL_APP_CONFIRM;
         }
         if (brandGlobalForeground
@@ -385,6 +383,9 @@ final class LockscreenExpectationAndSelfTest {
         if ("XIAOMI".equals(pack.id())) {
             return "车门解锁：需官方二次确认（拉起小米汽车 App）；闭锁、空调、除霜、寻车等其余动作：锁屏直控";
         }
+        if ("TAILG".equals(pack.id())) {
+            return "电源、车锁、寻车均会拉起台铃智能透明确认弹窗（约 5 秒超时），需在主屏手动点击确认；不支持 Shizuku 虚拟屏静默代点";
+        }
         LiAuto.Profile controls = pack.controls();
         if (controls == null) return "";
         if (controls.foregroundLaunch()) {
@@ -411,6 +412,9 @@ final class LockscreenExpectationAndSelfTest {
         if (brand == null) return "";
         if ("XIAOMI".equals(brand.id)) {
             return "锁屏预期（按动作）：车门解锁 → 需官方二次确认（锁屏自动入队唤醒）；闭锁、空调、寻车及备厢双击 → 锁屏直控。";
+        }
+        if ("TAILG".equals(brand.id)) {
+            return "锁屏预期（" + brand.name + "）：全部车控动作均会拉起台铃智能透明确认弹窗（约 5 秒自动销毁），需解锁后在主屏手动点击确认，不支持 Shizuku 虚拟屏后台静默执行。";
         }
         if (brand.controls != null && brand.controls.foregroundLaunch()) {
             return "锁屏预期（" + brand.name + "）：全部车控动作均为「需解锁接力」。手机端推荐添加系统锁屏快捷磁贴；穿戴/语音锁屏触发时将按风险分级（60s/30s/20s）挂入队列，解锁后单次续跑。";
