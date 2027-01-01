@@ -479,6 +479,14 @@ final class LynkKeyAutomation {
             if (CardState.NEEDS_REVIEW.hint.equals(status)) status = "";
             return CardState.READY;
         }
+        if (match != GalaxyWidgets.KeySignatureMatch.MIGRATABLE
+                && GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                        savedSig,
+                        liveSig,
+                        GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app),
+                        app.widgets.hasRecognizedKeyLockControl())) {
+            match = GalaxyWidgets.KeySignatureMatch.MIGRATABLE;
+        }
         if (match == GalaxyWidgets.KeySignatureMatch.MIGRATABLE) {
             if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
                 return CardState.LOADING;
@@ -491,7 +499,12 @@ final class LynkKeyAutomation {
             }
             return CardState.READY;
         }
-        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
+        if (GalaxyWidgets.hasDistinctVehicleImageSignatureTokens(savedSig, liveSig)
+                && GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app)
+                && app.widgets.isAnyControlOrPrimaryCardLoading()) {
+            return CardState.LOADING;
+        }
+        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isAnyControlOrPrimaryCardLoading()) {
             return CardState.LOADING;
         }
         return CardState.NEEDS_REVIEW;

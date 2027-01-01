@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,6 +20,7 @@ import java.util.Set;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -305,5 +307,102 @@ public final class GwmReadBackAndKeySignatureStabilityTest {
                 genSigBody.contains("card.carImageRevision == card.view.revision"));
         assertTrue("genericKeyCardSignature must delegate to resolveGenericKeyCardSignature",
                 genSigBody.contains("resolveGenericKeyCardSignature("));
+    }
+
+    @Test
+    public void gwmSlotLabelTransitionsVerifySameMinuteLockAndUnlockWhenMotionBannerStaysGone() {
+        long sameMinuteTs = 1_767_236_940_000L;
+        Boolean preNeutralSlot = WidgetReadBackJudge.parseSeparateLockSlotsExplicitState("解锁", "闭锁");
+        Boolean postUnlockedSlot = WidgetReadBackJudge.parseSeparateLockSlotsExplicitState("已解锁", "闭锁");
+        Boolean postLockedSlot = WidgetReadBackJudge.parseSeparateLockSlotsExplicitState("解锁", "已闭锁");
+        assertNull(preNeutralSlot);
+        assertEquals(Boolean.FALSE, postUnlockedSlot);
+        assertEquals(Boolean.TRUE, postLockedSlot);
+
+        BrandAdapter.Target unlockTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 42, 10L, "appwidget_remote_function_one",
+                "fp_u0", "解锁", "", null, null, 0L);
+        ActionRouter.Dispatch unlockSent = new ActionRouter.Dispatch(
+                42, 10L, sameMinuteTs + 8_000L, CarAction.UNLOCK, "appwidget_remote_function_one",
+                unlockTarget.key(), null, null, null, null, ActionRouter.LegacyEntry.QUICK_TILE,
+                true, false, "", "veh-gwm-01", sameMinuteTs);
+        BrandAdapter.Control unlockAfter = new BrandAdapter.Control(new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 42, 11L, "appwidget_remote_function_one",
+                "fp_u1", "解锁", "", null, null, 0L), "", "ready", "已解锁", null, true);
+        assertEquals(WidgetReadBackJudge.Verdict.TARGET_MATCHED,
+                WidgetReadBackJudge.evaluateControl(
+                        unlockSent, "veh-gwm-01", unlockAfter, 11L, sameMinuteTs,
+                        "412|0|0|-1|87|", "412|0|0|-1|87|", "",
+                        true, false, false, true, false, preNeutralSlot, postUnlockedSlot));
+
+        // Real GWM 2.2.5 7EPJ locked frame: appwidget_status_car_status is GONE (""), Slot 2 flips "闭锁" -> "已闭锁"
+        BrandAdapter.Target lockTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 42, 20L, "appwidget_remote_function_two",
+                "fp_l0", "闭锁", "", ControlDirection.LOCK, null, 0L);
+        ActionRouter.Dispatch lockSent = new ActionRouter.Dispatch(
+                42, 20L, sameMinuteTs + 22_000L, CarAction.LOCK, "appwidget_remote_function_two",
+                lockTarget.key(), null, null, null, ControlDirection.LOCK, ActionRouter.LegacyEntry.QUICK_TILE,
+                true, false, "", "veh-gwm-01", sameMinuteTs);
+        BrandAdapter.Control lockAfter = new BrandAdapter.Control(new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 42, 21L, "appwidget_remote_function_two",
+                "fp_l1", "闭锁", "", ControlDirection.LOCK, null, 0L), "", "ready", "已闭锁", ControlDirection.LOCK, true);
+        assertEquals(WidgetReadBackJudge.Verdict.TARGET_MATCHED,
+                WidgetReadBackJudge.evaluateControl(
+                        lockSent, "veh-gwm-01", lockAfter, 21L, sameMinuteTs,
+                        "412|0|0|-1|87|", "412|0|0|-1|87|", "",
+                        true, false, false, true, false, preNeutralSlot, postLockedSlot));
+
+        // Negative guard: already "已闭锁" before LOCK with no timestamp advance does not false-verify
+        assertEquals(WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM,
+                WidgetReadBackJudge.evaluateControl(
+                        lockSent, "veh-gwm-01", lockAfter, 21L, sameMinuteTs,
+                        "412|0|0|-1|87|", "412|0|0|-1|87|", "",
+                        true, false, false, true, false, Boolean.TRUE, Boolean.TRUE));
+    }
+
+    @Test
+    public void postUnlock3dCarStateRenderAndSlotSpinnerPreserveGenericKeyBindingWithoutWeakeningMultiCarIsolation() {
+        // 1. GWM registers known vehicle image View ID "appwidget_car_image" for offscreen HostedView measurement
+        assertEquals(Collections.singletonList("appwidget_car_image"),
+                WidgetTree.knownBrandVehicleImageIds("GWM", null));
+
+        // 2. Post-control 3D state-render window (e.g. 00:08 approach unlock -> 00:09 unlocked car render shift
+        //    px_gwmLocked -> px_gwmUnlocked on same card) unions compatible hashes so key migrates smoothly
+        Set<String> prevLocked = new LinkedHashSet<String>(Arrays.asList("px_gwmLocked", "png_gwm_locked_320"));
+        Set<String> freshUnlocked = new LinkedHashSet<String>(Arrays.asList("px_gwmUnlocked", "png_gwm_unlocked_320"));
+        Set<String> mergedCompat = GalaxyWidgets.mergeCompatibleStateRenderHashes(
+                prevLocked, "px_gwmLocked", freshUnlocked, GalaxyWidgets.MAX_STATE_RENDER_COMPATIBLE_HASHES);
+        assertTrue(mergedCompat.contains("px_gwmLocked"));
+        assertTrue(mergedCompat.contains("px_gwmUnlocked"));
+
+        // Separate lock slot entering transient "loading" spinner right after unlock click keeps lock control recognized
+        BrandAdapter.Control spinningUnlockSlot = new BrandAdapter.Control(
+                null, "加载中", "loading", "解锁", null, false, "appwidget_remote_function_one");
+        BrandAdapter.Control readyLockSlot = new BrandAdapter.Control(
+                new BrandAdapter.Target(BrandConfig.Brand.EXTERNAL, 42, 12L, "appwidget_remote_function_two",
+                        "fp_lock", "闭锁", "", ControlDirection.LOCK, null, 0L),
+                "", "ready", "闭锁", ControlDirection.LOCK, true);
+        assertTrue(GalaxyWidgets.isRecognizedSeparateUnlockControl(spinningUnlockSlot));
+        assertTrue(GalaxyWidgets.isRecognizedSeparateLockControl(readyLockSlot));
+        assertFalse(GalaxyWidgets.isRecognizedSeparateUnlockControl(
+                new BrandAdapter.Control(null, "加载中", "loading", "", null, false, "")));
+
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "2250:200:px_gwmLocked", "2250:205:px_gwmUnlocked", mergedCompat, true, 42));
+
+        // 3. Single-vehicle garage external state render shift (fob unlock / door open / day-night artwork)
+        //    auto-heals cleanly when anti-crossover verdict is ALLOW and lock controls are recognized
+        assertTrue(GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                "2250:200:px_gwmLocked", "2250:600:px_gwmDoorOpen", true, true));
+
+        // 4. Multi-vehicle garage outside active control window or distinct veh_ vehicle names strictly MISMATCH
+        assertFalse(GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                "2250:200:px_carA", "2250:600:px_carB", false, true));
+        assertFalse(GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                "2250:200:veh_坦克300", "2250:600:veh_魏牌蓝山", true, true));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MISMATCH,
+                GalaxyWidgets.evaluateKeySignature(
+                        "2250:200:px_carA", "2250:600:px_carB", freshUnlocked, true, 42));
     }
 }

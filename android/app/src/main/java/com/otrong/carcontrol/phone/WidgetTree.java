@@ -751,9 +751,21 @@ final class WidgetTree {
         return cancelName != null && !cancelName.isEmpty() && viewNeedsLayout(named(panel, cancelName));
     }
 
+    private boolean vehicleImageNeedsLayout(View root) {
+        if (root == null || disablesVehicleImage()) return false;
+        List<String> exactIds = knownBrandVehicleImageIds(config.id, config.pack);
+        for (String exactId : exactIds) {
+            View node = named(root, exactId);
+            if (node instanceof ImageView image && image.getDrawable() != null && viewNeedsLayout(image)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean anyVisibleSlotNeedsLayout(View root) {
         if (root == null) return false;
-        if (confirmOverlayNeedsLayout(root)) return true;
+        if (confirmOverlayNeedsLayout(root) || vehicleImageNeedsLayout(root)) return true;
         for (BrandConfig.Slot model : config.slotModels) {
             if (model.isCollectionItem()) {
                 View col = named(root, model.collection());
@@ -1084,6 +1096,19 @@ final class WidgetTree {
             }
         }
         return new ButtonScan(buttons, droppedDuplicateLockSlots);
+    }
+
+    String slotVisibleLabelText(View root, String slotName) {
+        if (root == null || slotName == null || slotName.isEmpty()) return "";
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        if (resolved == null || slotLoading(resolved.slotRoot(), model)) return "";
+        View slot = resolved.slotRoot();
+        if (model != null && !model.labelView().isEmpty()) {
+            String explicit = text(named(slot, model.labelView()));
+            if (!explicit.isEmpty() && !isSlotActionLoadingText(explicit)) return explicit;
+        }
+        return uniqueVisibleChildText(slot);
     }
 
     private String uniqueVisibleChildText(View slot) {
@@ -1478,6 +1503,7 @@ final class WidgetTree {
             case "MG", "ROEWE" -> List.of("middle_widget_image_placeholder");
             case "ZHIJI" -> List.of("iv_car");
             case "LEAPMOTOR" -> List.of("ivWidgetBigCar");
+            case "GWM" -> List.of("appwidget_car_image");
             default -> List.of();
         };
     }

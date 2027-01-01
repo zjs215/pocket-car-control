@@ -239,6 +239,7 @@ final class ActionRouter {
         final long manualSequence;
         final long preOfficialUpdatedAtMs;
         final String preCoreSignature;
+        final Boolean preSeparateSlotLocked;
         final long diagTraceId;
         final ControlReceipts.Entry receipt;
         long jumpGeneration;
@@ -288,6 +289,14 @@ final class ActionRouter {
             VehicleStatus preReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
             this.preOfficialUpdatedAtMs = preReading.updatedAt();
             this.preCoreSignature = WidgetReadBackJudge.buildSettledCoreSignature(preReading, dispatch.initialDetail());
+            GenericKeyEligibility.LockMode preLockMode = app.genericKey == null
+                    ? GenericKeyEligibility.LockMode.NONE
+                    : app.genericKey.lockMode();
+            this.preSeparateSlotLocked = (app.widgets != null
+                    && isSeparateButtonsReadBackMode(app.brand, preLockMode, null)
+                    && app.widgets.primaryRevision() == dispatch.widgetRevision())
+                    ? app.widgets.separateLockSlotsExplicitState(null)
+                    : null;
             this.diagTraceId = beginControlMicroTrace(dispatch, clicked);
             String vehicle = dispatch.vehicleId();
             if (vehicle == null || vehicle.isBlank()) vehicle = app.activeVehicleId();
@@ -4888,7 +4897,7 @@ final class ActionRouter {
             if (voice == null) app.setResult(note);
             else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
         } else if (voice != null
-                && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
+                && (effectiveTimedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
             String voicePendingNote = pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED
                     ? WidgetReadBackJudge.CONTENT_REFRESHED_NOTE
                     : (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
@@ -5000,7 +5009,7 @@ final class ActionRouter {
                 app.setResult(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT);
                 return;
             }
-            if (timedOut && app.widgets != null) {
+            if (effectiveTimedOut && app.widgets != null) {
                 long postRev = app.widgets.primaryRevision();
                 boolean noFrameDormant = OfficialWidgetWakePolicy.shouldRecordNoFrameDormancy(
                         true,
@@ -5028,7 +5037,7 @@ final class ActionRouter {
                     return;
                 }
             }
-            if (timedOut) {
+            if (effectiveTimedOut) {
                 String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                 if (!weakWifi.isEmpty()) {
                     app.setResult(weakWifi);
@@ -5179,6 +5188,10 @@ final class ActionRouter {
                     && observed.direction() != sent.phoneLockDirection();
         }
 
+        Boolean currentSeparateSlotLocked = (separateMode && app.widgets != null && !cardLoading && !slotLoading)
+                ? app.widgets.separateLockSlotsExplicitState(currentControls)
+                : null;
+
         return WidgetReadBackJudge.evaluateControl(
                 sent,
                 activeVehicleId,
@@ -5192,7 +5205,9 @@ final class ActionRouter {
                 cardLoading || slotLoading,
                 externalConfirmed,
                 separateMode,
-                periodicRedrawNoise);
+                periodicRedrawNoise,
+                flight.preSeparateSlotLocked,
+                currentSeparateSlotLocked);
     }
 
     static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,

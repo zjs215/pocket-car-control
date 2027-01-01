@@ -868,6 +868,14 @@ final class GalaxyProximity {
             clearStaleSignatureWarning();
             return SignatureState.MATCHED;
         }
+        if (match != GalaxyWidgets.KeySignatureMatch.MIGRATABLE
+                && GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                        saved,
+                        live,
+                        GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app),
+                        app.widgets.hasRecognizedKeyLockControl())) {
+            match = GalaxyWidgets.KeySignatureMatch.MIGRATABLE;
+        }
         if (match == GalaxyWidgets.KeySignatureMatch.MIGRATABLE) {
             if (!GalaxyWidgets.sameSignatureVersion(saved, live) && app.widgets.isLoadingPrimaryCard()) {
                 return SignatureState.LOADING;
@@ -875,7 +883,12 @@ final class GalaxyProximity {
             migrateCardSignature(live);
             return SignatureState.MATCHED;
         }
-        if (!GalaxyWidgets.sameSignatureVersion(saved, live) && app.widgets.isLoadingPrimaryCard()) {
+        if (GalaxyWidgets.hasDistinctVehicleImageSignatureTokens(saved, live)
+                && GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app)
+                && app.widgets.isAnyControlOrPrimaryCardLoading()) {
+            return SignatureState.LOADING;
+        }
+        if (!GalaxyWidgets.sameSignatureVersion(saved, live) && app.widgets.isAnyControlOrPrimaryCardLoading()) {
             return SignatureState.LOADING;
         }
         return SignatureState.CHANGED;
