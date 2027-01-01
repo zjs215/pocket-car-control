@@ -28,6 +28,8 @@ import static com.otrong.carcontrol.phone.TripPolicy.Feature.*;
  * approach prewarm).
  */
 final class TripSettings {
+    static final int WIFI_LOCATION_PERMISSION_REQUEST =
+            MainActivityRequestCodes.TRIP_WIFI_LOCATION_PERMISSION_REQUEST;
     static final String DIALOG_TITLE = "Shizuku 增强";
 
     private final Activity activity;
@@ -510,7 +512,7 @@ final class TripSettings {
         select.setOnClickListener(v -> {
             if (app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 activity.requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION}, 7623);
+                        Manifest.permission.ACCESS_COARSE_LOCATION}, WIFI_LOCATION_PERMISSION_REQUEST);
                 toast("识别网络名需要精确位置权限。授权后请再次选择网络");
                 return;
             }

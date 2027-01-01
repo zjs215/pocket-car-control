@@ -50,8 +50,8 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 class GalaxyWidgets implements BrandAdapter {
-    static final int BIND_REQUEST = 71;
-    static final int CONFIGURE_REQUEST = 72;
+    static final int BIND_REQUEST = MainActivityRequestCodes.WIDGET_BIND_REQUEST;
+    static final int CONFIGURE_REQUEST = MainActivityRequestCodes.WIDGET_CONFIGURE_REQUEST;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
     private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
     // A setup broadcast or a delayed Lynk button may start a fresh timeout after the initial wait.

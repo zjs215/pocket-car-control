@@ -48,7 +48,7 @@ import java.util.function.Supplier;
  * launcher icon switcher, and day/night backdrop rendering.
  */
 final class WearableSectionController {
-    static final int PICK_CUSTOM_CAR_IMAGE_REQUEST = 4028;
+    static final int PICK_CUSTOM_CAR_IMAGE_REQUEST = MainActivityRequestCodes.PICK_CUSTOM_CAR_IMAGE_REQUEST;
     private static final int[] AUTO_EXIT_PRESETS = {15, 30, 45, 60};
 
     private final Activity activity;
@@ -1897,13 +1897,32 @@ final class WearableSectionController {
     }
 
     boolean onActivityResult(int request, int resultCode, Intent data) {
+        return dispatchCustomCarImageResult(
+                request,
+                resultCode,
+                () -> data != null ? data.getData() : null);
+    }
+
+    boolean dispatchCustomCarImageResult(int request, int resultCode, Supplier<Uri> uriExtractor) {
         if (request != PICK_CUSTOM_CAR_IMAGE_REQUEST) return false;
         Consumer<Uri> callback = pendingCarImageCallback;
         pendingCarImageCallback = null;
-        if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && callback != null) {
-            callback.accept(data.getData());
+        if (callback == null) return false;
+        if (resultCode == Activity.RESULT_OK && uriExtractor != null) {
+            Uri picked = uriExtractor.get();
+            if (picked != null) {
+                callback.accept(picked);
+            }
         }
         return true;
+    }
+
+    void setPendingCarImageCallbackForTest(Consumer<Uri> callback) {
+        this.pendingCarImageCallback = callback;
+    }
+
+    boolean hasPendingCarImageCallback() {
+        return pendingCarImageCallback != null;
     }
 
     private void openThemeEditor(boolean wearable) {
