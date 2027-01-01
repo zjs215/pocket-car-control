@@ -104,6 +104,9 @@ final class XiaomiRearScreenModel {
     static final String ACTION_KEY_NEXT = "miui.rear.action_next";
 
     static final int MAX_QUICK_SLOTS = 4;
+    static final String SLOT_ID_REFRESH = "refresh";
+    static final String REFRESH_ACTION_LABEL = "刷新车况";
+    static final String REFRESH_SHORT_LABEL = "刷新";
     static final String QUARK_REAR_UPDATE_FOLDER = "小米背屏官方软件更新包";
 
     static String buildStep4VersionGuideBody() {
@@ -389,6 +392,57 @@ final class XiaomiRearScreenModel {
         DISABLED
     }
 
+    /**
+     * Represents a selectable rear-screen dock slot option—either a vehicle {@link CarAction} or
+     * the read-only {@link #REFRESH} telemetry refresh trigger—without mutating the 26-action
+     * cross-device {@link CarAction} wire contract.
+     */
+    record RearSlotOption(String id, CarAction carAction, boolean refresh) {
+        static final RearSlotOption REFRESH = new RearSlotOption(SLOT_ID_REFRESH, null, true);
+
+        static RearSlotOption ofAction(CarAction action) {
+            if (action == null) return null;
+            return new RearSlotOption(action.id, action, false);
+        }
+
+        static RearSlotOption fromId(String rawId) {
+            if (rawId == null) return null;
+            String trimmed = rawId.trim();
+            if (trimmed.isEmpty()) return null;
+            if (SLOT_ID_REFRESH.equalsIgnoreCase(trimmed)) {
+                return REFRESH;
+            }
+            CarAction action = CarAction.fromId(trimmed);
+            return action == null ? null : ofAction(action);
+        }
+
+        static List<RearSlotOption> fromActions(List<CarAction> actions) {
+            if (actions == null || actions.isEmpty()) return Collections.emptyList();
+            List<RearSlotOption> out = new ArrayList<>();
+            for (CarAction a : actions) {
+                if (a == null) continue;
+                RearSlotOption opt = ofAction(a);
+                if (opt != null && !out.contains(opt)) {
+                    out.add(opt);
+                    if (out.size() >= MAX_QUICK_SLOTS) break;
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+
+        static List<CarAction> extractActions(List<RearSlotOption> options) {
+            if (options == null || options.isEmpty()) return Collections.emptyList();
+            List<CarAction> out = new ArrayList<>();
+            for (RearSlotOption opt : options) {
+                if (opt != null && !opt.refresh() && opt.carAction() != null && !out.contains(opt.carAction())) {
+                    out.add(opt.carAction());
+                    if (out.size() >= MAX_QUICK_SLOTS) break;
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+    }
+
     record Config(
             boolean enabled,
             boolean previewPageEnabled,
@@ -399,7 +453,33 @@ final class XiaomiRearScreenModel {
             LensRingMode lensRingMode,
             LensRingScale lensRingScale,
             LensRingOffset lensRingOffset,
-            boolean showButtonBackground) {
+            boolean showButtonBackground,
+            List<RearSlotOption> preferredSlotOptions) {
+
+        Config(
+                boolean enabled,
+                boolean previewPageEnabled,
+                boolean doubleTapConfirm,
+                boolean allowWhileLocked,
+                BackgroundStyle backgroundStyle,
+                List<CarAction> preferredSlots,
+                LensRingMode lensRingMode,
+                LensRingScale lensRingScale,
+                LensRingOffset lensRingOffset,
+                boolean showButtonBackground) {
+            this(
+                    enabled,
+                    previewPageEnabled,
+                    doubleTapConfirm,
+                    allowWhileLocked,
+                    backgroundStyle,
+                    preferredSlots,
+                    lensRingMode,
+                    lensRingScale,
+                    lensRingOffset,
+                    showButtonBackground,
+                    RearSlotOption.fromActions(preferredSlots));
+        }
 
         Config(
                 boolean enabled,
@@ -488,7 +568,8 @@ final class XiaomiRearScreenModel {
                     Config.DEFAULT.lensRingMode(),
                     Config.DEFAULT.lensRingScale(),
                     Config.DEFAULT.lensRingOffset(),
-                    Config.DEFAULT.showButtonBackground());
+                    Config.DEFAULT.showButtonBackground(),
+                    Config.DEFAULT.preferredSlotOptions());
         }
         if (defaultPreviewPageEnabled) {
             migrateLegacyPreviewPrefIfNeeded(prefs, true);
@@ -505,10 +586,11 @@ final class XiaomiRearScreenModel {
         LensRingOffset ringOffset = LensRingOffset.fromId(prefs.getString(KEY_LENS_RING_OFFSET, LensRingOffset.CENTER.id));
         boolean showButtonBg = prefs.getBoolean(KEY_SHOW_BUTTON_BG, true);
         String rawSlots = prefs.getString(KEY_SLOTS_PREFIX + sanitizeScope(vehicleScopeKey), "");
-        List<CarAction> parsed = parseSlotCsv(rawSlots);
+        List<RearSlotOption> parsedOptions = parseSlotOptionsCsv(rawSlots);
+        List<CarAction> parsedActions = RearSlotOption.extractActions(parsedOptions);
         return new Config(
-                enabled, preview, doubleTap, allowLocked, style, parsed,
-                ringMode, ringScale, ringOffset, showButtonBg);
+                enabled, preview, doubleTap, allowLocked, style, parsedActions,
+                ringMode, ringScale, ringOffset, showButtonBg, parsedOptions);
     }
 
     static void saveEnabled(SharedPreferences prefs, boolean enabled) {
@@ -573,12 +655,20 @@ final class XiaomiRearScreenModel {
     }
 
     static void savePreferredSlots(SharedPreferences prefs, String vehicleScopeKey, List<CarAction> slots) {
+        savePreferredSlotOptions(prefs, vehicleScopeKey, RearSlotOption.fromActions(slots));
+    }
+
+    static void savePreferredSlotOptions(
+            SharedPreferences prefs,
+            String vehicleScopeKey,
+            List<RearSlotOption> slots) {
         if (prefs == null) return;
         List<String> ids = new ArrayList<>();
         if (slots != null) {
-            for (CarAction a : slots) {
-                if (a != null && !ids.contains(a.id) && ids.size() < MAX_QUICK_SLOTS) {
-                    ids.add(a.id);
+            for (RearSlotOption opt : slots) {
+                if (opt != null && opt.id() != null && !opt.id().isEmpty()
+                        && !ids.contains(opt.id()) && ids.size() < MAX_QUICK_SLOTS) {
+                    ids.add(opt.id());
                 }
             }
         }
@@ -590,19 +680,21 @@ final class XiaomiRearScreenModel {
         return scope.trim().replaceAll("[^A-Za-z0-9_#-]", "_");
     }
 
-    static List<CarAction> parseSlotCsv(String csv) {
+    static List<RearSlotOption> parseSlotOptionsCsv(String csv) {
         if (csv == null || csv.trim().isEmpty()) return Collections.emptyList();
-        List<CarAction> result = new ArrayList<>();
+        List<RearSlotOption> result = new ArrayList<>();
         for (String token : csv.split(",")) {
-            String t = token.trim();
-            if (t.isEmpty()) continue;
-            CarAction action = CarAction.fromId(t);
-            if (action != null && !result.contains(action)) {
-                result.add(action);
+            RearSlotOption opt = RearSlotOption.fromId(token);
+            if (opt != null && !result.contains(opt)) {
+                result.add(opt);
                 if (result.size() >= MAX_QUICK_SLOTS) break;
             }
         }
         return Collections.unmodifiableList(result);
+    }
+
+    static List<CarAction> parseSlotCsv(String csv) {
+        return RearSlotOption.extractActions(parseSlotOptionsCsv(csv));
     }
 
     /**
@@ -1176,10 +1268,143 @@ final class XiaomiRearScreenModel {
         return carBytes + bgBytes + iconBytes + ringBytes;
     }
 
+    static PhoneCockpitCard.TileModel createRefreshTile(boolean refreshReady) {
+        return new PhoneCockpitCard.TileModel(
+                null,
+                null,
+                REFRESH_ACTION_LABEL,
+                "",
+                refreshReady,
+                false,
+                false,
+                refreshReady ? "" : "正在刷新或控车中");
+    }
+
+    static boolean isRefreshTile(PhoneCockpitCard.TileModel tile) {
+        if (tile == null || tile.slotAction() != null || tile.iconAction() != null) {
+            return false;
+        }
+        String lbl = tile.label() == null ? "" : tile.label().trim();
+        return REFRESH_ACTION_LABEL.equals(lbl) || REFRESH_SHORT_LABEL.equals(lbl);
+    }
+
+    static RearSlotOption slotOptionOfTile(PhoneCockpitCard.TileModel tile) {
+        if (tile == null) return null;
+        if (isRefreshTile(tile)) return RearSlotOption.REFRESH;
+        return tile.slotAction() == null ? null : RearSlotOption.ofAction(tile.slotAction());
+    }
+
+    static String slotSignatureId(PhoneCockpitCard.TileModel tile) {
+        if (isRefreshTile(tile)) return SLOT_ID_REFRESH;
+        if (tile != null && tile.slotAction() != null) return tile.slotAction().id;
+        return "none";
+    }
+
+    static List<RearSlotOption> buildSelectableSlotOptions(
+            VehicleType vehicleType,
+            List<PhoneCockpitCard.TileModel> liveTiles) {
+        List<RearSlotOption> options = new ArrayList<>();
+        if (liveTiles != null) {
+            for (PhoneCockpitCard.TileModel tile : liveTiles) {
+                if (tile != null && tile.slotAction() != null) {
+                    RearSlotOption opt = RearSlotOption.ofAction(tile.slotAction());
+                    if (opt != null && !options.contains(opt)) {
+                        options.add(opt);
+                    }
+                }
+            }
+        }
+        if (options.isEmpty()) {
+            VehicleType vt = vehicleType == null ? VehicleType.CAR : vehicleType;
+            for (CarAction fallback : List.of(
+                    CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK, CarAction.WINDOW_VENT)) {
+                if (vt.allowsAction(fallback)) {
+                    RearSlotOption opt = RearSlotOption.ofAction(fallback);
+                    if (opt != null && !options.contains(opt)) {
+                        options.add(opt);
+                    }
+                }
+            }
+        }
+        if (!options.contains(RearSlotOption.REFRESH)) {
+            options.add(RearSlotOption.REFRESH);
+        }
+        return Collections.unmodifiableList(options);
+    }
+
+    static String resolveSlotOptionPickerLabel(
+            BrandConfig brand,
+            RearSlotOption option,
+            java.util.Map<CarAction, BrandAdapter.Control> liveControls) {
+        if (option == null) return "未设";
+        if (option.refresh()) return REFRESH_ACTION_LABEL;
+        CarAction action = option.carAction();
+        if (action == null) return "未设";
+        if (brand != null && brand.isTwoWheel()) {
+            return VehicleType.TWO_WHEEL.sanitizeActionLabel(action, action.label);
+        }
+        return WearDialStudioModel.resolveBaseActionLabel(brand, action, liveControls);
+    }
+
+    /**
+     * Assigns {@code picked} to {@code slotIndex} (swapping in-place when {@code picked} already
+     * occupies another slot so the tapped slot always receives {@code picked} regardless of index
+     * order) and fills any remaining capacity up to {@link #MAX_QUICK_SLOTS} from {@code candidates}.
+     */
+    static List<RearSlotOption> assignSlotAtIndex(
+            List<PhoneCockpitCard.TileModel> currentSlots,
+            int slotIndex,
+            RearSlotOption picked,
+            List<RearSlotOption> candidates) {
+        List<RearSlotOption> working = new ArrayList<>(MAX_QUICK_SLOTS);
+        if (currentSlots != null) {
+            for (PhoneCockpitCard.TileModel t : currentSlots) {
+                RearSlotOption opt = slotOptionOfTile(t);
+                if (opt != null && !working.contains(opt) && working.size() < MAX_QUICK_SLOTS) {
+                    working.add(opt);
+                }
+            }
+        }
+        if (picked != null) {
+            int clampedTarget = Math.max(0, Math.min(MAX_QUICK_SLOTS - 1, slotIndex));
+            int existingIdx = working.indexOf(picked);
+            if (clampedTarget < working.size()) {
+                if (existingIdx >= 0 && existingIdx != clampedTarget) {
+                    RearSlotOption displaced = working.get(clampedTarget);
+                    working.set(clampedTarget, picked);
+                    working.set(existingIdx, displaced);
+                } else if (existingIdx < 0) {
+                    working.set(clampedTarget, picked);
+                }
+            } else {
+                if (existingIdx >= 0) {
+                    working.remove(existingIdx);
+                }
+                working.add(picked);
+            }
+        }
+        if (candidates != null) {
+            for (RearSlotOption cand : candidates) {
+                if (working.size() >= MAX_QUICK_SLOTS) break;
+                if (cand != null && !working.contains(cand)) {
+                    working.add(cand);
+                }
+            }
+        }
+        return Collections.unmodifiableList(working);
+    }
+
     static List<PhoneCockpitCard.TileModel> resolveDisplaySlots(
             BrandConfig brand,
             PhoneCockpitCard.Model cockpitModel,
             List<CarAction> preferredSlots) {
+        return resolveDisplaySlotOptions(brand, cockpitModel, RearSlotOption.fromActions(preferredSlots));
+    }
+
+    static List<PhoneCockpitCard.TileModel> resolveDisplaySlotOptions(
+            BrandConfig brand,
+            PhoneCockpitCard.Model cockpitModel,
+            List<RearSlotOption> preferredOptions) {
         if (cockpitModel == null || cockpitModel.readOnly()) return Collections.emptyList();
         List<PhoneCockpitCard.TileModel> tiles = cockpitModel.tiles() == null
                 ? Collections.emptyList()
@@ -1187,14 +1412,24 @@ final class XiaomiRearScreenModel {
         if (tiles.isEmpty()) return Collections.emptyList();
 
         VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
+        boolean refreshReady = cockpitModel.refreshEnabled();
         List<PhoneCockpitCard.TileModel> selected = new ArrayList<>(MAX_QUICK_SLOTS);
-        Set<CarAction> used = new LinkedHashSet<>();
+        Set<String> usedIds = new LinkedHashSet<>();
 
-        if (preferredSlots != null) {
-            for (CarAction pref : preferredSlots) {
-                if (pref == null || !vType.allowsAction(pref)) continue;
-                PhoneCockpitCard.TileModel match = findMatchingTile(tiles, pref);
-                if (match != null && used.add(match.slotAction())) {
+        if (preferredOptions != null) {
+            for (RearSlotOption pref : preferredOptions) {
+                if (pref == null) continue;
+                if (pref.refresh()) {
+                    if (usedIds.add(SLOT_ID_REFRESH)) {
+                        selected.add(createRefreshTile(refreshReady));
+                        if (selected.size() >= MAX_QUICK_SLOTS) return selected;
+                    }
+                    continue;
+                }
+                CarAction act = pref.carAction();
+                if (act == null || (!vType.allowsAction(act) && !act.id.startsWith("lynk_"))) continue;
+                PhoneCockpitCard.TileModel match = findMatchingTile(tiles, act);
+                if (match != null && match.slotAction() != null && usedIds.add(match.slotAction().id)) {
                     selected.add(match);
                     if (selected.size() >= MAX_QUICK_SLOTS) return selected;
                 }
@@ -1204,10 +1439,14 @@ final class XiaomiRearScreenModel {
         for (PhoneCockpitCard.TileModel tile : tiles) {
             if (tile == null || tile.slotAction() == null) continue;
             if (!vType.allowsAction(tile.slotAction()) && !tile.slotAction().id.startsWith("lynk_")) continue;
-            if (used.add(tile.slotAction())) {
+            if (usedIds.add(tile.slotAction().id)) {
                 selected.add(tile);
                 if (selected.size() >= MAX_QUICK_SLOTS) break;
             }
+        }
+
+        if (!selected.isEmpty() && selected.size() < MAX_QUICK_SLOTS && usedIds.add(SLOT_ID_REFRESH)) {
+            selected.add(createRefreshTile(refreshReady));
         }
         return selected;
     }
@@ -1615,6 +1854,9 @@ final class XiaomiRearScreenModel {
             boolean armed,
             boolean waitingSecondTap) {
         if (tile == null) return SlotVisualState.DISABLED;
+        if (isRefreshTile(tile)) {
+            return tile.ready() ? SlotVisualState.READY_IDLE : SlotVisualState.DISABLED;
+        }
         if (waitingSecondTap) return SlotVisualState.CONFIRM_WAIT;
         if (!armed || !tile.ready()) return SlotVisualState.DISABLED;
         if (tile.active()) return SlotVisualState.ACTIVE;
@@ -1630,6 +1872,9 @@ final class XiaomiRearScreenModel {
 
     static String formatSlotButtonText(PhoneCockpitCard.TileModel tile, boolean waitingSecondTap) {
         if (tile == null) return "--";
+        if (isRefreshTile(tile)) {
+            return REFRESH_SHORT_LABEL;
+        }
         if (waitingSecondTap) {
             return "再确认";
         }
@@ -1656,6 +1901,9 @@ final class XiaomiRearScreenModel {
 
     static String formatSlotAssignmentTitle(PhoneCockpitCard.TileModel tile) {
         if (tile == null) return "未设";
+        if (isRefreshTile(tile)) {
+            return REFRESH_SHORT_LABEL;
+        }
         if (tile.slotAction() == CarAction.LOCK && tile.iconAction() == CarAction.LOCK) {
             return "车锁";
         }

@@ -1537,9 +1537,11 @@ final class XiaomiRearOverlayController {
                 refreshDrawable.draw(canvas);
             }
 
-            // 5. Bottom 4 quick-action capsules
+            // 5. Bottom quick-action capsules (expands symmetrically when < 4 total slots)
             for (RectF r : slotHitRects) r.setEmpty();
-            int count = XiaomiRearScreenModel.MAX_QUICK_SLOTS;
+            int count = slots.isEmpty()
+                    ? XiaomiRearScreenModel.MAX_QUICK_SLOTS
+                    : Math.max(1, Math.min(XiaomiRearScreenModel.MAX_QUICK_SLOTS, slots.size()));
             float gap = 6f * u;
             float slotW = (fullSafeW - gap * (count - 1)) / count;
             float pillRadius = 14.5f * u;

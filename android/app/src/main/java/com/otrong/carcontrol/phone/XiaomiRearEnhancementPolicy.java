@@ -614,6 +614,7 @@ final class XiaomiRearEnhancementPolicy {
             boolean twoWheel,
             boolean waitingSecondTap) {
         if (tile == null) return "";
+        if (XiaomiRearScreenModel.isRefreshTile(tile)) return XiaomiRearScreenModel.REFRESH_SHORT_LABEL;
         if (waitingSecondTap) return "确认";
         CarAction action = tile.slotAction();
         String sub = tile.subtitle() == null ? "" : tile.subtitle().trim();

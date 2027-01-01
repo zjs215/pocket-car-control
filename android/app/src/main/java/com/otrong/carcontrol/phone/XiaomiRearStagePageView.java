@@ -633,8 +633,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
         bgStyleButton.setText("底色 · " + cfg.backgroundStyle().label);
         lensRingButton.setText("镜头环 · " + cfg.lensRingMode().label);
 
-        List<PhoneCockpitCard.TileModel> resolvedSlots = XiaomiRearScreenModel.resolveDisplaySlots(
-                app.brand, cockpitModel, cfg.preferredSlots());
+        List<PhoneCockpitCard.TileModel> resolvedSlots = XiaomiRearScreenModel.resolveDisplaySlotOptions(
+                app.brand, cockpitModel, cfg.preferredSlotOptions());
         for (int i = 0; i < slotButtons.size(); i++) {
             Button btn = slotButtons.get(i);
             PhoneCockpitCard.TileModel mappedTile = i < resolvedSlots.size() ? resolvedSlots.get(i) : null;
@@ -731,8 +731,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
     private void promptSlotPicker(int slotIndex) {
         if (lastApp == null || lastApp.xiaomiRearCard() == null || dialogs == null) return;
+        if (lastApp.brand != null && lastApp.brand.readOnly()) return;
         XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
-        List<CarAction> candidates = ctrl.selectableActionsForCurrentVehicle();
+        List<XiaomiRearScreenModel.RearSlotOption> candidates = ctrl.selectableSlotOptionsForCurrentVehicle();
         if (candidates.isEmpty()) {
             toast.accept("当前小组件暂无可分配的车控按键");
             return;
@@ -741,29 +742,19 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 lastApp.widgets == null ? java.util.Collections.emptyMap() : lastApp.widgets.resolve();
         String[] labels = new String[candidates.size()];
         for (int i = 0; i < candidates.size(); i++) {
-            CarAction a = candidates.get(i);
-            labels[i] = WearDialStudioModel.resolveBaseActionLabel(lastApp.brand, a, liveControls);
+            labels[i] = XiaomiRearScreenModel.resolveSlotOptionPickerLabel(
+                    lastApp.brand, candidates.get(i), liveControls);
         }
         dialogs.builder()
                 .setTitle("选择背屏快捷槽位 " + (slotIndex + 1))
                 .setItems(labels, (d, which) -> {
-                    CarAction picked = candidates.get(which);
+                    XiaomiRearScreenModel.RearSlotOption picked = candidates.get(which);
                     PhoneCockpitCard.Model model = ctrl.compileCurrentCockpitModel();
-                    List<PhoneCockpitCard.TileModel> current = XiaomiRearScreenModel.resolveDisplaySlots(
-                            lastApp.brand, model, ctrl.currentConfig().preferredSlots());
-                    List<CarAction> nextOrder = new ArrayList<>();
-                    for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
-                        if (i == slotIndex) {
-                            nextOrder.add(picked);
-                        } else if (i < current.size() && current.get(i).slotAction() != picked) {
-                            nextOrder.add(current.get(i).slotAction());
-                        }
-                    }
-                    for (CarAction cand : candidates) {
-                        if (nextOrder.size() >= XiaomiRearScreenModel.MAX_QUICK_SLOTS) break;
-                        if (!nextOrder.contains(cand)) nextOrder.add(cand);
-                    }
-                    ctrl.setPreferredSlots(nextOrder);
+                    List<PhoneCockpitCard.TileModel> current = XiaomiRearScreenModel.resolveDisplaySlotOptions(
+                            lastApp.brand, model, ctrl.currentConfig().preferredSlotOptions());
+                    List<XiaomiRearScreenModel.RearSlotOption> nextOrder =
+                            XiaomiRearScreenModel.assignSlotAtIndex(current, slotIndex, picked, candidates);
+                    ctrl.setPreferredSlotOptions(nextOrder);
                     onConfigMutated.run();
                 })
                 .setNegativeButton("取消", null)

@@ -574,7 +574,11 @@ final class XiaomiRearCardController {
     }
 
     void setPreferredSlots(List<CarAction> slots) {
-        XiaomiRearScreenModel.savePreferredSlots(rearPrefs, currentVehicleScope(), slots);
+        setPreferredSlotOptions(XiaomiRearScreenModel.RearSlotOption.fromActions(slots));
+    }
+
+    void setPreferredSlotOptions(List<XiaomiRearScreenModel.RearSlotOption> slotOptions) {
+        XiaomiRearScreenModel.savePreferredSlotOptions(rearPrefs, currentVehicleScope(), slotOptions);
         doubleTapGate.clear();
         syncNow(true);
     }
@@ -593,7 +597,7 @@ final class XiaomiRearCardController {
             XiaomiRearScreenModel.LensRingMode lensRingMode,
             XiaomiRearScreenModel.LensRingScale lensRingScale,
             XiaomiRearScreenModel.LensRingOffset lensRingOffset,
-            List<CarAction> preferredSlots) {
+            List<XiaomiRearScreenModel.RearSlotOption> preferredSlotOptions) {
         boolean effectiveEnabled = enabled && isRearScreenSupported();
         XiaomiRearEnhancementPolicy.CarrierMode safeCarrier = carrierMode == null
                 ? XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD : carrierMode;
@@ -614,7 +618,7 @@ final class XiaomiRearCardController {
         XiaomiRearScreenModel.saveLensRingMode(rearPrefs, lensRingMode);
         XiaomiRearScreenModel.saveLensRingScale(rearPrefs, lensRingScale);
         XiaomiRearScreenModel.saveLensRingOffset(rearPrefs, lensRingOffset);
-        XiaomiRearScreenModel.savePreferredSlots(rearPrefs, currentVehicleScope(), preferredSlots);
+        XiaomiRearScreenModel.savePreferredSlotOptions(rearPrefs, currentVehicleScope(), preferredSlotOptions);
         XiaomiRearScreenModel.saveEnabled(rearPrefs, effectiveEnabled);
 
         userSwipedShadeDismissed = false;
@@ -744,6 +748,14 @@ final class XiaomiRearCardController {
     }
 
     private void triggerRearSlot(int slotIndex) {
+        List<PhoneCockpitCard.TileModel> preResolved = this.lastResolvedSlots;
+        if (preResolved != null
+                && slotIndex >= 0
+                && slotIndex < preResolved.size()
+                && XiaomiRearScreenModel.isRefreshTile(preResolved.get(slotIndex))) {
+            triggerRearRefresh();
+            return;
+        }
         if (app.widgets == null || app.widgets.primary() == null || app.brand == null || app.brand.readOnly()) {
             showTransientFeedback("当前未绑定可控车辆小组件");
             return;
@@ -957,8 +969,8 @@ final class XiaomiRearCardController {
         }
 
         XiaomiRearScreenModel.Config cfg = currentConfig();
-        List<PhoneCockpitCard.TileModel> slots = XiaomiRearScreenModel.resolveDisplaySlots(
-                app.brand, model, cfg.preferredSlots());
+        List<PhoneCockpitCard.TileModel> slots = XiaomiRearScreenModel.resolveDisplaySlotOptions(
+                app.brand, model, cfg.preferredSlotOptions());
         this.lastResolvedSlots = slots;
 
         boolean controlBusy = app.actions != null && app.actions.controlPause() != ActionRouter.ControlPause.NONE;
@@ -994,10 +1006,16 @@ final class XiaomiRearCardController {
             boolean waitTap = pendingConfirm != null && s.slotAction() == pendingConfirm;
             XiaomiRearScreenModel.SlotVisualState vState =
                     XiaomiRearScreenModel.resolveSlotVisualState(s, modelArmed, waitTap);
-            String iconHash = cachedOfficialIconHashes.getOrDefault(
-                    s.slotAction().id,
-                    cachedOfficialIconHashes.getOrDefault(s.iconAction().id, ""));
-            slotSig.append(s.slotAction().id)
+            String slotId = XiaomiRearScreenModel.slotSignatureId(s);
+            String iconHash = "";
+            if (!XiaomiRearScreenModel.isRefreshTile(s)) {
+                String primaryId = s.slotAction() == null ? "" : s.slotAction().id;
+                String fallbackId = s.iconAction() == null ? "" : s.iconAction().id;
+                iconHash = cachedOfficialIconHashes.getOrDefault(
+                        primaryId,
+                        cachedOfficialIconHashes.getOrDefault(fallbackId, ""));
+            }
+            slotSig.append(slotId)
                     .append(':')
                     .append(vState.name())
                     .append(':')
@@ -1142,8 +1160,8 @@ final class XiaomiRearCardController {
             boolean rearInteractive,
             boolean deviceLocked,
             String scope) {
-        List<PhoneCockpitCard.TileModel> slots = XiaomiRearScreenModel.resolveDisplaySlots(
-                app.brand, model, cfg.preferredSlots());
+        List<PhoneCockpitCard.TileModel> slots = XiaomiRearScreenModel.resolveDisplaySlotOptions(
+                app.brand, model, cfg.preferredSlotOptions());
         this.lastResolvedSlots = slots;
         boolean hasHwRear = displayHelper.hasHardwareRearDisplay();
         boolean preParkAllowed = XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
@@ -1753,14 +1771,16 @@ final class XiaomiRearCardController {
         };
         for (int i = 0; i < keys.length; i++) {
             PhoneCockpitCard.TileModel tile = i < slots.size() ? slots.get(i) : null;
+            boolean isRefresh = XiaomiRearScreenModel.isRefreshTile(tile);
             Bitmap bmp = i < renderedSlotIcons.size() ? renderedSlotIcons.get(i) : null;
-            PendingIntent pi = tile != null ? intents[i] : piRefresh;
+            PendingIntent pi = (tile != null && !isRefresh) ? intents[i] : piRefresh;
             String label = tile != null ? XiaomiRearScreenModel.formatSlotButtonText(tile, false) : "刷新";
             Icon icon;
             if (bmp != null && !bmp.isRecycled()) {
                 icon = Icon.createWithBitmap(bmp);
-            } else if (tile != null) {
-                int res = tile.unlockedIcon() ? R.drawable.ic_tile_unlocked : QuickTiles.iconFor(tile.iconAction());
+            } else if (tile != null && !isRefresh && (tile.iconAction() != null || tile.slotAction() != null)) {
+                CarAction iconAct = tile.iconAction() != null ? tile.iconAction() : tile.slotAction();
+                int res = tile.unlockedIcon() ? R.drawable.ic_tile_unlocked : QuickTiles.iconFor(iconAct);
                 icon = Icon.createWithResource(app, res);
             } else {
                 icon = Icon.createWithResource(app, R.drawable.ic_rear_refresh);
@@ -1869,8 +1889,11 @@ final class XiaomiRearCardController {
         Canvas canvas = new Canvas(out);
         int alpha = state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 110 : 255;
 
-        Bitmap official = officialIcons == null ? null : officialIcons.get(tile.slotAction().id);
-        if (official == null && officialIcons != null && tile.iconAction() != null) {
+        boolean isRefresh = XiaomiRearScreenModel.isRefreshTile(tile);
+        Bitmap official = (!isRefresh && officialIcons != null && tile.slotAction() != null)
+                ? officialIcons.get(tile.slotAction().id)
+                : null;
+        if (official == null && !isRefresh && officialIcons != null && tile.iconAction() != null) {
             official = officialIcons.get(tile.iconAction().id);
         }
         boolean hasOfficial = official != null
@@ -1881,7 +1904,7 @@ final class XiaomiRearCardController {
         float iconBoxTop = showLabels ? 1f : 0f;
         float iconBoxHeight = showLabels ? (side * 0.64f) : side;
 
-        if (PhoneCockpitCard.shouldUseOfficialControlIcon(tile, hasOfficial)) {
+        if (!isRefresh && PhoneCockpitCard.shouldUseOfficialControlIcon(tile, hasOfficial)) {
             float avail = (showLabels ? iconBoxHeight : (side - 4f));
             float scale = Math.min(avail / official.getWidth(), avail / official.getHeight());
             float dw = official.getWidth() * scale;
@@ -1892,9 +1915,15 @@ final class XiaomiRearCardController {
             bmpPaint.setAlpha(alpha);
             canvas.drawBitmap(official, null, new RectF(left, top, left + dw, top + dh), bmpPaint);
         } else {
-            int fallbackRes = tile.unlockedIcon()
-                    ? R.drawable.ic_tile_unlocked
-                    : QuickTiles.iconFor(tile.iconAction() == null ? tile.slotAction() : tile.iconAction());
+            int fallbackRes;
+            if (isRefresh) {
+                fallbackRes = R.drawable.ic_rear_refresh;
+            } else if (tile.unlockedIcon()) {
+                fallbackRes = R.drawable.ic_tile_unlocked;
+            } else {
+                CarAction iconAct = tile.iconAction() == null ? tile.slotAction() : tile.iconAction();
+                fallbackRes = iconAct == null ? R.drawable.ic_garage : QuickTiles.iconFor(iconAct);
+            }
             Drawable d = app.getDrawable(fallbackRes);
             if (d != null) {
                 Drawable copy = d.mutate();
@@ -2111,23 +2140,14 @@ final class XiaomiRearCardController {
         return 0xFF0D6EFD;
     }
 
-    List<CarAction> selectableActionsForCurrentVehicle() {
-        List<CarAction> actions = new ArrayList<>();
+    List<XiaomiRearScreenModel.RearSlotOption> selectableSlotOptionsForCurrentVehicle() {
         PhoneCockpitCard.Model model = compileCurrentCockpitModel();
-        if (model != null && model.tiles() != null) {
-            for (PhoneCockpitCard.TileModel tile : model.tiles()) {
-                if (tile != null && tile.slotAction() != null && !actions.contains(tile.slotAction())) {
-                    actions.add(tile.slotAction());
-                }
-            }
-        }
-        if (actions.isEmpty()) {
-            VehicleType vt = app.brand == null ? VehicleType.CAR : app.brand.vehicleType();
-            for (CarAction fallback : List.of(
-                    CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK, CarAction.WINDOW_VENT)) {
-                if (vt.allowsAction(fallback)) actions.add(fallback);
-            }
-        }
-        return actions;
+        VehicleType vt = app.brand == null ? VehicleType.CAR : app.brand.vehicleType();
+        return XiaomiRearScreenModel.buildSelectableSlotOptions(
+                vt, model == null ? null : model.tiles());
+    }
+
+    List<CarAction> selectableActionsForCurrentVehicle() {
+        return XiaomiRearScreenModel.RearSlotOption.extractActions(selectableSlotOptionsForCurrentVehicle());
     }
 }
