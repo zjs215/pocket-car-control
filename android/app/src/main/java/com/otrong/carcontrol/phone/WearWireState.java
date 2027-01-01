@@ -143,22 +143,10 @@ final class WearWireState {
             JSONObject sanitizedTheme,
             JSONObject bandDisplayJson,
             boolean liteSession) throws JSONException {
-        return applyBlueOsHelloFields(hello, sanitizedTheme, bandDisplayJson, liteSession, false);
-    }
-
-    static JSONObject applyBlueOsHelloFields(
-            JSONObject hello,
-            JSONObject sanitizedTheme,
-            JSONObject bandDisplayJson,
-            boolean liteSession,
-            boolean carFetchSupported) throws JSONException {
         hello.remove("autoExitSeconds");
         JSONArray features = new JSONArray().put("confirm").put("cancel").put("refresh");
         if (!liteSession) {
             features.put(ThemeConfig.FEATURE);
-            if (carFetchSupported) {
-                features.put(BandMessage.CAR_FETCH_FEATURE);
-            }
         }
         features.put(BandDisplay.FEATURE)
                 .put(BandMessage.COMPACT_EXECUTE_ACK)
@@ -196,22 +184,12 @@ final class WearWireState {
             JSONObject response,
             JSONObject sanitizedTheme,
             JSONObject bandDisplayJson) throws JSONException {
-        return applyBlueOsStateFields(response, sanitizedTheme, bandDisplayJson, false);
-    }
-
-    static JSONObject applyBlueOsStateFields(
-            JSONObject response,
-            JSONObject sanitizedTheme,
-            JSONObject bandDisplayJson,
-            boolean keepCarImageDigest) throws JSONException {
         response.remove("actionIcons");
+        response.remove("carImageHash");
         response.remove("carImageChunks");
         response.remove("carCropHash");
         response.remove("carCropChunks");
-        if (!keepCarImageDigest) {
-            response.remove("carImageHash");
-            response.remove("noCarImage");
-        }
+        response.remove("noCarImage");
         response.remove("autoExitSeconds");
         response.remove("mode");
         response.remove("switchStateCheck");

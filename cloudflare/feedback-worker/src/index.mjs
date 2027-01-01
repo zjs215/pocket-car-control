@@ -55,11 +55,6 @@ const MAX_CONTACT_CHARS = 100;
 const MAX_REPLY_CHARS = 2000;
 const MAX_STATUS_QUERY_TICKETS = 20;
 const MAX_ADMIN_BATCH_ITEMS = 50;
-const MAX_EPHEMERAL_CAR_RAW_BODY_BYTES = 128 * 1024;
-const EPHEMERAL_CAR_DEFAULT_TTL_SEC = 90;
-const EPHEMERAL_CAR_PER_IP_HOURLY_CAP = 24;
-const EPHEMERAL_CAR_PER_IP_DAILY_CAP = 80;
-const EPHEMERAL_CAR_PAYLOAD_REGEX = /^[A-Za-z0-9_-]{48,98304}$/;
 const OPPORTUNISTIC_SYNC_COOLDOWN_SEC = 180;
 const TICKET_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const TICKET_ID_REGEX = /^FB-\d{6}-[0-9A-Z]{4,8}$/i;
@@ -115,12 +110,9 @@ const WEAR_MODE_LABELS = {
 let cachedFeishuToken = "";
 let cachedFeishuTokenExpiresAtMs = 0;
 
-let ephemeralCarTableEnsuredForDb = new WeakSet();
-
 export function resetFeishuTokenCacheForTests() {
   cachedFeishuToken = "";
   cachedFeishuTokenExpiresAtMs = 0;
-  ephemeralCarTableEnsuredForDb = new WeakSet();
 }
 
 export default {
@@ -139,15 +131,6 @@ export default {
 
       if (request.method === "POST" && path === "/v1/submit") {
         return await handleSubmit(request, env, ctx);
-      }
-
-      if (request.method === "POST" && path === "/v1/ephemeral-car") {
-        return await handleEphemeralCarUpload(request, url, env);
-      }
-
-      if (request.method === "GET" && path.startsWith("/v1/ephemeral-car/")) {
-        const blobId = decodeURIComponent(path.slice("/v1/ephemeral-car/".length));
-        return await handleEphemeralCarRead(url, env, blobId);
       }
 
       if (request.method === "POST" && path === "/v1/status") {
@@ -212,182 +195,6 @@ export default {
     }
   },
 };
-
-async function ensureEphemeralCarTable(env) {
-  if (!env || !env.DB || ephemeralCarTableEnsuredForDb.has(env.DB)) return;
-  try {
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS ephemeral_car_blobs (blob_id TEXT PRIMARY KEY, read_token_hash TEXT NOT NULL, payload_b64 TEXT NOT NULL, byte_length INTEGER NOT NULL, ip_day_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)"
-    ).run();
-    await env.DB.prepare(
-      "CREATE INDEX IF NOT EXISTS idx_ephemeral_car_expires ON ephemeral_car_blobs(expires_at)"
-    ).run();
-    await env.DB.prepare(
-      "CREATE INDEX IF NOT EXISTS idx_ephemeral_car_ip_created ON ephemeral_car_blobs(ip_day_hash, created_at)"
-    ).run();
-    ephemeralCarTableEnsuredForDb.add(env.DB);
-  } catch {
-    // Schema already applied or mock DB ignores DDL.
-  }
-}
-
-async function handleEphemeralCarUpload(request, url, env) {
-  if (request.headers.get("x-pcc-client") !== CLIENT_HEADER) {
-    return jsonResponse({ ok: false, code: "FORBIDDEN_CLIENT", message: "非法客户端请求" }, 403);
-  }
-  const contentType = (request.headers.get("content-type") || "").toLowerCase();
-  if (!contentType.includes("application/json")) {
-    return jsonResponse({ ok: false, code: "INVALID_CONTENT_TYPE", message: "请求格式错误" }, 415);
-  }
-  const declaredLength = Number(request.headers.get("content-length") || "0");
-  if (declaredLength > MAX_EPHEMERAL_CAR_RAW_BODY_BYTES) {
-    return jsonResponse({ ok: false, code: "PAYLOAD_TOO_LARGE", message: "加密车图超出 64 KB 上限" }, 413);
-  }
-  const rawBytes = await readStreamBounded(request.body, MAX_EPHEMERAL_CAR_RAW_BODY_BYTES);
-  if (!rawBytes) {
-    return jsonResponse({ ok: false, code: "PAYLOAD_TOO_LARGE", message: "加密车图超出 64 KB 上限" }, 413);
-  }
-  let body;
-  try {
-    body = JSON.parse(new TextDecoder().decode(rawBytes));
-  } catch {
-    return jsonResponse({ ok: false, code: "INVALID_JSON", message: "JSON 解析失败" }, 400);
-  }
-
-  const hmacSecret = String(env.POW_HMAC_SECRET || "");
-  if (hmacSecret.length < 16) {
-    return jsonResponse({ ok: false, code: "MISCONFIGURED", message: "网关密钥未初始化" }, 503);
-  }
-
-  const challenge = String(body.challenge || "").trim();
-  const nonce = String(body.nonce || "").trim();
-  const challengeTtlSec = clampInt(env.CHALLENGE_TTL_SEC, 300, 60, 900);
-  const minDifficulty = clampInt(env.POW_DIFFICULTY, 18, 12, 22);
-  const nowMs = Date.now();
-  const nowSec = Math.floor(nowMs / 1000);
-  const clientIp = getClientIp(request);
-  const ipPrefixHash = await computeIpPrefixHash(clientIp, env.IP_HASH_SALT || "salt");
-
-  const powCheck = await verifyChallengeAndPow({
-    challenge,
-    nonce,
-    hmacSecret,
-    expectedIpPrefixHash: ipPrefixHash,
-    nowSec,
-    ttlSec: challengeTtlSec,
-    minDifficulty,
-  });
-  if (!powCheck.ok) {
-    return jsonResponse({ ok: false, code: powCheck.code, message: powCheck.message }, 403);
-  }
-
-  const ciphertext = String(body.ciphertext || "").trim();
-  if (!EPHEMERAL_CAR_PAYLOAD_REGEX.test(ciphertext)) {
-    return jsonResponse(
-      { ok: false, code: "INVALID_CIPHERTEXT", message: "端到端加密车图载荷格式无效或超限" },
-      ciphertext.length > 98304 ? 413 : 400
-    );
-  }
-
-  await ensureEphemeralCarTable(env);
-  await env.DB.prepare("DELETE FROM used_challenges WHERE expires_at < ?1").bind(nowSec).run();
-  await env.DB.prepare("DELETE FROM ephemeral_car_blobs WHERE expires_at <= ?1").bind(nowSec).run();
-
-  try {
-    await env.DB.prepare("INSERT INTO used_challenges (challenge_id, expires_at) VALUES (?1, ?2)")
-      .bind(powCheck.challengeId, powCheck.issuedAtSec + challengeTtlSec + 60)
-      .run();
-  } catch {
-    return jsonResponse({ ok: false, code: "CHALLENGE_REPLAYED", message: "请勿重复提交同一校验凭证" }, 409);
-  }
-
-  const dayUtc = formatDayUtc(nowMs);
-  const ipDayHash = (await sha256Hex(`${clientIp}|${dayUtc}|${env.IP_HASH_SALT || "salt"}`)).slice(0, 16);
-  const hourlyCap = clampInt(env.EPHEMERAL_CAR_HOURLY_CAP, EPHEMERAL_CAR_PER_IP_HOURLY_CAP, 2, 200);
-  const dailyCap = clampInt(env.EPHEMERAL_CAR_DAILY_CAP, EPHEMERAL_CAR_PER_IP_DAILY_CAP, 4, 500);
-  const ipCounts = await env.DB.prepare(
-    "SELECT COUNT(*) AS day_total, SUM(CASE WHEN created_at >= ?2 THEN 1 ELSE 0 END) AS hour_total FROM ephemeral_car_blobs WHERE ip_day_hash = ?1"
-  )
-    .bind(ipDayHash, nowSec - 3600)
-    .first();
-  if (Number(ipCounts?.hour_total || 0) >= hourlyCap || Number(ipCounts?.day_total || 0) >= dailyCap) {
-    return jsonResponse({ ok: false, code: "IP_RATE_LIMITED", message: "车图同步过于频繁，请稍后再试" }, 429);
-  }
-
-  const blobTtlSec = clampInt(env.EPHEMERAL_CAR_TTL_SEC, EPHEMERAL_CAR_DEFAULT_TTL_SEC, 30, 180);
-  const blobId = randomHex(16);
-  const readToken = randomHex(16);
-  const readTokenHash = await sha256Hex(readToken);
-  const approxBytes = Math.floor((ciphertext.length * 3) / 4);
-  const expiresAt = nowSec + blobTtlSec;
-
-  await env.DB.prepare(
-    "INSERT INTO ephemeral_car_blobs (blob_id, read_token_hash, payload_b64, byte_length, ip_day_hash, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
-  )
-    .bind(blobId, readTokenHash, ciphertext, approxBytes, ipDayHash, expiresAt, nowSec)
-    .run();
-
-  const baseUrl = String(env.PUBLIC_BASE_URL || `${url.protocol}//${url.host}`).replace(/\/+$/, "");
-  const readUrl = `${baseUrl}/v1/ephemeral-car/${blobId}?t=${readToken}`;
-  return jsonResponse(
-    {
-      ok: true,
-      id: blobId,
-      token: readToken,
-      url: readUrl,
-      expiresIn: blobTtlSec,
-    },
-    200
-  );
-}
-
-async function handleEphemeralCarRead(url, env, rawBlobId) {
-  const blobId = String(rawBlobId || "").trim().toLowerCase();
-  const token = String(url.searchParams.get("t") || "").trim().toLowerCase();
-  if (!TOKEN_HEX_REGEX.test(blobId) || !TOKEN_HEX_REGEX.test(token)) {
-    return plainTextNoStore("Not Found", 404);
-  }
-
-  await ensureEphemeralCarTable(env);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const row = await env.DB.prepare(
-    "SELECT read_token_hash, payload_b64, expires_at FROM ephemeral_car_blobs WHERE blob_id = ?1"
-  )
-    .bind(blobId)
-    .first();
-  if (!row) {
-    return plainTextNoStore("Not Found", 404);
-  }
-  if (Number(row.expires_at || 0) <= nowSec) {
-    await env.DB.prepare("DELETE FROM ephemeral_car_blobs WHERE blob_id = ?1").bind(blobId).run();
-    return plainTextNoStore("Expired", 404);
-  }
-
-  const candidateHash = await sha256Hex(token);
-  if (!timingSafeEqualAscii(candidateHash, String(row.read_token_hash || ""))) {
-    return plainTextNoStore("Forbidden", 403);
-  }
-
-  const delRes = await env.DB.prepare("DELETE FROM ephemeral_car_blobs WHERE blob_id = ?1")
-    .bind(blobId)
-    .run();
-  if (delRes && delRes.meta && typeof delRes.meta.changes === "number" && delRes.meta.changes === 0) {
-    return plainTextNoStore("Consumed", 404);
-  }
-
-  return plainTextNoStore(String(row.payload_b64 || ""), 200);
-}
-
-function plainTextNoStore(body, status) {
-  return new Response(body, {
-    status,
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-}
 
 async function handleChallenge(request, env) {
   if (request.headers.get("x-pcc-client") !== CLIENT_HEADER) {
@@ -1775,21 +1582,12 @@ export async function pruneExpiredRecords(env, nowSec = Math.floor(Date.now() / 
   const challengeResult = await env.DB.prepare("DELETE FROM used_challenges WHERE expires_at < ?1")
     .bind(nowSec)
     .run();
-  let deletedEphemeralCars = 0;
-  try {
-    const ephResult = await env.DB.prepare("DELETE FROM ephemeral_car_blobs WHERE expires_at <= ?1")
-      .bind(nowSec)
-      .run();
-    deletedEphemeralCars = Number(ephResult?.meta?.changes || 0);
-  } catch {
-    // Table may not exist yet before first ephemeral upload on fresh D1 instances.
-  }
   const purgedCount = Number(purgeResult?.meta?.changes || 0);
   const deletedChallenges = Number(challengeResult?.meta?.changes || 0);
   console.log(
-    `[pruneExpiredRecords] retentionDays=${retentionDays} purgedRows=${purgedCount} deletedChallenges=${deletedChallenges} deletedEphemeralCars=${deletedEphemeralCars}`
+    `[pruneExpiredRecords] retentionDays=${retentionDays} purgedRows=${purgedCount} deletedChallenges=${deletedChallenges}`
   );
-  return { retentionDays, cutoffSec, purgedCount, deletedChallenges, deletedEphemeralCars };
+  return { retentionDays, cutoffSec, purgedCount, deletedChallenges };
 }
 
 export async function verifyChallengeAndPow({

@@ -1054,17 +1054,6 @@ final class WearLink {
                 hasBlueOsTarget());
     }
 
-    boolean isBlueOsCarFetchSupported() {
-        WearDeviceMode mode = deviceMode();
-        if (mode == WearDeviceMode.BLUEOS && sessionRegistry.hasLiveBlueOsCarFetchSession()) {
-            return true;
-        }
-        return WearVersionTracker.isBlueOsCarFetchSupported(
-                WearVersionTracker.prefsStore(prefs),
-                mode,
-                hasBlueOsTarget());
-    }
-
     void broadcastToWatchSpp(String frame) {
         for (WearTransport.Session session : List.copyOf(confirmedAt.keySet())) {
             if (session.transport() == ModuleRegistry.Wear.SPP) send(session, frame, ignored -> {});

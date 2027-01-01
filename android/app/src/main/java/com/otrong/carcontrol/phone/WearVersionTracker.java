@@ -29,7 +29,6 @@ final class WearVersionTracker {
     static final String KEY_CAN_INSTALL_SPP = "wearHelloCanInstall_SPP";
     static final String KEY_VERSION_BLUEOS = "wearHelloVersion_BLUEOS_BLE";
     static final String KEY_BLUEOS_LITE = "wearHelloLite_BLUEOS_BLE";
-    static final String KEY_BLUEOS_CAR_FETCH = "wearHelloCarFetch_BLUEOS_BLE";
     static final String KEY_HELLO_AT_BLUEOS = "wearHelloAt_BLUEOS_BLE";
     static final String KEY_SCREEN_BLUEOS = "wearHelloScreen_BLUEOS_BLE";
     static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
@@ -186,16 +185,6 @@ final class WearVersionTracker {
                                boolean lite,
                                String rawScreenForm,
                                long nowMs) {
-        return recordHello(store, transport, rawBandApp, lite, rawScreenForm, false, nowMs);
-    }
-
-    static boolean recordHello(Store store,
-                               ModuleRegistry.Wear transport,
-                               String rawBandApp,
-                               boolean lite,
-                               String rawScreenForm,
-                               boolean carFetch,
-                               long nowMs) {
         if (store == null || transport == null) return false;
         String key = versionKey(transport);
         if (key.isEmpty()) return false;
@@ -231,11 +220,6 @@ final class WearVersionTracker {
             String desiredBlueOsLite = lite ? "1" : "";
             if (!desiredBlueOsLite.equals(store.get(KEY_BLUEOS_LITE))) {
                 store.put(KEY_BLUEOS_LITE, desiredBlueOsLite);
-                changed = true;
-            }
-            String desiredCarFetch = (!lite && carFetch) ? "1" : "";
-            if (!desiredCarFetch.equals(store.get(KEY_BLUEOS_CAR_FETCH))) {
-                store.put(KEY_BLUEOS_CAR_FETCH, desiredCarFetch);
                 changed = true;
             }
         }
@@ -482,16 +466,6 @@ final class WearVersionTracker {
         return mode == WearDeviceMode.BLUEOS;
     }
 
-    static boolean isBlueOsCarFetchSupported(
-            Store store,
-            WearDeviceMode mode,
-            boolean hasBlueOsTarget) {
-        if (store == null || !hasBlueOsTarget) return false;
-        if (mode != WearDeviceMode.BLUEOS) return false;
-        if ("1".equals(store.get(KEY_BLUEOS_LITE))) return false;
-        return "1".equals(store.get(KEY_BLUEOS_CAR_FETCH));
-    }
-
     static boolean clearBlueOsIfTargetChanged(Store store, String previousAddress, String nextAddress) {
         if (store == null) return false;
         String prev = normalizeAddress(previousAddress);
@@ -505,10 +479,6 @@ final class WearVersionTracker {
         }
         if (!store.get(KEY_BLUEOS_LITE).isEmpty()) {
             store.put(KEY_BLUEOS_LITE, "");
-            changed = true;
-        }
-        if (!store.get(KEY_BLUEOS_CAR_FETCH).isEmpty()) {
-            store.put(KEY_BLUEOS_CAR_FETCH, "");
             changed = true;
         }
         if (!store.get(KEY_BLUEOS_LEGACY_SEEN).isEmpty()) {

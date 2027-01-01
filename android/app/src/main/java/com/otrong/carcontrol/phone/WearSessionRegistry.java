@@ -58,7 +58,6 @@ final class WearSessionRegistry {
     private final Set<WearTransport.Session> velaVersionedHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> velaExplicitFullHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> liteSessions = new HashSet<>();
-    private final Set<WearTransport.Session> blueOsCarFetchSessions = new HashSet<>();
     private final Map<WearTransport.Session, String> blueOsDeliveredThemes = new LinkedHashMap<>();
     private final Map<WearTransport.Session, Long> lastInboundElapsedMs = new LinkedHashMap<>();
 
@@ -91,14 +90,10 @@ final class WearSessionRegistry {
     }
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite) {
-        recordHello(session, bandApp, lite, false, System.currentTimeMillis());
+        recordHello(session, bandApp, lite, System.currentTimeMillis());
     }
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite, long nowMs) {
-        recordHello(session, bandApp, lite, false, nowMs);
-    }
-
-    void recordHello(WearTransport.Session session, String bandApp, boolean lite, boolean carFetch, long nowMs) {
         if (session == null) return;
         statusReplies.forget(session);
         ModuleRegistry.Wear transport = session.transport();
@@ -127,14 +122,8 @@ final class WearSessionRegistry {
             blueOsDeliveredThemes.remove(session);
             if (lite) {
                 liteSessions.add(session);
-                blueOsCarFetchSessions.remove(session);
             } else {
                 liteSessions.remove(session);
-                if (carFetch) {
-                    blueOsCarFetchSessions.add(session);
-                } else {
-                    blueOsCarFetchSessions.remove(session);
-                }
             }
         }
     }
@@ -185,17 +174,6 @@ final class WearSessionRegistry {
         return session != null && liteSessions.contains(session);
     }
 
-    boolean isBlueOsCarFetchSession(WearTransport.Session session) {
-        return session != null
-                && session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
-                && !liteSessions.contains(session)
-                && blueOsCarFetchSessions.contains(session);
-    }
-
-    boolean hasLiveBlueOsCarFetchSession() {
-        return !blueOsCarFetchSessions.isEmpty();
-    }
-
     boolean hasVersionedHello(WearTransport.Session session) {
         return session != null && velaVersionedHelloSessions.contains(session);
     }
@@ -212,7 +190,6 @@ final class WearSessionRegistry {
         velaVersionedHelloSessions.remove(session);
         velaExplicitFullHelloSessions.remove(session);
         liteSessions.remove(session);
-        blueOsCarFetchSessions.remove(session);
         blueOsDeliveredThemes.remove(session);
         lastInboundElapsedMs.remove(session);
     }
@@ -224,7 +201,6 @@ final class WearSessionRegistry {
         velaVersionedHelloSessions.clear();
         velaExplicitFullHelloSessions.clear();
         liteSessions.clear();
-        blueOsCarFetchSessions.clear();
         blueOsDeliveredThemes.clear();
         lastInboundElapsedMs.clear();
     }
@@ -262,7 +238,6 @@ final class WearSessionRegistry {
         all.addAll(velaVersionedHelloSessions);
         all.addAll(velaExplicitFullHelloSessions);
         all.addAll(liteSessions);
-        all.addAll(blueOsCarFetchSessions);
         all.addAll(blueOsDeliveredThemes.keySet());
         all.addAll(lastInboundElapsedMs.keySet());
         return all.size();
