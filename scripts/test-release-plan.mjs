@@ -1,21 +1,30 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ALLOWED_CHANNELS,
   COMPANION_ASSET_NAMES,
   buildReleasePlan,
+  bumpPatchSemver,
+  channelsAffectedByFile,
+  collectRepoChannelChanges,
   compareSemver,
   decideReleasePrCiAction,
   evaluateReleasePrChecks,
+  findLatestChannelTags,
   formatBeijingTime,
+  inferChangedChannels,
   orchestrateReleasePrChecks,
+  parseChannelKeyValueMap,
   parseChannels,
   parseGradleVersion,
   parseSemver,
+  parseZeppVersion,
   readRepoReleaseState,
   redactTokens,
   resolveVersionCode,
@@ -33,6 +42,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 test('parseSemver accepts strict X.Y.Z and rejects malformed versions', () => {
   assert.equal(parseSemver('0.8.1'), '0.8.1');
   assert.equal(parseSemver(' 1.2.3 '), '1.2.3');
+  assert.equal(bumpPatchSemver('1.1.9'), '1.1.10');
   assert.throws(() => parseSemver('v0.8.1'), /无效版本号/);
   assert.throws(() => parseSemver('0.8'), /无效版本号/);
   assert.throws(() => parseSemver('0.8.1-beta.1'), /无效版本号/);
@@ -47,13 +57,17 @@ test('compareSemver compares numeric segments properly', () => {
   assert.equal(compareSemver('0.7.9', '0.7.10'), -1);
 });
 
-test('parseChannels enforces strict ordering, deduplication, and rejects unknown channels', () => {
+test('parseChannels enforces strict 5-channel ordering, deduplication, and rejects unknown channels', () => {
+  assert.deepEqual(ALLOWED_CHANNELS, ['phone', 'wear', 'vivo', 'installer', 'zepp']);
   assert.deepEqual(parseChannels('wear,phone'), ['phone', 'wear']);
   assert.deepEqual(parseChannels('vivo，wear phone, phone'), ['phone', 'wear', 'vivo']);
+  assert.deepEqual(
+    parseChannels('zepp, installer, wear, phone, vivo, zepp'),
+    ['phone', 'wear', 'vivo', 'installer', 'zepp'],
+  );
   assert.throws(() => parseChannels(''), /不能为空/);
-  assert.throws(() => parseChannels('phone,zepp'), /未知通道/);
   assert.throws(() => parseChannels('huawei'), /未知通道/);
-  assert.throws(() => parseChannels('installer'), /未知通道/);
+  assert.throws(() => parseChannels('phone,auto'), /未知通道/);
 });
 
 test('resolveVersionCode increments when blank and rejects non-increasing/invalid values', () => {
@@ -66,7 +80,7 @@ test('resolveVersionCode increments when blank and rejects non-increasing/invali
   assert.throws(() => resolveVersionCode('212.5', 211, 'phone'), /正整数/);
 });
 
-test('parseGradleVersion parses top-level defaultConfig and rejects missing fields', () => {
+test('parseGradleVersion and parseZeppVersion parse top-level versions and reject missing fields', () => {
   const sample = `
     android {
       defaultConfig {
@@ -83,6 +97,13 @@ test('parseGradleVersion parses top-level defaultConfig and rejects missing fiel
   `;
   assert.deepEqual(parseGradleVersion(sample), { versionCode: 211, versionName: '0.8.1' });
   assert.throws(() => parseGradleVersion('android {}', 'bad.gradle'), /无法从 bad.gradle 解析/);
+
+  const zeppJson = JSON.stringify({
+    configVersion: 'v2',
+    app: { appId: 1144076, version: { code: 9, name: '1.0.1' } },
+  });
+  assert.deepEqual(parseZeppVersion(zeppJson), { versionCode: 9, versionName: '1.0.1' });
+  assert.throws(() => parseZeppVersion('{}'), /无法从 zepp\/app\.json 解析/);
 });
 
 test('validateBrandPackInputs validates filenames, existence, minPhoneVersionCode, and secret mode', () => {
@@ -151,7 +172,7 @@ test('validateReleaseTag strictly isolates every channel tag pattern', () => {
   assert.throws(() => validateReleaseTag('archive', 'zepp-v0.1.0'), /Invalid archive release tag/);
 });
 
-test('validateChecksumLine enforces exact SHA-256 and safe asset extensions', () => {
+test('validateChecksumLine enforces exact SHA-256 and English-only asset filenames (rejecting Chinese zepp .zab names)', () => {
   const hash = 'a'.repeat(64);
   assert.deepEqual(validateChecksumLine(`${hash}  pocket-car-control.apk`), {
     digest: hash,
@@ -162,6 +183,7 @@ test('validateChecksumLine enforces exact SHA-256 and safe asset extensions', ()
   assert.equal(validateChecksumLine(`${hash}  aion-v1.brandpack`).isBrandpack, true);
   assert.equal(validateChecksumLine(`${hash}  wrist-car-control-zepp-0.1.0.zab`).ext, 'zab');
 
+  assert.throws(() => validateChecksumLine(`${hash}  1144076-口袋车控-1.0.1-20261231.zab`), /Invalid checksum line/);
   assert.throws(() => validateChecksumLine(`${'a'.repeat(63)}  pocket-car-control.apk`), /Invalid checksum line/);
   assert.throws(() => validateChecksumLine(`${hash}  ../evil.apk`), /Invalid checksum line/);
   assert.throws(() => validateChecksumLine(`${hash}  script.sh`), /Invalid checksum line/);
@@ -312,6 +334,322 @@ test('verifyManifestIsolationAndFreshness catches vivo/zepp/.brandpack leaks, st
   assert.match(badJson.errors[0], /JSON 解析失败/);
 });
 
+test('per-channel diff inference: modifying only android/app/ bumps ONLY phone and skips all wearable/installer channels', () => {
+  const allVersions = {
+    phone: { versionName: '1.1.9', versionCode: 273 },
+    wear: { versionName: '1.1.9', versionCode: 195 },
+    vivo: { versionName: '1.1.9', versionCode: 31 },
+    installer: { versionName: '1.0.5', versionCode: 110 },
+    zepp: { versionName: '1.0.1', versionCode: 9 },
+  };
+
+  assert.deepEqual(
+    channelsAffectedByFile('android/app/src/main/java/com/otrong/carcontrol/phone/ActionRouter.java'),
+    ['phone'],
+  );
+
+  const inferred = inferChangedChannels({
+    changedFiles: [
+      'android/app/src/main/java/com/otrong/carcontrol/phone/ActionRouter.java',
+      'android/app/src/test/java/com/otrong/carcontrol/phone/ActionRouterTest.java',
+      'CHANGELOG.md',
+    ],
+  });
+  assert.deepEqual(inferred.channels, ['phone']);
+
+  // End-to-end verification in a temporary git repository with real per-channel tags
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'pcc-diff-phone-only-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: tmpRepo, encoding: 'utf8' });
+    git('init');
+    git('config', 'user.name', 'test');
+    git('config', 'user.email', 'test@example.com');
+    for (const rel of [
+      'android/app/src/main/java/App.java',
+      'android/watch/src/main/java/Watch.java',
+      'band/src/manifest.json',
+      'vivo/watch/src/manifest.json',
+      'android/installer/src/main/java/Inst.java',
+      'zepp/app.json',
+      'protocol/band-message-v1-fixtures.json',
+    ]) {
+      fs.mkdirSync(path.join(tmpRepo, path.dirname(rel)), { recursive: true });
+      fs.writeFileSync(path.join(tmpRepo, rel), 'baseline\n', 'utf8');
+    }
+    git('add', '-A');
+    git('commit', '-m', 'baseline');
+    git('tag', 'phone-v1.1.9');
+    git('tag', 'wear-v1.1.9');
+    git('tag', 'vivo-v1.1.9');
+    git('tag', 'installer-v1.0.5');
+    git('tag', 'zepp-v1.0.1');
+
+    // Commit touching ONLY android/app/
+    fs.writeFileSync(path.join(tmpRepo, 'android/app/src/main/java/App.java'), 'phone-change\n', 'utf8');
+    git('add', '-A');
+    git('commit', '-m', 'feat(phone): update cockpit');
+
+    const repoDiff = collectRepoChannelChanges(tmpRepo);
+    assert.deepEqual(repoDiff.inferredChannels, ['phone']);
+
+    const plan = buildReleasePlan({
+      channelsRaw: 'auto',
+      changedFilesByChannel: repoDiff.changedFilesByChannel,
+      lastTags: repoDiff.lastTags,
+      lastTagVersions: repoDiff.lastTagVersions,
+      currentVersions: allVersions,
+      dryRun: false,
+      mainCiOk: true,
+    });
+
+    assert.equal(plan.errors.length, 0);
+    assert.deepEqual(plan.channels, ['phone']);
+    assert.deepEqual(plan.targets, { phone: '1.1.10' });
+    assert.equal(plan.runPhone, true);
+    assert.equal(plan.runWear, false);
+    assert.equal(plan.runVivo, false);
+    assert.equal(plan.runInstaller, false);
+    assert.equal(plan.runZepp, false);
+    assert.equal(plan.phoneCode, 274);
+    assert.equal(plan.wearCode, null);
+    assert.equal(plan.vivoCode, null);
+    assert.equal(plan.installerCode, null);
+    assert.equal(plan.zeppCode, null);
+    assert.equal(plan.githubOutputs.targets_json, '{"phone":"1.1.10"}');
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test('per-channel diff inference: protocol/ changes automatically link dependent wearable channels with independent per-channel targets', () => {
+  const allVersions = {
+    phone: { versionName: '1.1.9', versionCode: 273 },
+    wear: { versionName: '1.1.9', versionCode: 195 },
+    vivo: { versionName: '1.1.9', versionCode: 31 },
+    installer: { versionName: '1.0.5', versionCode: 110 },
+    zepp: { versionName: '1.0.1', versionCode: 9 },
+  };
+
+  // 1. protocol/wear-garage-session-core.mjs links its synced wearable dependents (vivo + zepp)
+  const sessionCorePlan = buildReleasePlan({
+    channelsRaw: 'auto',
+    changedFiles: ['protocol/wear-garage-session-core.mjs'],
+    currentVersions: allVersions,
+    hasVivoCreds: true,
+    dryRun: false,
+    mainCiOk: true,
+  });
+  assert.equal(sessionCorePlan.errors.length, 0);
+  assert.deepEqual(sessionCorePlan.channels, ['vivo', 'zepp']);
+  assert.deepEqual(sessionCorePlan.targets, {
+    vivo: '1.1.10',
+    zepp: '1.0.2',
+  });
+  assert.equal(sessionCorePlan.runPhone, false);
+  assert.equal(sessionCorePlan.runWear, false);
+  assert.equal(sessionCorePlan.runInstaller, false);
+  assert.equal(sessionCorePlan.runVivo, true);
+  assert.equal(sessionCorePlan.runZepp, true);
+  assert.equal(sessionCorePlan.vivoCode, 32);
+  assert.equal(sessionCorePlan.zeppCode, 10);
+
+  // 2. protocol/band-message-v1-fixtures.json links all three wearable channels (wear + vivo + zepp)
+  const contractPlan = buildReleasePlan({
+    channelsRaw: 'auto',
+    changedFiles: ['protocol/band-message-v1-fixtures.json'],
+    currentVersions: allVersions,
+    hasVivoCreds: true,
+    dryRun: false,
+    mainCiOk: true,
+  });
+  assert.equal(contractPlan.errors.length, 0);
+  assert.deepEqual(contractPlan.channels, ['wear', 'vivo', 'zepp']);
+  assert.deepEqual(contractPlan.targets, {
+    wear: '1.1.10',
+    vivo: '1.1.10',
+    zepp: '1.0.2',
+  });
+  assert.equal(contractPlan.releaseBranch, 'release/wear-v1.1.10-vivo-v1.1.10-zepp-v1.0.2');
+
+  // 3. Divergent per-channel tags: vivo already tagged at HEAD while zepp lags behind protocol/ commit -> only zepp bumps
+  const divergentPlan = buildReleasePlan({
+    channelsRaw: 'auto',
+    changedFilesByChannel: {
+      phone: [],
+      wear: [],
+      vivo: [],
+      installer: [],
+      zepp: ['protocol/wear-garage-session-core.mjs', 'zepp/shared/wear-session-core.mjs'],
+    },
+    channelVersions: 'zepp=1.1.0',
+    channelVersionCodes: 'zepp=12',
+    currentVersions: allVersions,
+    dryRun: false,
+    mainCiOk: true,
+  });
+  assert.deepEqual(divergentPlan.channels, ['zepp']);
+  assert.deepEqual(divergentPlan.targets, { zepp: '1.1.0' });
+  assert.equal(divergentPlan.zeppCode, 12);
+  assert.deepEqual(parseChannelKeyValueMap('phone=1.2.0, installer=1.0.6'), {
+    phone: '1.2.0',
+    installer: '1.0.6',
+  });
+
+  // 4. findLatestChannelTags ignores -rc.N preview tags and picks highest SemVer per channel
+  const tagLookup = findLatestChannelTags([
+    'v1.0.8',
+    'phone-v1.1.9',
+    'phone-v1.1.10-rc.1',
+    'wear-v1.1.8',
+    'wear-v1.1.9',
+    'vivo-v1.1.9',
+    'installer-v1.0.5',
+    'installer-v1.1.7-rc.1',
+    'zepp-v1.0.0',
+    'zepp-v1.0.1',
+  ]);
+  assert.deepEqual(tagLookup.lastTags, {
+    phone: 'phone-v1.1.9',
+    wear: 'wear-v1.1.9',
+    vivo: 'vivo-v1.1.9',
+    installer: 'installer-v1.0.5',
+    zepp: 'zepp-v1.0.1',
+  });
+});
+
+test('verifyManifestIsolationAndFreshness independently checks freshness per targets[ch] and skips unchanged channels', () => {
+  // Scenario A: Only phone bumped to 1.1.10; wear (1.1.9), installer (1.0.5), vivo (1.1.9), zepp (1.0.1) unchanged.
+  const phoneOnlyTargets = { phone: '1.1.10' };
+
+  assert.equal(verifyManifestIsolationAndFreshness({
+    name: 'main latest.json',
+    rawText: JSON.stringify({ tag_name: 'phone-v1.1.10', assets: [{ name: 'pocket-car-control.apk' }] }),
+    forbidLeak: true,
+    targets: phoneOnlyTargets,
+  }).ok, true);
+
+  assert.equal(verifyManifestIsolationAndFreshness({
+    name: 'main latest.json',
+    rawText: JSON.stringify({ tag_name: 'phone-v1.1.9', assets: [{ name: 'pocket-car-control.apk' }] }),
+    forbidLeak: true,
+    targets: phoneOnlyTargets,
+  }).ok, false);
+
+  // updates/latest.json has phone-v1.1.10 + unchanged wear-v1.1.9 -> passes!
+  const updatesWithUnchangedWear = JSON.stringify({
+    releases: [
+      { tag_name: 'phone-v1.1.10', prerelease: false, assets: [{ name: 'pocket-car-control.apk' }] },
+      { tag_name: 'wear-v1.1.9', prerelease: false, assets: [{ name: 'wrist-car-control.rpk' }] },
+    ],
+  });
+  assert.equal(verifyManifestIsolationAndFreshness({
+    name: 'updates latest.json',
+    rawText: updatesWithUnchangedWear,
+    forbidLeak: true,
+    targets: phoneOnlyTargets,
+  }).ok, true);
+
+  // Unchanged installer, vivo, zepp skip freshness checks and pass cleanly while keeping isolation rules intact.
+  const unchangedInstaller = verifyManifestIsolationAndFreshness({
+    name: 'installer latest.json',
+    rawText: JSON.stringify({ tag_name: 'installer-v1.0.5', prerelease: false, assets: [{ name: 'wrist-car-control-installer.apk' }] }),
+    forbidLeak: true,
+    targets: phoneOnlyTargets,
+  });
+  assert.equal(unchangedInstaller.ok, true);
+  assert.match(unchangedInstaller.note, /installer 未变更跳过新鲜度校验/);
+
+  const unchangedVivo = verifyManifestIsolationAndFreshness({
+    name: 'vivo latest.json',
+    rawText: JSON.stringify({
+      tag_name: 'vivo-v1.1.9',
+      prerelease: true,
+      assets: [
+        { name: 'wrist-car-control-vivo-1.1.9.rpk' },
+        { name: 'wrist-car-control-vivo-lite-1.1.9.rpk' },
+      ],
+    }),
+    forbidLeak: false,
+    targets: phoneOnlyTargets,
+  });
+  assert.equal(unchangedVivo.ok, true);
+  assert.match(unchangedVivo.note, /vivo 未变更跳过新鲜度校验/);
+
+  const unchangedZepp = verifyManifestIsolationAndFreshness({
+    name: 'zepp latest.json',
+    rawText: JSON.stringify({
+      tag_name: 'zepp-v1.0.1',
+      prerelease: true,
+      assets: [{ name: 'wrist-car-control-zepp-1.0.1.zab' }],
+    }),
+    forbidLeak: false,
+    targets: phoneOnlyTargets,
+  });
+  assert.equal(unchangedZepp.ok, true);
+  assert.match(unchangedZepp.note, /zepp 未变更跳过新鲜度校验/);
+
+  // Scenario B: Only wear bumped to 1.1.10 while phone stays at 1.1.9 (or phone is already 1.1.10 and wear is stale 1.1.9)
+  const wearOnlyTargets = { wear: '1.1.10' };
+  const mainSkippedWhenPhoneUnchanged = verifyManifestIsolationAndFreshness({
+    name: 'main latest.json',
+    rawText: JSON.stringify({ tag_name: 'phone-v1.1.9', assets: [{ name: 'pocket-car-control.apk' }] }),
+    forbidLeak: true,
+    targets: wearOnlyTargets,
+  });
+  assert.equal(mainSkippedWhenPhoneUnchanged.ok, true);
+  assert.match(mainSkippedWhenPhoneUnchanged.note, /phone 未变更跳过新鲜度校验/);
+
+  // Stale wear-v1.1.9 in updates/latest.json MUST fail even though phone-v1.1.10 contains the substring "1.1.10"!
+  const staleWearRes = verifyManifestIsolationAndFreshness({
+    name: 'updates latest.json',
+    rawText: updatesWithUnchangedWear,
+    forbidLeak: true,
+    targets: wearOnlyTargets,
+  });
+  assert.equal(staleWearRes.ok, false);
+  assert.match(staleWearRes.errors[0], /wear=1\.1\.10/);
+
+  // Scenario C: installer & zepp changed -> verify freshness + prerelease isolation + English .zab filename
+  assert.equal(verifyManifestIsolationAndFreshness({
+    name: 'installer latest.json',
+    rawText: JSON.stringify({ tag_name: 'installer-v1.0.5', prerelease: false }),
+    forbidLeak: true,
+    targets: { installer: '1.0.6' },
+  }).ok, false);
+
+  assert.equal(verifyManifestIsolationAndFreshness({
+    name: 'installer latest.json',
+    rawText: JSON.stringify({ tag_name: 'installer-v1.0.6', prerelease: false }),
+    forbidLeak: true,
+    targets: { installer: '1.0.6' },
+  }).ok, true);
+
+  assert.equal(verifyManifestIsolationAndFreshness({
+    name: 'zepp latest.json',
+    rawText: JSON.stringify({
+      tag_name: 'zepp-v1.0.2',
+      prerelease: true,
+      assets: [{ name: 'wrist-car-control-zepp-1.0.2.zab' }],
+    }),
+    forbidLeak: false,
+    targets: { zepp: '1.0.2' },
+  }).ok, true);
+
+  // Zepp with prerelease:false violates isolation redline
+  const nonPrereleaseZepp = verifyManifestIsolationAndFreshness({
+    name: 'zepp latest.json',
+    rawText: JSON.stringify({
+      tag_name: 'zepp-v1.0.2',
+      prerelease: false,
+      assets: [{ name: 'wrist-car-control-zepp-1.0.2.zab' }],
+    }),
+    forbidLeak: false,
+    targets: { zepp: '1.0.2' },
+  });
+  assert.equal(nonPrereleaseZepp.ok, false);
+  assert.match(nonPrereleaseZepp.errors[0], /prerelease 必须为 true/);
+});
+
 test('buildReleasePlan handles dry-run warnings vs live errors cleanly', () => {
   const baseVersions = {
     phone: { versionName: '0.8.1', versionCode: 211 },
@@ -330,6 +668,7 @@ test('buildReleasePlan handles dry-run warnings vs live errors cleanly', () => {
     mainCiOk: false,
   });
   assert.equal(dry.channelsCsv, 'phone,vivo');
+  assert.deepEqual(dry.targets, { phone: '0.8.2', vivo: '0.8.2' });
   assert.equal(dry.phoneCode, 212);
   assert.equal(dry.vivoCode, 10);
   assert.equal(dry.errors.length, 0);
@@ -396,11 +735,13 @@ test('verifyActiveBrandCatalog validates real repository active-brands.json and 
   }).ok, false);
 });
 
-test('readRepoReleaseState and CLI plan dry-run work on real repo without side effects', () => {
+test('readRepoReleaseState and CLI plan dry-run work on real repo across all 5 channels without side effects', () => {
   const state = readRepoReleaseState(REPO_ROOT);
   assert.ok(state.currentVersions.phone.versionCode > 0);
   assert.ok(state.currentVersions.wear.versionCode > 0);
   assert.ok(state.currentVersions.vivo.versionCode > 0);
+  assert.ok(state.currentVersions.installer.versionCode > 0);
+  assert.ok(state.currentVersions.zepp.versionCode > 0);
   assert.ok(state.existingBrandPackFiles.includes('aion.json'));
 
   const stdout = execFileSync(
@@ -411,11 +752,12 @@ test('readRepoReleaseState and CLI plan dry-run work on real repo without side e
       env: {
         ...process.env,
         INPUT_VERSION: '99.0.0',
-        INPUT_CHANNELS: 'phone,wear',
+        INPUT_CHANNELS: 'phone,wear,installer,zepp',
         DRY_RUN: 'true',
         MAIN_CI_OK: 'true',
         HAS_BRANDPACK_KEY: 'false',
         HAS_VIVO_CREDS: 'false',
+        HAS_INSTALLER_CREDS: 'true',
         GITHUB_OUTPUT: '',
         GITHUB_STEP_SUMMARY: '',
       },
@@ -424,6 +766,8 @@ test('readRepoReleaseState and CLI plan dry-run work on real repo without side e
   assert.match(stdout, /Release Train 编排计划/);
   assert.match(stdout, /phone-v99\.0\.0/);
   assert.match(stdout, /wear-v99\.0\.0/);
+  assert.match(stdout, /installer-v99\.0\.0/);
+  assert.match(stdout, /zepp-v99\.0\.0/);
 });
 
 test('release-cf.yml and publish-cf-pages.ps1 guard against oversized historical archive assets', () => {
@@ -710,14 +1054,44 @@ test('orchestrateReleasePrChecks reuses native PAT pull_request checks and enfor
   assert.match(timeoutSummaries[0], /UTC\+8/);
 });
 
-test('release-train.yml and sign-brand-pack.yml eliminate fragile gh pr checks --watch and wire safe CI dispatch', () => {
-  const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8');
+test('release-train.yml, quick-release.yml, and sign-brand-pack.yml enforce safe CI dispatch, -PwearablePackageDir, English zepp SHA256SUMS, and vivo/zepp prerelease isolation', () => {
+  const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(trainYml.includes('gh pr checks'), false, 'release-train.yml must not use fragile gh pr checks --watch');
   assert.match(trainYml, /node scripts\/lib\/release-plan\.mjs wait-pr-checks/);
   assert.match(trainYml, /secrets\.RELEASE_TRAIN_TOKEN \|\| github\.token/);
   assert.match(trainYml, /ACTIONS_DISPATCH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
   assert.match(trainYml, /--match-head-commit "\$\{HEAD_SHA\}"/);
+  assert.match(trainYml, /default:\s*'auto'/);
+  assert.match(trainYml, /-PwearablePackageDir=\$\{WEAR_PKG_DIR\}/);
+  assert.match(trainYml, /ZAB_NAME="wrist-car-control-zepp-\$\{TARGET_VERSION\}\.zab"/);
+  assert.match(trainYml, /\(cd "\$\{STAGE_DIR\}" && sha256sum "\$\{ZAB_NAME\}" > SHA256SUMS\.txt\)/);
   assert.equal(/gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}/.test(trainYml), false);
+
+  // Enforce GitHub Actions hard limit of <= 10 workflow_dispatch inputs
+  const inputsSection = trainYml.split('\npermissions:')[0];
+  const inputKeys = (inputsSection.match(/^      [a-z0-9_]+:\s*$/gm) || []);
+  assert.ok(
+    inputKeys.length >= 4 && inputKeys.length <= 10,
+    `workflow_dispatch allows at most 10 inputs, found ${inputKeys.length}: ${inputKeys.join(', ')}`,
+  );
+
+  // Verify both release-vivo and release-zepp strictly carry --prerelease and --latest=false
+  for (const jobId of ['release-vivo', 'release-zepp']) {
+    const blockMatch = trainYml.match(new RegExp(`^  ${jobId}:\\n(?:    .+\\n|\\n)+`, 'm'));
+    assert.ok(blockMatch, `Missing ${jobId} job in release-train.yml`);
+    assert.match(blockMatch[0], /--prerelease\b/, `${jobId} must publish with --prerelease`);
+    assert.match(blockMatch[0], /--latest=false\b/, `${jobId} must publish with --latest=false`);
+  }
+
+  const quickYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/quick-release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(quickYml, /^\s*-\s*zepp\s*$/m);
+  for (const jobId of ['build-and-release-vivo', 'build-and-release-zepp']) {
+    const blockMatch = quickYml.match(new RegExp(`^  ${jobId}:\\n(?:    .+\\n|\\n)+`, 'm'));
+    assert.ok(blockMatch, `Missing ${jobId} job in quick-release.yml`);
+    assert.match(blockMatch[0], /--prerelease\b/, `${jobId} must publish with --prerelease`);
+    assert.match(blockMatch[0], /--latest=false\b/, `${jobId} must publish with --latest=false`);
+  }
+  assert.match(quickYml, /ZAB_NAME="wrist-car-control-zepp-\$\{TARGET_VERSION\}\.zab"/);
 
   const signYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/sign-brand-pack.yml'), 'utf8');
   assert.match(signYml, /actions:\s*write/);
@@ -725,7 +1099,7 @@ test('release-train.yml and sign-brand-pack.yml eliminate fragile gh pr checks -
   assert.equal(/gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}/.test(signYml), false);
 });
 
-test('buildReleasePlan and resolveVersionCode stay idempotent on rerun after release PR merge (#837)', () => {
+test('buildReleasePlan and resolveVersionCode stay idempotent on rerun after release PR merge (#837), including auto mode', () => {
   // First run: 1.1.3 (255/178/24) -> 1.1.4 increments all selected channels by +1
   const beforeMerge = {
     phone: { versionName: '1.1.3', versionCode: 255 },
@@ -768,6 +1142,19 @@ test('buildReleasePlan and resolveVersionCode stay idempotent on rerun after rel
   assert.equal(rerunPlan.vivoCode, 25);
   assert.match(rerunPlan.summaryMarkdown, /已就位幂等复用/);
 
+  // Auto mode rerun without explicit `version`: lastTag is still phone-v1.1.3 while main is already bumped to 1.1.4 (256)
+  const autoRerunPlan = buildReleasePlan({
+    channelsRaw: 'auto',
+    changedFilesByChannel: { phone: ['android/app/build.gradle', 'android/app/src/main/java/Foo.java'] },
+    lastTagVersions: { phone: '1.1.3' },
+    existingTags: ['phone-v1.1.3'],
+    currentVersions: afterManualMerge,
+    dryRun: false,
+    mainCiOk: true,
+  });
+  assert.deepEqual(autoRerunPlan.targets, { phone: '1.1.4' });
+  assert.equal(autoRerunPlan.phoneCode, 256);
+
   // Explicit versionCode matching current on an already-bumped versionName is also accepted idempotently
   assert.equal(resolveVersionCode('256', 256, 'phone', { alreadyAtTargetVersion: true }), 256);
   assert.equal(resolveVersionCode('260', 256, 'phone', { alreadyAtTargetVersion: true }), 260);
@@ -777,14 +1164,16 @@ test('buildReleasePlan and resolveVersionCode stay idempotent on rerun after rel
   );
 });
 
-test('release-train.yml protects every post-preflight job if-condition with !cancelled() so skipped sign-brand-packs never skips release-phone (#837)', () => {
+test('release-train.yml protects every post-preflight job if-condition with !cancelled() so skipped sign-brand-packs never skips downstream channel jobs (#837)', () => {
   const trainYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-train.yml'), 'utf8').replace(/\r\n/g, '\n');
   const requiredGuardedJobs = [
     'sign-brand-packs',
     'bump-and-tag',
     'release-phone',
     'release-wear',
+    'release-installer',
     'release-vivo',
+    'release-zepp',
     'sync-and-verify',
   ];
   for (const jobId of requiredGuardedJobs) {

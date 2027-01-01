@@ -10,6 +10,7 @@ import {
   QUICK_CHANNELS,
   parseMode,
   parseChannel,
+  channelVersionFiles,
   expectedReleaseTag,
   validateSourceRef,
   validateConfirmToken,
@@ -25,9 +26,9 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('parseMode and parseChannel enforce strict allowlists', () => {
+test('parseMode and parseChannel enforce strict allowlists including zepp', () => {
   assert.deepEqual(QUICK_MODES, ['rollback', 'hotfix']);
-  assert.deepEqual(QUICK_CHANNELS, ['phone', 'wear', 'installer', 'vivo']);
+  assert.deepEqual(QUICK_CHANNELS, ['phone', 'wear', 'installer', 'vivo', 'zepp']);
   assert.equal(parseMode('rollback'), 'rollback');
   assert.equal(parseMode(' HOTFIX '), 'hotfix');
   assert.throws(() => parseMode('canary'));
@@ -35,8 +36,10 @@ test('parseMode and parseChannel enforce strict allowlists', () => {
   assert.equal(parseChannel('WEAR'), 'wear');
   assert.equal(parseChannel('installer'), 'installer');
   assert.equal(parseChannel('vivo'), 'vivo');
+  assert.equal(parseChannel('ZEPP'), 'zepp');
+  assert.deepEqual(channelVersionFiles('zepp'), ['zepp/app.json']);
   assert.throws(() => parseChannel('companion'));
-  assert.throws(() => parseChannel('zepp'));
+  assert.throws(() => parseChannel('huawei'));
   assert.throws(() => parseChannel(''));
 });
 
@@ -45,6 +48,7 @@ test('expectedReleaseTag formats channel-specific tags', () => {
   assert.equal(expectedReleaseTag('wear', '0.9.7'), 'wear-v0.9.7');
   assert.equal(expectedReleaseTag('installer', '0.9.2'), 'installer-v0.9.2');
   assert.equal(expectedReleaseTag('vivo', '0.9.1'), 'vivo-v0.9.1');
+  assert.equal(expectedReleaseTag('zepp', '1.0.2'), 'zepp-v1.0.2');
   assert.throws(() => expectedReleaseTag('phone', 'v0.10.6'));
 });
 
@@ -55,10 +59,12 @@ test('validateSourceRef isolates rollback tags from arbitrary hotfix refs and bl
   assert.equal(validateSourceRef('rollback', 'wear', 'v0.9.5'), 'v0.9.5');
   assert.equal(validateSourceRef('rollback', 'installer', 'installer-v0.9.1'), 'installer-v0.9.1');
   assert.equal(validateSourceRef('rollback', 'vivo', 'vivo-v0.9.0'), 'vivo-v0.9.0');
+  assert.equal(validateSourceRef('rollback', 'zepp', 'zepp-v1.0.1'), 'zepp-v1.0.1');
 
   assert.throws(() => validateSourceRef('rollback', 'phone', 'main'));
   assert.throws(() => validateSourceRef('rollback', 'phone', 'wear-v0.9.5'));
   assert.throws(() => validateSourceRef('rollback', 'vivo', 'v0.9.0'));
+  assert.throws(() => validateSourceRef('rollback', 'zepp', 'v1.0.1'));
   assert.throws(() => validateSourceRef('rollback', 'installer', 'v0.9.1'));
 
   assert.equal(validateSourceRef('hotfix', 'phone', 'fix/phone-0105-npe'), 'fix/phone-0105-npe');
@@ -167,7 +173,7 @@ android {
   assert.match(updated, /legacy\s*\{\s*versionCode 112\s*versionName '0.8.0'/);
 });
 
-test('applyVersionBump modifies only target channel files in isolated temp directory', () => {
+test('applyVersionBump modifies only target channel files (including zepp/app.json) in isolated temp directory', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pcc-quick-release-'));
   try {
     const copy = (rel) => {
@@ -184,6 +190,7 @@ test('applyVersionBump modifies only target channel files in isolated temp direc
       'band/package.json',
       'vivo/watch/src/manifest.json',
       'vivo/watch/package.json',
+      'zepp/app.json',
     ];
     for (const f of files) copy(f);
 
@@ -209,18 +216,33 @@ test('applyVersionBump modifies only target channel files in isolated temp direc
     assert.deepEqual(touchedVivo, ['vivo/watch/src/manifest.json', 'vivo/watch/package.json']);
     assert.deepEqual(readChannelVersionFromDir(tmp, 'vivo'), { version: '0.9.1', versionCode: 11 });
     assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'vivo/watch/package.json'), 'utf8')).version, '0.9.1');
+
+    const touchedZepp = applyVersionBump(tmp, 'zepp', '1.0.2', 10);
+    assert.deepEqual(touchedZepp, ['zepp/app.json']);
+    assert.deepEqual(readChannelVersionFromDir(tmp, 'zepp'), { version: '1.0.2', versionCode: 10 });
+    const parsedZepp = JSON.parse(fs.readFileSync(path.join(tmp, 'zepp/app.json'), 'utf8'));
+    assert.equal(parsedZepp.app.version.name, '1.0.2');
+    assert.equal(parsedZepp.app.version.code, 10);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('verifyChecksumsFile validates SHA256SUMS.txt lines strictly', () => {
+test('verifyChecksumsFile validates SHA256SUMS.txt lines strictly (rejecting non-ASCII zepp filenames)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pcc-sums-'));
   try {
     const valid = path.join(tmp, 'SHA256SUMS.txt');
     const hash = 'a'.repeat(64);
-    fs.writeFileSync(valid, `${hash}  pocket-car-control.apk\n${hash}  wrist-car-control-vivo-0.9.1.rpk\n`, 'utf8');
-    assert.equal(verifyChecksumsFile(valid).length, 2);
+    fs.writeFileSync(
+      valid,
+      `${hash}  pocket-car-control.apk\n${hash}  wrist-car-control-vivo-0.9.1.rpk\n${hash}  wrist-car-control-zepp-1.0.2.zab\n`,
+      'utf8',
+    );
+    assert.equal(verifyChecksumsFile(valid).length, 3);
+
+    const chineseZab = path.join(tmp, 'CHINESE.txt');
+    fs.writeFileSync(chineseZab, `${hash}  1144076-口袋车控-1.0.2-20270101.zab\n`, 'utf8');
+    assert.throws(() => verifyChecksumsFile(chineseZab));
 
     const invalid = path.join(tmp, 'BAD.txt');
     fs.writeFileSync(invalid, 'not-a-hash  pocket-car-control.apk\n', 'utf8');
@@ -230,8 +252,8 @@ test('verifyChecksumsFile validates SHA256SUMS.txt lines strictly', () => {
   }
 });
 
-test('buildQuickReleasePlan sets prerelease=true for vivo and rejects existing tag conflict', () => {
-  const plan = buildQuickReleasePlan({
+test('buildQuickReleasePlan sets prerelease=true for vivo and zepp and rejects existing tag conflict', () => {
+  const vivoPlan = buildQuickReleasePlan({
     mode: 'rollback',
     channel: 'vivo',
     sourceRef: 'vivo-v0.9.0',
@@ -240,10 +262,25 @@ test('buildQuickReleasePlan sets prerelease=true for vivo and rejects existing t
     sourceState: { version: '0.9.0', versionCode: 10 },
     latestState: { version: '0.9.0', versionCode: 10 },
   });
-  assert.equal(plan.prerelease, true);
-  assert.equal(plan.latestFlag, false);
-  assert.equal(plan.targetTag, 'vivo-v0.9.1');
-  assert.equal(plan.targetVersionCode, 11);
+  assert.equal(vivoPlan.prerelease, true);
+  assert.equal(vivoPlan.latestFlag, false);
+  assert.equal(vivoPlan.targetTag, 'vivo-v0.9.1');
+  assert.equal(vivoPlan.targetVersionCode, 11);
+
+  const zeppPlan = buildQuickReleasePlan({
+    mode: 'rollback',
+    channel: 'zepp',
+    sourceRef: 'zepp-v1.0.1',
+    newVersion: '1.0.2',
+    dryRun: true,
+    sourceState: { version: '1.0.1', versionCode: 9 },
+    latestState: { version: '1.0.1', versionCode: 9 },
+  });
+  assert.equal(zeppPlan.prerelease, true);
+  assert.equal(zeppPlan.latestFlag, false);
+  assert.equal(zeppPlan.targetTag, 'zepp-v1.0.2');
+  assert.equal(zeppPlan.targetVersionCode, 10);
+  assert.deepEqual(zeppPlan.versionFiles, ['zepp/app.json']);
 
   assert.throws(() => buildQuickReleasePlan({
     mode: 'rollback',
@@ -294,9 +331,9 @@ test('CLI plan dry-run works on real repository without modifying files', () => 
   assert.ok(plan.targetVersionCode > plan.latestVersionCode);
 });
 
-test('isVersionMetadataOnlyChange allows pure version/CHANGELOG bumps and rejects any code or dependency diff', () => {
+test('isVersionMetadataOnlyChange allows pure version/CHANGELOG bumps (including zepp/app.json) and rejects non-version changes', () => {
   const ok = isVersionMetadataOnlyChange({
-    files: ['android/app/build.gradle', 'band/src/manifest.json', 'CHANGELOG.md'],
+    files: ['android/app/build.gradle', 'band/src/manifest.json', 'zepp/app.json', 'CHANGELOG.md'],
     diffByFile: {
       'android/app/build.gradle': [
         '--- a/android/app/build.gradle',
@@ -316,9 +353,30 @@ test('isVersionMetadataOnlyChange allows pure version/CHANGELOG bumps and reject
         '-  "versionCode": 160,',
         '+  "versionCode": 161,',
       ].join('\n'),
+      'zepp/app.json': [
+        '--- a/zepp/app.json',
+        '+++ b/zepp/app.json',
+        '@@ -8,2 +8,2 @@',
+        '-      "code": 9,',
+        '+      "code": 10,',
+        '-      "name": "1.0.1"',
+        '+      "name": "1.0.2"',
+      ].join('\n'),
     },
   });
   assert.equal(ok.versionOnly, true);
+
+  const zeppPlatformTamper = isVersionMetadataOnlyChange({
+    files: ['zepp/app.json'],
+    diffByFile: {
+      'zepp/app.json': [
+        '-          "name": "balance-3-11141379",',
+        '+          "name": "balance-4-99999999",',
+      ].join('\n'),
+    },
+  });
+  assert.equal(zeppPlatformTamper.versionOnly, false);
+  assert.match(zeppPlatformTamper.reason, /^non_version_hunk:zepp\/app\.json$/);
 
   const nonAllowedFile = isVersionMetadataOnlyChange({
     files: ['android/app/build.gradle', 'android/app/src/main/java/Foo.java'],

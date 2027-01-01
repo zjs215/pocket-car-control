@@ -12,7 +12,7 @@ on:
           - rollback
           - hotfix
       channel:
-        description: '目标通道（白名单：phone / wear / installer / vivo）'
+        description: '目标通道（白名单：phone / wear / installer / vivo / zepp）'
         required: true
         default: 'phone'
         type: choice
@@ -21,6 +21,7 @@ on:
           - wear
           - installer
           - vivo
+          - zepp
       source_ref:
         description: '来源引用（rollback 填稳定版 tag 如 phone-v0.10.4；hotfix 填分支/tag/提交 SHA）'
         required: true
@@ -155,7 +156,7 @@ jobs:
               if (!line.trim()) continue;
               const rel = JSON.parse(line);
               if (rel.draft) continue;
-              if (ch !== "vivo" && rel.prerelease) continue;
+              if (ch !== "vivo" && ch !== "zepp" && rel.prerelease) continue;
               const m = String(rel.tag_name || "").match(re);
               if (!m) continue;
               if (!best || cmp(m[1], best) > 0) best = m[1];
@@ -178,7 +179,9 @@ jobs:
         run: |
           set -euo pipefail
           MISSING=()
-          if [[ "${CHANNEL}" == "vivo" ]]; then
+          if [[ "${CHANNEL}" == "zepp" ]]; then
+            echo "Channel 'zepp' uses @zeppos/zeus-cli local packaging (no external signing secrets required)."
+          elif [[ "${CHANNEL}" == "vivo" ]]; then
             [[ "${HAS_VIVO}" == "true" ]] || MISSING+=("VIVO_SIGN_CERT_PEM/VIVO_SIGN_PRIVATE_PEM")
           else
             [[ "${HAS_COMPANION_BASE}" == "true" ]] || MISSING+=("COMPANION_*")
@@ -249,7 +252,7 @@ jobs:
   build-and-release-android:
     name: Build, Sign & Publish (${{ needs.preflight.outputs.channel }})
     needs: preflight
-    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.channel != 'vivo' }}
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.channel != 'vivo' && needs.preflight.outputs.channel != 'zepp' }}
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -590,6 +593,110 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --target "${RESOLVED_SHA}" \
             --title "腕上车控 vivo 蓝河版 ${TARGET_VERSION}（构建号 ${TARGET_VERSION_CODE}）" \
+            --notes-file "${NOTES_FILE}" \
+            --prerelease \
+            --latest=false
+
+          if [[ "${SYNC_WEBSITE}" == "true" ]]; then
+            gh workflow run release-cf.yml --repo "${GITHUB_REPOSITORY}" --ref main
+          fi
+
+  build-and-release-zepp:
+    name: Build, Sign & Publish (zepp)
+    needs: preflight
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.channel == 'zepp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout quick-release tools from workflow ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: quick-tools
+
+      - name: Checkout target source commit (detached)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.resolved_sha }}
+          path: source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Bump ONLY zepp/app.json version (no commit to main)
+        shell: bash
+        env:
+          TARGET_VERSION: ${{ needs.preflight.outputs.target_version }}
+          TARGET_VERSION_CODE: ${{ needs.preflight.outputs.target_version_code }}
+        run: |
+          set -euo pipefail
+          node quick-tools/scripts/lib/quick-release.mjs bump \
+            --root source \
+            --channel zepp \
+            --version "${TARGET_VERSION}" \
+            --version-code "${TARGET_VERSION_CODE}"
+          git -C source status --short
+          git -C source diff
+
+      - name: Build Zepp OS .zab package and unit tests
+        working-directory: source
+        run: node scripts/build-zepp-watch.mjs
+
+      - name: Stage English-only ZAB & SHA256SUMS, publish isolated prerelease and sync website
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.preflight.outputs.mode }}
+          SOURCE_REF: ${{ needs.preflight.outputs.source_ref }}
+          RESOLVED_SHA: ${{ needs.preflight.outputs.resolved_sha }}
+          TARGET_TAG: ${{ needs.preflight.outputs.target_tag }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.target_version }}
+          TARGET_VERSION_CODE: ${{ needs.preflight.outputs.target_version_code }}
+          SYNC_WEBSITE: ${{ needs.preflight.outputs.sync_website }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          RAW_ZAB="$(find source/zepp/dist -maxdepth 1 -type f -name '*.zab' | sort | head -n 1)"
+          if [[ -z "${RAW_ZAB}" || ! -s "${RAW_ZAB}" ]]; then
+            echo "::error::未在 source/zepp/dist/ 下找到构建产物 *.zab。"
+            exit 1
+          fi
+
+          STAGE_DIR="source/artifacts/zepp"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}"
+          ZAB_NAME="wrist-car-control-zepp-${TARGET_VERSION}.zab"
+          ZAB_PATH="${STAGE_DIR}/${ZAB_NAME}"
+          SUM_PATH="${STAGE_DIR}/SHA256SUMS.txt"
+          cp -f "${RAW_ZAB}" "${ZAB_PATH}"
+
+          # Only write canonical ASCII English asset filename to SHA256SUMS.txt (no Chinese filename lines).
+          (cd "${STAGE_DIR}" && sha256sum "${ZAB_NAME}" > SHA256SUMS.txt)
+          cat "${SUM_PATH}"
+          node quick-tools/scripts/lib/quick-release.mjs verify-sums --file "${SUM_PATH}"
+
+          if gh release view "${TARGET_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release ${TARGET_TAG} 已存在，拒绝覆盖。"
+            exit 1
+          fi
+
+          MODE_LABEL="应急回退覆盖包"
+          if [[ "${MODE}" == "hotfix" ]]; then
+            MODE_LABEL="热修复快速发版"
+          fi
+          NOTES="${CUSTOM_NOTES}"
+          if [[ -z "${NOTES// /}" ]]; then
+            NOTES="$(printf '### %s（华米 Amazfit 端）\n- **来源引用**：`%s`（`%s`）\n- **目标版本**：`%s`（code `%s`）\n- **说明**：含圆表与方表 `.zab` 安装包（`%s`）及仅英文名 `SHA256SUMS.txt`，严格以 `--prerelease --latest=false` 发布以隔离主通道。' \
+              "${MODE_LABEL}" "${SOURCE_REF}" "${RESOLVED_SHA:0:8}" "${TARGET_VERSION}" "${TARGET_VERSION_CODE}" "${ZAB_NAME}")"
+          fi
+          NOTES_FILE="${STAGE_DIR}/QUICK-RELEASE-NOTES.md"
+          printf '%s\n' "${NOTES}" > "${NOTES_FILE}"
+
+          gh release create "${TARGET_TAG}" "${ZAB_PATH}" "${SUM_PATH}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${RESOLVED_SHA}" \
+            --title "华米 Amazfit 端 ${TARGET_VERSION}（构建号 ${TARGET_VERSION_CODE}）" \
             --notes-file "${NOTES_FILE}" \
             --prerelease \
             --latest=false

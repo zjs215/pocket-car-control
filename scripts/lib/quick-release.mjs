@@ -7,11 +7,12 @@ import {
   parseSemver,
   compareSemver,
   parseGradleVersion,
+  parseZeppVersion,
   validateChecksumLine,
 } from './release-plan.mjs';
 
 export const QUICK_MODES = Object.freeze(['rollback', 'hotfix']);
-export const QUICK_CHANNELS = Object.freeze(['phone', 'wear', 'installer', 'vivo']);
+export const QUICK_CHANNELS = Object.freeze(['phone', 'wear', 'installer', 'vivo', 'zepp']);
 
 const SAFE_GIT_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const POSITIVE_INT_RE = /^\d+$/;
@@ -21,6 +22,7 @@ const CHANNEL_TAG_PREFIX = Object.freeze({
   wear: 'wear-v',
   installer: 'installer-v',
   vivo: 'vivo-v',
+  zepp: 'zepp-v',
 });
 
 const CHANNEL_VERSION_FILES = Object.freeze({
@@ -36,6 +38,7 @@ const CHANNEL_VERSION_FILES = Object.freeze({
     'vivo/watch/src/manifest.json',
     'vivo/watch/package.json',
   ]),
+  zepp: Object.freeze(['zepp/app.json']),
 });
 
 /**
@@ -260,6 +263,14 @@ export function applyVersionBump(rootDir, channel, version, versionCode) {
     bumpJson('vivo/watch/package.json', (d) => {
       d.version = ver;
     });
+  } else if (ch === 'zepp') {
+    bumpJson('zepp/app.json', (d) => {
+      if (!d.app || typeof d.app !== 'object' || !d.app.version || typeof d.app.version !== 'object') {
+        throw new Error('zepp/app.json 缺少 app.version 结构。');
+      }
+      d.app.version.code = code;
+      d.app.version.name = ver;
+    });
   }
 
   return touched;
@@ -313,6 +324,12 @@ export function readChannelVersionWithReader(channel, readFile) {
     if (!text) return null;
     const m = JSON.parse(text);
     return { version: String(m.versionName), versionCode: Number(m.versionCode) };
+  }
+  if (ch === 'zepp') {
+    const text = readFile('zepp/app.json');
+    if (!text) return null;
+    const z = parseZeppVersion(text, 'zepp/app.json');
+    return { version: z.versionName, versionCode: z.versionCode };
   }
   return null;
 }
@@ -428,7 +445,7 @@ export function buildQuickReleasePlan({
     versionFiles: channelVersionFiles(ch),
     dryRun: isDryRun,
     syncWebsite: Boolean(syncWebsite),
-    prerelease: ch === 'vivo',
+    prerelease: ch === 'vivo' || ch === 'zepp',
     latestFlag: false,
   };
 }
@@ -444,10 +461,12 @@ export const VERSION_ONLY_ALLOWED_FILES = Object.freeze([
   'band/package.json',
   'vivo/watch/src/manifest.json',
   'vivo/watch/package.json',
+  'zepp/app.json',
 ]);
 
 const GRADLE_VERSION_DIFF_RE = /^[+-]\s*(versionCode\s+\d+|versionName\s+'[^']+')\s*$/;
 const JSON_VERSION_DIFF_RE = /^[+-]\s*"(versionName|versionCode|version)"\s*:\s*("[^"]*"|\d+),?\s*$/;
+const ZEPP_APP_JSON_VERSION_DIFF_RE = /^[+-]\s*("code"\s*:\s*\d+|"name"\s*:\s*"\d+\.\d+\.\d+"),?\s*$/;
 
 /**
  * Determine whether a git diff contains ONLY version metadata / CHANGELOG.md changes.
@@ -476,7 +495,12 @@ export function isVersionMetadataOnlyChange({ files, diffByFile = {} }) {
     if (changedLines.length === 0) {
       return { versionOnly: false, reason: `missing_diff:${file}`, files: list };
     }
-    const lineRe = file.endsWith('.gradle') ? GRADLE_VERSION_DIFF_RE : JSON_VERSION_DIFF_RE;
+    let lineRe = JSON_VERSION_DIFF_RE;
+    if (file.endsWith('.gradle')) {
+      lineRe = GRADLE_VERSION_DIFF_RE;
+    } else if (file === 'zepp/app.json') {
+      lineRe = ZEPP_APP_JSON_VERSION_DIFF_RE;
+    }
     for (const line of changedLines) {
       if (!lineRe.test(line)) {
         return { versionOnly: false, reason: `non_version_hunk:${file}`, files: list };
