@@ -330,6 +330,22 @@ final class WidgetConfigurationPolicy {
             boolean currentPackageVisible,
             boolean siblingAppOrWidgetVisible,
             VendorKeepAlive.RomFamily rom) {
+        return resolveMissingProviderGuidance(
+                brand,
+                externalOfficialStatus,
+                currentPackageVisible,
+                false,
+                siblingAppOrWidgetVisible,
+                rom);
+    }
+
+    static MissingProviderGuidance resolveMissingProviderGuidance(
+            BrandConfig brand,
+            BrandPack.OfficialStatus externalOfficialStatus,
+            boolean currentPackageVisible,
+            boolean currentPackageDisabled,
+            boolean siblingAppOrWidgetVisible,
+            VendorKeepAlive.RomFamily rom) {
         String appName = (brand == null || brand.appName == null || brand.appName.isEmpty())
                 ? "官方" : brand.appName;
         boolean huawei = rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI;
@@ -339,6 +355,22 @@ final class WidgetConfigurationPolicy {
                     "检测到签名不符的应用，请安装官方正版" + appName + " App。", null, "");
         }
         BrandConfig sibling = siblingGeelyFamilyBrand(brand);
+        if (currentPackageDisabled) {
+            String enableAction = missingProviderActionLabel(rom, true, appName);
+            if (sibling != null && siblingAppOrWidgetVisible) {
+                return new MissingProviderGuidance(
+                        "检测到本机已安装的" + appName + " App 当前已被系统停用或冻结（桌面图标隐藏且无法加载桌面小组件），请点击下方「"
+                                + enableAction + "」在系统应用信息页点击「启用」恢复；若您的车辆实际使用「"
+                                + sibling.appName + "」App 控车，也可直接切换品牌。",
+                        sibling,
+                        "切换至「" + sibling.name + "」品牌");
+            }
+            return new MissingProviderGuidance(
+                    "检测到本机已安装的" + appName + " App 当前已被系统停用或冻结（桌面图标隐藏且无法加载桌面小组件）。请点击下方「"
+                            + enableAction + "」，在系统应用信息页点击底部「启用」（或移出系统应用冻结/隐藏列表）后返回添加。",
+                    null,
+                    "");
+        }
         if (sibling != null && siblingAppOrWidgetVisible) {
             String switchLabel = "切换至「" + sibling.name + "」品牌";
             if (!currentPackageVisible) {
@@ -391,6 +423,17 @@ final class WidgetConfigurationPolicy {
     }
 
     static String missingProviderActionLabel(VendorKeepAlive.RomFamily rom) {
+        return missingProviderActionLabel(rom, false, "");
+    }
+
+    static String missingProviderActionLabel(
+            VendorKeepAlive.RomFamily rom,
+            boolean currentPackageDisabled,
+            String appName) {
+        if (currentPackageDisabled) {
+            String safeApp = (appName == null || appName.trim().isEmpty()) ? "官方" : appName.trim();
+            return "去启用" + safeApp + " App";
+        }
         return rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI
                 ? "鸿蒙权限与小组件兼容说明"
                 : "打开应用权限设置";

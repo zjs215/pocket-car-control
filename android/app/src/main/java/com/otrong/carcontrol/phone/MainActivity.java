@@ -190,6 +190,7 @@ public final class MainActivity extends Activity {
     private Button switchSiblingBrand;
     private Button setupPermissionHelp;
     private BrandConfig pendingSiblingSwitchTarget;
+    private boolean pendingDisabledOfficialPackage;
     private Button configureWidget;
     private Button rebindWidget;
     private Button liveControl;
@@ -2727,6 +2728,7 @@ public final class MainActivity extends Activity {
         if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         controlPanel.setVisibility(card == null || app.brand.readOnly() ? View.GONE : View.VISIBLE);
+        pendingDisabledOfficialPackage = false;
         if (card == null) {
             voiceSection.updateMiHomeCopyPage(null, Map.of());
             phoneConfirmation.setVisibility(View.GONE);
@@ -2743,6 +2745,10 @@ public final class MainActivity extends Activity {
                 }
                 boolean currentPkgVisible = GalaxyWidgets.isOfficialPackageVisible(
                         getPackageManager(), app.brand.packageName);
+                boolean currentPkgDisabled = currentPkgVisible
+                        && extStatus != BrandPack.OfficialStatus.UNRECOGNIZED
+                        && VendorKeepAlive.isPackageDisabled(getPackageManager(), app.brand.packageName);
+                pendingDisabledOfficialPackage = currentPkgDisabled;
                 BrandConfig sibling = WidgetConfigurationPolicy.siblingGeelyFamilyBrand(app.brand);
                 boolean siblingVisible = sibling != null
                         && (GalaxyWidgets.isOfficialPackageVisible(getPackageManager(), sibling.packageName)
@@ -2750,12 +2756,13 @@ public final class MainActivity extends Activity {
                 VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
                 WidgetConfigurationPolicy.MissingProviderGuidance guidance =
                         WidgetConfigurationPolicy.resolveMissingProviderGuidance(
-                                app.brand, extStatus, currentPkgVisible, siblingVisible, rom);
+                                app.brand, extStatus, currentPkgVisible, currentPkgDisabled, siblingVisible, rom);
                 missingProviderHint = guidance.statusHint();
                 siblingSwitchTarget = guidance.switchTarget();
                 siblingSwitchLabel = guidance.switchButtonLabel();
                 if (setupPermissionHelp != null) {
-                    setupPermissionHelp.setText(WidgetConfigurationPolicy.missingProviderActionLabel(rom));
+                    setupPermissionHelp.setText(WidgetConfigurationPolicy.missingProviderActionLabel(
+                            rom, currentPkgDisabled, app.brand.appName));
                 }
             }
             pendingSiblingSwitchTarget = siblingSwitchTarget;
@@ -4097,6 +4104,11 @@ public final class MainActivity extends Activity {
     }
 
     private void openSetupPermissionOrHarmonyGuide() {
+        if (pendingDisabledOfficialPackage && app.brand != null && !app.brand.packageName.isEmpty()) {
+            VendorKeepAlive.openPackageApplicationDetails(
+                    this, app.brand.packageName, app.brand.appName, this::toast);
+            return;
+        }
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         if (rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI) {
             dialogs.builder()

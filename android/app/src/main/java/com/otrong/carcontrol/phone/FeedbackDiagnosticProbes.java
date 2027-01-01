@@ -520,6 +520,9 @@ final class FeedbackDiagnosticProbes {
                 if (target.forceStopped()) {
                     out.append(" [!] 处于强行停止态，需先打开一次官方App才能接收组件广播");
                 }
+                if (!target.appEnabled()) {
+                    out.append(" [!] 处于系统停用/冻结态，桌面图标与小组件均被系统屏蔽，需先在系统应用设置中启用");
+                }
                 out.append('\n');
             }
         }
