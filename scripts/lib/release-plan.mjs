@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const ALLOWED_CHANNELS = Object.freeze(['phone', 'wear', 'vivo']);
+export const ALLOWED_CHANNELS = Object.freeze(['phone', 'wear', 'vivo', 'installer', 'zepp']);
+export const WEARABLE_CHANNELS = Object.freeze(['wear', 'vivo', 'zepp']);
+export const PRERELEASE_ISOLATED_CHANNELS = Object.freeze(['vivo', 'zepp']);
 export const DEFAULT_MAX_BRANDS = 128;
 export const DEFAULT_REQUIRED_PR_CHECKS = Object.freeze(['build']);
 
@@ -25,6 +27,14 @@ export const TAG_PATTERNS = Object.freeze({
   preview: /^(phone|wear|installer)-v(\d{1,6}\.\d{1,6}\.\d{1,6})-rc\.([1-9]\d{0,3})$/,
 });
 
+const FORMAL_CHANNEL_TAG_PATTERNS = Object.freeze({
+  phone: /^phone-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
+  wear: /^wear-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
+  vivo: /^vivo-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
+  installer: /^installer-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
+  zepp: /^zepp-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
+});
+
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const POSITIVE_INT_RE = /^\d+$/;
 const CHECKSUM_LINE_RE = /^([a-fA-F0-9]{64})\s+([a-zA-Z0-9][a-zA-Z0-9_.-]+\.(apk|rpk|zip|brandpack|zab))$/;
@@ -38,6 +48,7 @@ export const DEFAULT_LIVE_CHECKS = Object.freeze([
   Object.freeze({ name: 'updates latest.json', url: 'https://car.otrong.com/updates/latest.json', forbidLeak: true }),
   Object.freeze({ name: 'installer latest.json', url: 'https://car.otrong.com/installer/latest.json', forbidLeak: true }),
   Object.freeze({ name: 'vivo latest.json', url: 'https://car.otrong.com/vivo/latest.json', forbidLeak: false }),
+  Object.freeze({ name: 'zepp latest.json', url: 'https://car.otrong.com/zepp/latest.json', forbidLeak: false }),
   Object.freeze({ name: 'website api/releases', url: 'https://otrong.com/api/releases', forbidLeak: false }),
   Object.freeze({ name: 'brand catalog.json', url: 'https://otrong.com/brands/catalog.json', forbidLeak: false }),
 ]);
@@ -86,6 +97,14 @@ export function compareSemver(a, b) {
 }
 
 /**
+ * Increment the patch segment of a strict X.Y.Z SemVer string by 1.
+ */
+export function bumpPatchSemver(raw) {
+  const [major, minor, patch] = parseSemver(raw).split('.').map(Number);
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+/**
  * Parse a comma/whitespace-separated channel string and return the
  * deduplicated subset strictly ordered as ALLOWED_CHANNELS.
  */
@@ -95,15 +114,266 @@ export function parseChannels(raw) {
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
   if (tokens.length === 0) {
-    throw new Error('channels 不能为空；可选值：phone, wear, vivo。');
+    throw new Error(`channels 不能为空；可选值：${ALLOWED_CHANNELS.join(', ')}（或 auto）。`);
   }
   const allowed = new Set(ALLOWED_CHANNELS);
   const invalid = tokens.filter((item) => !allowed.has(item));
   if (invalid.length > 0) {
-    throw new Error(`检测到未知通道 [${invalid.join(', ')}]；仅支持：phone, wear, vivo。`);
+    throw new Error(`检测到未知通道 [${invalid.join(', ')}]；仅支持：${ALLOWED_CHANNELS.join(', ')}。`);
   }
   const selected = new Set(tokens);
   return ALLOWED_CHANNELS.filter((channel) => selected.has(channel));
+}
+
+/**
+ * Parse an optional per-channel key/value override map (either a plain object
+ * `{ phone: '1.2.0', zepp: '1.0.2' }` or string `'phone=1.2.0,zepp=1.0.2'`).
+ */
+export function parseChannelKeyValueMap(raw, mapLabel = 'channel_versions') {
+  const result = {};
+  if (raw === null || raw === undefined || raw === '') {
+    return result;
+  }
+  const allowed = new Set(ALLOWED_CHANNELS);
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      const ch = String(k ?? '').trim().toLowerCase();
+      const val = String(v ?? '').trim();
+      if (!val) continue;
+      if (!allowed.has(ch)) {
+        throw new Error(`${mapLabel} 包含未知通道 '${k}'；仅支持：${ALLOWED_CHANNELS.join(', ')}。`);
+      }
+      result[ch] = val;
+    }
+    return result;
+  }
+
+  const entries = String(raw)
+    .split(/[,，;\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  for (const entry of entries) {
+    const match = entry.match(/^([A-Za-z0-9_-]+)\s*[=:]\s*(.+)$/);
+    if (!match) {
+      throw new Error(`${mapLabel} 条目格式无效 '${entry}'：应为 <channel>=<value>（如 phone=1.2.0）。`);
+    }
+    const ch = match[1].trim().toLowerCase();
+    const val = match[2].trim();
+    if (!allowed.has(ch)) {
+      throw new Error(`${mapLabel} 包含未知通道 '${ch}'；仅支持：${ALLOWED_CHANNELS.join(', ')}。`);
+    }
+    if (!val) {
+      throw new Error(`${mapLabel} 中通道 '${ch}' 的值不能为空。`);
+    }
+    result[ch] = val;
+  }
+  return result;
+}
+
+/**
+ * Map a repository-relative file path to the subset of ALLOWED_CHANNELS affected by it.
+ * - `android/app/` and non-doc `brand-packs/` affect `phone` only.
+ * - `android/watch/` and `band/` affect `wear`.
+ * - `vivo/` affects `vivo`.
+ * - `android/installer/` affects `installer`.
+ * - `zepp/` affects `zepp`.
+ * - Shared Android source sets follow actual Gradle `srcDir` wiring:
+ *   - `android/shared/src/main/` -> `phone`, `wear`
+ *   - `android/shared/src/handheld/` -> `phone`, `installer`
+ *   - `android/shared-wear/` -> `phone`, `installer`
+ * - `protocol/` links dependent wearable channels:
+ *   - `protocol/wear-garage-session-core.mjs` -> `vivo`, `zepp` (synced session core targets)
+ *   - `protocol/**` (e.g. `protocol/band-message-v1-fixtures.json`) -> `wear`, `vivo`, `zepp`
+ */
+export function channelsAffectedByFile(filePath) {
+  const normalized = String(filePath ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|^\.\//, '');
+  if (!normalized || normalized === 'CHANGELOG.md' || normalized === 'README.md') {
+    return [];
+  }
+
+  const affected = new Set();
+
+  if (normalized.startsWith('android/app/')) {
+    affected.add('phone');
+  }
+  if (normalized.startsWith('brand-packs/') && !normalized.toLowerCase().endsWith('.md')) {
+    affected.add('phone');
+  }
+  if (normalized.startsWith('android/shared/src/main/')) {
+    affected.add('phone');
+    affected.add('wear');
+  }
+  if (normalized.startsWith('android/shared/src/handheld/') || normalized.startsWith('android/shared-wear/')) {
+    affected.add('phone');
+    affected.add('installer');
+  }
+  if (normalized.startsWith('android/watch/') || normalized.startsWith('band/')) {
+    affected.add('wear');
+  }
+  if (normalized.startsWith('vivo/')) {
+    affected.add('vivo');
+  }
+  if (normalized.startsWith('android/installer/')) {
+    affected.add('installer');
+  }
+  if (normalized.startsWith('zepp/')) {
+    affected.add('zepp');
+  }
+  if (normalized.startsWith('protocol/')) {
+    if (normalized === 'protocol/wear-garage-session-core.mjs') {
+      affected.add('vivo');
+      affected.add('zepp');
+    } else {
+      for (const wearCh of WEARABLE_CHANNELS) {
+        affected.add(wearCh);
+      }
+    }
+  }
+
+  return ALLOWED_CHANNELS.filter((ch) => affected.has(ch));
+}
+
+/**
+ * Infer changed release channels from either:
+ * - `changedFilesByChannel`: `{ [channel]: string[] }` collected from each channel's `<lastTag>..HEAD` git diff, or
+ * - `changedFiles`: flat `string[]` diff list evaluated across all channels.
+ *
+ * Returns `{ channels, matchedFilesByChannel }` with `channels` strictly ordered as ALLOWED_CHANNELS.
+ */
+export function inferChangedChannels({ changedFilesByChannel = null, changedFiles = null } = {}) {
+  const matchedFilesByChannel = Object.fromEntries(ALLOWED_CHANNELS.map((ch) => [ch, []]));
+
+  if (changedFilesByChannel && typeof changedFilesByChannel === 'object' && !Array.isArray(changedFilesByChannel)) {
+    for (const ch of ALLOWED_CHANNELS) {
+      const files = Array.isArray(changedFilesByChannel[ch]) ? changedFilesByChannel[ch] : [];
+      const seen = new Set();
+      for (const rawFile of files) {
+        const clean = String(rawFile ?? '').trim();
+        if (!clean || seen.has(clean)) continue;
+        if (channelsAffectedByFile(clean).includes(ch)) {
+          seen.add(clean);
+          matchedFilesByChannel[ch].push(clean);
+        }
+      }
+    }
+  } else if (Array.isArray(changedFiles)) {
+    const seenByCh = Object.fromEntries(ALLOWED_CHANNELS.map((ch) => [ch, new Set()]));
+    for (const rawFile of changedFiles) {
+      const clean = String(rawFile ?? '').trim();
+      if (!clean) continue;
+      for (const ch of channelsAffectedByFile(clean)) {
+        if (!seenByCh[ch].has(clean)) {
+          seenByCh[ch].add(clean);
+          matchedFilesByChannel[ch].push(clean);
+        }
+      }
+    }
+  }
+
+  const channels = ALLOWED_CHANNELS.filter((ch) => matchedFilesByChannel[ch].length > 0);
+  return {
+    channels,
+    matchedFilesByChannel,
+  };
+}
+
+/**
+ * Find the highest SemVer formal/isolated release tag (`<channel>-vX.Y.Z`, excluding `-rc.N` previews)
+ * for each channel in `ALLOWED_CHANNELS`, falling back to legacy companion `vX.Y.Z` for phone/wear/installer
+ * only if no `<channel>-v*` tag exists.
+ */
+export function findLatestChannelTags(tagNames = []) {
+  const tags = (Array.isArray(tagNames) ? tagNames : [])
+    .map((t) => String(t ?? '').trim())
+    .filter(Boolean);
+
+  const companionMatches = tags
+    .map((tag) => {
+      const m = tag.match(TAG_PATTERNS.companion);
+      return m ? { tag, version: m[1] } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => compareSemver(b.version, a.version));
+
+  const lastTags = {};
+  const lastTagVersions = {};
+
+  for (const ch of ALLOWED_CHANNELS) {
+    const pattern = FORMAL_CHANNEL_TAG_PATTERNS[ch];
+    const matches = tags
+      .map((tag) => {
+        const m = tag.match(pattern);
+        return m ? { tag, version: m[1] } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => compareSemver(b.version, a.version));
+
+    if (matches.length > 0) {
+      lastTags[ch] = matches[0].tag;
+      lastTagVersions[ch] = matches[0].version;
+    } else if ((ch === 'phone' || ch === 'wear' || ch === 'installer') && companionMatches.length > 0) {
+      lastTags[ch] = companionMatches[0].tag;
+      lastTagVersions[ch] = companionMatches[0].version;
+    } else {
+      lastTags[ch] = null;
+      lastTagVersions[ch] = null;
+    }
+  }
+
+  return { lastTags, lastTagVersions };
+}
+
+/**
+ * Collect per-channel `git diff --name-only <lastTag>..HEAD` inside `repoRoot` and infer changed channels.
+ */
+export function collectRepoChannelChanges(repoRoot, { headRef = 'HEAD' } = {}) {
+  const gitTagsOut = execFileSync('git', ['tag', '-l'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const gitTags = gitTagsOut.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const { lastTags, lastTagVersions } = findLatestChannelTags(gitTags);
+
+  const changedFilesByChannel = {};
+  let cachedTrackedFiles = null;
+  const listTrackedFiles = () => {
+    if (cachedTrackedFiles === null) {
+      const out = execFileSync('git', ['ls-files'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      cachedTrackedFiles = out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    }
+    return cachedTrackedFiles;
+  };
+
+  for (const ch of ALLOWED_CHANNELS) {
+    const baseTag = lastTags[ch];
+    if (!baseTag) {
+      changedFilesByChannel[ch] = listTrackedFiles();
+      continue;
+    }
+    const diffOut = execFileSync('git', ['diff', '--name-only', `${baseTag}..${headRef}`], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    changedFilesByChannel[ch] = diffOut.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  }
+
+  const inferred = inferChangedChannels({ changedFilesByChannel });
+  return {
+    lastTags,
+    lastTagVersions,
+    changedFilesByChannel,
+    inferredChannels: inferred.channels,
+    matchedFilesByChannel: inferred.matchedFilesByChannel,
+  };
 }
 
 /**
@@ -145,6 +415,27 @@ export function parseGradleVersion(text, pathLabel = 'build.gradle') {
   return {
     versionCode: Number(codeMatch[1]),
     versionName: nameMatch[1],
+  };
+}
+
+/**
+ * Parse app.version.code and app.version.name from zepp/app.json.
+ */
+export function parseZeppVersion(text, pathLabel = 'zepp/app.json') {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text ?? ''));
+  } catch (err) {
+    throw new Error(`无法解析 ${pathLabel} JSON：${err.message}`);
+  }
+  const code = Number(parsed?.app?.version?.code);
+  const name = String(parsed?.app?.version?.name ?? '').trim();
+  if (!Number.isInteger(code) || code <= 0 || !SEMVER_RE.test(name)) {
+    throw new Error(`无法从 ${pathLabel} 解析 app.version.code / app.version.name。`);
+  }
+  return {
+    versionCode: code,
+    versionName: name,
   };
 }
 
@@ -239,49 +530,52 @@ export function validateBrandPackInputs({
   };
 }
 
+const CHANNEL_EXECUTION_DESC = Object.freeze({
+  phone: '`publish-release.yml` (APK v3.1 双签 + `.brandpack`)',
+  wear: '`publish-release.yml` (Watch APK + Vela 标准/Lite RPK)',
+  vivo: '`scripts/build-vivo-watch.sh` (标准版 + Lite 双 RPK，`--prerelease --latest=false` 隔离)',
+  installer: '`android/installer` (`-PwearablePackageDir` 绑定最新 `wear-v*` 产物，`--latest=false`)',
+  zepp: '`scripts/build-zepp-watch.mjs` (仅英文名 `.zab` `SHA256SUMS.txt`，`--prerelease --latest=false` 隔离)',
+});
+
 /**
- * Build a pure release train plan and evaluate all preflight guards.
+ * Build a pure 5-channel release train plan with per-channel `targets[ch]`,
+ * optional per-channel version/code overrides, and `auto` git-diff channel inference.
  */
 export function buildReleasePlan({
-  version,
-  channelsRaw = 'phone,wear',
+  version = '',
+  channelsRaw = 'auto',
+  channelVersions = '',
+  channelVersionCodes = '',
+  phoneVersion = '',
+  wearVersion = '',
+  vivoVersion = '',
+  installerVersion = '',
+  zeppVersion = '',
   phoneVersionCode = '',
   wearVersionCode = '',
   vivoVersionCode = '',
+  installerVersionCode = '',
+  zeppVersionCode = '',
+  changedFiles = null,
+  changedFilesByChannel = null,
+  lastTags = {},
+  lastTagVersions = {},
   brandPacksRaw = '',
   minPhoneVersionCode = '',
   dryRun = true,
   hasBrandpackKey = false,
   hasVivoCreds = false,
+  hasInstallerCreds = true,
   hasReleaseTrainToken = false,
   existingBrandPackFiles = [],
   existingTags = [],
   currentVersions,
   mainCiOk = true,
 }) {
-  if (!currentVersions || !currentVersions.phone || !currentVersions.wear || !currentVersions.vivo) {
-    throw new Error('currentVersions 必须包含 phone、wear、vivo 当前版本信息。');
+  if (!currentVersions || typeof currentVersions !== 'object') {
+    throw new Error('currentVersions 不能为空。');
   }
-
-  const targetVersion = parseSemver(version);
-  const channels = parseChannels(channelsRaw);
-  const runPhone = channels.includes('phone');
-  const runWear = channels.includes('wear');
-  const runVivo = channels.includes('vivo');
-
-  const phoneAlreadyBumped = currentVersions.phone.versionName === targetVersion;
-  const wearAlreadyBumped = currentVersions.wear.versionName === targetVersion;
-  const vivoAlreadyBumped = currentVersions.vivo.versionName === targetVersion;
-
-  const phoneCode = resolveVersionCode(phoneVersionCode, currentVersions.phone.versionCode, 'phone', {
-    alreadyAtTargetVersion: phoneAlreadyBumped,
-  });
-  const wearCode = resolveVersionCode(wearVersionCode, currentVersions.wear.versionCode, 'wear', {
-    alreadyAtTargetVersion: wearAlreadyBumped,
-  });
-  const vivoCode = resolveVersionCode(vivoVersionCode, currentVersions.vivo.versionCode, 'vivo', {
-    alreadyAtTargetVersion: vivoAlreadyBumped,
-  });
 
   const bp = validateBrandPackInputs({
     brandPacksRaw,
@@ -294,9 +588,116 @@ export function buildReleasePlan({
   const warnings = [...bp.warnings];
   const errors = [...bp.errors];
 
+  const versionOverrides = {
+    ...parseChannelKeyValueMap(channelVersions, 'channel_versions'),
+  };
+  const directVersions = {
+    phone: phoneVersion,
+    wear: wearVersion,
+    vivo: vivoVersion,
+    installer: installerVersion,
+    zepp: zeppVersion,
+  };
+  for (const ch of ALLOWED_CHANNELS) {
+    const direct = String(directVersions[ch] ?? '').trim();
+    if (direct && !versionOverrides[ch]) {
+      versionOverrides[ch] = direct;
+    }
+  }
+
+  const codeOverrides = {
+    ...parseChannelKeyValueMap(channelVersionCodes, 'channel_version_codes'),
+  };
+  const directCodes = {
+    phone: phoneVersionCode,
+    wear: wearVersionCode,
+    vivo: vivoVersionCode,
+    installer: installerVersionCode,
+    zepp: zeppVersionCode,
+  };
+  for (const ch of ALLOWED_CHANNELS) {
+    const direct = String(directCodes[ch] ?? '').trim();
+    if (direct && !codeOverrides[ch]) {
+      codeOverrides[ch] = direct;
+    }
+  }
+
+  const globalVersion = String(version ?? '').trim() ? parseSemver(version) : '';
+  for (const [ch, verRaw] of Object.entries(versionOverrides)) {
+    versionOverrides[ch] = parseSemver(verRaw);
+  }
+
+  const normalizedChannelsInput = String(channelsRaw ?? '').trim().toLowerCase();
+  const isAutoChannels = normalizedChannelsInput === 'auto';
+  const inferred = inferChangedChannels({ changedFilesByChannel, changedFiles });
+
+  let channels;
+  if (isAutoChannels) {
+    const selectedSet = new Set(inferred.channels);
+    if (bp.brandPackList.length > 0) {
+      selectedSet.add('phone');
+    }
+    channels = ALLOWED_CHANNELS.filter((ch) => selectedSet.has(ch));
+    if (channels.length === 0) {
+      const msg = 'auto 模式下各通道距上次发布 Tag 均无关联代码或资源变更，无需升号发版。';
+      if (dryRun) warnings.push(`${msg} (dry_run 模式仅提示)`);
+      else errors.push(`${msg} 正式发车已中止。`);
+    }
+  } else {
+    channels = parseChannels(channelsRaw);
+  }
+
+  for (const ch of channels) {
+    const cur = currentVersions[ch];
+    if (!cur || typeof cur.versionName !== 'string' || !Number.isInteger(Number(cur.versionCode))) {
+      throw new Error(`currentVersions 缺少通道 '${ch}' 的合法当前版本信息（versionName / versionCode）。`);
+    }
+  }
+
   const existingTagSet = new Set(existingTags);
+  const targets = {};
+  const codes = {};
+  const alreadyBumpedByChannel = {};
+
+  for (const ch of channels) {
+    const cur = currentVersions[ch];
+    const curVer = parseSemver(cur.versionName);
+    const lastTagVer = lastTagVersions && lastTagVersions[ch] ? parseSemver(lastTagVersions[ch]) : null;
+
+    let chTarget;
+    if (versionOverrides[ch]) {
+      chTarget = versionOverrides[ch];
+    } else if (globalVersion) {
+      chTarget = globalVersion;
+    } else if (lastTagVer && compareSemver(curVer, lastTagVer) > 0 && !existingTagSet.has(`${ch}-v${curVer}`)) {
+      // Rerun idempotency (#837): main is already bumped above lastTag and release tag does not exist yet.
+      chTarget = curVer;
+    } else {
+      chTarget = bumpPatchSemver(curVer);
+    }
+
+    if (compareSemver(chTarget, curVer) < 0) {
+      throw new Error(`通道 ${ch} 目标版本号 (${chTarget}) 不能低于当前版本号 (${curVer})。`);
+    }
+
+    const alreadyBumped = curVer === chTarget;
+    const chCode = resolveVersionCode(codeOverrides[ch] ?? '', cur.versionCode, ch, {
+      alreadyAtTargetVersion: alreadyBumped,
+    });
+
+    targets[ch] = chTarget;
+    codes[ch] = chCode;
+    alreadyBumpedByChannel[ch] = alreadyBumped;
+  }
+
+  const runPhone = channels.includes('phone');
+  const runWear = channels.includes('wear');
+  const runVivo = channels.includes('vivo');
+  const runInstaller = channels.includes('installer');
+  const runZepp = channels.includes('zepp');
+
   const tagConflicts = channels
-    .map((ch) => `${ch}-v${targetVersion}`)
+    .map((ch) => `${ch}-v${targets[ch]}`)
     .filter((tag) => existingTagSet.has(tag));
 
   if (tagConflicts.length > 0) {
@@ -311,15 +712,45 @@ export function buildReleasePlan({
     else errors.push(msg);
   }
 
+  if (runInstaller && !hasInstallerCreds) {
+    const msg = '已选择 installer 通道，但未检测到完整的 INSTALLER_P12_BASE64 / INSTALLER_KEYSTORE_PASSWORD Secrets。';
+    if (dryRun) warnings.push(`${msg} (dry_run 模式仅提示)`);
+    else errors.push(msg);
+  }
+
   if (!mainCiOk) {
     const msg = '最新 main 分支 CI (build.yml) 未处于全绿状态。';
     if (dryRun) warnings.push(`${msg} (dry_run 模式继续输出预览计划)`);
     else errors.push(`${msg} 正式发车已中止。`);
   }
 
+  const uniqueVersions = Array.from(new Set(channels.map((ch) => targets[ch])));
+  const primaryVersion = uniqueVersions.length === 1
+    ? uniqueVersions[0]
+    : (targets.phone || uniqueVersions[0] || globalVersion || '');
+  const channelTags = channels.map((ch) => `${ch}-v${targets[ch]}`);
+
+  let releaseBranch;
+  let prTitle;
+  let commitMessage;
+  if (channels.length === 0) {
+    releaseBranch = 'release/noop';
+    prTitle = 'release: noop';
+    commitMessage = 'release: noop';
+  } else if (uniqueVersions.length === 1) {
+    const singleVer = uniqueVersions[0];
+    releaseBranch = `release/v${singleVer}`;
+    prTitle = `release(${channels.join(',')}): v${singleVer}`;
+    commitMessage = `release(${channels.join(',')}): bump version to ${singleVer}`;
+  } else {
+    releaseBranch = `release/${channelTags.join('-')}`;
+    prTitle = `release(${channels.join(',')}): ${channelTags.join(', ')}`;
+    commitMessage = `release(${channels.join(',')}): bump versions (${channelTags.join(', ')})`;
+  }
+
   let bpNote;
   if (bp.runSignBrandPacks) {
-    bpNote = `将复用 \`sign-brand-pack.yml\`（\`mode=artifact\`, \`BRANDPACK_SIGN_KEY_PEM\`, kid \`50d365f3cdc03364\`）签发 \`${bp.brandPacks}\`，并与升号改动**原子合入同一发版 PR \`release/v${targetVersion}\`**`;
+    bpNote = `将复用 \`sign-brand-pack.yml\`（\`mode=artifact\`, \`BRANDPACK_SIGN_KEY_PEM\`, kid \`50d365f3cdc03364\`）签发 \`${bp.brandPacks}\`，并与升号改动**原子合入同一发版 PR \`${releaseBranch}\`**`;
     if (bp.minPhoneVersionCode) {
       bpNote += `（\`min_phone_version_code=${bp.minPhoneVersionCode}\`）`;
     }
@@ -334,67 +765,102 @@ export function buildReleasePlan({
     : '使用默认 `GITHUB_TOKEN` 创建升号 PR + 显式 `workflow_dispatch` 触发 `build.yml` 必选检查并轮询回读';
 
   const rows = [];
-  if (runPhone) {
-    const phoneTargetNote = phoneAlreadyBumped && phoneCode === currentVersions.phone.versionCode
-      ? `\`${targetVersion}\` (${phoneCode}, 已就位幂等复用)`
-      : `\`${targetVersion}\` (${phoneCode})`;
-    rows.push(`| phone | \`${currentVersions.phone.versionName}\` (${currentVersions.phone.versionCode}) | ${phoneTargetNote} | \`phone-v${targetVersion}\` | \`publish-release.yml\` (APK v3.1 双签) |`);
+  for (const ch of channels) {
+    const cur = currentVersions[ch];
+    const targetVer = targets[ch];
+    const targetCode = codes[ch];
+    const alreadyBumped = alreadyBumpedByChannel[ch];
+    const targetNote = alreadyBumped && targetCode === cur.versionCode
+      ? `\`${targetVer}\` (${targetCode}, 已就位幂等复用)`
+      : `\`${targetVer}\` (${targetCode})`;
+    rows.push(
+      `| ${ch} | \`${cur.versionName}\` (${cur.versionCode}) | ${targetNote} | \`${ch}-v${targetVer}\` | ${CHANNEL_EXECUTION_DESC[ch]} |`,
+    );
   }
-  if (runWear) {
-    const wearTargetNote = wearAlreadyBumped && wearCode === currentVersions.wear.versionCode
-      ? `\`${targetVersion}\` (${wearCode}, 已就位幂等复用)`
-      : `\`${targetVersion}\` (${wearCode})`;
-    rows.push(`| wear | \`${currentVersions.wear.versionName}\` (${currentVersions.wear.versionCode}) | ${wearTargetNote} | \`wear-v${targetVersion}\` | \`publish-release.yml\` |`);
-  }
-  if (runVivo) {
-    const vivoTargetNote = vivoAlreadyBumped && vivoCode === currentVersions.vivo.versionCode
-      ? `\`${targetVersion}\` (${vivoCode}, 已就位幂等复用)`
-      : `\`${targetVersion}\` (${vivoCode})`;
-    rows.push(`| vivo | \`${currentVersions.vivo.versionName}\` (${currentVersions.vivo.versionCode}) | ${vivoTargetNote} | \`vivo-v${targetVersion}\` | \`scripts/build-vivo-watch.sh\` (标准版 + Lite 双 RPK，\`--prerelease\` 隔离) |`);
-  }
+
+  const skippedChannels = ALLOWED_CHANNELS.filter((ch) => !channels.includes(ch));
+  const targetSummary = channelTags.length > 0
+    ? (uniqueVersions.length === 1 ? uniqueVersions[0] : channelTags.join(', '))
+    : '无（零变更）';
 
   const summaryMarkdown = [
     '## Release Train 编排计划',
     '',
     `- **模式**：\`${dryRun ? 'DRY RUN（仅演练预览，不修改仓库/不发版）' : 'LIVE（真实发车）'}\``,
-    `- **目标版本**：\`${targetVersion}\``,
-    `- **执行通道（严格顺序）**：\`${channels.join(', ')}\``,
-    `- **分支保护兼容**：发版改动通过 \`release/v${targetVersion}\` PR 合入 \`main\`（等待 \`build\` 通过后合并）`,
+    `- **通道选择模式**：\`${isAutoChannels ? 'auto（按各端上次 Tag 至今 git diff 独立推断）' : 'explicit（显式指定）'}\``,
+    `- **目标版本（按通道）**：\`${targetSummary}\``,
+    `- **执行通道（严格顺序）**：\`${channels.length > 0 ? channels.join(', ') : '无'}\``,
+    `- **跳过通道（无变更保持线上现版）**：\`${skippedChannels.length > 0 ? skippedChannels.join(', ') : '无'}\``,
+    `- **分支保护兼容**：发版改动通过 \`${releaseBranch}\` PR 合入 \`main\`（等待 \`build\` 通过后合并）`,
     `- **升号 PR CI 触发策略**：${prCiStrategyNote}`,
     `- **品牌包签名（复用 PR #215）**：${bpNote}`,
     `- **标签冲突**：\`${tagConflicts.length > 0 ? tagConflicts.join(', ') : '无'}\``,
     '',
     '| 通道 | 当前版本 | 目标版本 | Release Tag | 执行方式 |',
     '| :--- | :--- | :--- | :--- | :--- |',
-    ...rows,
+    ...(rows.length > 0 ? rows : ['| - | - | - | - | 无需要升号发版的通道 |']),
     '',
-    '- 后续步骤：选定通道全部完成后触发 `release-cf.yml` 双站同步，并核验 `latest.json`、`updates/latest.json`、`vivo/latest.json`、`api/releases`、`catalog.json`（确认零 `vivo`/`.brandpack` 泄漏进主 `latest.json`）。',
+    '- 后续步骤：选定通道全部完成后触发 `release-cf.yml` 双站同步，并按通道独立核验 `latest.json`、`updates/latest.json`、`installer/latest.json`、`vivo/latest.json`、`zepp/latest.json`、`api/releases`、`catalog.json`（未变更通道跳过新鲜度校验，严格确认零 `vivo`/`zepp`/`.brandpack` 泄漏进主 `latest.json`）。',
   ].join('\n');
 
+  const frozenTargets = Object.freeze({ ...targets });
+  const frozenCodes = Object.freeze({ ...codes });
+
   const githubOutputs = {
-    version: targetVersion,
+    version: primaryVersion,
+    targets_json: JSON.stringify(targets),
+    release_branch: releaseBranch,
+    release_title: prTitle,
+    release_commit_msg: commitMessage,
     channels_csv: channels.join(','),
     run_phone: String(runPhone),
     run_wear: String(runWear),
     run_vivo: String(runVivo),
-    phone_code: String(phoneCode),
-    wear_code: String(wearCode),
-    vivo_code: String(vivoCode),
+    run_installer: String(runInstaller),
+    run_zepp: String(runZepp),
+    phone_version: targets.phone ?? '',
+    wear_version: targets.wear ?? '',
+    vivo_version: targets.vivo ?? '',
+    installer_version: targets.installer ?? '',
+    zepp_version: targets.zepp ?? '',
+    phone_code: codes.phone !== undefined ? String(codes.phone) : '',
+    wear_code: codes.wear !== undefined ? String(codes.wear) : '',
+    vivo_code: codes.vivo !== undefined ? String(codes.vivo) : '',
+    installer_code: codes.installer !== undefined ? String(codes.installer) : '',
+    zepp_code: codes.zepp !== undefined ? String(codes.zepp) : '',
     run_sign_brand_packs: String(bp.runSignBrandPacks),
     brand_packs: bp.brandPacks,
   };
 
   return {
-    version: targetVersion,
+    version: primaryVersion,
+    targets: frozenTargets,
+    codes: frozenCodes,
     channels,
+    skippedChannels,
     channelsCsv: githubOutputs.channels_csv,
+    inferredFromDiff: isAutoChannels,
+    matchedFilesByChannel: inferred.matchedFilesByChannel,
+    lastTags: { ...lastTags },
+    releaseBranch,
+    prTitle,
+    commitMessage,
     dryRun: Boolean(dryRun),
     runPhone,
     runWear,
     runVivo,
-    phoneCode,
-    wearCode,
-    vivoCode,
+    runInstaller,
+    runZepp,
+    phoneVersion: targets.phone ?? '',
+    wearVersion: targets.wear ?? '',
+    vivoVersion: targets.vivo ?? '',
+    installerVersion: targets.installer ?? '',
+    zeppVersion: targets.zepp ?? '',
+    phoneCode: codes.phone ?? null,
+    wearCode: codes.wear ?? null,
+    vivoCode: codes.vivo ?? null,
+    installerCode: codes.installer ?? null,
+    zeppCode: codes.zepp ?? null,
     runSignBrandPacks: bp.runSignBrandPacks,
     brandPacks: bp.brandPacks,
     minPhoneVersionCode: bp.minPhoneVersionCode,
@@ -1036,14 +1502,26 @@ export function selectRootAndShownAssets({
   };
 }
 
+function extractChannelTargetVersion(entry) {
+  if (!entry) return '';
+  if (typeof entry === 'string') return entry.trim();
+  if (typeof entry === 'object') {
+    if (entry.enabled === false || entry.run === false || entry.skipped === true) return '';
+    return String(entry.version ?? entry.targetVersion ?? entry.versionName ?? '').trim();
+  }
+  return '';
+}
+
 /**
- * Verify a live manifest payload for valid JSON, zero vivo/.brandpack leak
- * on main/updates channels, and target version freshness.
+ * Verify a live manifest payload for valid JSON, zero vivo/zepp/.brandpack/-rc. leak
+ * on main/updates/installer channels, and per-channel `targets[ch]` freshness
+ * (skipping freshness assertions for unchanged channels absent from `targets`).
  */
 export function verifyManifestIsolationAndFreshness({
   name,
   rawText,
   forbidLeak = false,
+  targets = null,
   targetVersion = '',
   runVivo = false,
 }) {
@@ -1060,6 +1538,24 @@ export function verifyManifestIsolationAndFreshness({
     };
   }
 
+  const hasExplicitTargets = targets !== null && typeof targets === 'object';
+  const legacyTarget = String(targetVersion ?? '').trim();
+  const channelTargets = hasExplicitTargets
+    ? {
+      phone: extractChannelTargetVersion(targets.phone),
+      wear: extractChannelTargetVersion(targets.wear),
+      vivo: extractChannelTargetVersion(targets.vivo),
+      installer: extractChannelTargetVersion(targets.installer),
+      zepp: extractChannelTargetVersion(targets.zepp),
+    }
+    : {
+      phone: legacyTarget,
+      wear: '',
+      vivo: runVivo ? legacyTarget : '',
+      installer: '',
+      zepp: '',
+    };
+
   let note = 'OK';
   // Strip human prose release-note bodies (`body`) before scanning structural
   // fields (tags, release titles, asset filenames, download URLs, flags) so
@@ -1069,6 +1565,7 @@ export function verifyManifestIsolationAndFreshness({
   const structuralRaw = parsed !== null && typeof parsed === 'object'
     ? JSON.stringify(parsed, (key, value) => (PROSE_NOTE_KEYS.has(key) ? undefined : value))
     : String(rawText ?? '');
+
   if (forbidLeak) {
     const lower = structuralRaw.toLowerCase();
     const leaks = [];
@@ -1085,7 +1582,7 @@ export function verifyManifestIsolationAndFreshness({
     } else {
       note = '零 vivo / zepp / .brandpack / -rc. 泄漏';
     }
-  } else if (name === 'vivo latest.json' && runVivo) {
+  } else if (name === 'vivo latest.json') {
     const rawTag = typeof parsed?.tag_name === 'string' ? parsed.tag_name.trim() : '';
     const tagVer = rawTag.startsWith('vivo-v') ? rawTag.slice('vivo-v'.length) : '';
     const gotVer = String(tagVer || parsed?.version || parsed?.versionName || '');
@@ -1093,19 +1590,121 @@ export function verifyManifestIsolationAndFreshness({
     const hasStd = gotVer ? assetNames.includes(`wrist-car-control-vivo-${gotVer}.rpk`) : false;
     const hasLite = gotVer ? assetNames.includes(`wrist-car-control-vivo-lite-${gotVer}.rpk`) : false;
     const pkgNote = hasStd && hasLite ? '含标准版 + Lite 双包' : (hasStd ? '仅标准版' : '未检出标准包');
-    if (targetVersion && gotVer && gotVer !== targetVersion) {
-      note = `线上版本 \`${gotVer}\`（${pkgNote}；目标 \`${targetVersion}\`，可能存在 CDN 缓存）`;
-    } else {
+    if (parsed?.prerelease === false) {
+      errors.push(`${name} 违反隔离红线：prerelease 必须为 true`);
+    }
+    if (channelTargets.vivo) {
+      if (gotVer !== channelTargets.vivo) {
+        if (hasExplicitTargets) {
+          errors.push(`${name} 版本不新鲜：未包含 vivo 目标版本 ${channelTargets.vivo}（当前 ${gotVer || 'n/a'}）`);
+          note = `版本不新鲜（目标 ${channelTargets.vivo}，当前 ${gotVer || 'n/a'}）`;
+        } else {
+          note = `线上版本 \`${gotVer}\`（${pkgNote}；目标 \`${channelTargets.vivo}\`，可能存在 CDN 缓存）`;
+        }
+      } else {
+        note = `version=${gotVer || 'n/a'}（${pkgNote}）`;
+      }
+    } else if (runVivo) {
       note = `version=${gotVer || 'n/a'}（${pkgNote}）`;
+    } else if (hasExplicitTargets) {
+      note = `vivo 未变更跳过新鲜度校验${gotVer ? `（线上保持 ${gotVer}）` : ''}`;
+    }
+  } else if (name === 'zepp latest.json') {
+    const rawTag = typeof parsed?.tag_name === 'string' ? parsed.tag_name.trim() : '';
+    const tagVer = rawTag.startsWith('zepp-v') ? rawTag.slice('zepp-v'.length) : '';
+    const gotVer = String(tagVer || parsed?.version || parsed?.versionName || '');
+    const assetNames = Array.isArray(parsed?.assets) ? parsed.assets.map((a) => String(a?.name ?? '')) : [];
+    const expectedZab = gotVer ? `wrist-car-control-zepp-${gotVer}.zab` : '';
+    const hasZab = expectedZab ? assetNames.includes(expectedZab) : false;
+    if (parsed?.prerelease === false) {
+      errors.push(`${name} 违反隔离红线：prerelease 必须为 true`);
+    }
+    if (channelTargets.zepp) {
+      if (gotVer !== channelTargets.zepp) {
+        errors.push(`${name} 版本不新鲜：未包含 zepp 目标版本 ${channelTargets.zepp}（当前 ${gotVer || 'n/a'}）`);
+        note = `版本不新鲜（目标 ${channelTargets.zepp}，当前 ${gotVer || 'n/a'}）`;
+      } else if (Array.isArray(parsed?.assets) && !hasZab) {
+        errors.push(`${name} 缺少规范英文安装包 wrist-car-control-zepp-${channelTargets.zepp}.zab`);
+        note = `缺少 wrist-car-control-zepp-${channelTargets.zepp}.zab`;
+      } else {
+        note = `version=${gotVer}（含英文包名 .zab，prerelease 隔离）`;
+      }
+    } else if (hasExplicitTargets) {
+      note = `zepp 未变更跳过新鲜度校验${gotVer ? `（线上保持 ${gotVer}）` : ''}`;
+    }
+  } else if (name === 'website api/releases' && parsed?.data && typeof parsed.data === 'object') {
+    const d = parsed.data;
+    const summaryPairs = [
+      d.phone ? `phone=${d.phone}` : null,
+      d.watch ? `watch=${d.watch}` : null,
+      d.installer ? `installer=${d.installer}` : null,
+      d.vivo ? `vivo=${d.vivo}` : null,
+      d.zepp ? `zepp=${d.zepp}` : null,
+    ].filter(Boolean);
+    if (summaryPairs.length > 0) {
+      note = summaryPairs.join(', ');
     }
   }
 
-  if ((name === 'main latest.json' || name === 'updates latest.json') && targetVersion) {
-    if (!structuralRaw.includes(targetVersion)) {
-      errors.push(`${name} 版本不新鲜：未包含目标版本 ${targetVersion}`);
-      note = `版本不新鲜（目标 ${targetVersion}）`;
-    } else {
-      note += `；含目标版本 ${targetVersion}`;
+  if (name === 'main latest.json') {
+    if (channelTargets.phone) {
+      const rawTag = typeof parsed?.tag_name === 'string' ? parsed.tag_name.trim() : '';
+      const fresh = rawTag
+        ? (rawTag === `phone-v${channelTargets.phone}` || rawTag === `v${channelTargets.phone}`)
+        : structuralRaw.includes(channelTargets.phone);
+      if (!fresh) {
+        errors.push(`${name} 版本不新鲜：未包含目标版本 ${channelTargets.phone}`);
+        note = `版本不新鲜（目标 ${channelTargets.phone}）`;
+      } else {
+        note += `；含目标版本 ${channelTargets.phone}`;
+      }
+    } else if (hasExplicitTargets) {
+      note += '；phone 未变更跳过新鲜度校验';
+    }
+  } else if (name === 'updates latest.json') {
+    const relTags = Array.isArray(parsed?.releases)
+      ? parsed.releases.map((r) => String(r?.tag_name ?? '').trim())
+      : null;
+    const missing = [];
+    const verified = [];
+
+    if (channelTargets.phone) {
+      const okPhone = relTags
+        ? (relTags.includes(`phone-v${channelTargets.phone}`) || relTags.includes(`v${channelTargets.phone}`))
+        : structuralRaw.includes(channelTargets.phone);
+      if (!okPhone) missing.push(hasExplicitTargets ? `phone=${channelTargets.phone}` : channelTargets.phone);
+      else verified.push(hasExplicitTargets ? `phone=${channelTargets.phone}` : channelTargets.phone);
+    }
+    if (channelTargets.wear) {
+      const okWear = relTags
+        ? (relTags.includes(`wear-v${channelTargets.wear}`) || relTags.includes(`v${channelTargets.wear}`))
+        : structuralRaw.includes(channelTargets.wear);
+      if (!okWear) missing.push(`wear=${channelTargets.wear}`);
+      else verified.push(`wear=${channelTargets.wear}`);
+    }
+
+    if (missing.length > 0) {
+      errors.push(`${name} 版本不新鲜：未包含目标版本 ${missing.join(', ')}`);
+      note = `版本不新鲜（目标 ${missing.join(', ')}）`;
+    } else if (verified.length > 0) {
+      note += `；含目标版本 ${verified.join(', ')}`;
+    } else if (hasExplicitTargets) {
+      note += '；phone/wear 未变更跳过新鲜度校验';
+    }
+  } else if (name === 'installer latest.json') {
+    if (channelTargets.installer) {
+      const rawTag = typeof parsed?.tag_name === 'string' ? parsed.tag_name.trim() : '';
+      const fresh = rawTag
+        ? (rawTag === `installer-v${channelTargets.installer}` || rawTag === `v${channelTargets.installer}`)
+        : structuralRaw.includes(channelTargets.installer);
+      if (!fresh) {
+        errors.push(`${name} 版本不新鲜：未包含目标版本 ${channelTargets.installer}`);
+        note = `版本不新鲜（目标 ${channelTargets.installer}）`;
+      } else {
+        note += `；含目标版本 ${channelTargets.installer}`;
+      }
+    } else if (hasExplicitTargets) {
+      note += '；installer 未变更跳过新鲜度校验';
     }
   }
 
@@ -1199,15 +1798,17 @@ export function verifyActiveBrandCatalog({
 }
 
 /**
- * Read current versions and brand-pack JSON filenames from a repository root.
+ * Read current versions across all 5 channels and brand-pack JSON filenames from a repository root.
  */
 export function readRepoReleaseState(repoRoot) {
   const readText = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
   const phone = parseGradleVersion(readText('android/app/build.gradle'), 'android/app/build.gradle');
   const watch = parseGradleVersion(readText('android/watch/build.gradle'), 'android/watch/build.gradle');
+  const installer = parseGradleVersion(readText('android/installer/build.gradle'), 'android/installer/build.gradle');
   const bandManifest = JSON.parse(readText('band/src/manifest.json'));
   const liteVer = JSON.parse(readText('band/lite-version.json'));
   const vivoManifest = JSON.parse(readText('vivo/watch/src/manifest.json'));
+  const zepp = parseZeppVersion(readText('zepp/app.json'), 'zepp/app.json');
   const wearCode = Math.max(
     watch.versionCode,
     Number(bandManifest.versionCode),
@@ -1229,6 +1830,8 @@ export function readRepoReleaseState(repoRoot) {
         versionCode: Number(vivoManifest.versionCode),
         versionName: String(vivoManifest.versionName),
       },
+      installer,
+      zepp,
     },
     existingBrandPackFiles,
   };
@@ -1242,18 +1845,37 @@ async function runCliPlan(args) {
     .map((t) => t.trim())
     .filter(Boolean);
 
+  let diffState = {
+    lastTags: {},
+    lastTagVersions: {},
+    changedFilesByChannel: {},
+  };
+  try {
+    diffState = collectRepoChannelChanges(repoRoot);
+  } catch (err) {
+    console.warn(`::warning::collectRepoChannelChanges 未能读取 Git 标签历史：${redactTokens(err.message)}`);
+  }
+
   const dryRun = String(process.env.DRY_RUN ?? 'true').toLowerCase() === 'true';
   const plan = buildReleasePlan({
     version: process.env.INPUT_VERSION ?? '',
-    channelsRaw: process.env.INPUT_CHANNELS ?? 'phone,wear',
+    channelsRaw: process.env.INPUT_CHANNELS ?? 'auto',
+    channelVersions: process.env.INPUT_CHANNEL_VERSIONS ?? '',
+    channelVersionCodes: process.env.INPUT_CHANNEL_CODES ?? '',
     phoneVersionCode: process.env.INPUT_PHONE_CODE ?? '',
     wearVersionCode: process.env.INPUT_WEAR_CODE ?? '',
     vivoVersionCode: process.env.INPUT_VIVO_CODE ?? '',
+    installerVersionCode: process.env.INPUT_INSTALLER_CODE ?? '',
+    zeppVersionCode: process.env.INPUT_ZEPP_CODE ?? '',
+    changedFilesByChannel: diffState.changedFilesByChannel,
+    lastTags: diffState.lastTags,
+    lastTagVersions: diffState.lastTagVersions,
     brandPacksRaw: process.env.INPUT_BRAND_PACKS ?? '',
     minPhoneVersionCode: process.env.INPUT_MIN_PHONE_CODE ?? '',
     dryRun,
     hasBrandpackKey: process.env.HAS_BRANDPACK_KEY === 'true',
     hasVivoCreds: process.env.HAS_VIVO_CREDS === 'true',
+    hasInstallerCreds: process.env.HAS_INSTALLER_CREDS ? process.env.HAS_INSTALLER_CREDS === 'true' : true,
     hasReleaseTrainToken: process.env.HAS_RELEASE_TRAIN_TOKEN === 'true',
     existingBrandPackFiles,
     existingTags,
@@ -1384,6 +2006,19 @@ async function runCliVerifyManifests() {
   const ua = 'pocket-car-control-release-train/1.0';
   const targetVersion = String(process.env.TARGET_VERSION ?? '').trim();
   const runVivo = process.env.RUN_VIVO === 'true';
+  const rawTargetsJson = String(process.env.TARGETS_JSON ?? '').trim();
+  let targets = null;
+  if (rawTargetsJson) {
+    try {
+      const parsedTargets = JSON.parse(rawTargetsJson);
+      if (parsedTargets && typeof parsedTargets === 'object' && !Array.isArray(parsedTargets)) {
+        targets = parsedTargets;
+      }
+    } catch (err) {
+      throw new Error(`解析 TARGETS_JSON 失败：${err.message}`);
+    }
+  }
+
   const errors = [];
   const summaryLines = [
     '## 线上同步与隔离核验结果',
@@ -1409,6 +2044,7 @@ async function runCliVerifyManifests() {
       name: check.name,
       rawText: raw,
       forbidLeak: check.forbidLeak,
+      targets,
       targetVersion,
       runVivo,
     });
