@@ -108,6 +108,28 @@ final class BluetoothKeyPanelController {
         return keyPanel;
     }
 
+    private boolean bindBackgroundStandbyBanner(PhoneUiKit.HealthStatusBanner banner) {
+        if (banner == null || app == null) return false;
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> standby = app.resolveStandbyKeyCandidates();
+        if (standby.isEmpty()) {
+            banner.root.setVisibility(View.GONE);
+            return false;
+        }
+        boolean lockedPrimary = app.vehicleProfiles() != null && app.vehicleProfiles().isPrimaryVehicleLocked();
+        String summary = MultiVehicleKeyStandbyRouter.formatPanelStandbyBanner(standby, lockedPrimary);
+        if (summary.isEmpty()) {
+            banner.root.setVisibility(View.GONE);
+            return false;
+        }
+        String firstTargetId = standby.get(0).vehicleId();
+        PhoneUiKit.StatusTone tone = lockedPrimary
+                ? PhoneUiKit.StatusTone.INFO
+                : PhoneUiKit.StatusTone.READY;
+        banner.update(tone, summary, "切回 ›", () -> app.switchToVehicle(firstTargetId));
+        banner.root.setVisibility(View.VISIBLE);
+        return true;
+    }
+
     void setVisitingFromNotification(boolean visiting) {
         this.visitingKeyFromNotification = visiting;
     }
@@ -337,6 +359,11 @@ final class BluetoothKeyPanelController {
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         ui.add(card, header, 0);
 
+        PhoneUiKit.HealthStatusBanner standbyBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.READY, "", "", null);
+        standbyBanner.root.setVisibility(View.GONE);
+        ui.add(card, standbyBanner.root, 6);
+
         TextView detailView = ui.text("", 14, PhoneUiKit.MUTED, false);
         detailView.setLineSpacing(ui.dp(4), 1f);
         ui.add(card, detailView, 6);
@@ -354,11 +381,20 @@ final class BluetoothKeyPanelController {
                     app.needsBrandSelection(),
                     app.genericKey.profileConfigured(),
                     app.genericKey.savedKeyLabel());
-            if (!guidance.shouldShowCard()) {
+            boolean hasStandby = bindBackgroundStandbyBanner(standbyBanner);
+            if (!guidance.shouldShowCard() && !hasStandby) {
                 card.setVisibility(View.GONE);
                 return;
             }
             card.setVisibility(View.VISIBLE);
+            if (!guidance.shouldShowCard()) {
+                updateKeyText(state, "后台多车无感待命中");
+                detailView.setVisibility(View.GONE);
+                openAppBtn.setVisibility(View.GONE);
+                return;
+            }
+            detailView.setVisibility(View.VISIBLE);
+            openAppBtn.setVisibility(View.VISIBLE);
             updateKeyText(state, guidance.stateLabel());
             updateKeyText(detailView, guidance.detail());
             updateKeyText(openAppBtn, guidance.actionLabel());
@@ -425,6 +461,11 @@ final class BluetoothKeyPanelController {
         masterLp.setMarginStart(ui.dp(4));
         header.addView(masterSwitch, masterLp);
         ui.add(card, header, 0);
+
+        PhoneUiKit.HealthStatusBanner standbyBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.READY, "", "", null);
+        standbyBanner.root.setVisibility(View.GONE);
+        ui.add(card, standbyBanner.root, 6);
 
         Button keepAliveHint = ui.button(VendorKeepAlive.BATTERY_RESTRICTED_HINT_LABEL,
                 () -> VendorKeepAlive.requestIgnoreBatteryOptimizations(activity, host::toast), true);
@@ -548,6 +589,7 @@ final class BluetoothKeyPanelController {
                 return;
             }
             card.setVisibility(View.VISIBLE);
+            bindBackgroundStandbyBanner(standbyBanner);
             boolean bound = step == MainActivity.KeyStep.READY || step == MainActivity.KeyStep.MONITORING;
             boolean monitoring = step == MainActivity.KeyStep.MONITORING;
             var scan = content.scan();

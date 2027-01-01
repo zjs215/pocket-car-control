@@ -48,6 +48,10 @@ public final class KeyMonitorRestartReceiver extends BroadcastReceiver {
                 || BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)
                 || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             GarageApp app = (GarageApp) context.getApplicationContext();
+            if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                BluetoothDevice connectedDevice = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                app.onBluetoothAclConnectedForKeyStandby(connectedDevice);
+            }
             app.tryResumeKeyMonitoring();
             app.tryResumeWearCommunication();
             MiHomeNotificationListener.recoverIfNeeded(app);

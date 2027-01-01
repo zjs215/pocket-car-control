@@ -37,6 +37,8 @@ final class GenericKeyBroadcast {
     private ScanCallback scanCallback;
     private GenericKeyProfile activeFilterProfile;
     private List<String> activeBondedFallbackAddresses = Collections.emptyList();
+    private List<GenericKeyBroadcastParser.FilterSpec> activeAuxFilterSpecs = Collections.emptyList();
+    private boolean disableAuxFiltersFallback;
     private boolean activeWideFallback;
     private boolean legacyOnlyFallback;
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
@@ -171,8 +173,16 @@ final class GenericKeyBroadcast {
         boolean allowWideForeground = screenInteractive
                 && !currentProfile.hasScreenOffHardwareFilter()
                 && bondedFallbackAddresses.isEmpty();
-        List<ScanFilter> filters = GenericKeyBroadcastParser.buildScanFilters(
+        List<ScanFilter> primaryFilters = GenericKeyBroadcastParser.buildScanFilters(
                 currentProfile, allowWideForeground, bondedFallbackAddresses);
+        List<GenericKeyBroadcastParser.FilterSpec> auxSpecs =
+                (allowWideForeground || disableAuxFiltersFallback)
+                        ? Collections.emptyList()
+                        : key.auxiliaryStandbyFilterSpecs();
+        List<ScanFilter> filters = primaryFilters.isEmpty()
+                ? primaryFilters
+                : MultiVehicleKeyStandbyRouter.appendAuxiliaryScanFilters(
+                        primaryFilters, MultiVehicleKeyStandbyRouter.toAndroidScanFilters(auxSpecs));
         if (filters.isEmpty()) {
             stopScanning();
             state = GalaxyProximity.ScanState.PAUSED;
@@ -200,6 +210,7 @@ final class GenericKeyBroadcast {
                 && desiredMode == currentScanMode
                 && allowWideForeground == activeWideFallback
                 && Objects.equals(activeBondedFallbackAddresses, bondedFallbackAddresses)
+                && Objects.equals(activeAuxFilterSpecs, auxSpecs)
                 && sameFilterSignature(activeFilterProfile, currentProfile)) {
             return;
         }
@@ -221,6 +232,7 @@ final class GenericKeyBroadcast {
         currentScanMode = desiredMode;
         activeFilterProfile = currentProfile;
         activeBondedFallbackAddresses = bondedFallbackAddresses;
+        activeAuxFilterSpecs = auxSpecs;
         activeWideFallback = allowWideForeground;
         budget.started(now);
 
@@ -242,7 +254,13 @@ final class GenericKeyBroadcast {
 
                 GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(result, nameCache);
                 GenericKeyProfile liveProfile = key.profile();
-                if (!liveProfile.matchesAdvertisement(seenAddress, parsed.name())) return;
+                if (!liveProfile.matchesAdvertisement(seenAddress, parsed.name())) {
+                    key.forwardAuxiliaryAdvertisement(result);
+                    return;
+                }
+                if (liveProfile.isGenericGeelyAutoRule() && !liveProfile.isKnownKeyAddress(seenAddress)) {
+                    key.forwardAuxiliaryAdvertisement(result);
+                }
 
                 // Discovery-only Geely hints must not restart the official app during a trip.
                 if (cabin.saving() && liveProfile.isGenericGeelyAutoRule()
@@ -292,6 +310,11 @@ final class GenericKeyBroadcast {
             @Override public void onScanFailed(int errorCode) {
                 if (scanCallback != this) return;
                 KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.SCAN_ERROR, SystemClock.elapsedRealtime());
+                if (!disableAuxFiltersFallback
+                        && errorCode == ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES
+                        && !activeAuxFilterSpecs.isEmpty()) {
+                    disableAuxFiltersFallback = true;
+                }
                 if (!legacyOnlyFallback && errorCode == ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED) {
                     legacyOnlyFallback = true;
                 }

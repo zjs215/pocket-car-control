@@ -27,6 +27,8 @@ final class LynkKeyBroadcast {
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
     private String reconnectName = "";
     private String scanAddress = "";
+    private java.util.List<GenericKeyBroadcastParser.FilterSpec> activeAuxSpecs = java.util.Collections.emptyList();
+    private boolean disableAuxFiltersFallback;
     private String error = "";
     private GalaxyProximity.ScanState state = GalaxyProximity.ScanState.STOPPED;
 
@@ -126,8 +128,12 @@ final class LynkKeyBroadcast {
                 wantFast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         String nameFilter = discoverByName ? key.savedName() : "";
         String reviewedAddress = key.reviewedScanAddress(run);
+        java.util.List<GenericKeyBroadcastParser.FilterSpec> auxSpecs = disableAuxFiltersFallback
+                ? java.util.Collections.emptyList()
+                : key.auxiliaryStandbyFilterSpecs();
         if (transport.scanning() && desiredMode == currentScanMode && nameFilter.equals(reconnectName)
-                && scanAddress.equals(reviewedAddress)) return;
+                && scanAddress.equals(reviewedAddress)
+                && java.util.Objects.equals(auxSpecs, activeAuxSpecs)) return;
         if (now < Math.max(retryAt, budget.nextStartAt(now))) {
             if (!transport.scanning()) state = error.isEmpty() ? GalaxyProximity.ScanState.STARTING : GalaxyProximity.ScanState.RECOVERING;
             return;
@@ -136,9 +142,11 @@ final class LynkKeyBroadcast {
         currentScanMode = desiredMode;
         reconnectName = nameFilter;
         scanAddress = reviewedAddress;
+        activeAuxSpecs = auxSpecs;
         budget.started(now);
         try {
             transport.startScanning(context, reviewedAddress, nameFilter,
+                    MultiVehicleKeyStandbyRouter.toAndroidScanFilters(auxSpecs),
                     desiredMode,
                     (ad, sample) -> {
                         if (!key.current(run)) return;
@@ -158,8 +166,19 @@ final class LynkKeyBroadcast {
                                 || !nameFilter.isEmpty()
                                 && LynkKeyLink.matchesAdvertisement(reviewedAddress, nameFilter, key.pickerMatchMode(), sample.address(), name)) {
                             reconnectSamples.accept(sample);
+                        } else {
+                            key.forwardAuxiliaryAdvertisement(ad);
                         }
-                    }, code -> failed(SystemClock.elapsedRealtime(), code));
+                    },
+                    key::forwardAuxiliaryAdvertisement,
+                    code -> {
+                        if (!disableAuxFiltersFallback
+                                && code == android.bluetooth.le.ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES
+                                && !activeAuxSpecs.isEmpty()) {
+                            disableAuxFiltersFallback = true;
+                        }
+                        failed(SystemClock.elapsedRealtime(), code);
+                    });
             scanStartedAt = now;
             error = "";
             state = fast ? GalaxyProximity.ScanState.FAST
