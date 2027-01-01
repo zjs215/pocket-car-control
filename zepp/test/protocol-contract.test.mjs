@@ -134,3 +134,18 @@ test('Zepp action table and session state machine conform to shared 5-end BandMe
   assert.equal(wireOutbound.length, beforeSwitch + 1)
   assert.equal(wireOutbound.at(-1).type, 'status')
 })
+
+import { acceptsPrepareDirection } from '../shared/wear-session-core.mjs'
+
+test('Zepp acceptsPrepareDirection matches BandMessage v1 prepareDirections across all 26 actions', () => {
+  for (const entry of fixtures.actions) {
+    const allowed = new Set(entry.prepareDirections)
+    for (const candidate of ['lock', 'unlock', 'open', 'close']) {
+      assert.equal(
+        acceptsPrepareDirection(entry.id, candidate),
+        allowed.has(candidate),
+        `prepareDirections mismatch for ${entry.id} (${candidate})`
+      )
+    }
+  }
+})

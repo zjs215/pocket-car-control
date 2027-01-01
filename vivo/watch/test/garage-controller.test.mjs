@@ -346,7 +346,7 @@ test('full handshake, Deepal v4 4-slot direction labels, secondary confirmation,
   assert.equal(prepReq.type, 'prepare')
   assert.equal(prepReq.action, 'trunk')
   assert.equal(prepReq.vehicleId, 'veh_s07')
-  assert.equal(prepReq.controlDirection, 'open')
+  assert.equal(prepReq.controlDirection, undefined, 'BandMessage v1 prepareDirections for trunk is [], phone binds trunk direction via target ticket')
 
   const token = '123e4567-e89b-12d3-a456-426614174000'
   h.controller.onPhoneMessage({
