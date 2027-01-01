@@ -301,9 +301,22 @@ export function resolveVelaSquareBandSpec(options) {
   if (profile !== 'square' && profile !== 'rect' && profile !== 'capsule') {
     return disabled
   }
-  const isCapsule = profile === 'capsule'
-  const topShapeClass = isCapsule ? 'sb-crown-cap-top' : 'sb-crown-rect-top'
-  const bottomShapeClass = isCapsule ? 'sb-crown-cap-bottom' : 'sb-crown-rect-bottom'
+  const dial = opts.dial
+  const rawBezel = (dial && typeof dial === 'object' && typeof dial.bezel === 'string')
+    ? dial.bezel.trim().toLowerCase()
+    : ''
+  const explicitBezel = (rawBezel === 'square' || rawBezel === 'rect' || rawBezel === 'capsule')
+    ? rawBezel
+    : ''
+  const isShortRectWatch = profile === 'rect' && !!opts.shortRect
+  const actAsSquare = explicitBezel
+    ? explicitBezel === 'square'
+    : (profile === 'square' || isShortRectWatch)
+  const actAsCapsule = explicitBezel
+    ? explicitBezel === 'capsule'
+    : (!actAsSquare && profile === 'capsule')
+  const topShapeClass = actAsCapsule ? 'sb-crown-cap-top' : 'sb-crown-rect-top'
+  const bottomShapeClass = actAsCapsule ? 'sb-crown-cap-bottom' : 'sb-crown-rect-bottom'
   disabled.profile = profile
   disabled.crownTopShapeClass = topShapeClass
   disabled.crownBottomShapeClass = bottomShapeClass
@@ -311,42 +324,44 @@ export function resolveVelaSquareBandSpec(options) {
   disabled.crownLeftShapeClass = topShapeClass
   disabled.crownRightShapeClass = bottomShapeClass
 
-  const dial = opts.dial
   if (!dial || typeof dial !== 'object') {
     return disabled
   }
 
   const lite = !!opts.lite
   const twoPage = opts.twoPage !== false
-  const isSquare = profile === 'square'
   const validSqStyle = twoPage ? normalizeChoice(dial.sqStyle, SQUARE_STYLES, 'none') : 'none'
-  const sqStyle = isSquare ? validSqStyle : 'none'
-  const sqLayout = isSquare ? normalizeChoice(dial.sqLayout, SQUARE_LAYOUTS, 'classic') : 'classic'
+  const sqStyle = actAsSquare ? validSqStyle : 'none'
+  const sqLayout = actAsSquare ? normalizeChoice(dial.sqLayout, SQUARE_LAYOUTS, 'classic') : 'classic'
 
   // Resolve form-factor isolated band style & car view ('rect' vs 'capsule'), falling back to legacy bdStyle/bdCar.
   // Outer perimeter gauges (perimeter_ring / crown_arc / twin_rail / side_pillar / squircle_halo / dual_rail)
   // are strictly gated to Two-Page mode so Single-Page scroll & flat dashboards never collide or overflow.
+  // Short-rect square watches (e.g. REDMI Watch 5/6 432x514, 390x450) prioritize sqStyle/sqLayout, while retaining
+  // a graceful fallback to rectStyle/rectCar if no square style or explicit square bezel override is set.
+  const allowShortRectBandFallback = isShortRectWatch && !explicitBezel && validSqStyle === 'none'
+  const allowBandOptions = !actAsSquare || allowShortRectBandFallback
   let rawProfileStyle
   let rawProfileCar
-  if (isCapsule) {
+  if (actAsCapsule) {
     rawProfileStyle = typeof dial.capStyle === 'string' ? dial.capStyle : dial.bdStyle
     rawProfileCar = typeof dial.capCar === 'string' ? dial.capCar : dial.bdCar
-  } else if (profile === 'rect') {
+  } else if (allowBandOptions) {
     rawProfileStyle = typeof dial.rectStyle === 'string' ? dial.rectStyle : dial.bdStyle
     rawProfileCar = typeof dial.rectCar === 'string' ? dial.rectCar : dial.bdCar
   } else {
     rawProfileStyle = 'none'
     rawProfileCar = 'standard'
   }
-  const bdStyle = (!isSquare && twoPage) ? normalizeChoice(rawProfileStyle, BAND_STYLES, 'none') : 'none'
-  const bdCar = !isSquare ? normalizeChoice(rawProfileCar, BAND_CAR_VIEWS, 'standard') : 'standard'
+  const bdStyle = (allowBandOptions && twoPage) ? normalizeChoice(rawProfileStyle, BAND_STYLES, 'none') : 'none'
+  const bdCar = allowBandOptions ? normalizeChoice(rawProfileCar, BAND_CAR_VIEWS, 'standard') : 'standard'
 
   // On Vela Lite, square watches map layoutProfile to 'rect'; honor sqStyle when rect/band style is unset.
   const hasExplicitRectBandOverride = typeof dial.rectStyle === 'string' && bdStyle !== 'none'
   const renderStyle = !twoPage
     ? 'none'
-    : (isSquare
-      ? sqStyle
+    : (actAsSquare
+      ? (sqStyle !== 'none' ? sqStyle : bdStyle)
       : ((lite && profile === 'rect' && !hasExplicitRectBandOverride && bdStyle === 'none' && validSqStyle !== 'none')
         ? validSqStyle
         : bdStyle))
@@ -587,7 +602,7 @@ export function resolveVelaSquareBandSpec(options) {
     watchMileageClass = ' watch-mileage-sb-clear watch-mileage-sb-inset'
   }
 
-  const prefersCropCar = !isSquare && bdCar === 'headlight_crop'
+  const prefersCropCar = !actAsSquare && bdCar === 'headlight_crop'
   const scrollCarClass = bdCar === 'headlight_crop'
     ? ' vehicle-image-headlight'
     : (bdCar === 'topdown_aero' ? ' vehicle-image-aero' : '')
@@ -597,7 +612,7 @@ export function resolveVelaSquareBandSpec(options) {
   } else if (bdCar === 'topdown_aero') {
     watchCarClass = ' watch-car-aero'
   } else if (perimeterEnabled) {
-    watchCarClass = isSquare ? ' watch-car-sq-framed' : ' watch-car-sb-framed'
+    watchCarClass = actAsSquare ? ' watch-car-sq-framed' : ' watch-car-sb-framed'
   }
   const flatCarClass = bdCar === 'headlight_crop'
     ? ' flat-car-headlight'
@@ -605,11 +620,11 @@ export function resolveVelaSquareBandSpec(options) {
 
   const perim = isPerimeterRing
     ? computePerimeterRingSegments({
-      stadium: isCapsule,
+      stadium: actAsCapsule,
       isDual: isDualChannel,
       screenWidth: opts.screenWidth,
       boxW: 324,
-      boxH: isSquare ? 390 : 468,
+      boxH: (actAsSquare || isShortRectWatch) ? 390 : 468,
       cornerR: 44,
       primaryPct: primaryPct,
       secondaryPct: secondaryRenderPct,

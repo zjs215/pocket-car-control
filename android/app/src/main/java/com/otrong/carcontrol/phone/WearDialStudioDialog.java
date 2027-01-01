@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -92,6 +94,9 @@ final class WearDialStudioDialog {
 
     private WearDialStudioModel.StudioScope activeScope;
     private WearDialStudioModel.StudioTab activeSubTab = WearDialStudioModel.StudioTab.VISUAL;
+    private final WearDialStudioModel.PreviewFrame initialAutoBezel;
+    private final WearDialStudioModel.PreviewFrame initialBezelOverride;
+    private WearDialStudioModel.PreviewFrame draftBezelOverride;
     private WearDialStudioModel.PreviewFrame wearableBezel;
     private AlertDialog studioAlertDialog;
     private LinearLayout secondarySubTabBar;
@@ -293,11 +298,18 @@ final class WearDialStudioDialog {
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
         this.rearScreenSupported = rearCtrl != null && rearCtrl.shouldShowStudioRearScope();
         this.activeScope = WearDialStudioModel.StudioScope.defaultFor(entrySource, this.rearScreenSupported);
-        this.wearableBezel = WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+        this.initialAutoBezel = WearDialStudioModel.PreviewFrame.resolveWearableBezel(
                 app.wearDeviceMode(),
                 app.connectedWearDevices(),
                 app.wearRememberedOrLiveScreenForm(),
-                app.wearFallbackDeviceModelHint());
+                app.wearFallbackDeviceModelHint(),
+                "");
+        this.initialBezelOverride = WearDialStudioModel.PreviewFrame.fromScreenFormFactor(
+                app.wearDialBezelOverride());
+        this.draftBezelOverride = this.initialBezelOverride;
+        this.wearableBezel = this.draftBezelOverride != null
+                ? this.draftBezelOverride
+                : this.initialAutoBezel;
         if (this.rearScreenSupported && rearCtrl != null) {
             XiaomiRearScreenModel.Config rearCfg = rearCtrl.currentConfig();
             this.draftRearEnabled = rearCfg.enabled();
@@ -553,7 +565,7 @@ final class WearDialStudioDialog {
         for (int i = 0; i < bezels.size(); i++) {
             WearDialStudioModel.PreviewFrame bezel = bezels.get(i);
             Button chip = viewportGhostChip(bezel.label, () -> {
-                wearableBezel = bezel;
+                selectWearableBezel(bezel, true);
                 rebuildFormFactorPresetButtons();
                 rebuildSlotRows();
                 refreshUiState();
@@ -576,6 +588,21 @@ final class WearDialStudioDialog {
         viewportCaptionView.setEllipsize(TextUtils.TruncateAt.END);
         ui.add(stage, viewportCaptionView, 4);
         return stage;
+    }
+
+    private void selectWearableBezel(WearDialStudioModel.PreviewFrame bezel, boolean explicitChipTap) {
+        if (bezel == null || bezel == WearDialStudioModel.PreviewFrame.PHONE_COCKPIT) return;
+        wearableBezel = bezel;
+        if (explicitChipTap || draftBezelOverride != null || bezel != initialAutoBezel) {
+            draftBezelOverride = bezel;
+        }
+    }
+
+    private void syncDraftBezelAfterIndirectChange() {
+        if (wearableBezel == null || wearableBezel == WearDialStudioModel.PreviewFrame.PHONE_COCKPIT) return;
+        if (draftBezelOverride != null || wearableBezel != initialAutoBezel) {
+            draftBezelOverride = wearableBezel;
+        }
     }
 
     private int resolvePreviewStageHeightPx() {
@@ -1470,6 +1497,7 @@ final class WearDialStudioDialog {
             previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
         } else {
             wearableBezel = WearDialStudioModel.PreviewFrame.ROUND;
+            syncDraftBezelAfterIndirectChange();
             if (WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
                 draftBandTwoPage = true;
             }
@@ -1527,6 +1555,7 @@ final class WearDialStudioDialog {
         if (chosen == null) return;
         draftRoundLayout = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.ROUND;
+        syncDraftBezelAfterIndirectChange();
         if (chosen == WearDialConfig.RoundLayout.ORBITAL_DOCK) {
             draftCarMode = WearDialConfig.CarMode.OFF;
         }
@@ -1540,6 +1569,7 @@ final class WearDialStudioDialog {
         boolean wasDisabled = !draftSquareStyle.isEnabled();
         draftSquareStyle = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.SQUARE;
+        syncDraftBezelAfterIndirectChange();
         if (!chosen.isEnabled()) {
             if (!draftRingStyle.isEnabled() && !draftRectStyle.isEnabled() && !draftCapsuleStyle.isEnabled()) {
                 previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
@@ -1572,6 +1602,7 @@ final class WearDialStudioDialog {
         if (chosen == null) return;
         draftSquareLayout = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.SQUARE;
+        syncDraftBezelAfterIndirectChange();
         rebuildFormFactorPresetButtons();
         rebuildSlotRows();
         refreshUiState();
@@ -1582,6 +1613,7 @@ final class WearDialStudioDialog {
         boolean wasDisabled = !draftRectStyle.isEnabled();
         draftRectStyle = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.RECT;
+        syncDraftBezelAfterIndirectChange();
         if (!chosen.isEnabled()) {
             if (!draftRingStyle.isEnabled() && !draftSquareStyle.isEnabled() && !draftCapsuleStyle.isEnabled()) {
                 previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
@@ -1604,6 +1636,7 @@ final class WearDialStudioDialog {
         boolean wasDisabled = !draftCapsuleStyle.isEnabled();
         draftCapsuleStyle = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.CAPSULE;
+        syncDraftBezelAfterIndirectChange();
         if (!chosen.isEnabled()) {
             if (!draftRingStyle.isEnabled() && !draftSquareStyle.isEnabled() && !draftRectStyle.isEnabled()) {
                 previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
@@ -1631,6 +1664,7 @@ final class WearDialStudioDialog {
         if (chosen == null) return;
         draftRectCarView = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.RECT;
+        syncDraftBezelAfterIndirectChange();
         if (chosen != WearDialConfig.BandCarView.STANDARD && draftCarMode.disablesCarImage()) {
             draftCarMode = hasActiveCustomImage() ? WearDialConfig.CarMode.CUSTOM : WearDialConfig.CarMode.AUTO;
         }
@@ -1643,6 +1677,7 @@ final class WearDialStudioDialog {
         if (chosen == null) return;
         draftCapsuleCarView = chosen;
         wearableBezel = WearDialStudioModel.PreviewFrame.CAPSULE;
+        syncDraftBezelAfterIndirectChange();
         if (chosen != WearDialConfig.BandCarView.STANDARD && draftCarMode.disablesCarImage()) {
             draftCarMode = hasActiveCustomImage() ? WearDialConfig.CarMode.CUSTOM : WearDialConfig.CarMode.AUTO;
         }
@@ -1683,6 +1718,8 @@ final class WearDialStudioDialog {
         draftCapsuleStyle = WearDialConfig.BandStyle.NONE;
         draftCapsuleCarView = WearDialConfig.BandCarView.STANDARD;
         previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
+        draftBezelOverride = null;
+        wearableBezel = initialAutoBezel;
         draftBandTwoPage = initialBandTwoPage;
         draftHidden.clear();
         draftLabels.clear();
@@ -1713,6 +1750,7 @@ final class WearDialStudioDialog {
             draftRearLensRingOffset = XiaomiRearScreenModel.LensRingOffset.CENTER;
             draftRearSlots.clear();
         }
+        rebuildFormFactorPresetButtons();
         rebuildSlotRows();
         refreshUiState();
         toast.accept("已重置为默认预览，点「保存」生效");
@@ -1814,7 +1852,11 @@ final class WearDialStudioDialog {
                 draftRectCarView,
                 draftCapsuleStyle,
                 draftCapsuleCarView);
-        if (app.saveWearDialConfig(draftScale, nextProfile, customImageMutated)) {
+        WearDeviceClassifier.ScreenFormFactor nextBezelOverride = draftBezelOverride == null
+                ? WearDeviceClassifier.ScreenFormFactor.UNKNOWN
+                : WearDeviceClassifier.ScreenFormFactor.fromWireToken(draftBezelOverride.wireToken());
+        boolean bezelOverrideChanged = app.saveWearDialBezelOverride(nextBezelOverride);
+        if (app.saveWearDialConfig(draftScale, nextProfile, customImageMutated || bezelOverrideChanged)) {
             pushedConfig = true;
         }
         if (!pushedConfig) {
@@ -1983,6 +2025,7 @@ final class WearDialStudioDialog {
         draftCapsuleStyle = updated.brandProfile().capsuleStyle();
         draftCapsuleCarView = updated.brandProfile().capsuleCarView();
         wearableBezel = WearDialStudioModel.targetBezelForPreset(preset, wearableBezel);
+        syncDraftBezelAfterIndirectChange();
         if (WearDialStudioModel.presetRequiresTwoPageLayout(preset)
                 && WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())) {
             draftBandTwoPage = true;
@@ -2250,7 +2293,7 @@ final class WearDialStudioDialog {
                 draftOrder,
                 defaultOrder,
                 draftHidden,
-                draftLabels) && draftBandTwoPage == initialBandTwoPage && rearAtDefault;
+                draftLabels) && draftBezelOverride == null && draftBandTwoPage == initialBandTwoPage && rearAtDefault;
         neutralResetButton.setEnabled(!atDefault);
         neutralResetButton.setAlpha(atDefault ? 0.42f : 1.0f);
     }

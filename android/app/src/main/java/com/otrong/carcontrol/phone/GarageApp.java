@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import android.app.Application;
 import android.appwidget.AppWidgetManager;
 import android.content.SharedPreferences;
@@ -1366,6 +1368,26 @@ public final class GarageApp extends Application {
         return wearDialSnapshot(activeVehicleId());
     }
 
+    WearDeviceClassifier.ScreenFormFactor wearDialBezelOverride() {
+        return wearDialConfig == null
+                ? WearDeviceClassifier.ScreenFormFactor.UNKNOWN
+                : wearDialConfig.loadBezelOverride();
+    }
+
+    boolean saveWearDialBezelOverride(WearDeviceClassifier.ScreenFormFactor override) {
+        return wearDialConfig != null && wearDialConfig.saveBezelOverride(override);
+    }
+
+    WearDeviceClassifier.ScreenFormFactor effectiveWearScreenFormFactor() {
+        WearDialStudioModel.PreviewFrame frame = WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                wearDeviceMode(),
+                connectedWearDevices(),
+                wearRememberedOrLiveScreenForm(),
+                wearFallbackDeviceModelHint(),
+                wearDialBezelOverride().wireToken);
+        return WearDeviceClassifier.ScreenFormFactor.fromWireToken(frame.wireToken());
+    }
+
     private WearDialConfig.Snapshot wearDialSnapshot(String vehicleId) {
         return wearDialConfig == null
                 ? WearDialConfig.Snapshot.DEFAULT
@@ -1486,7 +1508,13 @@ public final class GarageApp extends Application {
             WearDialConfig.Snapshot dial = wearDialSnapshot();
             JSONObject rawVehicle = widgets == null ? null : widgets.read().json();
             int slotBudget = WearDialConfig.maxAllowedSlots(wireBrand.id, dial.brandProfile());
-            JSONObject dialJson = dial.toDialJson(rawVehicle, slotBudget);
+            JSONObject dialJson = dial.toDialJson(
+                    rawVehicle,
+                    slotBudget,
+                    wireBrand.vehicleType(),
+                    wearDialBezelOverride(),
+                    effectiveWearScreenFormFactor(),
+                    wearRememberedOrLiveScreenForm());
             WearConfig config = new WearConfig(wearableTriggerMode, wearableHaptics, dialJson,
                     wireBrand.id, wireBrand.name, wearableThemeReply(), bandDisplay.json(),
                     activeVehicleId(), vehicleName);
@@ -3325,7 +3353,13 @@ public final class GarageApp extends Application {
                     .put("haptics", wearableHaptics)
                     .put("trigger", wearableTriggerMode)
                     .put("theme", lite ? null : wearableThemeReply())
-                    .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile())));
+                    .put("dial", dial.toDialJson(
+                            null,
+                            WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile()),
+                            brand.vehicleType(),
+                            wearDialBezelOverride(),
+                            effectiveWearScreenFormFactor(),
+                            wearRememberedOrLiveScreenForm()));
         }
         String vehicleId = activeVehicleId();
         if (!vehicleId.isEmpty()) hello.put("vehicleId", vehicleId);
@@ -3533,7 +3567,8 @@ public final class GarageApp extends Application {
             response.put("mapped", new JSONArray())
                     .put("controlNotice", "当前品牌仅支持读取车况");
             return WearDialConfig.applyToWireReply(
-                    brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                    brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                    wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
         }
         ActionRouter.ControlPause pause = actions.wearControlPause();
         String status = response.optString("status");
@@ -3541,13 +3576,16 @@ public final class GarageApp extends Application {
             JSONObject saved = widgets.cachedWearReading("cached".equals(status));
             if (saved != null) {
                 return WearDialConfig.applyToWireReply(
-                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                        wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
             }
             if (widgets.wearRefreshTimedOut() && widgets.read().updatedAt() == 0) {
                 response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
                         .put("mapped", new JSONArray()).put("vehicleCached", true)
                         .put("controlNotice", "请在手机刷新官方卡片");
-                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                return WearDialConfig.applyToWireReply(
+                        brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                        wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
             }
         }
         String initialNotice = actions.liveControlNotice(pause, true);
@@ -3602,7 +3640,8 @@ public final class GarageApp extends Application {
             appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
         }
         return WearDialConfig.applyToWireReply(
-                brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
+                brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage,
+                wearDialBezelOverride(), effectiveWearScreenFormFactor(), wearRememberedOrLiveScreenForm());
     }
 
     JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {

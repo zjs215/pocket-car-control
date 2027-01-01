@@ -116,6 +116,16 @@ final class WearDialStudioModel {
             return List.of(ROUND, SQUARE, RECT, CAPSULE);
         }
 
+        String wireToken() {
+            return switch (this) {
+                case ROUND -> WearDeviceClassifier.ScreenFormFactor.ROUND.wireToken;
+                case SQUARE -> WearDeviceClassifier.ScreenFormFactor.SQUARE.wireToken;
+                case RECT -> WearDeviceClassifier.ScreenFormFactor.RECT.wireToken;
+                case CAPSULE -> WearDeviceClassifier.ScreenFormFactor.CAPSULE.wireToken;
+                case PHONE_COCKPIT -> "";
+            };
+        }
+
         static PreviewFrame fromScreenFormFactor(WearDeviceClassifier.ScreenFormFactor form) {
             if (form == null) return null;
             return switch (form) {
@@ -128,7 +138,7 @@ final class WearDialStudioModel {
         }
 
         static PreviewFrame resolveWearableBezel(WearDeviceMode mode, List<String> connectedDevices) {
-            return resolveWearableBezel(mode, connectedDevices, "", "");
+            return resolveWearableBezel(mode, connectedDevices, "", "", "");
         }
 
         static PreviewFrame resolveWearableBezel(
@@ -136,13 +146,48 @@ final class WearDialStudioModel {
                 List<String> connectedDevices,
                 String reportedScreenForm,
                 String fallbackDeviceHint) {
-            // Tier 1: Explicit hello.screen wire token reported by wrist app (online or persisted)
+            return resolveWearableBezel(mode, connectedDevices, reportedScreenForm, fallbackDeviceHint, "");
+        }
+
+        static PreviewFrame resolveWearableBezel(
+                WearDeviceMode mode,
+                List<String> connectedDevices,
+                String reportedScreenForm,
+                String fallbackDeviceHint,
+                String manualBezelOverride) {
+            // Tier 0: Explicit user-saved manual bezel override from 表盘定制
+            PreviewFrame fromManual = fromScreenFormFactor(
+                    WearDeviceClassifier.ScreenFormFactor.fromWireToken(manualBezelOverride));
+            if (fromManual != null) {
+                return fromManual;
+            }
+            // Tier 1a: Concrete model fingerprint from connected device or paired/installer fallback hint
+            // (prevents legacy misreported hello.screen="rect"/"capsule" on REDMI Watch 5/6 from overriding
+            // known square hardware, while leaving generic labels like "Android Watch · 蓝牙直连" to Tier 1b)
+            if (connectedDevices != null) {
+                for (String raw : connectedDevices) {
+                    if (raw == null || raw.isBlank()) continue;
+                    PreviewFrame modelMatched = fromScreenFormFactor(
+                            WearDeviceClassifier.resolveModelSpecificScreenFormFactor(raw));
+                    if (modelMatched != null) {
+                        return modelMatched;
+                    }
+                }
+            }
+            if (fallbackDeviceHint != null && !fallbackDeviceHint.isBlank()) {
+                PreviewFrame fallbackModelMatched = fromScreenFormFactor(
+                        WearDeviceClassifier.resolveModelSpecificScreenFormFactor(fallbackDeviceHint));
+                if (fallbackModelMatched != null) {
+                    return fallbackModelMatched;
+                }
+            }
+            // Tier 1b: Explicit hello.screen wire token reported by wrist app (online or persisted)
             PreviewFrame fromWire = fromScreenFormFactor(
                     WearDeviceClassifier.ScreenFormFactor.fromWireToken(reportedScreenForm));
             if (fromWire != null) {
                 return fromWire;
             }
-            // Tier 2: Connected device labels classified via shared hardware fingerprint engine
+            // Tier 2: Connected device labels classified via shared hardware & generic keyword engine
             if (connectedDevices != null) {
                 for (String raw : connectedDevices) {
                     if (raw == null || raw.isBlank()) continue;

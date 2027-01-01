@@ -85,7 +85,9 @@ export function resolveLayoutProfile(info) {
   const height = Number(info.screenHeight || info.windowHeight) || 0
   const shape = typeof info.screenShape === 'string' ? info.screenShape.toLowerCase() : ''
   if (shape === 'circle' || shape === 'round') return 'circle'
-  if (shape === 'pill-shaped' || shape === 'pill' || shape === 'capsule') return 'capsule'
+  if (shape === 'pill-shaped' || shape === 'pill' || shape === 'capsule') {
+    if (width <= 0 || height <= 0 || width <= 300 || height / width >= 1.5) return 'capsule'
+  }
   if (width <= 0 || height <= 0) return DEFAULT_LAYOUT
   if ((width <= 260 && height / width >= 1.6) || height / width >= 1.85) return 'capsule'
   if (Math.abs(width - height) <= Math.max(2, Math.min(width, height) / 50)) {
@@ -197,9 +199,9 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
   return result
 }
 
-export function wireScreenFormFactor(profile) {
+export function wireScreenFormFactor(profile, shortRect = false) {
   if (profile === 'circle' || profile === 'round') return 'round'
-  if (profile === 'square') return 'square'
+  if (profile === 'square' || (profile === 'rect' && shortRect)) return 'square'
   if (profile === 'rect') return 'rect'
   if (profile === 'capsule') return 'capsule'
   return ''
