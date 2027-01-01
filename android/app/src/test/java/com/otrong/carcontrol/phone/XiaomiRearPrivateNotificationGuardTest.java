@@ -61,19 +61,20 @@ public final class XiaomiRearPrivateNotificationGuardTest {
         assertTrue(directOpenedToast.contains("你有一条新消息"));
         assertEqualsText(directOpenedToast, directFallbackToast);
 
-        String nativeOpenedToast = XiaomiRearScreenModel.formatSubScreenSettingsToast(false, true);
-        String nativeFallbackToast = XiaomiRearScreenModel.formatSubScreenSettingsToast(false, false);
-        assertTrue(nativeOpenedToast.contains("开启总开关并勾选口袋车控"));
-        assertTrue(nativeFallbackToast.contains("开启并勾选口袋车控"));
+        String sysCardOpenedToast = XiaomiRearScreenModel.formatSubScreenSettingsToast(false, true);
+        String sysCardFallbackToast = XiaomiRearScreenModel.formatSubScreenSettingsToast(false, false);
+        assertTrue(sysCardOpenedToast.contains("取消勾选口袋车控"));
+        assertTrue(sysCardFallbackToast.contains("取消勾选口袋车控"));
 
         String directStep2 = XiaomiRearScreenModel.buildStep2SubScreenNotificationGuideBody(true);
         assertTrue(directStep2.contains("无通知直显"));
         assertTrue(directStep2.contains("取消勾选"));
         assertTrue(directStep2.contains("你有一条新消息"));
 
-        String nativeStep2 = XiaomiRearScreenModel.buildStep2SubScreenNotificationGuideBody(false);
-        assertTrue(nativeStep2.contains("原生卡片"));
-        assertTrue(nativeStep2.contains("勾选「口袋车控」"));
+        String sysCardStep2 = XiaomiRearScreenModel.buildStep2SubScreenNotificationGuideBody(false);
+        assertTrue(sysCardStep2.contains("系统应用卡"));
+        assertTrue(sysCardStep2.contains("我的应用"));
+        assertTrue(sysCardStep2.contains("取消勾选"));
     }
 
     @Test

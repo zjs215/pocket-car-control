@@ -97,13 +97,12 @@ public final class XiaomiRearEnhancementTest {
         SharedPreferences prefs = createInMemoryPrefs();
         XiaomiRearEnhancementPolicy.EnhancementOptions def = XiaomiRearEnhancementPolicy.loadOptions(prefs);
         assertTrue(def.isAtDefault());
-        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, def.carrierMode());
-        assertTrue(def.carrierMode().requiresOngoingNotification());
+        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, def.carrierMode());
+        assertFalse(def.carrierMode().requiresOngoingNotification());
+        assertTrue(def.carrierMode().usesSystemAppCard());
         assertFalse(def.carrierMode().usesDirectRearOverlay());
         assertEquals(XiaomiRearEnhancementPolicy.ConfirmMode.ALL_DOUBLE_TAP, def.confirmMode());
         assertFalse(def.showButtonLabels());
-        assertTrue(def.autoHealDismissed());
-        assertFalse(def.quietShadeNotice());
 
         // Switch to zero-notification direct rear overlay mode and back
         XiaomiRearEnhancementPolicy.saveCarrierMode(prefs, XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY);
@@ -111,7 +110,7 @@ public final class XiaomiRearEnhancementTest {
         assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, overlayOpts.carrierMode());
         assertFalse(overlayOpts.carrierMode().requiresOngoingNotification());
         assertTrue(overlayOpts.carrierMode().usesDirectRearOverlay());
-        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, overlayOpts.carrierMode().next());
+        assertEquals(XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, overlayOpts.carrierMode().next());
 
         // Legacy KEY_DOUBLE_TAP=false migration before explicit confirmMode is written
         SharedPreferences legacySinglePrefs = createInMemoryPrefs();
@@ -133,14 +132,13 @@ public final class XiaomiRearEnhancementTest {
                 XiaomiRearEnhancementPolicy.loadOptions(prefs).confirmMode());
         assertFalse(prefs.getBoolean(XiaomiRearScreenModel.KEY_DOUBLE_TAP, true));
 
-        // Button 2-char labels, auto-heal, and quiet shade flags
+        // Button 2-char labels and rear-camera face auth mode persistence
         XiaomiRearEnhancementPolicy.saveShowButtonLabels(prefs, true);
-        XiaomiRearEnhancementPolicy.saveAutoHealDismissed(prefs, false);
-        XiaomiRearEnhancementPolicy.saveQuietShadeNotice(prefs, true);
+        XiaomiRearEnhancementPolicy.saveLockAuthMode(
+                prefs, XiaomiRearEnhancementPolicy.RearLockAuthMode.ALL_ACTIONS_FACE);
         XiaomiRearEnhancementPolicy.EnhancementOptions updated = XiaomiRearEnhancementPolicy.loadOptions(prefs);
         assertTrue(updated.showButtonLabels());
-        assertFalse(updated.autoHealDismissed());
-        assertTrue(updated.quietShadeNotice());
+        assertEquals(XiaomiRearEnhancementPolicy.RearLockAuthMode.ALL_ACTIONS_FACE, updated.lockAuthMode());
     }
 
     @Test
@@ -222,10 +220,7 @@ public final class XiaomiRearEnhancementTest {
         assertFalse(XiaomiRearEnhancementPolicy.shouldSuppressFrontScreenWakeOnLockedFallback(false, true, true));
         assertFalse(XiaomiRearEnhancementPolicy.shouldSuppressFrontScreenWakeOnLockedFallback(true, false, true));
 
-        assertTrue(XiaomiRearEnhancementPolicy.shouldAutoHealShadeDismissed(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, true, true, true, false));
-        assertFalse(XiaomiRearEnhancementPolicy.shouldAutoHealShadeDismissed(
-                XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true, true, true));
+
     }
 
     @Test
@@ -358,37 +353,37 @@ public final class XiaomiRearEnhancementTest {
     public void shizukuDirectHostModeAutomaticallyFallsBackToNativeCardWhenShizukuUnavailableOrPlacementFails() {
         // 1. NATIVE_CARD always stays NATIVE_CARD regardless of Shizuku state
         assertEquals(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
                 XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
-                        XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, false, false));
+                        XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, false, false));
         assertEquals(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
                 XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
-                        XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, true, false));
-        assertFalse(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, false, false));
+                        XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, true, false));
+        assertFalse(XiaomiRearEnhancementPolicy.isFallbackToSystemAppCardActive(
+                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, false, false));
 
         // 2. WINDOW_OVERLAY activates Shizuku direct host ONLY when Shizuku is ready AND host placement succeeded
         assertEquals(
                 XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY,
                 XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
                         XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, false));
-        assertFalse(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+        assertFalse(XiaomiRearEnhancementPolicy.isFallbackToSystemAppCardActive(
                 XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, false));
 
         // 3. WINDOW_OVERLAY automatically falls back to NATIVE_CARD (preserving notification 70588) when Shizuku is off or host fails
         assertEquals(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
                 XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
                         XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false, false));
-        assertTrue(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+        assertTrue(XiaomiRearEnhancementPolicy.isFallbackToSystemAppCardActive(
                 XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false, false));
 
         assertEquals(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
                 XiaomiRearEnhancementPolicy.resolveEffectiveCarrierMode(
                         XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true));
-        assertTrue(XiaomiRearEnhancementPolicy.isFallbackToNativeCardActive(
+        assertTrue(XiaomiRearEnhancementPolicy.isFallbackToSystemAppCardActive(
                 XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true));
 
         // 4. Snapshot readiness & actionable fallback banner copy
@@ -414,7 +409,7 @@ public final class XiaomiRearEnhancementTest {
         assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(unauthorized, false)
                 .contains("授权口袋车控"));
         assertTrue(XiaomiRearEnhancementPolicy.formatDirectHostFallbackBanner(readyEvenWithVirtualDisplayCleanupBlock, true)
-                .contains("自动回退「原生卡片」"));
+                .contains("自动回退「系统应用卡」"));
     }
 
     @Test
@@ -444,7 +439,7 @@ public final class XiaomiRearEnhancementTest {
         assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
                 XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, true, true, true));
         assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
-                XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, true, true, false));
+                XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD, true, true, false));
         assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(
                 XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false, true, false));
         assertFalse(XiaomiRearEnhancementPolicy.shouldPreParkDirectRearHost(

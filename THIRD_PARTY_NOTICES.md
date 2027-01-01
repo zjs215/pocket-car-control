@@ -34,6 +34,10 @@
 - https://github.com/junit-team/junit4
 - https://github.com/stleary/JSON-java
 
+## 社区技术思路特别鸣谢
+
+- **捂耳听风**：感谢网友「捂耳听风」提供小米妙享 / 百变背屏系统应用卡注册机制（`BackScreenDetailActivity` + MAML 模板 `ContentProvider` 通信）与 `com.xiaomi.trustservice` 后置摄像头背屏人脸验证技术思路分享。口袋车控中的相关 Java 源码与 MAML 卡包资源（`scripts/generate_xiaomi_rear_maml_assets.py`）均为 100% 净室独立实现，未复用任何第三方应用代码或图形素材。
+
 ## 协议与合规声明
 
 停车位拍照识别采用按需加载的离线识别引擎包（`.ocrpack`，主安装包不捆绑重型 OCR 二进制与模型；支持官方镜像按需下载或从夸克网盘下载官方签名包通过系统文件选择器手动导入，经 ECDSA 公钥验签与 SHA-256 完整性校验后保存在应用私有目录并支持随时清理缓存，推荐引擎为 Apache-2.0 许可的 RapidOCR / PaddleOCR PP-OCRv4 Mobile）。系统相机临时文件通过 AndroidX Core 1.13.1 的 FileProvider 授权访问，识别完成后立即删除。

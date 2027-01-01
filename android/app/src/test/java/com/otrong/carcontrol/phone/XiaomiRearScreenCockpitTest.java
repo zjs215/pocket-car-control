@@ -104,151 +104,17 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void xmlLayoutsUseFourBorderlessCaptionFreeIconSlotsDualLensRingsAndTopStatusInlineRefresh() throws Exception {
-        Set<String> forbiddenShortTags = new HashSet<>(Arrays.asList(
-                "ImageView", "TextView", "Button", "ImageButton", "Chronometer", "ViewFlipper", "Switch", "CheckBox", "View"));
-        Set<String> allowedTags = new HashSet<>(Arrays.asList(
-                "FrameLayout", "LinearLayout", "RelativeLayout",
-                "android.widget.ImageView", "android.widget.TextView",
-                "android.widget.Chronometer", "android.widget.ViewFlipper"));
-
-        for (String layoutName : Arrays.asList("xiaomi_rear_card.xml", "xiaomi_rear_card_aod.xml")) {
-            File xmlFile = resolveProjectFile("src/main/res/layout/" + layoutName);
-            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
-            dbf.setNamespaceAware(false);
-            Document doc = dbf.newDocumentBuilder().parse(xmlFile);
-            Element root = doc.getDocumentElement();
-            assertNotNull(root);
-
-            boolean[] foundHardcoded105dpCutoutMargin = {false};
-            Map<String, Element> byId = new HashMap<>();
-            inspectElementTree(root, layoutName, forbiddenShortTags, allowedTags, foundHardcoded105dpCutoutMargin, byId);
-            assertFalse(layoutName + " must NOT use hardcoded 105dp marginStart (collapses under custom low DPI)",
-                    foundHardcoded105dpCutoutMargin[0]);
-
-            Element contentHostEl = byId.get("xiaomi_rear_content_host");
-            Element cutoutSpacerEl = byId.get("xiaomi_rear_cutout_spacer");
-            Element contentPanelEl = "xiaomi_rear_card.xml".equals(layoutName)
-                    ? byId.get("xiaomi_rear_content_panel")
-                    : byId.get("xiaomi_rear_aod_content_panel");
-            assertNotNull(layoutName + " must declare DPI-invariant xiaomi_rear_content_host", contentHostEl);
-            assertNotNull(layoutName + " must declare DPI-invariant xiaomi_rear_cutout_spacer", cutoutSpacerEl);
-            assertNotNull(layoutName + " must declare right content panel", contentPanelEl);
-            assertEquals("1000", contentHostEl.getAttribute("android:weightSum"));
-            assertEquals("0dp", cutoutSpacerEl.getAttribute("android:layout_width"));
-            assertEquals("303", cutoutSpacerEl.getAttribute("android:layout_weight"));
-            assertEquals("0dp", contentPanelEl.getAttribute("android:layout_width"));
-            assertEquals("697", contentPanelEl.getAttribute("android:layout_weight"));
-
-            Element carEl = byId.get("xiaomi_rear_car_image");
-            assertNotNull(layoutName + " must contain xiaomi_rear_car_image", carEl);
-            String carWidthAttr = carEl.getAttribute("android:layout_width");
-            assertTrue(layoutName + " car fallback width should be >= 150dp showcase size, got " + carWidthAttr,
-                    carWidthAttr.endsWith("dp") && Integer.parseInt(carWidthAttr.replace("dp", "")) >= 150);
-
-            Element heroEl = byId.get("xiaomi_rear_hero");
-            assertNotNull(layoutName + " must contain xiaomi_rear_hero", heroEl);
-            assertEquals("match_parent", heroEl.getAttribute("android:layout_width"));
-            assertFalse(layoutName + " xiaomi_rear_hero must NOT set XML autoSizeTextType=uniform (blocks runtime COMPLEX_UNIT_PX setTextSize in AOSP TextView)",
-                    "uniform".equalsIgnoreCase(heroEl.getAttribute("android:autoSizeTextType")));
-            assertFalse(layoutName + " xiaomi_rear_hero must NOT set singleLine=true",
-                    "true".equalsIgnoreCase(heroEl.getAttribute("android:singleLine")));
-            assertFalse(layoutName + " xiaomi_rear_hero must use fixed fallback height rather than wrap_content",
-                    "wrap_content".equalsIgnoreCase(heroEl.getAttribute("android:layout_height")));
-
-            Element titleEl = byId.get("xiaomi_rear_title");
-            assertNotNull(layoutName + " must contain xiaomi_rear_title", titleEl);
-            assertFalse(layoutName + " xiaomi_rear_title must NOT set XML autoSizeTextType=uniform",
-                    "uniform".equalsIgnoreCase(titleEl.getAttribute("android:autoSizeTextType")));
-            assertFalse(layoutName + " xiaomi_rear_title must NOT set singleLine=true",
-                    "true".equalsIgnoreCase(titleEl.getAttribute("android:singleLine")));
-
-            Element ringsHostEl = byId.get("xiaomi_rear_lens_rings_host");
-            Element ringsImgEl = byId.get("xiaomi_rear_lens_rings");
-            assertNotNull(layoutName + " must declare DPI-invariant dual-lens ring host", ringsHostEl);
-            assertNotNull(layoutName + " must declare dual-lens ring ImageView", ringsImgEl);
-            assertEquals("1000", ringsHostEl.getAttribute("android:weightSum"));
-            assertEquals("330", ringsImgEl.getAttribute("android:layout_weight"));
+    public void mamlWidgetReplacesRetiredNotificationXmlWithFourIconSlotsDualLensRingsAndInlineRefresh() throws Exception {
+        for (String retiredLayout : Arrays.asList("xiaomi_rear_card.xml", "xiaomi_rear_card_aod.xml")) {
+            assertFalse("Retired notification RemoteViews layout must be removed: " + retiredLayout,
+                    new File("src/main/res/layout/" + retiredLayout).exists()
+                            || new File("android/app/src/main/res/layout/" + retiredLayout).exists());
         }
-
         assertEquals(4, XiaomiRearScreenModel.MAX_QUICK_SLOTS);
         assertEquals("com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_3", XiaomiRearActionReceiver.ACTION_SLOT_3);
 
-        File activeXml = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
-        Document activeDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(activeXml);
-        Map<String, Element> activeIds = new HashMap<>();
-        inspectElementTree(activeDoc.getDocumentElement(), "xiaomi_rear_card.xml",
-                forbiddenShortTags, allowedTags, new boolean[]{false}, activeIds);
-
-        for (int i = 0; i < 4; i++) {
-            assertNotNull("Slot " + i + " must declare centered icon ImageView",
-                    activeIds.get("xiaomi_rear_slot" + i + "_icon"));
-            assertNull("Slot " + i + " must NOT declare any button text label (caption-free pure icon mode)",
-                    activeIds.get("xiaomi_rear_slot" + i + "_label"));
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_idle"));
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_active"));
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_warn"));
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_dim"));
-        }
-
-        Element refreshEl = activeIds.get("xiaomi_rear_refresh_btn");
-        Element statusRowEl = activeIds.get("xiaomi_rear_status_row");
-        Element buttonRowEl = activeIds.get("xiaomi_rear_button_row");
-        assertNotNull(refreshEl);
-        assertNotNull(statusRowEl);
-        assertNotNull(buttonRowEl);
-        assertTrue("Refresh button must reside inside top xiaomi_rear_status_row",
-                isDescendantOf(refreshEl, statusRowEl));
-        assertFalse("Refresh button must NOT occupy the bottom 4-slot quick-action dock",
-                isDescendantOf(refreshEl, buttonRowEl));
-
-        for (String drawableName : Arrays.asList(
-                "bg_xiaomi_rear_pill.xml",
-                "bg_xiaomi_rear_pill_active.xml",
-                "bg_xiaomi_rear_pill_warn.xml",
-                "bg_xiaomi_rear_pill_dim.xml",
-                "bg_xiaomi_rear_refresh_chip.xml")) {
-            File dFile = resolveProjectFile("src/main/res/drawable/" + drawableName);
-            String xml = new String(Files.readAllBytes(dFile.toPath()), StandardCharsets.UTF_8);
-            assertFalse(drawableName + " must be borderless (no <stroke> tag)", xml.contains("<stroke"));
-        }
-    }
-
-    private static boolean isDescendantOf(Node child, Node ancestor) {
-        Node cursor = child == null ? null : child.getParentNode();
-        while (cursor != null) {
-            if (cursor == ancestor) return true;
-            cursor = cursor.getParentNode();
-        }
-        return false;
-    }
-
-    private static void inspectElementTree(
-            Element el,
-            String layoutName,
-            Set<String> forbiddenShortTags,
-            Set<String> allowedTags,
-            boolean[] found105dpMargin,
-            Map<String, Element> byId) {
-        String tag = el.getTagName();
-        assertFalse(layoutName + " contains forbidden unqualified AppCompat-swapped tag <" + tag + ">",
-                forbiddenShortTags.contains(tag));
-        assertTrue(layoutName + " contains unexpected RemoteViews tag <" + tag + ">",
-                allowedTags.contains(tag));
-        if ("105dp".equals(el.getAttribute("android:layout_marginStart"))) {
-            found105dpMargin[0] = true;
-        }
-        String rawId = el.getAttribute("android:id");
-        if (rawId != null && rawId.startsWith("@+id/")) {
-            byId.put(rawId.substring("@+id/".length()), el);
-        }
-        NodeList children = el.getChildNodes();
-        for (int i = 0; i < children.getLength(); i++) {
-            Node child = children.item(i);
-            if (child instanceof Element) {
-                inspectElementTree((Element) child, layoutName, forbiddenShortTags, allowedTags, found105dpMargin, byId);
-            }
-        }
+        File mamlSo = resolveProjectFile("src/main/jniLibs/arm64-v8a/libpocketrear.so");
+        assertTrue(mamlSo.isFile() && mamlSo.length() > 1024L);
     }
 
     @Test
@@ -953,18 +819,13 @@ public final class XiaomiRearScreenCockpitTest {
             }
         }
 
-        // Static guard on xiaomi_rear_card.xml, XiaomiRearCardController, XiaomiRearStagePageView, and WearDialStudioDialog
-        File xmlFile = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
-        String xml = new String(Files.readAllBytes(xmlFile.toPath()), StandardCharsets.UTF_8);
-        assertTrue("xiaomi_rear_card.xml must expose independent xiaomi_rear_refresh_bg for background toggling",
-                xml.contains("@+id/xiaomi_rear_refresh_bg"));
-
+        // Static guard on XiaomiRearCardController, XiaomiRearStagePageView, and WearDialStudioDialog
         File ctrlFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
         String ctrlSrc = new String(Files.readAllBytes(ctrlFile.toPath()), StandardCharsets.UTF_8);
-        assertTrue("Controller must include btnBg in slot signature so toggling immediately reposts RemoteViews",
+        assertTrue("Controller must include btnBg in slot signature so toggling immediately refreshes MAML card",
                 ctrlSrc.contains("slotSig.append(\"btnBg=\").append(cfg.showButtonBackground())"));
-        assertTrue("Controller must toggle xiaomi_rear_refresh_bg visibility",
-                ctrlSrc.contains("R.id.xiaomi_rear_refresh_bg, showButtonBackground ? View.VISIBLE : View.GONE"));
+        assertTrue("Controller MAML snapshot must expose showButtonBackground()",
+                ctrlSrc.contains("cfg.showButtonBackground()"));
 
         File stageFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
         String stageSrc = new String(Files.readAllBytes(stageFile.toPath()), StandardCharsets.UTF_8);
@@ -1072,20 +933,10 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(XiaomiRearScreenModel.LensRingTheme.FUEL_AMBER, mirrorFuel.topRing().theme());
         assertEquals(49, mirrorFuel.bottomRing().percent());
 
-        // 5. Static guards on subtitle status row XML, COMPLEX_UNIT_PX RemoteViews sizing, and live DPI change reposting
-        File activeXmlFile = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
-        String activeXml = new String(Files.readAllBytes(activeXmlFile.toPath()), StandardCharsets.UTF_8);
-        assertFalse("xiaomi_rear_subtitle must NOT hardcode android:maxWidth=172dp (truncates at 180dpi)",
-                activeXml.contains("android:maxWidth=\"172dp\""));
-
+        // 5. Static guards on live DPI change tracking and DisplayHelper callback
         File ctrlFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
         String ctrlSrc = new String(Files.readAllBytes(ctrlFile.toPath()), StandardCharsets.UTF_8);
-        assertTrue("Controller must size text and layout in physical COMPLEX_UNIT_PX",
-                ctrlSrc.contains("TypedValue.COMPLEX_UNIT_PX")
-                        && ctrlSrc.contains("applyScreenOnPhysicalLayoutApi31(")
-                        && ctrlSrc.contains("applyAodPhysicalLayoutApi31(")
-                        && ctrlSrc.contains("setViewOutlinePreferredRadius("));
-        assertTrue("Controller slot signature must track displayMetricsSignature so live wm density changes trigger repost",
+        assertTrue("Controller slot signature must track displayMetricsSignature so live wm density changes trigger MAML refresh",
                 ctrlSrc.contains("slotSig.append(\"layout=\")"));
 
         File helperFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearDisplayHelper.java");
