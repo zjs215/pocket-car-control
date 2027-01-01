@@ -73,7 +73,9 @@ final class GenericKeyAutomation {
         static CardState compare(ReviewedWidget top, int savedId, String savedSignature) {
             if (top == null || top.id() != savedId) return NEEDS_REVIEW;
             if (top.signature().isEmpty()) return LOADING;
-            return GalaxyWidgets.sameAppVersionAndCarImage(savedSignature, top.signature()) ? READY : NEEDS_REVIEW;
+            GalaxyWidgets.KeySignatureMatch match = GalaxyWidgets.evaluateKeySignature(
+                    savedSignature, top.signature(), Set.of(), false, savedId);
+            return match == GalaxyWidgets.KeySignatureMatch.MISMATCH ? NEEDS_REVIEW : READY;
         }
     }
 
@@ -533,6 +535,14 @@ final class GenericKeyAutomation {
             if (CardState.NEEDS_REVIEW.hint.equals(status)) status = "";
             return CardState.READY;
         }
+        if (match != GalaxyWidgets.KeySignatureMatch.MIGRATABLE
+                && GalaxyWidgets.canAutoMigrateSingleGarageCarArtwork(
+                        savedSig,
+                        liveSig,
+                        GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app),
+                        app.widgets.hasRecognizedKeyLockControl())) {
+            match = GalaxyWidgets.KeySignatureMatch.MIGRATABLE;
+        }
         if (match == GalaxyWidgets.KeySignatureMatch.MIGRATABLE) {
             if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
                 return CardState.LOADING;
@@ -545,7 +555,12 @@ final class GenericKeyAutomation {
             }
             return CardState.READY;
         }
-        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
+        if (GalaxyWidgets.hasDistinctVehicleImageSignatureTokens(savedSig, liveSig)
+                && GalaxyWidgets.canAutoHealSingleVehicleCarImageSignature(app)
+                && app.widgets.isAnyControlOrPrimaryCardLoading()) {
+            return CardState.LOADING;
+        }
+        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isAnyControlOrPrimaryCardLoading()) {
             return CardState.LOADING;
         }
         return CardState.NEEDS_REVIEW;
