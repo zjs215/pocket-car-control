@@ -3167,6 +3167,22 @@ public final class MainActivity extends Activity {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
 
         List<ConfirmationDraft> drafts = new ArrayList<>();
+        AlertDialog[] confirmationSheetRef = new AlertDialog[1];
+        boolean showDisarmedBanner = ControlPolicy.shouldShowDisarmedConfirmationBanner(
+                app.isArmed(), app.brand.readOnly());
+        if (showDisarmedBanner) {
+            PhoneUiKit.HealthStatusBanner disarmedAuthBanner = ui.healthStatusBanner(
+                    PhoneUiKit.StatusTone.WARNING,
+                    ControlPolicy.DISARMED_CONFIRMATION_BANNER_TEXT,
+                    ControlPolicy.DISARMED_CONFIRMATION_BANNER_ACTION,
+                    () -> {
+                        if (confirmationSheetRef[0] != null && confirmationSheetRef[0].isShowing()) {
+                            confirmationSheetRef[0].dismiss();
+                        }
+                        requestControlAuthorization();
+                    });
+            add(fields, disarmedAuthBanner.root, 0);
+        }
 
         LinearLayout topIntroRow = row();
         TextView topIntroText = text(ControlPolicy.compactConfirmationTopHint(), 12, MUTED, false);
@@ -3181,7 +3197,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams infoBadgeLp = new LinearLayout.LayoutParams(-2, -2);
         infoBadgeLp.setMarginStart(dp(6));
         topIntroRow.addView(topInfoBadge, infoBadgeLp);
-        add(fields, topIntroRow, 0);
+        add(fields, topIntroRow, showDisarmedBanner ? 8 : 0);
 
         PhoneUiKit.HealthStatusBanner matrixRelayBanner = ui.healthStatusBanner(
                 PhoneUiKit.StatusTone.INFO, "", "", null);
@@ -3352,7 +3368,7 @@ public final class MainActivity extends Activity {
 
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
-        dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
+        confirmationSheetRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
                         drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
     }
@@ -3415,11 +3431,15 @@ public final class MainActivity extends Activity {
             app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.QUIET.name()), false).apply();
             app.trip.reload();
         }
-        if (saved && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
-                app.brand,
-                app.actions.jump.enabled(),
-                foregroundLaunch != null && foregroundLaunch.isChecked())) {
+        boolean warnedMissingForegroundLaunch = saved
+                && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
+                        app.brand,
+                        app.actions.jump.enabled(),
+                        foregroundLaunch != null && foregroundLaunch.isChecked());
+        if (warnedMissingForegroundLaunch) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
+        } else if (saved && ControlPolicy.shouldShowDisarmedConfirmationBanner(app.isArmed(), app.brand.readOnly())) {
+            toast(ControlPolicy.DISARMED_CONFIRMATION_SAVED_HINT);
         }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
             List<String> notes = new ArrayList<>();
@@ -3972,12 +3992,25 @@ public final class MainActivity extends Activity {
     }
 
     private void requestControlAuthorization() {
-        if (displayedAuthorization != null) {
+        if (app.brand.readOnly() || app.isArmed()) return;
+        ControlAuthorizationPrompt.Target liveTarget = app.authorizationTarget();
+        if (liveTarget.card() == null) {
+            toast("请先绑定" + app.brand.name + "官方车控小组件");
+            return;
+        }
+        if (ControlPolicy.needsDisplayedAuthorizationSync(displayedAuthorization, liveTarget)) {
+            updateScreen();
+            liveTarget = app.authorizationTarget();
+        }
+        if (displayedAuthorization != null && displayedAuthorization.equals(liveTarget)) {
             showAuthorizationPrompt(ControlAuthorizationPrompt.enableOnly(displayedAuthorization));
         }
     }
 
     private void showAuthorizationPrompt(ControlAuthorizationPrompt prompt) {
+        if (authorizationDialog != null && !authorizationDialog.isShowing()) {
+            authorizationDialog = null;
+        }
         if (!resumed || isFinishing() || isDestroyed() || authorizationDialog != null
                 || !prompt.applicableTo(app.authorizationTarget())) return;
         AlertDialog.Builder builder = dialogs.builder().setNegativeButton("取消", null);
@@ -3999,19 +4032,40 @@ public final class MainActivity extends Activity {
                             + "请谨慎设置米家触发口令；如搭配穿戴设备使用，请开启锁屏密码，离车或非本人佩戴时及时关闭车控授权。")
                     .setPositiveButton("已知晓并允许", (dialog, which) -> confirmAuthorization(dialog, prompt));
         }
-        authorizationDialog = builder.show();
-        authorizationDialog.setOnDismissListener(dialog -> {
+        AlertDialog shown = builder.show();
+        authorizationDialog = shown;
+        shown.setOnDismissListener(dialog -> {
             if (dialog == authorizationDialog) authorizationDialog = null;
         });
+        Button positiveButton = shown.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (positiveButton != null) {
+            positiveButton.setOnClickListener(v -> {
+                confirmAuthorization(shown, prompt);
+                if (shown.isShowing()) {
+                    shown.dismiss();
+                }
+            });
+        }
     }
 
     private void confirmAuthorization(android.content.DialogInterface dialog, ControlAuthorizationPrompt prompt) {
         if (dialog != authorizationDialog || authorizationDialog == null || !authorizationDialog.isShowing()) return;
-        if (!resumed || isFinishing() || isDestroyed() || !prompt.applicableTo(app.authorizationTarget())) return;
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        if (!prompt.applicableTo(app.authorizationTarget())) {
+            updateScreen();
+            if (prompt.action() == ControlAuthorizationPrompt.Action.ENABLE && !app.isArmed()) {
+                toast(ControlPolicy.STALE_AUTHORIZATION_RETRY_TOAST);
+            }
+            return;
+        }
         if (prompt.action() == ControlAuthorizationPrompt.Action.DISABLE) {
             app.disarm(ControlPolicy.MANUAL_DISARM_REASON);
         } else {
             app.arm();
+            if (!app.isArmed()) {
+                toast(ControlPolicy.resolveArmBlockedToast(
+                        app.brand == null ? "" : app.brand.name, app.lastResult()));
+            }
         }
     }
 
