@@ -168,7 +168,11 @@ final class ShizukuVolumeKeyController {
         }
     }
 
-    private static final ExecutorService io = Executors.newSingleThreadExecutor();
+    private static final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "PocketCar-ShizukuVolKey");
+        t.setDaemon(true);
+        return t;
+    });
     private static final GestureAccumulator accumulator = new GestureAccumulator();
     private static Handler mainHandler;
 
@@ -206,21 +210,32 @@ final class ShizukuVolumeKeyController {
 
     private static BroadcastReceiver screenReceiver;
 
+    static void dispatchScreenBroadcastAction(String action, Runnable asyncSyncHook) {
+        if (Intent.ACTION_SCREEN_ON.equals(action)) {
+            accumulator.reset();
+            if (mainHandler != null) mainHandler.removeCallbacks(settleTask);
+            if (asyncSyncHook != null) {
+                io.execute(asyncSyncHook);
+            } else {
+                stopAndUnbindAsync();
+            }
+        } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+            accumulator.reset();
+            if (asyncSyncHook != null) {
+                io.execute(asyncSyncHook);
+            } else {
+                syncSubscriptionState();
+            }
+        }
+    }
+
     private static BroadcastReceiver screenReceiver() {
         if (screenReceiver == null) {
             screenReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (intent == null) return;
-                    String action = intent.getAction();
-                    if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                        accumulator.reset();
-                        if (mainHandler != null) mainHandler.removeCallbacks(settleTask);
-                        stopAndUnbindAsync();
-                    } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
-                        accumulator.reset();
-                        syncSubscriptionState();
-                    }
+                    dispatchScreenBroadcastAction(intent.getAction(), null);
                 }
             };
         }
@@ -409,10 +424,19 @@ final class ShizukuVolumeKeyController {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);
+            Handler bgHandler = BlueOsWatchLink.sharedWorkerHandler();
             if (Build.VERSION.SDK_INT >= 33) {
-                app.registerReceiver(screenReceiver(), filter, Context.RECEIVER_NOT_EXPORTED);
+                if (bgHandler != null) {
+                    app.registerReceiver(screenReceiver(), filter, null, bgHandler, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    app.registerReceiver(screenReceiver(), filter, Context.RECEIVER_NOT_EXPORTED);
+                }
             } else {
-                app.registerReceiver(screenReceiver(), filter);
+                if (bgHandler != null) {
+                    app.registerReceiver(screenReceiver(), filter, null, bgHandler);
+                } else {
+                    app.registerReceiver(screenReceiver(), filter);
+                }
             }
             screenReceiverRegistered = true;
         } catch (Throwable ignored) {
@@ -432,24 +456,31 @@ final class ShizukuVolumeKeyController {
     private static void syncSubscriptionState() {
         final GarageApp app = boundApp;
         final ProximityMonitorRuntime runtime = activeRuntime;
-        if (app == null || runtime == null || !isEnabled(app) || !isShizukuReady()) {
+        if (app == null || runtime == null) {
             stopAndUnbindAsync();
             return;
         }
-        if (isScreenInteractive(app)) {
-            stopAndUnbindAsync();
-            return;
-        }
-        long now = SystemClock.elapsedRealtime();
-        boolean nearRecently = lastNearBleElapsedMs > 0L
-                && now >= lastNearBleElapsedMs
-                && (now - lastNearBleElapsedMs) <= IDLE_UNBIND_TIMEOUT_MS;
-        if (!nearRecently || runtime.environmentPaused() || runtime.arbiter.home()
-                || (app.washMode != null && app.washMode.blocked())) {
-            stopAndUnbindAsync();
-            return;
-        }
-        startAndBindAsync(app);
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                ProximityMonitorRuntime currentRuntime = activeRuntime;
+                if (boundApp != app || currentRuntime == null || currentRuntime != runtime
+                        || !isEnabled(app) || !isShizukuReady() || isScreenInteractive(app)) {
+                    unbindOnIoThread();
+                    return;
+                }
+                long now = SystemClock.elapsedRealtime();
+                boolean nearRecently = lastNearBleElapsedMs > 0L
+                        && now >= lastNearBleElapsedMs
+                        && (now - lastNearBleElapsedMs) <= IDLE_UNBIND_TIMEOUT_MS;
+                if (!nearRecently || currentRuntime.environmentPaused() || currentRuntime.arbiter.home()
+                        || (app.washMode != null && app.washMode.blocked())) {
+                    unbindOnIoThread();
+                    return;
+                }
+                bindOnIoThread(app);
+            }
+        });
     }
 
     private static final class Link implements ServiceConnection {
@@ -499,34 +530,29 @@ final class ShizukuVolumeKeyController {
         return remoteCallback;
     }
 
-    private static void startAndBindAsync(final GarageApp app) {
+    private static void bindOnIoThread(final GarageApp app) {
         if (watchingRemote) return;
-        io.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (!isEnabled(app) || !isShizukuReady() || isScreenInteractive(app) || activeRuntime == null) {
-                        return;
-                    }
-                    Link link = activeLink;
-                    if (link == null || link.api == null || !link.api.asBinder().pingBinder()) {
-                        unbindOnIoThread();
-                        link = new Link(app);
-                        activeLink = link;
-                        Shizuku.bindUserService(link.args, link);
-                        if (!link.connected.await(3_000L, TimeUnit.MILLISECONDS) || link.api == null) {
-                            unbindOnIoThread();
-                            return;
-                        }
-                    }
-                    if (!watchingRemote && link.api != null) {
-                        watchingRemote = link.api.startWatching(remoteCallback());
-                    }
-                } catch (Throwable ignored) {
-                    watchingRemote = false;
+        try {
+            if (!isEnabled(app) || !isShizukuReady() || isScreenInteractive(app) || activeRuntime == null) {
+                return;
+            }
+            Link link = activeLink;
+            if (link == null || link.api == null || !link.api.asBinder().pingBinder()) {
+                unbindOnIoThread();
+                link = new Link(app);
+                activeLink = link;
+                Shizuku.bindUserService(link.args, link);
+                if (!link.connected.await(3_000L, TimeUnit.MILLISECONDS) || link.api == null) {
+                    unbindOnIoThread();
+                    return;
                 }
             }
-        });
+            if (!watchingRemote && link.api != null) {
+                watchingRemote = link.api.startWatching(remoteCallback());
+            }
+        } catch (Throwable ignored) {
+            watchingRemote = false;
+        }
     }
 
     private static void stopAndUnbindAsync() {
