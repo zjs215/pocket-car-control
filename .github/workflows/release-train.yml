@@ -607,7 +607,7 @@ jobs:
             WEAR_TAG="$(node -e '
               const { execFileSync } = require("node:child_process");
               const repo = process.env.GITHUB_REPOSITORY;
-              const raw = execFileSync("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | @json"], { encoding: "utf8" });
+              const raw = execFileSync("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | {tag_name,draft,prerelease,assets:[.assets[]|{name}]} | @json"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
               const required = ["wrist-car-control.rpk", "wrist-car-control-lite.rpk", "wrist-car-control-watch.apk", "SHA256SUMS.txt"];
               const cmp = (a, b) => {
                 const pa = a.split(".").map(Number);
