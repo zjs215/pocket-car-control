@@ -127,6 +127,44 @@ foreach ($name in $sizeBudgets.Keys) {
         Write-Host ("Size budget OK: {0} = {1} KB (limit {2} KB)" -f $name, $kb, $limitKb)
     }
 }
+
+# Vela Lite RPK single-entry uncompressed size gate (Xiaomi Smart Band 11 NFC q66 installer < 256 KB ceiling).
+$liteMaxEntryBytes = 250KB
+$liteMaxEntryKb = [math]::Round($liteMaxEntryBytes / 1KB, 1)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$liteRpkTargets = @((Join-Path $artifacts 'wrist-car-control-lite.rpk'))
+$iconsRoot = Join-Path $artifacts 'icons'
+if (Test-Path -LiteralPath $iconsRoot) {
+    $liteRpkTargets += @(Get-ChildItem -LiteralPath $iconsRoot -Filter 'wrist-car-control-lite.rpk' -Recurse -File | ForEach-Object { $_.FullName })
+}
+foreach ($liteRpkFile in $liteRpkTargets) {
+    if (-not (Test-Path -LiteralPath $liteRpkFile)) { continue }
+    $relLabel = $liteRpkFile.Substring($artifacts.Length).TrimStart('\', '/')
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($liteRpkFile)
+    try {
+        $largestName = ''
+        $largestBytes = 0L
+        foreach ($entry in $zip.Entries) {
+            if ($entry.Length -gt $largestBytes) {
+                $largestBytes = $entry.Length
+                $largestName = $entry.FullName
+            }
+            if ($entry.Length -gt $liteMaxEntryBytes) {
+                $entryKb = [math]::Round($entry.Length / 1KB, 1)
+                $msg = "Lite RPK single-entry size budget exceeded: $relLabel -> $($entry.FullName) is ${entryKb} KB uncompressed (limit ${liteMaxEntryKb} KB)"
+                Write-Warning $msg
+                $overBudget += $msg
+            }
+        }
+        if ($largestBytes -le $liteMaxEntryBytes) {
+            $largestKb = [math]::Round($largestBytes / 1KB, 1)
+            Write-Host ("Size budget OK: {0} max entry ({1}) = {2} KB uncompressed (limit {3} KB)" -f $relLabel, $largestName, $largestKb, $liteMaxEntryKb)
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
+
 if ($FailOnSizeBudget -and $overBudget.Count -gt 0) {
     throw ("Build artifact size budget exceeded:`n" + ($overBudget -join "`n"))
 }

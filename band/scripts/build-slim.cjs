@@ -14,6 +14,9 @@ fs.rmSync(stageRoot, { recursive: true, force: true })
 fs.mkdirSync(stageSrc, { recursive: true })
 
 fs.copyFileSync(path.join(bandDir, 'package.json'), path.join(stageDir, 'package.json'))
+if (fs.existsSync(path.join(bandDir, 'quickapp.config.js'))) {
+  fs.copyFileSync(path.join(bandDir, 'quickapp.config.js'), path.join(stageDir, 'quickapp.config.js'))
+}
 if (fs.existsSync(path.join(bandDir, 'sign'))) {
   fs.cpSync(path.join(bandDir, 'sign'), path.join(stageDir, 'sign'), { recursive: true })
 }

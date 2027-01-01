@@ -9,6 +9,64 @@ const srcDir = path.join(bandDir, 'src')
 const stageSrc = path.join(stageDir, 'src')
 const stageRoundCommon = path.join(stageDir, 'common-round')
 
+// Hard budgets for Lite RPK:
+// - Total compressed RPK must stay <= 512 KiB (524,288 B) for low-memory Vela bands.
+// - Every individual ZIP entry's uncompressed size must stay <= 250 KiB (256,000 B),
+//   leaving a 6 KiB safety margin below the ~256 KB (262,144 B) single-file unpack ceiling
+//   on Xiaomi Smart Band 11 NFC (miwear.watch.q66) new firmware installer.
+const LITE_MAX_RPK_BYTES = 512 * 1024
+const LITE_MAX_ENTRY_UNCOMPRESSED_BYTES = 250 * 1024
+
+function verifyLiteRpkSizeBudgets(rpkPath) {
+  const zipBuf = fs.readFileSync(rpkPath)
+  if (zipBuf.length > LITE_MAX_RPK_BYTES) {
+    throw new Error(
+      `Lite RPK size budget exceeded: ${path.basename(rpkPath)} is ${zipBuf.length} B `
+      + `(limit ${LITE_MAX_RPK_BYTES} B / 512 KiB)`
+    )
+  }
+  let eocd = -1
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) {
+    throw new Error(`Invalid Lite RPK ZIP archive (missing EOCD): ${rpkPath}`)
+  }
+  const cdCount = zipBuf.readUInt16LE(eocd + 10)
+  let cdOffset = zipBuf.readUInt32LE(eocd + 16)
+  let largestName = ''
+  let largestBytes = 0
+  const oversized = []
+  for (let n = 0; n < cdCount; n++) {
+    if (zipBuf.readUInt32LE(cdOffset) !== 0x02014b50) {
+      throw new Error(`Invalid ZIP central directory signature at offset ${cdOffset} in ${rpkPath}`)
+    }
+    const uncompBytes = zipBuf.readUInt32LE(cdOffset + 24)
+    const nameLen = zipBuf.readUInt16LE(cdOffset + 28)
+    const extraLen = zipBuf.readUInt16LE(cdOffset + 30)
+    const commentLen = zipBuf.readUInt16LE(cdOffset + 32)
+    const name = zipBuf.slice(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8')
+    if (uncompBytes > largestBytes) {
+      largestBytes = uncompBytes
+      largestName = name
+    }
+    if (uncompBytes > LITE_MAX_ENTRY_UNCOMPRESSED_BYTES) {
+      oversized.push(`${name} (${uncompBytes} B / ${(uncompBytes / 1024).toFixed(1)} KiB)`)
+    }
+    cdOffset += 46 + nameLen + extraLen + commentLen
+  }
+  if (oversized.length > 0) {
+    throw new Error(
+      `Lite RPK single-entry uncompressed size budget (${LITE_MAX_ENTRY_UNCOMPRESSED_BYTES} B / 250 KiB, `
+      + `q66 256 KB installer ceiling) exceeded in ${path.basename(rpkPath)}: ${oversized.join(', ')}`
+    )
+  }
+  return { totalBytes: zipBuf.length, largestName, largestBytes }
+}
+
 function fullOnlyClass(cls) {
   return cls.endsWith('-day') || cls.includes('-day-')
     || cls.startsWith('theme-') || cls.startsWith('settings-')
@@ -259,4 +317,9 @@ for (const route of ['pages/garage', 'pages/round']) {
 }
 
 fs.rmSync(stageRoot, { recursive: true, force: true })
-console.log('Lite RPK built:', outRpk, fs.statSync(outRpk).size)
+const audit = verifyLiteRpkSizeBudgets(outRpk)
+console.log(
+  `Lite RPK built: ${outRpk} (${audit.totalBytes} B; max entry ${audit.largestName} = `
+  + `${audit.largestBytes} B / ${(audit.largestBytes / 1024).toFixed(1)} KiB, `
+  + `limit ${LITE_MAX_ENTRY_UNCOMPRESSED_BYTES} B / 250 KiB)`
+)

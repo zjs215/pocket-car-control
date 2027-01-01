@@ -1836,8 +1836,8 @@ test('Issue #674: Band 8 Pro (336x480 Vela 1000) cold boot mounts zero hidden lv
   //    contains zero leaked JS/CSS files under common/, and keeps compiled page bundles lean
   const garageBytes = statSync(path.join(__dirname, '../build-lite/pages/garage/index.js')).size
   const roundBytes = statSync(path.join(__dirname, '../build-lite/pages/round/index.js')).size
-  assert.ok(garageBytes < 280 * 1024, `Lite pages/garage/index.js (${garageBytes} B) must stay < 280 KB`)
-  assert.ok(roundBytes < 245 * 1024, `Lite pages/round/index.js (${roundBytes} B) must stay < 245 KB`)
+  assert.ok(garageBytes <= 250 * 1024, `Lite pages/garage/index.js (${garageBytes} B) must stay <= 250 KiB (256,000 B) for Band 11 NFC q66 installer`)
+  assert.ok(roundBytes <= 225 * 1024, `Lite pages/round/index.js (${roundBytes} B) must stay <= 225 KiB (230,400 B)`)
   assert.equal(compiledGarage.includes('Invalid theme chunk'), false, 'Lite bundle must strip online theme downloader')
   assert.equal(compiledRound.includes('Invalid theme chunk'), false, 'Lite round bundle must strip online theme downloader')
 
@@ -1931,4 +1931,199 @@ test('FB-261231-PWQ6: Vela Lite & Lite Round compact long charging ETA across ca
   const rectMotion = rectNodes.find(n => n.classes && n.classes.includes('watch-motion-wrap'))
   assert.ok(rectMotion)
   assert.equal(rectMotion.text, '车门未锁 · 充1小时25分')
+})
+
+test('FB-270101-HP7M / 75US: Band 11 NFC (q66) Lite RPK enforces <= 250 KiB (256,000 B) single-entry uncompressed ceiling via identifier mangling without breaking protocol fields or debug logs', () => {
+  const zlib = require('node:zlib')
+  const quickappConfig = require('../quickapp.config.js')
+  assert.equal(typeof quickappConfig.postHook, 'function')
+
+  function FakeMinimizer(opts) { this.opts = opts }
+  const fakeWebpackCfg = { optimization: { minimizer: [new FakeMinimizer({})] } }
+  quickappConfig.postHook(fakeWebpackCfg)
+  const minOpts = fakeWebpackCfg.optimization.minimizer[0].opts.minimizerOptions
+  assert.equal(minOpts.mangle, true, 'quickapp.config.js must enable SWC lexical identifier mangling')
+  assert.equal(Boolean(minOpts.compress && minOpts.compress.drop_console), false, 'console error/warn diagnostics must remain enabled')
+
+  // 1) Audit every entry in packaged Lite RPK central directory against the 250 KiB (256,000 B) single-file gate
+  const LITE_ENTRY_LIMIT = 250 * 1024 // 256,000 B (< 256 KiB = 262,144 B q66 unpack ceiling)
+  const { package: appPackage } = require('../src/manifest.json')
+  const { versionName } = require('../lite-version.json')
+  const liteRpkPath = path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)
+  const zipBuf = readFileSync(liteRpkPath)
+  assert.ok(zipBuf.length <= 512 * 1024, `Lite RPK (${zipBuf.length} B) must stay <= 512 KiB`)
+
+  let eocd = -1
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  }
+  assert.ok(eocd >= 0)
+  const cdCount = zipBuf.readUInt16LE(eocd + 10)
+  let cdOffset = zipBuf.readUInt32LE(eocd + 16)
+  const extracted = new Map()
+  for (let n = 0; n < cdCount; n++) {
+    assert.equal(zipBuf.readUInt32LE(cdOffset), 0x02014b50)
+    const method = zipBuf.readUInt16LE(cdOffset + 10)
+    const compSize = zipBuf.readUInt32LE(cdOffset + 20)
+    const uncompSize = zipBuf.readUInt32LE(cdOffset + 24)
+    const nameLen = zipBuf.readUInt16LE(cdOffset + 28)
+    const extraLen = zipBuf.readUInt16LE(cdOffset + 30)
+    const commentLen = zipBuf.readUInt16LE(cdOffset + 32)
+    const localOff = zipBuf.readUInt32LE(cdOffset + 42)
+    const name = zipBuf.slice(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8')
+    assert.ok(
+      uncompSize <= LITE_ENTRY_LIMIT,
+      `Lite RPK entry ${name} uncompressed size (${uncompSize} B) exceeds 250 KiB (${LITE_ENTRY_LIMIT} B) q66 ceiling`
+    )
+    if (name === 'app.js' || name === 'pages/garage/index.js' || name === 'pages/round/index.js') {
+      const lNameLen = zipBuf.readUInt16LE(localOff + 26)
+      const lExtraLen = zipBuf.readUInt16LE(localOff + 28)
+      const dataStart = localOff + 30 + lNameLen + lExtraLen
+      const rawSlice = zipBuf.slice(dataStart, dataStart + compSize)
+      const buf = method === 8 ? zlib.inflateRawSync(rawSlice) : rawSlice
+      assert.equal(buf.length, uncompSize)
+      extracted.set(name, buf.toString('utf8'))
+    }
+    cdOffset += 46 + nameLen + extraLen + commentLen
+  }
+  assert.equal(Buffer.byteLength(extracted.get('pages/garage/index.js'), 'utf8'), statSync(path.join(__dirname, '../build-lite/pages/garage/index.js')).size)
+  assert.equal(Buffer.byteLength(extracted.get('pages/round/index.js'), 'utf8'), statSync(path.join(__dirname, '../build-lite/pages/round/index.js')).size)
+
+  // 2) Verify Band 11 NFC (q66, 212x520 pill-shaped capsule) protocol fields, prepare/confirm/cancel, and multi-car switch under mangling
+  const q66 = startLite({ deviceInfo: { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' } })
+  assert.equal(q66.sent.length, 1)
+  assert.deepEqual(
+    Object.keys(q66.sent[0].data).sort(),
+    ['bandApp', 'id', 'lite', 'minPhoneApp', 'screen', 'type', 'v']
+  )
+  assert.equal(q66.sent[0].data.type, 'hello')
+  assert.equal(q66.sent[0].data.lite, true)
+  assert.equal(q66.sent[0].data.screen, 'capsule')
+
+  q66.hello({
+    features: ['confirm', 'cancel', 'cancel_ack', 'refresh', 'band_display', 'switch_vehicle'],
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'galaxy_1',
+    bandDisplay: { twoPage: true, revision: 1 },
+    dial: { rev: 1, capStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 82 }
+  })
+  q66.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'galaxy_1',
+    vehicleName: '银河E5',
+    vehicles: [
+      { id: 'galaxy_1', name: '银河E5', type: 'car', metric: '430 km' },
+      { id: 'galaxy_2', name: '星舰7', type: 'car', metric: '920 km' }
+    ],
+    mapped: ['lock', 'find', 'climate', 'trunk'],
+    available: ['lock', 'find', 'climate', 'trunk'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    dial: { rev: 1, capStyle: 'perimeter_ring', ringCh: 'ev', ringPct: 82 },
+    vehicle: { totalKm: 430, electricPercent: 82, motion: '已驻车', updatedAt: 1767200000000 }
+  })
+  assert.equal(q66.page.useTwoPageShell, true)
+  assert.equal(q66.page.canSwitchVehicles, true)
+
+  // Trigger lock -> prepare -> confirm -> cancel (verifying wire fields survive mangling)
+  const tokQ66 = '11111111-2222-4333-8444-666666666666'
+  q66.page.select('lock')
+  const prepReq = q66.sent.at(-1).data
+  assert.equal(prepReq.type, 'prepare')
+  assert.equal(prepReq.action, 'lock')
+  assert.equal(prepReq.brand, 'GALAXY')
+  assert.equal(prepReq.controlDirection, 'lock')
+  assert.equal(prepReq.vehicleId, 'galaxy_1')
+  q66.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'galaxy_1',
+    vehicleName: '银河E5',
+    vehicles: [
+      { id: 'galaxy_1', name: '银河E5', type: 'car', metric: '430 km' },
+      { id: 'galaxy_2', name: '星舰7', type: 'car', metric: '920 km' }
+    ],
+    status: 'confirm',
+    confirmationRequired: true,
+    action: 'lock',
+    token: tokQ66,
+    message: '闭锁',
+    mapped: ['lock', 'find', 'climate', 'trunk'],
+    available: ['lock', 'find', 'climate', 'trunk'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 430, electricPercent: 82, motion: '已驻车', updatedAt: 1767200000000 }
+  })
+  assert.ok(q66.page.confirmTitle.includes('闭锁'))
+  q66.page.cancel()
+  const cancelReq = q66.sent.at(-1).data
+  assert.equal(cancelReq.type, 'cancel')
+  assert.equal(cancelReq.token, tokQ66)
+
+  // Switch vehicle in 2-car garage
+  q66.page.onVehicleTitleLongPress({})
+  const switchReq = q66.sent.at(-1).data
+  assert.equal(switchReq.type, 'switch_vehicle')
+  assert.equal(switchReq.vehicleId, 'galaxy_2')
+
+  // 3) Verify app.js onError console logging and pre-ES2020 undefined globalThis fallback remain intact under mangling
+  const loggedErrors = []
+  const appCtx = vm.createContext({
+    $app_require$: () => ({}),
+    console: { error: (...args) => loggedErrors.push(args) }
+  })
+  const appGlobal = vm.runInContext('delete Object.fromEntries; this.window = this; this', appCtx)
+  const appFn = vm.runInContext('(' + extracted.get('app.js').trim().replace(/^export default /, '') + ')', appCtx)
+  const appExports = {}
+  // Pass undefined for positional globalThis (2nd parameter) to simulate pre-ES2020 Vela JS engines
+  appFn(appGlobal, undefined, appGlobal, appExports, null)
+  assert.equal(typeof appGlobal.$translateStyle$, 'function')
+  assert.equal(appGlobal.$translateStyle$('width: 192px').width, '192px')
+  assert.equal(typeof appExports.default.onError, 'function')
+  appExports.default.onError(new Error('q66 install smoke'))
+  assert.equal(loggedErrors.length, 1)
+  assert.equal(loggedErrors[0][0], '腕上车控运行异常')
+  assert.equal(loggedErrors[0][1], 'q66 install smoke')
+
+  // 4) Verify Full bundle console.warn and diagnosticLines survive mangling
+  const fullBuildPath = path.join(__dirname, '../build/pages/garage/index.js')
+  if (existsSync(fullBuildPath)) {
+    const fullBundle = readFileSync(fullBuildPath, 'utf8').trim().replace(/^export default /, '')
+    const warnLogs = []
+    const fullRuntime = {
+      aiot: {
+        __ce__: (tag, { __opts__: opts }, children) => ({ tag, opts, children }),
+        __ci__: () => [],
+        __cf__: () => []
+      },
+      $translateStyle$: v => v,
+      console: { warn: (...args) => warnLogs.push(args) },
+      $app_require$(name) {
+        if (name === '@app-module/system.interconnect') {
+          return { instance() { throw new Error('mock interconnect init failure') } }
+        }
+        return { get: ({ fail }) => fail && fail(), set: ({ complete }) => complete && complete(), getInfo: ({ success }) => success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' }) }
+      },
+      setTimeout: () => 1,
+      clearTimeout: () => {}
+    }
+    const fullCtx = vm.createContext(fullRuntime)
+    Object.defineProperty(fullCtx, 'console', { value: { warn: (...args) => warnLogs.push(args) }, configurable: true })
+    const fullExports = {}
+    vm.runInContext('(' + fullBundle + ')', fullCtx)(fullCtx, fullCtx, fullCtx, fullExports, null)
+    const fullComp = {}
+    fullExports.entry(fullComp)
+    const fullPage = Object.assign(fullComp.default, fullComp.default.data)
+    for (const [k, fn] of Object.entries(fullComp.default.computed || {})) {
+      Object.defineProperty(fullPage, k, { get: fn, enumerable: true, configurable: true })
+    }
+    fullPage.onInit()
+    fullPage.onShow()
+    fullPage.connect(true)
+    assert.equal(warnLogs.length, 1)
+    assert.equal(warnLogs[0][0], '腕上车控通信初始化失败')
+    assert.equal(warnLogs[0][1], 'mock interconnect init failure')
+    fullPage.openSettings()
+    assert.ok(Array.isArray(fullPage.diagnosticLines) && fullPage.diagnosticLines.some(line => line.includes('init_failed')))
+  }
 })
