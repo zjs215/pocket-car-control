@@ -46,6 +46,7 @@ import rikka.shizuku.Shizuku;
 final class ShizukuVolumeKeyController {
     static final String PREFS_NAME = "garage";
     static final String KEY_ENABLED = "shizuku.screenOffVolumeControl.enabled";
+    static final String KEY_DOUBLE_ACTION = "shizuku.screenOffVolumeControl.doubleAction";
     static final String KEY_TRIPLE_ACTION = "shizuku.screenOffVolumeControl.tripleAction";
     static final String SETTINGS_ROW_TITLE = "揣兜熄屏音量键盲操";
 
@@ -62,21 +63,73 @@ final class ShizukuVolumeKeyController {
         TRIPLE_PRESS
     }
 
+    /**
+     * Unified action choices shared symmetrically by both 2-press and 3-press volume-down blind gestures.
+     */
+    enum BlindAction {
+        UNLOCK("unlock", "解锁车辆", "解锁"),
+        LOCK("lock", "闭锁车辆", "锁车"),
+        TRUNK("trunk", "开启后备箱", "开后备箱"),
+        NONE("none", "已停用", "已停用");
+
+        static final BlindAction[] DOUBLE_PICKER_OPTIONS = new BlindAction[]{UNLOCK, LOCK, TRUNK, NONE};
+        static final BlindAction[] TRIPLE_PICKER_OPTIONS = new BlindAction[]{LOCK, UNLOCK, TRUNK, NONE};
+
+        final String id;
+        final String label;
+        final String shortVerb;
+
+        BlindAction(String id, String label, String shortVerb) {
+            this.id = id;
+            this.label = label;
+            this.shortVerb = shortVerb;
+        }
+
+        String chipLabel() {
+            return label + " ▾";
+        }
+
+        String pickerOptionLabel(BlindAction defaultAction, String disableLabel) {
+            if (this == NONE) {
+                return (disableLabel == null || disableLabel.isEmpty()) ? label : disableLabel;
+            }
+            return this == defaultAction ? (label + "（默认）") : label;
+        }
+
+        static BlindAction fromId(String raw, BlindAction fallback) {
+            BlindAction safeFallback = fallback == null ? UNLOCK : fallback;
+            if (raw == null) return safeFallback;
+            String trimmed = raw.trim();
+            for (BlindAction item : values()) {
+                if (item.id.equalsIgnoreCase(trimmed)) {
+                    return item;
+                }
+            }
+            return safeFallback;
+        }
+    }
+
     enum TripleAction {
-        LOCK("lock", "闭锁车辆（默认）", "闭锁车辆", "三击锁车"),
-        TRUNK("trunk", "开启后备箱", "开启后备箱", "三击开后备箱"),
-        NONE("none", "停用三击（仅双击解锁）", "停用三击", "仅双击解锁");
+        LOCK("lock", "闭锁车辆（默认）", "闭锁车辆", "三击锁车", BlindAction.LOCK),
+        TRUNK("trunk", "开启后备箱", "开启后备箱", "三击开后备箱", BlindAction.TRUNK),
+        NONE("none", "停用三击（仅双击解锁）", "停用三击", "仅双击解锁", BlindAction.NONE);
 
         final String id;
         final String label;
         final String shortPillLabel;
         final String summaryBadge;
+        final BlindAction blindAction;
 
-        TripleAction(String id, String label, String shortPillLabel, String summaryBadge) {
+        TripleAction(String id, String label, String shortPillLabel, String summaryBadge, BlindAction blindAction) {
             this.id = id;
             this.label = label;
             this.shortPillLabel = shortPillLabel;
             this.summaryBadge = summaryBadge;
+            this.blindAction = blindAction;
+        }
+
+        BlindAction toBlindAction() {
+            return blindAction;
         }
 
         static TripleAction fromId(String raw) {
@@ -277,6 +330,20 @@ final class ShizukuVolumeKeyController {
                                             boolean shizukuReady,
                                             boolean monitoringActive,
                                             TripleAction tripleAction) {
+        TripleAction safeTriple = tripleAction == null ? TripleAction.LOCK : tripleAction;
+        return formatSettingsRowSubtitle(
+                featureEnabled,
+                shizukuReady,
+                monitoringActive,
+                BlindAction.UNLOCK,
+                safeTriple.toBlindAction());
+    }
+
+    static String formatSettingsRowSubtitle(boolean featureEnabled,
+                                            boolean shizukuReady,
+                                            boolean monitoringActive,
+                                            BlindAction doubleAction,
+                                            BlindAction tripleAction) {
         if (!featureEnabled) {
             return shizukuReady
                     ? "未开启 · 近场熄屏双击解锁、三击锁车或开后备箱"
@@ -285,14 +352,31 @@ final class ShizukuVolumeKeyController {
         if (!shizukuReady) {
             return "待授权 Shizuku · 启动并授权后近场自动生效";
         }
-        TripleAction safe = tripleAction == null ? TripleAction.LOCK : tripleAction;
-        String gestureSummary = safe == TripleAction.NONE
-                ? "仅双击解锁（三击已停用）"
-                : ("双击解锁 / " + safe.summaryBadge);
+        BlindAction safeDouble = doubleAction == null ? BlindAction.UNLOCK : doubleAction;
+        BlindAction safeTriple = tripleAction == null ? BlindAction.LOCK : tripleAction;
+        if (safeDouble == BlindAction.NONE && safeTriple == BlindAction.NONE) {
+            return "已开启 · 双击与三击均已停用";
+        }
+        String gestureSummary = formatGesturePairSummary(safeDouble, safeTriple);
         if (!monitoringActive) {
             return "已开启（待开无感钥匙监测） · " + gestureSummary;
         }
         return "已就绪 · 熄屏近场 " + gestureSummary;
+    }
+
+    static String formatGesturePairSummary(BlindAction doubleAction, BlindAction tripleAction) {
+        BlindAction d = doubleAction == null ? BlindAction.UNLOCK : doubleAction;
+        BlindAction t = tripleAction == null ? BlindAction.LOCK : tripleAction;
+        if (d == BlindAction.NONE && t == BlindAction.NONE) {
+            return "双击与三击均已停用";
+        }
+        if (t == BlindAction.NONE) {
+            return "仅双击" + d.shortVerb + "（三击已停用）";
+        }
+        if (d == BlindAction.NONE) {
+            return "仅三击" + t.shortVerb + "（双击已停用）";
+        }
+        return "双击" + d.shortVerb + " / 三击" + t.shortVerb;
     }
 
     static boolean isShizukuBinderAlive() {
@@ -334,6 +418,36 @@ final class ShizukuVolumeKeyController {
         }
     }
 
+    static BlindAction getDoubleBlindAction(Context context) {
+        if (context == null) return BlindAction.UNLOCK;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return BlindAction.fromId(prefs.getString(KEY_DOUBLE_ACTION, BlindAction.UNLOCK.id), BlindAction.UNLOCK);
+    }
+
+    static void setDoubleBlindAction(Context context, BlindAction action) {
+        if (context == null) return;
+        BlindAction safe = action == null ? BlindAction.UNLOCK : action;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_DOUBLE_ACTION, safe.id)
+                .apply();
+    }
+
+    static BlindAction getTripleBlindAction(Context context) {
+        if (context == null) return BlindAction.LOCK;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return BlindAction.fromId(prefs.getString(KEY_TRIPLE_ACTION, BlindAction.LOCK.id), BlindAction.LOCK);
+    }
+
+    static void setTripleBlindAction(Context context, BlindAction action) {
+        if (context == null) return;
+        BlindAction safe = action == null ? BlindAction.LOCK : action;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TRIPLE_ACTION, safe.id)
+                .apply();
+    }
+
     static TripleAction getTripleAction(Context context) {
         if (context == null) return TripleAction.LOCK;
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -343,10 +457,7 @@ final class ShizukuVolumeKeyController {
     static void setTripleAction(Context context, TripleAction action) {
         if (context == null) return;
         TripleAction safe = action == null ? TripleAction.LOCK : action;
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_TRIPLE_ACTION, safe.id)
-                .apply();
+        setTripleBlindAction(context, safe.toBlindAction());
     }
 
     static String appendPreferencesSummaryIfEnabled(String baseSummary, boolean volumeControlEnabled) {
@@ -590,8 +701,10 @@ final class ShizukuVolumeKeyController {
         ProximityMonitorRuntime runtime = activeRuntime;
         if (app == null || runtime == null) return;
 
-        TripleAction tripleCfg = getTripleAction(app);
-        if (gesture == Gesture.TRIPLE_PRESS && tripleCfg == TripleAction.NONE) {
+        BlindAction targetAction = gesture == Gesture.DOUBLE_PRESS
+                ? getDoubleBlindAction(app)
+                : (gesture == Gesture.TRIPLE_PRESS ? getTripleBlindAction(app) : BlindAction.NONE);
+        if (targetAction == null || targetAction == BlindAction.NONE) {
             return;
         }
 
@@ -622,25 +735,25 @@ final class ShizukuVolumeKeyController {
         }
 
         lastTriggeredElapsedMs = now;
-        if (gesture == Gesture.DOUBLE_PRESS) {
+        boolean triplePulse = (gesture == Gesture.TRIPLE_PRESS);
+        String gesturePrefix = triplePulse ? "三击音量下键" : "双击音量下键";
+        if (targetAction == BlindAction.UNLOCK) {
             ActionRouter.DispatchResult res = dispatchProximityDirection(app, ControlDirection.UNLOCK);
             if (isDispatchedOrSatisfied(res)) {
-                playBlindHapticReceipt(app, false);
-                app.appendEvent("熄屏音量键盲操", "双击音量下键已触发近场解锁（" + res.note() + "）", false);
+                playBlindHapticReceipt(app, triplePulse);
+                app.appendEvent("熄屏音量键盲操", gesturePrefix + "已触发近场解锁（" + res.note() + "）", false);
             }
-        } else if (gesture == Gesture.TRIPLE_PRESS) {
-            if (tripleCfg == TripleAction.LOCK) {
-                ActionRouter.DispatchResult res = dispatchProximityDirection(app, ControlDirection.LOCK);
-                if (isDispatchedOrSatisfied(res)) {
-                    playBlindHapticReceipt(app, true);
-                    app.appendEvent("熄屏音量键盲操", "三击音量下键已触发近场闭锁（" + res.note() + "）", false);
-                }
-            } else if (tripleCfg == TripleAction.TRUNK) {
-                ActionRouter.DispatchResult res = dispatchTrunkIfMapped(app);
-                if (isDispatchedOrSatisfied(res)) {
-                    playBlindHapticReceipt(app, true);
-                    app.appendEvent("熄屏音量键盲操", "三击音量下键已触发后备箱控制（" + res.note() + "）", false);
-                }
+        } else if (targetAction == BlindAction.LOCK) {
+            ActionRouter.DispatchResult res = dispatchProximityDirection(app, ControlDirection.LOCK);
+            if (isDispatchedOrSatisfied(res)) {
+                playBlindHapticReceipt(app, triplePulse);
+                app.appendEvent("熄屏音量键盲操", gesturePrefix + "已触发近场闭锁（" + res.note() + "）", false);
+            }
+        } else if (targetAction == BlindAction.TRUNK) {
+            ActionRouter.DispatchResult res = dispatchTrunkIfMapped(app);
+            if (isDispatchedOrSatisfied(res)) {
+                playBlindHapticReceipt(app, triplePulse);
+                app.appendEvent("熄屏音量键盲操", gesturePrefix + "已触发后备箱控制（" + res.note() + "）", false);
             }
         }
     }

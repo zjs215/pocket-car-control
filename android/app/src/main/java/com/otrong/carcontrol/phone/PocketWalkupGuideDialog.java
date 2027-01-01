@@ -6,10 +6,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,7 +14,6 @@ import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -27,8 +22,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
-import com.otrong.carcontrol.handheld.HandheldMotion;
-import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -111,35 +104,20 @@ final class PocketWalkupGuideDialog {
         final LinearLayout root = ui.column();
         root.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(12));
 
-        // Top 2-way segmented pill switcher: [熄屏揣兜实测] | [亮屏广播演练]
-        LinearLayout tabBar = ui.row();
-        final Button pocketTabBtn = makeTabPill(PocketWalkupCoach.GUIDE_TAB_POCKET);
-        final Button rehearsalTabBtn = makeTabPill(PocketWalkupCoach.GUIDE_TAB_REHEARSAL);
-        LinearLayout.LayoutParams tabLp0 = new LinearLayout.LayoutParams(0, -2, 1f);
-        LinearLayout.LayoutParams tabLp1 = new LinearLayout.LayoutParams(0, -2, 1f);
-        tabLp1.setMarginStart(ui.dp(6));
-        tabBar.addView(pocketTabBtn, tabLp0);
-        tabBar.addView(rehearsalTabBtn, tabLp1);
-        ui.add(root, tabBar, 0);
-
         // Tab 0 container: 熄屏揣兜实测
         final LinearLayout pocketBox = ui.column();
         buildPocketTab(pocketBox);
-        ui.add(root, pocketBox, 10);
 
         // Tab 1 container: 亮屏广播演练
         final LinearLayout rehearsalBox = ui.column();
         buildRehearsalTab(rehearsalBox);
         rehearsalBox.setVisibility(View.GONE);
-        ui.add(root, rehearsalBox, 10);
 
         final int[] selectedTab = new int[]{0};
         final Runnable syncTabs = new Runnable() {
             @Override
             public void run() {
                 boolean pocketSelected = selectedTab[0] == 0;
-                styleTabPill(pocketTabBtn, pocketSelected);
-                styleTabPill(rehearsalTabBtn, !pocketSelected);
                 pocketBox.setVisibility(pocketSelected ? View.VISIBLE : View.GONE);
                 rehearsalBox.setVisibility(pocketSelected ? View.GONE : View.VISIBLE);
                 if (pocketSelected && refreshPocketView != null) {
@@ -149,20 +127,18 @@ final class PocketWalkupGuideDialog {
                 }
             }
         };
-        pocketTabBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                selectedTab[0] = 0;
-                syncTabs.run();
-            }
-        });
-        rehearsalTabBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                selectedTab[0] = 1;
-                syncTabs.run();
-            }
-        });
+
+        // Top 2-way MIUIX concentric segmented switcher: [熄屏揣兜实测 | 亮屏广播演练]
+        PhoneUiKit.SegmentedTabBar tabBar = ui.segmentedTabBar(
+                new String[]{PocketWalkupCoach.GUIDE_TAB_POCKET, PocketWalkupCoach.GUIDE_TAB_REHEARSAL},
+                0,
+                idx -> {
+                    selectedTab[0] = idx;
+                    syncTabs.run();
+                });
+        ui.add(root, tabBar.root, 0);
+        ui.add(root, pocketBox, 10);
+        ui.add(root, rehearsalBox, 10);
         syncTabs.run();
 
         ScrollView scroll = new ScrollView(dialogs.context());
@@ -574,37 +550,4 @@ final class PocketWalkupGuideDialog {
         }
     }
 
-    private Button makeTabPill(String label) {
-        Button b = new Button(dialogs.context());
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(13f);
-        b.setSingleLine(true);
-        b.setGravity(Gravity.CENTER);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(ui.dp(36));
-        b.setMinimumHeight(ui.dp(36));
-        b.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
-        b.setStateListAnimator(null);
-        b.setElevation(0f);
-        HandheldMotion.attachSpringPress(b);
-        return b;
-    }
-
-    private void styleTabPill(Button btn, boolean selected) {
-        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
-        float density = activity.getResources().getDisplayMetrics().density;
-        float radiusPx = 12f * density;
-        int accent = dialogs.palette().accent();
-        int fill = selected ? accent : (day ? 0x0D0F172A : 0x16FFFFFF);
-        int stroke = selected ? 0 : (day ? 0x140F172A : 0x24FFFFFF);
-        int textColor = selected ? Color.WHITE : dialogs.palette().ink();
-        int ripple = day ? 0x1F0F172A : 0x2EFFFFFF;
-        btn.setTextColor(textColor);
-        btn.setTypeface(Typeface.create("sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
-        SquircleDrawable bg = new SquircleDrawable(fill, stroke, stroke == 0 ? 0f : Math.max(1f, density), radiusPx);
-        SquircleDrawable mask = new SquircleDrawable(Color.WHITE, 0, 0f, radiusPx);
-        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), bg, mask));
-    }
 }

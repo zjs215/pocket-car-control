@@ -178,7 +178,18 @@ public class ProximityGuideUnifiedStatsAndCompactBlindUxTest {
         assertTrue(keyPanelSrc.contains("showWalkupGuide("));
         assertTrue(keyPanelSrc.contains("showRuntimeAndPowerStats("));
 
-        // 3. Guide dialog uses HealthStatusBanner + 2x2 scopeTagGroup + ⓘ infoBadge (zero paragraph walls)
+        // 3. Guide dialog & Runtime/Power stats dialog both share PhoneUiKit.segmentedTabBar
+        //    (15dp outer trough + 12dp concentric inner floating capsule, zero swapped SquircleDrawable args)
+        String uiKitSrc = readUtf8Java8(new File(mainDir, "PhoneUiKit.java"));
+        assertTrue(uiKitSrc.contains("SegmentedTabBar segmentedTabBar("));
+        assertTrue(uiKitSrc.contains("new SquircleDrawable(trackFill, 0, dp(15), 0f)"));
+        assertTrue(uiKitSrc.contains("new SquircleDrawable(fill, stroke, radiusPx, strokePx)"));
+        assertTrue(guideDialogSrc.contains("ui.segmentedTabBar("));
+        assertTrue(keyPanelSrc.contains("ui.segmentedTabBar("));
+        assertFalse(guideDialogSrc.contains("0f, radiusPx"));
+        assertFalse(keyPanelSrc.contains("0f, radiusPx"));
+
+        // 4. Guide dialog uses HealthStatusBanner + 2x2 scopeTagGroup + ⓘ infoBadge (zero paragraph walls)
         assertTrue(guideDialogSrc.contains("ui.healthStatusBanner("));
         assertTrue(guideDialogSrc.contains("ui.scopeTagGroup(PocketWalkupCoach.POCKET_STEP_TAGS)"));
         assertTrue(guideDialogSrc.contains("ui.infoBadge("));
