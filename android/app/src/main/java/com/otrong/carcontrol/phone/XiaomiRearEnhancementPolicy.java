@@ -32,8 +32,10 @@ final class XiaomiRearEnhancementPolicy {
     static final String KEY_SHOW_BUTTON_LABELS = "rear.card.showButtonLabels";
     static final String KEY_AUTO_HEAL_DISMISSED = "rear.card.autoHealDismissed";
     static final String KEY_QUIET_SHADE_NOTICE = "rear.card.quietShadeNotice";
+    static final String KEY_AUTO_COLLAPSE_AFTER_VERIFIED = "rear.card.autoCollapseAfterVerified";
 
     static final long SENDING_FEEDBACK_HOLD_MS = 9_500L;
+    static final long AUTO_COLLAPSE_AFTER_VERIFIED_DELAY_MS = 2_500L;
     static final long VERIFIED_FEEDBACK_HOLD_MS = 5_500L;
     static final long FAILURE_FEEDBACK_HOLD_MS = 6_500L;
 
@@ -204,7 +206,25 @@ final class XiaomiRearEnhancementPolicy {
             WakePresentation wakePresentation,
             boolean showButtonLabels,
             boolean autoHealDismissed,
-            boolean quietShadeNotice) {
+            boolean quietShadeNotice,
+            boolean autoCollapseAfterVerified) {
+
+        EnhancementOptions(
+                CarrierMode carrierMode,
+                ConfirmMode confirmMode,
+                WakePresentation wakePresentation,
+                boolean showButtonLabels,
+                boolean autoHealDismissed,
+                boolean quietShadeNotice) {
+            this(
+                    carrierMode,
+                    confirmMode,
+                    wakePresentation,
+                    showButtonLabels,
+                    autoHealDismissed,
+                    quietShadeNotice,
+                    false);
+        }
 
         EnhancementOptions(
                 CarrierMode carrierMode,
@@ -218,7 +238,8 @@ final class XiaomiRearEnhancementPolicy {
                     WakePresentation.EXPANDED,
                     showButtonLabels,
                     autoHealDismissed,
-                    quietShadeNotice);
+                    quietShadeNotice,
+                    false);
         }
 
         static final EnhancementOptions DEFAULT = new EnhancementOptions(
@@ -227,6 +248,7 @@ final class XiaomiRearEnhancementPolicy {
                 WakePresentation.EXPANDED,
                 false,
                 true,
+                false,
                 false);
 
         boolean isAtDefault() {
@@ -235,7 +257,8 @@ final class XiaomiRearEnhancementPolicy {
                     && wakePresentation == WakePresentation.EXPANDED
                     && !showButtonLabels
                     && autoHealDismissed
-                    && !quietShadeNotice;
+                    && !quietShadeNotice
+                    && !autoCollapseAfterVerified;
         }
     }
 
@@ -254,7 +277,9 @@ final class XiaomiRearEnhancementPolicy {
         boolean showLabels = prefs.getBoolean(KEY_SHOW_BUTTON_LABELS, false);
         boolean autoHeal = prefs.getBoolean(KEY_AUTO_HEAL_DISMISSED, true);
         boolean quietShade = prefs.getBoolean(KEY_QUIET_SHADE_NOTICE, false);
-        return new EnhancementOptions(carrier, confirm, wakePresentation, showLabels, autoHeal, quietShade);
+        boolean autoCollapse = prefs.getBoolean(KEY_AUTO_COLLAPSE_AFTER_VERIFIED, false);
+        return new EnhancementOptions(
+                carrier, confirm, wakePresentation, showLabels, autoHeal, quietShade, autoCollapse);
     }
 
     static void saveCarrierMode(SharedPreferences prefs, CarrierMode mode) {
@@ -294,6 +319,25 @@ final class XiaomiRearEnhancementPolicy {
         if (prefs != null) {
             prefs.edit().putBoolean(KEY_QUIET_SHADE_NOTICE, quietShade).apply();
         }
+    }
+
+    static void saveAutoCollapseAfterVerified(SharedPreferences prefs, boolean autoCollapse) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_AUTO_COLLAPSE_AFTER_VERIFIED, autoCollapse).apply();
+        }
+    }
+
+    static boolean shouldScheduleAutoCollapseAfterVerified(
+            CarrierMode effectiveCarrierMode,
+            WakePresentation wakePresentation,
+            boolean autoCollapseEnabled,
+            ExecutionStage stage,
+            boolean currentlyCollapsed) {
+        return effectiveCarrierMode == CarrierMode.WINDOW_OVERLAY
+                && wakePresentation == WakePresentation.SWIPE_UP_HANDLE
+                && autoCollapseEnabled
+                && stage == ExecutionStage.VERIFIED
+                && !currentlyCollapsed;
     }
 
     /**
@@ -428,7 +472,7 @@ final class XiaomiRearEnhancementPolicy {
                 return "▴ 车控 · " + primary;
             }
         }
-        String rawTitle = title == null ? "" : title.trim();
+        String rawTitle = XiaomiRearScreenModel.stripInteractiveTitleIndicator(title);
         if (!rawTitle.isEmpty() && rawTitle.length() <= 6) {
             return "▴ " + rawTitle + " · 上滑控车";
         }
@@ -614,6 +658,7 @@ final class XiaomiRearEnhancementPolicy {
             boolean twoWheel,
             boolean waitingSecondTap) {
         if (tile == null) return "";
+        if (XiaomiRearScreenModel.isSwitchVehicleTile(tile)) return XiaomiRearScreenModel.SWITCH_VEHICLE_SHORT_LABEL;
         if (XiaomiRearScreenModel.isRefreshTile(tile)) return XiaomiRearScreenModel.REFRESH_SHORT_LABEL;
         if (waitingSecondTap) return "确认";
         CarAction action = tile.slotAction();

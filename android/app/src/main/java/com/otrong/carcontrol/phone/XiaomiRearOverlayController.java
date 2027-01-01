@@ -108,13 +108,16 @@ final class XiaomiRearOverlayController {
             boolean showButtonBackground,
             CarAction pendingConfirm,
             XiaomiRearScreenModel.LensGeometry lensGeo,
-            XiaomiRearScreenModel.LensRingsSpec ringsSpec) {}
+            XiaomiRearScreenModel.LensRingsSpec ringsSpec,
+            List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles) {}
 
     private final Context appContext;
     private final IntConsumer onSlotTapped;
     private final Runnable onRefreshTapped;
     private final Runnable onFallbackRequired;
     private final Runnable onUnexpectedHostDetached;
+    private final Runnable onSwitchHeaderTapped;
+    private final Consumer<String> onSelectVehicle;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService shellExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -159,6 +162,8 @@ final class XiaomiRearOverlayController {
     private final Runnable coveredResurfaceRunnable = this::resurfaceCoveredParkedHostIfNeeded;
     private final Runnable coveredResurfaceVerifyRunnable = this::reassertParkedHostIfNotResumed;
     private final Runnable idleUnbindShellRunnable = this::releaseShellLeaseAsync;
+    private final Runnable pickerAutoCloseRunnable = this::closeVehiclePickerDrawer;
+    private final Runnable autoCollapseRunnable = this::collapseToSwipeHandleIfExpanded;
 
     private final DisplayManager.DisplayListener activeDisplayWatcher = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) {}
@@ -204,11 +209,24 @@ final class XiaomiRearOverlayController {
             Runnable onRefreshTapped,
             Runnable onFallbackRequired,
             Runnable onUnexpectedHostDetached) {
+        this(appContext, onSlotTapped, onRefreshTapped, onFallbackRequired, onUnexpectedHostDetached, null, null);
+    }
+
+    XiaomiRearOverlayController(
+            Context appContext,
+            IntConsumer onSlotTapped,
+            Runnable onRefreshTapped,
+            Runnable onFallbackRequired,
+            Runnable onUnexpectedHostDetached,
+            Runnable onSwitchHeaderTapped,
+            Consumer<String> onSelectVehicle) {
         this.appContext = appContext.getApplicationContext();
         this.onSlotTapped = onSlotTapped == null ? idx -> {} : onSlotTapped;
         this.onRefreshTapped = onRefreshTapped == null ? () -> {} : onRefreshTapped;
         this.onFallbackRequired = onFallbackRequired == null ? () -> {} : onFallbackRequired;
         this.onUnexpectedHostDetached = onUnexpectedHostDetached == null ? () -> {} : onUnexpectedHostDetached;
+        this.onSwitchHeaderTapped = onSwitchHeaderTapped == null ? () -> {} : onSwitchHeaderTapped;
+        this.onSelectVehicle = onSelectVehicle == null ? id -> {} : onSelectVehicle;
     }
 
     static boolean canDrawRearOverlay(Context context) {
@@ -458,7 +476,72 @@ final class XiaomiRearOverlayController {
         }
     }
 
+    boolean isCurrentlyCollapsed() {
+        if (isHostActivityAlive()) {
+            return activeHostActivity.isCollapsedToCapsule();
+        }
+        return attachedView != null && attachedView.isCollapsed();
+    }
+
+    void toggleVehiclePickerDrawer() {
+        if (attachedView == null || isCurrentlyCollapsed()) return;
+        boolean nextOpen = !attachedView.isVehiclePickerOpen();
+        setVehiclePickerDrawerOpen(nextOpen);
+    }
+
+    void closeVehiclePickerDrawer() {
+        setVehiclePickerDrawerOpen(false);
+    }
+
+    private void setVehiclePickerDrawerOpen(boolean open) {
+        mainHandler.removeCallbacks(pickerAutoCloseRunnable);
+        if (attachedView != null) {
+            attachedView.setVehiclePickerOpen(open);
+        }
+        if (open) {
+            cancelPendingAutoCollapse();
+            mainHandler.postDelayed(
+                    pickerAutoCloseRunnable,
+                    XiaomiRearScreenModel.INLINE_PICKER_WINDOW_MS);
+        }
+    }
+
+    private void armPickerAutoCloseTimer() {
+        mainHandler.removeCallbacks(pickerAutoCloseRunnable);
+        if (attachedView != null && attachedView.isVehiclePickerOpen()) {
+            mainHandler.postDelayed(
+                    pickerAutoCloseRunnable,
+                    XiaomiRearScreenModel.INLINE_PICKER_WINDOW_MS);
+        }
+    }
+
+    void scheduleAutoCollapseAfterVerified(long delayMs) {
+        mainHandler.removeCallbacks(autoCollapseRunnable);
+        if (delayMs <= 0L) {
+            collapseToSwipeHandleIfExpanded();
+            return;
+        }
+        mainHandler.postDelayed(autoCollapseRunnable, delayMs);
+    }
+
+    void cancelPendingAutoCollapse() {
+        mainHandler.removeCallbacks(autoCollapseRunnable);
+    }
+
+    private void collapseToSwipeHandleIfExpanded() {
+        mainHandler.removeCallbacks(autoCollapseRunnable);
+        if (isCurrentlyCollapsed()) return;
+        if (attachedView != null && attachedView.isVehiclePickerOpen()) return;
+        if (isHostActivityAlive()) {
+            activeHostActivity.setCollapsedCapsuleState(true);
+        } else if (attachedWindowManager != null && attachedView != null) {
+            setLegacyCollapsedState(true);
+        }
+    }
+
     void onRearDisplayTurnedOff() {
+        cancelPendingAutoCollapse();
+        closeVehiclePickerDrawer();
         cancelWakeReasserts();
         coveredResurfaceCountThisWake = 0;
         lastCoveredResurfaceElapsedMs = -1L;
@@ -488,14 +571,19 @@ final class XiaomiRearOverlayController {
                 hostContext,
                 onSlotTapped,
                 onRefreshTapped,
-                onSetCollapsed);
+                onSetCollapsed,
+                onSwitchHeaderTapped,
+                onSelectVehicle,
+                this::cancelPendingAutoCollapse,
+                this::armPickerAutoCloseTimer);
         FramePayload snap = latestFrame;
         if (snap != null) {
             view.bindFrame(
                     snap.title(), snap.heroLine(), snap.subtitleLine(), snap.subtitleColor(),
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
-                    snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(), initialCollapsed);
+                    snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
+                    snap.switchableVehicles(), initialCollapsed);
         } else {
             view.setCollapsed(initialCollapsed);
         }
@@ -539,7 +627,8 @@ final class XiaomiRearOverlayController {
                     snap.title(), snap.heroLine(), snap.subtitleLine(), snap.subtitleColor(),
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
-                    snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(), view.isCollapsed());
+                    snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
+                    snap.switchableVehicles(), view.isCollapsed());
         }
     }
 
@@ -749,6 +838,50 @@ final class XiaomiRearOverlayController {
             CarAction pendingConfirm,
             XiaomiRearScreenModel.LensGeometry lensGeo,
             XiaomiRearScreenModel.LensRingsSpec ringsSpec) {
+        syncOverlay(
+                rearDisplayId,
+                rearInteractive,
+                deviceLocked,
+                wakePresentation,
+                title,
+                heroLine,
+                subtitleLine,
+                subtitleColor,
+                carThumb,
+                bgStyle,
+                accentColor,
+                slots,
+                renderedSlotIcons,
+                modelArmed,
+                showButtonBackground,
+                pendingConfirm,
+                lensGeo,
+                ringsSpec,
+                Collections.emptyList());
+    }
+
+    void syncOverlay(
+            int rearDisplayId,
+            boolean rearInteractive,
+            boolean deviceLocked,
+            XiaomiRearEnhancementPolicy.WakePresentation wakePresentation,
+            String title,
+            String heroLine,
+            String subtitleLine,
+            int subtitleColor,
+            Bitmap carThumb,
+            XiaomiRearScreenModel.BackgroundStyle bgStyle,
+            int accentColor,
+            List<PhoneCockpitCard.TileModel> slots,
+            List<Bitmap> renderedSlotIcons,
+            boolean modelArmed,
+            boolean showButtonBackground,
+            CarAction pendingConfirm,
+            XiaomiRearScreenModel.LensGeometry lensGeo,
+            XiaomiRearScreenModel.LensRingsSpec ringsSpec,
+            List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles) {
+        List<XiaomiRearScreenModel.RearSwitchableVehicle> safeVehicles =
+                switchableVehicles == null ? Collections.emptyList() : switchableVehicles;
         this.currentWakePresentation = wakePresentation == null
                 ? XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED
                 : wakePresentation;
@@ -775,7 +908,7 @@ final class XiaomiRearOverlayController {
         latestFrame = new FramePayload(
                 title, heroLine, subtitleLine, subtitleColor, carThumb,
                 bgStyle, accentColor, slots, renderedSlotIcons, modelArmed,
-                showButtonBackground, pendingConfirm, lensGeo, ringsSpec);
+                showButtonBackground, pendingConfirm, lensGeo, ringsSpec, safeVehicles);
 
         if (isHostActivityAlive()
                 && attachedDisplayId == rearDisplay.getDisplayId()
@@ -795,6 +928,7 @@ final class XiaomiRearOverlayController {
                     title, heroLine, subtitleLine, subtitleColor, carThumb,
                     bgStyle, accentColor, slots, renderedSlotIcons, modelArmed,
                     showButtonBackground, pendingConfirm, lensGeo, ringsSpec,
+                    safeVehicles,
                     attachedView.isCollapsed());
             return;
         }
@@ -809,6 +943,7 @@ final class XiaomiRearOverlayController {
                     title, heroLine, subtitleLine, subtitleColor, carThumb,
                     bgStyle, accentColor, slots, renderedSlotIcons, modelArmed,
                     showButtonBackground, pendingConfirm, lensGeo, ringsSpec,
+                    safeVehicles,
                     collapsedToCapsule);
             return;
         }
@@ -919,13 +1054,18 @@ final class XiaomiRearOverlayController {
                     rearCtx,
                     onSlotTapped,
                     onRefreshTapped,
-                    this::setLegacyCollapsedState);
+                    this::setLegacyCollapsedState,
+                    onSwitchHeaderTapped,
+                    onSelectVehicle,
+                    this::cancelPendingAutoCollapse,
+                    this::armPickerAutoCloseTimer);
             FramePayload snap = latestFrame;
             view.bindFrame(
                     snap.title(), snap.heroLine(), snap.subtitleLine(), snap.subtitleColor(),
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
-                    snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(), collapsedToCapsule);
+                    snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
+                    snap.switchableVehicles(), collapsedToCapsule);
             WindowManager.LayoutParams lp = buildLayoutParams(collapsedToCapsule, physW, physH);
             wm.addView(view, lp);
             mainHandler.removeCallbacks(launchWatchdogRunnable);
@@ -1030,6 +1170,8 @@ final class XiaomiRearOverlayController {
         intentionalDetachInProgress = true;
         try {
             mainHandler.removeCallbacks(launchWatchdogRunnable);
+            mainHandler.removeCallbacks(pickerAutoCloseRunnable);
+            mainHandler.removeCallbacks(autoCollapseRunnable);
             cancelWakeReasserts();
             launchInFlight = false;
             activeNonce = "";
@@ -1147,11 +1289,23 @@ final class XiaomiRearOverlayController {
         private final RectF clockPillRect = new RectF();
         private final RectF collapseHitRect = new RectF();
         private final RectF refreshHitRect = new RectF();
+        private final RectF titleSwitchHitRect = new RectF();
+        private final RectF pickerPanelRect = new RectF();
+        private final RectF pickerCloseHitRect = new RectF();
+        private final RectF[] pickerItemHitRects = {
+                new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()
+        };
         private final RectF[] slotHitRects = {new RectF(), new RectF(), new RectF(), new RectF()};
 
+        private final Drawable carTypeDrawable;
+        private final Drawable scooterTypeDrawable;
         private final IntConsumer onSlotTapped;
         private final Runnable onRefreshTapped;
         private final Consumer<Boolean> onSetCollapsed;
+        private final Runnable onSwitchHeaderTapped;
+        private final Consumer<String> onSelectVehicle;
+        private final Runnable onUserTouchInteraction;
+        private final Runnable onPickerDrawerTouched;
 
         private String title = "";
         private String heroLine = "--";
@@ -1162,6 +1316,7 @@ final class XiaomiRearOverlayController {
         private int accentColor = 0xFF0D6EFD;
         private List<PhoneCockpitCard.TileModel> slots = Collections.emptyList();
         private List<Bitmap> slotIcons = Collections.emptyList();
+        private List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles = Collections.emptyList();
         private boolean modelArmed;
         private boolean showButtonBackground = true;
         private CarAction pendingConfirm;
@@ -1171,6 +1326,7 @@ final class XiaomiRearOverlayController {
                         XiaomiRearScreenModel.LensRingOffset.CENTER);
         private XiaomiRearScreenModel.LensRingsSpec ringsSpec = XiaomiRearScreenModel.LensRingsSpec.OFF;
         private boolean collapsed;
+        private boolean vehiclePickerOpen;
         private boolean displaySleeping;
         private float downX;
         private float downY;
@@ -1191,11 +1347,19 @@ final class XiaomiRearOverlayController {
                 Context context,
                 IntConsumer onSlotTapped,
                 Runnable onRefreshTapped,
-                Consumer<Boolean> onSetCollapsed) {
+                Consumer<Boolean> onSetCollapsed,
+                Runnable onSwitchHeaderTapped,
+                Consumer<String> onSelectVehicle,
+                Runnable onUserTouchInteraction,
+                Runnable onPickerDrawerTouched) {
             super(context);
             this.onSlotTapped = onSlotTapped;
             this.onRefreshTapped = onRefreshTapped;
             this.onSetCollapsed = onSetCollapsed == null ? c -> {} : onSetCollapsed;
+            this.onSwitchHeaderTapped = onSwitchHeaderTapped == null ? () -> {} : onSwitchHeaderTapped;
+            this.onSelectVehicle = onSelectVehicle == null ? id -> {} : onSelectVehicle;
+            this.onUserTouchInteraction = onUserTouchInteraction == null ? () -> {} : onUserTouchInteraction;
+            this.onPickerDrawerTouched = onPickerDrawerTouched == null ? () -> {} : onPickerDrawerTouched;
             ViewConfiguration vc = ViewConfiguration.get(context);
             this.touchSlopPx = vc == null ? 16f : Math.max(8f, vc.getScaledTouchSlop());
             Drawable icon = context.getDrawable(R.drawable.ic_rear_refresh);
@@ -1204,6 +1368,10 @@ final class XiaomiRearOverlayController {
                 this.refreshDrawable.setColorFilter(
                         new PorterDuffColorFilter(0xE6FFFFFF, PorterDuff.Mode.SRC_IN));
             }
+            Drawable carIcon = context.getDrawable(R.drawable.ic_rear_vehicle_car);
+            this.carTypeDrawable = carIcon == null ? null : carIcon.mutate();
+            Drawable scooterIcon = context.getDrawable(R.drawable.ic_rear_vehicle_scooter);
+            this.scooterTypeDrawable = scooterIcon == null ? null : scooterIcon.mutate();
             setClickable(true);
         }
 
@@ -1211,8 +1379,25 @@ final class XiaomiRearOverlayController {
             return collapsed;
         }
 
+        boolean isVehiclePickerOpen() {
+            return vehiclePickerOpen;
+        }
+
+        void setVehiclePickerOpen(boolean open) {
+            boolean effective = open && !collapsed && switchableVehicles.size() >= 3;
+            if (this.vehiclePickerOpen != effective) {
+                this.vehiclePickerOpen = effective;
+                if (!displaySleeping) {
+                    invalidate();
+                }
+            }
+        }
+
         void setCollapsed(boolean collapsed) {
             this.collapsed = collapsed;
+            if (collapsed) {
+                this.vehiclePickerOpen = false;
+            }
             updateSystemGestureExclusions(getWidth(), getHeight());
             if (!displaySleeping) {
                 invalidate();
@@ -1265,6 +1450,7 @@ final class XiaomiRearOverlayController {
                 CarAction pendingConfirm,
                 XiaomiRearScreenModel.LensGeometry lensGeo,
                 XiaomiRearScreenModel.LensRingsSpec ringsSpec,
+                List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
                 boolean collapsed) {
             this.title = title == null ? "" : title;
             this.heroLine = heroLine == null ? "--" : heroLine;
@@ -1275,6 +1461,10 @@ final class XiaomiRearOverlayController {
             this.accentColor = accentColor;
             this.slots = slots == null ? Collections.emptyList() : slots;
             this.slotIcons = slotIcons == null ? Collections.emptyList() : slotIcons;
+            this.switchableVehicles = switchableVehicles == null ? Collections.emptyList() : switchableVehicles;
+            if (this.switchableVehicles.size() < 3 || collapsed) {
+                this.vehiclePickerOpen = false;
+            }
             this.modelArmed = modelArmed;
             this.showButtonBackground = showButtonBackground;
             this.pendingConfirm = pendingConfirm;
@@ -1304,6 +1494,10 @@ final class XiaomiRearOverlayController {
         public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
+                onUserTouchInteraction.run();
+                if (vehiclePickerOpen) {
+                    onPickerDrawerTouched.run();
+                }
                 downX = event.getX();
                 downY = event.getY();
                 downRawX = event.getRawX();
@@ -1311,7 +1505,7 @@ final class XiaomiRearOverlayController {
                 lastRawDx = 0f;
                 lastRawDy = 0f;
                 downElapsedMs = SystemClock.elapsedRealtime();
-                downInSlotControls = !collapsed && hitsAnyQuickSlot(downX, downY);
+                downInSlotControls = !collapsed && !vehiclePickerOpen && hitsAnyQuickSlot(downX, downY);
                 gestureConsumedThisStream = false;
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(true);
@@ -1349,6 +1543,34 @@ final class XiaomiRearOverlayController {
                     }
                     return true;
                 }
+                if (vehiclePickerOpen) {
+                    if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.COLLAPSE) {
+                        gestureConsumedThisStream = true;
+                        setVehiclePickerOpen(false);
+                        return true;
+                    }
+                    if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.TAP) {
+                        if (!pickerCloseHitRect.isEmpty() && pickerCloseHitRect.contains(x, y)) {
+                            setVehiclePickerOpen(false);
+                            return true;
+                        }
+                        int count = Math.min(pickerItemHitRects.length, switchableVehicles.size());
+                        for (int i = 0; i < count; i++) {
+                            if (!pickerItemHitRects[i].isEmpty() && pickerItemHitRects[i].contains(x, y)) {
+                                XiaomiRearScreenModel.RearSwitchableVehicle target = switchableVehicles.get(i);
+                                setVehiclePickerOpen(false);
+                                if (target != null && !target.active()) {
+                                    onSelectVehicle.accept(target.vehicleId());
+                                }
+                                return true;
+                            }
+                        }
+                        if (pickerPanelRect.isEmpty() || !pickerPanelRect.contains(x, y)) {
+                            setVehiclePickerOpen(false);
+                        }
+                    }
+                    return true;
+                }
                 if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.COLLAPSE
                         && !downInSlotControls) {
                     gestureConsumedThisStream = true;
@@ -1358,6 +1580,10 @@ final class XiaomiRearOverlayController {
                 if (gesture == XiaomiRearEnhancementPolicy.OverlayGesture.TAP) {
                     if (!collapseHitRect.isEmpty() && collapseHitRect.contains(x, y)) {
                         onSetCollapsed.accept(true);
+                        return true;
+                    }
+                    if (!titleSwitchHitRect.isEmpty() && titleSwitchHitRect.contains(x, y)) {
+                        onSwitchHeaderTapped.run();
                         return true;
                     }
                     if (!refreshHitRect.isEmpty() && refreshHitRect.contains(x, y)) {
@@ -1500,12 +1726,35 @@ final class XiaomiRearOverlayController {
                 canvas.drawBitmap(carThumb, null, carDstRect, bmpPaint);
             }
 
-            // 4. Header telemetry + inline status & refresh chip
+            // 4. Header telemetry + multi-vehicle tap pill + inline status & refresh chip
+            titleSwitchHitRect.setEmpty();
             float heroBaseY;
             float subBaseY;
             if (!title.isEmpty()) {
-                drawLeftFittedText(canvas, title, safeLeft, safeTop + 11.5f * u,
-                        headerSafeW, 11.2f * u, 9.2f * u, true, 0xCCFFFFFF);
+                boolean canSwitchFromHeader = switchableVehicles.size() >= 2;
+                if (canSwitchFromHeader) {
+                    textPaint.setTypeface(BOLD_TYPEFACE);
+                    textPaint.setTextSize(11.2f * u);
+                    float approxW = Math.min(headerSafeW, textPaint.measureText(title) + 10f * u);
+                    RectF titlePill = new RectF(
+                            safeLeft - 2.5f * u,
+                            safeTop - 1.5f * u,
+                            safeLeft + approxW - 2.5f * u,
+                            safeTop + 15.5f * u);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0x20FFFFFF);
+                    canvas.drawRoundRect(titlePill, 8.5f * u, 8.5f * u, paint);
+                    drawLeftFittedText(canvas, title, safeLeft + 2.5f * u, safeTop + 11.3f * u,
+                            Math.max(40f * u, headerSafeW - 6f * u), 11.0f * u, 9.0f * u, true, 0xEEFFFFFF);
+                    titleSwitchHitRect.set(
+                            safeLeft - 4f * u,
+                            safeTop - 4f * u,
+                            Math.min(safeLeft + headerSafeW, titlePill.right + 6f * u),
+                            safeTop + 19.5f * u);
+                } else {
+                    drawLeftFittedText(canvas, title, safeLeft, safeTop + 11.5f * u,
+                            headerSafeW, 11.2f * u, 9.2f * u, true, 0xCCFFFFFF);
+                }
                 heroBaseY = safeTop + 31.5f * u;
                 subBaseY = safeTop + 47.0f * u;
             } else {
@@ -1594,6 +1843,133 @@ final class XiaomiRearOverlayController {
                     bmpPaint.setAlpha(255);
                     canvas.drawBitmap(bmp, null, iconDstRect, bmpPaint);
                 }
+            }
+
+            // 6. Translucent Micro-Garage Drawer for 3+ Vehicles in Direct Rear Overlay Mode
+            if (vehiclePickerOpen && switchableVehicles.size() >= 3) {
+                drawMicroGaragePickerDrawer(canvas, safeLeft, safeTop, safeRight, safeBottom, u);
+            } else {
+                pickerPanelRect.setEmpty();
+                pickerCloseHitRect.setEmpty();
+                for (RectF r : pickerItemHitRects) r.setEmpty();
+            }
+        }
+
+        private void drawMicroGaragePickerDrawer(
+                Canvas canvas,
+                float safeLeft,
+                float safeTop,
+                float safeRight,
+                float safeBottom,
+                float u) {
+            for (RectF r : pickerItemHitRects) r.setEmpty();
+            pickerPanelRect.set(safeLeft - 2f * u, safeTop - 1f * u, safeRight + 2f * u, safeBottom + 1f * u);
+            float panelRadius = 15f * u;
+
+            paint.setShader(new LinearGradient(
+                    0, pickerPanelRect.top, 0, pickerPanelRect.bottom,
+                    0xF20D1729, 0xF5070C15, Shader.TileMode.CLAMP));
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(pickerPanelRect, panelRadius, panelRadius, paint);
+            paint.setShader(null);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1.2f, 0.85f * u));
+            paint.setColor(0x405EEAD4);
+            canvas.drawRoundRect(pickerPanelRect, panelRadius, panelRadius, paint);
+
+            float innerL = pickerPanelRect.left + 7f * u;
+            float innerR = pickerPanelRect.right - 7f * u;
+            float headerTop = pickerPanelRect.top + 5.5f * u;
+            float closeW = 38f * u;
+            float closeH = 17.5f * u;
+            RectF closeDraw = new RectF(innerR - closeW, headerTop, innerR, headerTop + closeH);
+            pickerCloseHitRect.set(closeDraw.left - 4f * u, closeDraw.top - 4f * u,
+                    closeDraw.right + 4f * u, closeDraw.bottom + 4f * u);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x28FFFFFF);
+            canvas.drawRoundRect(closeDraw, closeH * 0.5f, closeH * 0.5f, paint);
+            drawCenteredText(canvas, "取消 ✕", closeDraw.centerX(), closeDraw.centerY(),
+                    closeW - 4f * u, 8.6f * u, 7.2f * u, 0xE6FFFFFF);
+
+            drawLeftFittedText(canvas, "切换座驾 (" + switchableVehicles.size() + ")",
+                    innerL, headerTop + 12.6f * u,
+                    Math.max(50f * u, closeDraw.left - innerL - 6f * u),
+                    11.0f * u, 9.0f * u, true, 0xFFF0FDFA);
+
+            int total = Math.min(pickerItemHitRects.length, switchableVehicles.size());
+            int cols = 2;
+            int rows = (total + 1) / 2;
+            float gridTop = headerTop + closeH + 5.5f * u;
+            float gridBottom = pickerPanelRect.bottom - 6f * u;
+            float colGap = 5.5f * u;
+            float rowGap = rows >= 3 ? (4.2f * u) : (5.5f * u);
+            float cardW = (innerR - innerL - colGap) / cols;
+            float cardH = Math.max(26f * u, (gridBottom - gridTop - rowGap * (rows - 1)) / rows);
+            float cardRadius = Math.min(12f * u, cardH * 0.32f);
+
+            for (int i = 0; i < total; i++) {
+                XiaomiRearScreenModel.RearSwitchableVehicle v = switchableVehicles.get(i);
+                if (v == null) continue;
+                int row = i / cols;
+                int col = i % cols;
+                float cl = innerL + col * (cardW + colGap);
+                float ct = gridTop + row * (cardH + rowGap);
+                RectF card = pickerItemHitRects[i];
+                card.set(cl, ct, cl + cardW, ct + cardH);
+
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                if (v.active()) {
+                    paint.setShader(new LinearGradient(
+                            0, card.top, 0, card.bottom,
+                            0xE61F6FEB, 0xD91146A6, Shader.TileMode.CLAMP));
+                } else {
+                    paint.setColor(0x24FFFFFF);
+                }
+                canvas.drawRoundRect(card, cardRadius, cardRadius, paint);
+                paint.setShader(null);
+
+                if (v.active()) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0xFF6EE7B7);
+                    canvas.drawCircle(card.right - 6.0f * u, card.top + 6.0f * u, 2.2f * u, paint);
+                }
+
+                float textStartX = card.left + 6.5f * u;
+                Drawable typeIcon = v.isTwoWheel() ? scooterTypeDrawable : carTypeDrawable;
+                if (typeIcon != null) {
+                    int iconPx = Math.max(10, Math.round(10.5f * u));
+                    int ix = Math.round(card.left + 5.5f * u);
+                    int iy = Math.round(card.top + (rows >= 3 ? 4.2f * u : 6.0f * u));
+                    typeIcon.setColorFilter(new PorterDuffColorFilter(
+                            v.active() ? 0xFF6EE7B7 : 0xD9FFFFFF, PorterDuff.Mode.SRC_IN));
+                    typeIcon.setBounds(ix, iy, ix + iconPx, iy + iconPx);
+                    typeIcon.draw(canvas);
+                    textStartX = ix + iconPx + 3.5f * u;
+                }
+
+                float nameRightPad = v.active() ? (10f * u) : (5.5f * u);
+                float nameAvailW = Math.max(24f * u, card.right - nameRightPad - textStartX);
+                float nameBaseY = card.top + (rows >= 3 ? 13.0f * u : 15.8f * u);
+                drawLeftFittedText(canvas, v.displayName(), textStartX, nameBaseY,
+                        nameAvailW, rows >= 3 ? 9.8f * u : 10.6f * u, 7.8f * u, true, 0xFFFFFFFF);
+
+                String metaText;
+                if (WearVehicleSwitchProtocol.GUARD_TIER2_FUSED.equals(v.guardToken())) {
+                    metaText = "异车保护";
+                } else if (WearVehicleSwitchProtocol.GUARD_TIER3_CONFIRM.equals(v.guardToken())) {
+                    metaText = v.compactMetric().isEmpty() ? "待确认" : (v.compactMetric() + " · 待确认");
+                } else if (!v.compactMetric().isEmpty()) {
+                    metaText = v.active() ? ("当前 · " + v.compactMetric()) : v.compactMetric();
+                } else {
+                    metaText = v.active() ? "当前座驾" : (v.isTwoWheel() ? "两轮出行" : "轻点切换");
+                }
+                float metaBaseY = card.bottom - (rows >= 3 ? 4.5f * u : 6.2f * u);
+                drawLeftFittedText(canvas, metaText, card.left + 6.5f * u, metaBaseY,
+                        Math.max(24f * u, card.width() - 12f * u),
+                        rows >= 3 ? 8.2f * u : 8.8f * u, 7.0f * u, false,
+                        v.active() ? 0xFFE0F2FE : 0xB3FFFFFF);
             }
         }
 
