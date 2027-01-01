@@ -237,3 +237,72 @@ test('supports #429 direct confirmation-free execution, #401 waiting_unlock canc
   assert.equal(swMsg.type, 'switch_vehicle')
   assert.equal(swMsg.vehicleId, 'veh_2')
 })
+
+test('handles BYD stateless SEPARATE_BUTTONS dual-lock and Landian companion controlLabels icons', () => {
+  const h = createHarness()
+
+  // 1. BYD stateless dual-lock (lockState = '')
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'BYD',
+    brandName: '比亚迪',
+    vehicleName: '秦L DM-i',
+    lockState: '',
+    vehicle: { totalKm: 836, electricPercent: 90, fuelPercent: 80, updatedAt: 1700000000000 },
+    mapped: ['unlock', 'lock', 'climate', 'find'],
+    available: ['unlock', 'lock', 'climate', 'find'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    controlLabels: { lock: '上锁', climate: '开空调', find: '鸣笛' }
+  })
+
+  const bydSlots = h.getRendered().slots
+  assert.deepEqual(bydSlots.map(s => [s.id, s.label, s.ready, s.active, s.icon]), [
+    ['unlock', '解锁', true, false, 'common/images/lock-open.png'],
+    ['lock', '上锁', true, false, 'common/images/lock.png'],
+    ['climate', '开空调', true, false, 'common/images/climate.png'],
+    ['find', '鸣笛', true, false, 'common/images/find.png']
+  ])
+
+  h.controller.tapSlot('unlock')
+  assert.equal(h.outbound.at(-1).type, 'prepare')
+  assert.equal(h.outbound.at(-1).action, 'unlock')
+  assert.equal(h.outbound.at(-1).controlDirection, undefined)
+
+  // 2. Seres Landian 5-slot with companion li_left = '鸣笛'
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'reply',
+    status: 'blocked',
+    message: 'reset'
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: 'push_landian',
+    type: 'reply',
+    status: 'ready',
+    brand: 'LANDIAN',
+    brandName: '赛力斯蓝电',
+    vehicleName: '蓝电 E5',
+    lockState: 'unlocked',
+    dial: { slots: 5 },
+    vehicle: { totalKm: 620, updatedAt: 1700000001000 },
+    mapped: ['climate', 'lock', 'window_open', 'find', 'li_left'],
+    available: ['climate', 'lock', 'window_open', 'find', 'li_left'],
+    controlDirections: { climate: 'open', lock: 'lock', window_open: 'open' },
+    tapActions: ['li_left'],
+    controlLabels: { find: '闪灯', li_left: '鸣笛' }
+  })
+
+  const ldSlots = h.getRendered().slots
+  assert.deepEqual(ldSlots.map(s => [s.id, s.label, s.active, s.icon]), [
+    ['climate', '开空调', false, 'common/images/climate.png'],
+    ['lock', '上锁', true, 'common/images/lock-open.png'],
+    ['window_open', '窗全开', false, 'common/images/window_open.png'],
+    ['find', '闪灯', false, 'common/images/find.png'],
+    ['li_left', '鸣笛', false, 'common/images/find.png']
+  ])
+})

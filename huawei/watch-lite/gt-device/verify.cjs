@@ -1,6 +1,6 @@
 const vm=require('vm'),fs=require('fs'),assert=require('assert/strict'),fx=require('../../../protocol/band-message-v1-fixtures.json').phoneMessages
 const cases=['normal','backup','fail','hide','timeout','late','statusfail','probe','missing','blocked','subfail','noack','duplicate','wrongid','empty','silent','version','delay','redact','execute','cancel','expired','hidden','stale','unknown','cache','change','guard','pending','switch','refresh','duplicateAck','timeoutExec','badToken','wrongAction','otherVehicle','replay','legacy','otherMode','denied','loading','busy','cacheReply','noMapped','noAvailable','readOnly','deepal','stateless','complete','noTitle','dual','slots','refreshDone','refreshLost','refreshBothLost','refreshSendFail','refreshCancel','refreshCache','refreshBlocked','resumed','staleBlock','checkMode','longPress','refreshEmpty','confirmMode','themeDay','themeNight','themeUnknown','themeSchedule','reordered','configPush','photo','photoName','photoUri','photoData','photoFirst','photoLocal','photoControl','photoRefresh','photoUnsafe','photoRefused','photoGuard','photoLost','photoOff','photoDisabled','photoLate','photoDual','photoError','photoSwitch','photoRemoved','photoFail','winOpen','winClosed','winNoChange','winChange','winCached','winLost','winOther','winConfirm','winHidden','winBusy','winUnknown','winSameTime','winRepeat','winDual','winDualStale','grid1','grid2','grid3','grid4','grid5','gridNoSettings','gridLarge','gridSame','gridHidden','pollChange','pollUnchanged','pollHide','pollControl','pollRefresh','pollSettings','pollTimeout','pollVehicle','pollConfirm','pollBusy','pollConflict','pollUnknown','pollDual','pollFlip']
-cases.push('pollLoseState','winClosedUnknown')
+cases.push('pollLoseState','winClosedUnknown','bydUnlock','bydLockDirect','bydLockConfirmIcon','singleUnlockedConfirm','dualDirUnlock','landianCompanion','lynkSlots','blindLock')
 for (let mode of cases){
 let cb,frames=[],timers=new Map(),seq=0,certs=[],pkg='com.otrong.carcontrol.phone',old=[]
 function tick(ms){for(let [k,v] of [...timers])if(v.ms===ms){timers.delete(k);v.f()}}
@@ -63,6 +63,38 @@ if(mode==='readOnly')m.brandControls=false
 if(mode==='noTitle')m.dial={settings:false,title:false,hero:'elec_pct',bars:false}
 if(mode==='dual')m.bandDisplay={twoPage:true}
 if(mode==='slots')m.mapped=m.available=['lock','climate','window_vent','trunk','find']
+if(mode.startsWith('byd')){
+ m.brand='BYD';m.brandName='比亚迪';m.vehicleName='秦L DM-i';m.vehicleId='byd-1';m.lockState=''
+ m.mapped=m.available=['unlock','lock','climate','find']
+ m.controlDirections={lock:'lock',climate:'open'}
+ m.controlLabels={lock:'上锁',climate:'开空调',find:'鸣笛'}
+}
+if(mode==='singleUnlockedConfirm'){
+ m.lockState='unlocked';m.mapped=m.available=['lock','climate']
+ m.controlDirections={lock:'lock',climate:'open'}
+}
+if(mode==='dualDirUnlock'){
+ m.brand='XPENG';m.brandName='小鹏汽车';m.vehicleName='小鹏 P7';m.vehicleId='xp-1';m.lockState=''
+ m.mapped=m.available=['unlock','lock','climate','trunk']
+ m.controlDirections={unlock:'unlock',lock:'lock',climate:'open'}
+}
+if(mode==='landianCompanion'){
+ m.brand='LANDIAN';m.brandName='赛力斯蓝电';m.vehicleName='蓝电 E5';m.vehicleId='ld-1';m.lockState='unlocked'
+ m.mapped=m.available=['climate','lock','window_open','find','li_left']
+ m.controlDirections={climate:'open',lock:'lock',window_open:'open'}
+ m.tapActions=['li_left'];m.controlLabels={find:'闪灯',li_left:'鸣笛'};m.dial={slots:5}
+}
+if(mode==='lynkSlots'){
+ m.brand='LYNKCO';m.brandName='领克';m.vehicleName='领克 08';m.vehicleId='lk-1';m.lockState=''
+ m.mapped=['lynk_unlock','lynk_window','lynk_kjck','lynk_ccqk']
+ m.available=['lynk_unlock','lynk_window','lynk_kjck']
+ m.controlDirections={lynk_unlock:'open',lynk_kjck:'unlock'}
+ m.controlLabels={lynk_unlock:'车窗',lynk_window:'寻车',lynk_kjck:'解锁',lynk_ccqk:'功能4'}
+ m.controlStates={lynk_ccqk:'unknown'}
+}
+if(mode==='blindLock'){
+ m.lockState='';m.mapped=m.available=['lock','find'];m.controlDirections={}
+}
 if(mode.startsWith('win')||mode==='deepal'||mode==='stateless'||mode==='complete'){
  m.brand='DEEPAL';m.vehicleName='深蓝汽车';m.vehicleId='deepal-test'
  m.mapped=m.available=['lock','climate','window_toggle','trunk']
@@ -115,6 +147,67 @@ function tap(title){let ui=draw();assert.ok(ui.taps[title],mode+' missing '+titl
 let s=JSON.stringify({...m,id:frames.at(-1).id})
 for(let i of [1,1,0])cb({message:JSON.stringify({_hwf:1,m:'test',i,n:2,d:i?s.slice(130):s.slice(0,130)})})
 let ui=draw()
+if(mode.startsWith('byd')){
+ assert.deepEqual(ui.tiles.map(t=>t[0]),['解锁','上锁','开空调','鸣笛'])
+ assert.equal(ui.colors['解锁'],0x172639);assert.equal(ui.colors['上锁'],0x172639)
+ const tilePics=ui.pics.filter(p=>p.includes('lock'))
+ assert.deepEqual(tilePics,['common/images/lock-open.png','common/images/lock.png'])
+ if(mode==='bydUnlock'){
+  tap('解锁');assert.equal(frames.at(-1).type,'status');reply(m)
+  assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).action,'unlock');assert.equal(frames.at(-1).controlDirection,undefined)
+  reply({v:1,type:'reply',status:'confirm',action:'unlock',token:'1'.repeat(36),confirmationRequired:true,message:'确认解锁？'})
+  assert.ok(draw().pics.includes('common/images/lock-open.png'))
+  now+=500;tap('确认执行');assert.equal(frames.at(-1).type,'execute');assert.equal(frames.at(-1).action,'unlock')
+  reply(fx.executeAckDispatched);assert.equal(model.line,'同步中…')
+  tick(1300);assert.equal(frames.at(-1).type,'status');reply(m)
+  assert.equal([...timers.values()][0]?.ms,12000);continue
+ }
+ if(mode==='bydLockDirect'){
+  tap('上锁');assert.equal(frames.at(-1).type,'status');reply(m)
+  assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).action,'lock');assert.equal(frames.at(-1).controlDirection,'lock')
+  reply({v:1,type:'reply',status:'confirm',action:'lock',token:'2'.repeat(36),confirmationRequired:false,message:'上锁'})
+  assert.ok(!draw().taps['确认执行']);assert.equal(frames.at(-1).type,'execute');assert.equal(frames.at(-1).action,'lock')
+  reply(fx.executeAckDispatched);tick(1300);assert.equal(frames.at(-1).type,'status');reply(m)
+  assert.equal([...timers.values()][0]?.ms,12000);continue
+ }
+ if(mode==='bydLockConfirmIcon'){
+  tap('上锁');reply(m);assert.equal(frames.at(-1).type,'prepare')
+  reply({v:1,type:'reply',status:'confirm',action:'lock',token:'3'.repeat(36),confirmationRequired:true,message:'确认上锁？'})
+  assert.ok(draw().pics.includes('common/images/lock.png'));assert.ok(!draw().pics.includes('common/images/lock-open.png'))
+  tap('取消');assert.equal(frames.at(-1).type,'cancel');continue
+ }
+}
+if(mode==='singleUnlockedConfirm'){
+ assert.equal(ui.colors['上锁'],0x1862e8);assert.ok(ui.pics.includes('common/images/lock-open.png'))
+ tap('上锁');reply(m);assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).controlDirection,'lock')
+ reply({v:1,type:'reply',status:'confirm',action:'lock',token:'4'.repeat(36),confirmationRequired:true,message:'确认上锁？'})
+ assert.ok(draw().pics.includes('common/images/lock-open.png'));tap('取消');continue
+}
+if(mode==='dualDirUnlock'){
+ assert.deepEqual(ui.tiles.map(t=>t[0]),['解锁','上锁','开空调','后备箱'])
+ assert.equal(ui.colors['上锁'],0x172639)
+ tap('解锁');reply(m);assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).action,'unlock');assert.equal(frames.at(-1).controlDirection,'unlock')
+ reply({v:1,type:'reply',status:'confirm',action:'unlock',token:'5'.repeat(36),confirmationRequired:false})
+ assert.equal(frames.at(-1).type,'execute');reply(fx.executeAckDispatched);tick(1300);reply(m)
+ assert.equal([...timers.values()][0]?.ms,12000);continue
+}
+if(mode==='landianCompanion'){
+ assert.deepEqual(ui.tiles.map(t=>t[0]),['开空调','上锁','窗全开','闪灯','鸣笛'])
+ assert.equal(ui.colors['上锁'],0x1862e8)
+ assert.equal(ui.pics.filter(p=>p==='common/images/find.png').length,2)
+ tap('鸣笛');reply(m);assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).action,'li_left');assert.equal(frames.at(-1).controlDirection,undefined);continue
+}
+if(mode==='lynkSlots'){
+ assert.deepEqual(ui.tiles.map(t=>t[0]),['车窗','寻车','解锁','功能4'])
+ assert.equal(ui.colors['功能4'],0x162235)
+ tap('功能4');assert.equal(frames.length,2)
+ tap('解锁');reply(m);assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).action,'lynk_kjck');assert.equal(frames.at(-1).controlDirection,'unlock');continue
+}
+if(mode==='blindLock'){
+ assert.deepEqual(ui.tiles.map(t=>t[0]),['车锁','寻车'])
+ assert.equal(ui.colors['车锁'],0x172639)
+ tap('车锁');reply(m);assert.equal(frames.at(-1).type,'prepare');assert.equal(frames.at(-1).action,'lock');assert.equal(frames.at(-1).controlDirection,undefined);continue
+}
 if(mode.startsWith('poll')){
  const changed={...m,controlStates:{window_toggle:'on'},controlDirections:{lock:'lock',climate:'close'},lockState:'unlocked'}
  if(mode==='pollDual')model.flip()

@@ -32,13 +32,31 @@ const LYNK_ICONS = {
   '关空调': 'climate',
   '车窗': 'window_open',
   '窗全开': 'window_open',
+  '开窗': 'window_open',
   '窗微开': 'window_vent',
+  '透气': 'window_vent',
   '关窗': 'window_open',
   '后备箱': 'trunk',
+  '开后备箱': 'trunk',
+  '关后备箱': 'trunk',
+  '开座桶': 'trunk',
+  '关座桶': 'trunk',
   '寻车': 'find',
+  '闪灯': 'find',
+  '鸣笛': 'find',
+  '闪灯鸣笛': 'find',
   '快升温': 'heat',
+  '升温': 'heat',
   '快降温': 'cool',
+  '降温': 'cool',
   '发动机': 'lynk-engine',
+  '启动': 'lynk-engine',
+  '远程启动': 'lynk-engine',
+  '熄火': 'lynk-engine',
+  '一键熄火': 'lynk-engine',
+  '电驱启停': 'lynk-engine',
+  '启动电驱': 'lynk-engine',
+  '关闭电驱': 'lynk-engine',
   '天窗': 'lynk-sunroof',
   '遮阳帘': 'lynk-sunroof',
   '净化': 'purify',
@@ -164,6 +182,9 @@ function baseGlyphForAction(action, direction, lynkLabel, dedicatedUnlock) {
     return Object.prototype.hasOwnProperty.call(LYNK_ICONS, lynkLabel) ? LYNK_ICONS[lynkLabel] : 'settings'
   }
   if (typeof action === 'string' && action.indexOf('li_') === 0) {
+    if (lynkLabel && Object.prototype.hasOwnProperty.call(LYNK_ICONS, lynkLabel)) {
+      return LYNK_ICONS[lynkLabel]
+    }
     const map = { li_remote: 'lynk-engine', li_frunk: 'trunk', li_wheel: 'heat' }
     return map[action] || 'window_open'
   }

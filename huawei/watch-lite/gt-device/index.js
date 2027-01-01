@@ -150,15 +150,48 @@ function receive(vm,raw){
    (m.controlDirections&&m.controlDirections[choice.id]&&m.controlDirections[choice.id]!==choice.dir)){
    finish(vm,m.status==="confirm"?"操作不匹配，请刷新":m.message||"手机未授权");return
   }
-  clearWait();token=m.token;expires=Date.now()+12000;
+  clearWait();
+  if(m.confirmationRequired===false){
+   panel(vm,"execute");buzz();
+   request(vm,"execute",{action:choice.id,token:m.token,compactAck:true});return
+  }
+  token=m.token;expires=Date.now()+12000;
   vm.line=short(m.message&&m.message!==choice.title?m.message:"请核对车辆和操作",16);panel(vm,"confirm");buzz();
   arm(12000,function(){cancel(vm,"确认超时，已取消")});return
  }
  if(mode==="sync"||mode==="refresh"||mode==="recover"||mode==="result"||mode==="poll"||mode==="switch_vehicle")loaded(vm,m)
 }
 var pending=null,tries=0,mode="idle",state=null,choice=null,token="",expires=0,items=[],idx=0,page=0,reload=false;
-var labels={lock:"车锁",unlock:"解锁",find:"寻车",trunk:"后备箱",climate:"空调",climate_toggle:"切换空调",window_toggle:"切换车窗",window_vent:"窗微开",window_open:"窗全开",heat:"升温",cool:"降温",purify:"净化",defrost:"除霜",engine:"发动机",sunroof:"天窗",charge_port:"充电口",sentry:"哨兵",li_remote:"授权驾驶",li_frunk:"前备厢",li_left:"左滑门",li_right:"右滑门",li_wheel:"方向盘加热"};
+var labels={lock:"车锁",unlock:"解锁",find:"寻车",trunk:"后备箱",climate:"空调",climate_toggle:"切换空调",window_toggle:"切换车窗",window_vent:"窗微开",window_open:"窗全开",heat:"升温",cool:"降温",purify:"净化",defrost:"除霜",engine:"发动机",sunroof:"天窗",charge_port:"充电口",sentry:"哨兵",li_remote:"授权驾驶",li_frunk:"前备厢",li_left:"左滑门",li_right:"右滑门",li_wheel:"方向盘加热",lynk_unlock:"功能1",lynk_window:"功能2",lynk_kjck:"功能3",lynk_ccqk:"功能4"};
 var icons={unlock:"lock-open",window_toggle:"window_open",climate_toggle:"climate",engine:"lynk-engine",sunroof:"lynk-sunroof",charge_port:"lynk-charge-port",li_frunk:"trunk",li_left:"window_open",li_right:"window_open",li_wheel:"heat",li_remote:"lock-open"};
+var glyphMap=[["空调","climate"],["微开|透气","window_vent"],["天窗|遮阳","lynk-sunroof"],["窗","window_open"],["备箱|备厢|座桶","trunk"],["寻车|闪灯|鸣笛","find"],["充电口","lynk-charge-port"],["升温","heat"],["降温","cool"],["净化","purify"],["除霜","defrost"],["哨兵","sentry"],["发动|启动|熄火|电驱","lynk-engine"],["锁","lock"]];
+function hasAny(t,p){
+ var a=p.split("|"),i=0;
+ for(;i<a.length;i++)if(t.indexOf(a[i])>=0)return true;
+ return false
+}
+function customLabel(m,id){
+ if(id.indexOf("lynk_")===0&&(m.brand!=="LYNKCO"||(m.controlStates||{})[id]==="unknown"))return "";
+ var r=m.controlLabels&&m.controlLabels[id],t=typeof r==="string"?r.trim():"";
+ return !t||t.length>5||t==="待验证"||t.indexOf("槽位")===0||t.length===3&&t.slice(0,2)==="功能"&&"1234".indexOf(t.charAt(2))>=0?"":t
+}
+function unlockedCar(m){
+ return !!m&&(m.lockState==="unlocked"||m.lockState!=="locked"&&hasAny(String(m.vehicle&&m.vehicle.motion||""),"车锁未关|未上锁|未锁车|未闭锁|车门未锁"))
+}
+function glyphByLabel(t){
+ if(t)for(var i=0;i<glyphMap.length;i++)if(hasAny(t,glyphMap[i][0]))return glyphMap[i][1];
+ return ""
+}
+function iconFor(a){
+ var dual=state&&has(state.mapped||state.available,"unlock");
+ if(a.id==="unlock")return "lock-open";
+ if(a.id==="lock")return !dual&&a.dir==="lock"&&unlockedCar(state)?"lock-open":"lock";
+ if(a.custom==="上锁")return !dual&&a.dir==="lock"?"lock-open":"lock";
+ var g=glyphByLabel(a.custom);
+ if(g)return g;
+ if(a.id.indexOf("lynk_")===0)return "settings";
+ return icons[a.id]||a.id
+}
 function short(x,n){return String(x||"").slice(0,n)}
 function has(a,id){return Array.isArray(a)&&a.indexOf(id)>=0}
 function clearWait(){
@@ -271,28 +304,35 @@ function guard(m){
 }
 function actionFor(m,id){
  if(typeof id!=="string"||typeof labels[id]!=="string")return null;
- var dir=(m.controlDirections||{})[id]||"",title=labels[id],s=(m.controlStates||{})[id];
+ var dir=(m.controlDirections||{})[id]||"",custom=customLabel(m,id),title=custom||labels[id],s=(m.controlStates||{})[id];
+ var isLynk=id.indexOf("lynk_")===0,slots=m.mapped||m.available,dualLock=has(slots,"unlock")&&has(slots,"lock");
  var why=guard(m)||(m.blocked||{})[id]||"";
  if(!why&&(!has(m.available,id)||m.mapped&&!has(m.mapped,id)))why="暂不可用";
  if(s==="loading")why="加载中";
- if(s==="unknown"||s==="state_unknown")why="状态未知";
+ if(s==="unknown"||s==="state_unknown")why=isLynk?"待识别":"状态未知";
  var valid=true;
  if(id==="lock"){
-  if(dir==="unlock"&&m.lockState==="locked")title="解锁";
-  else if(dir==="lock"&&m.lockState==="unlocked")title="上锁";
+  if(dir==="unlock"&&(dualLock||m.lockState!=="unlocked"))title=custom||"解锁";
+  else if(dir==="lock"&&(dualLock||m.lockState!=="locked"))title=custom||"上锁";
+  else if(!dir&&!m.lockState&&(has(m.tapActions,id)||has(m.available,id)))title=custom||"车锁";
   else valid=false
  }else if(id==="unlock"){
-  valid=m.lockState==="locked"&&!dir
+  valid=(!dir||dir==="unlock")&&(dualLock||m.lockState!=="unlocked");
+  if(valid)title=custom||"解锁"
+ }else if(isLynk){
+  valid=!!custom&&(!dir||dir==="open"||dir==="close"||dir==="lock"||dir==="unlock")
  }else if(id==="find"||id==="trunk"||id==="window_toggle"||id==="climate_toggle"||has(m.tapActions,id)){
   valid=!dir;
-  if(id==="trunk"&&m.vehicleType==="two_wheel")title="开座桶"
+  if(!custom&&id==="trunk"&&m.vehicleType==="two_wheel")title="开座桶"
  }else if(dir==="open"||dir==="close"){
-  if(id==="window_open"||id==="window_vent"){if(dir==="close")title="关窗"}
-  else title=(dir==="open"?"开":"关")+title
+  if(!custom){
+   if(id==="window_open"||id==="window_vent"){if(dir==="close")title="关窗"}
+   else title=(dir==="open"?"开":"关")+title
+  }
  }else valid=false;
  var seen=valid&&!why&&(s==="on"||s==="off")?s:"";
  if(seen==="on"&&dir==="open"||seen==="off"&&dir==="close")why="请刷新车况";
- return {id:id,title:title,dir:dir,seen:seen,reason:why||(valid?"":"方向未知")}
+ return {id:id,title:title,custom:custom,dir:dir,seen:seen,reason:why||(valid?"":"方向未知")}
 }
 // Read only, never replay a tap. An ACK does not establish the window position.
 function readBack(vm){
@@ -319,7 +359,8 @@ function loaded(vm,m){
  if(kind==="result"){
   var win=pending.id==="window_toggle",now=actionFor(m,pending.id);
   var changed=now&&!now.reason&&(win?now.seen&&now.seen!==pending.seen:now.dir!==pending.dir);
-  if(!changed&&tries<3&&(win||pending.dir||now&&now.reason)){readBack(vm);return}
+  var flip=win||!!pending.dir&&pending.id!=="unlock"&&(pending.id!=="lock"||m.lockState==="locked"||m.lockState==="unlocked");
+  if(!changed&&tries<3&&(flip||now&&now.reason)){readBack(vm);return}
   if(win&&!changed){finish(vm,"");return}
   pending=null
  }
@@ -473,11 +514,12 @@ function energy(v,k,d){
 }
 // Keep the action name stable. A confirmed active state changes the fill only.
 function tile(vm,i,w,h,scale){
- var a=items[i],on=a!==pending&&(a.seen==="on"||a.dir==="close"||a.dir==="lock");
- var ic=a.id==="lock"&&a.dir==="lock"?"lock-open":icons[a.id]||a.id;
+ var a=items[i],dual=has(state.mapped||state.available,"unlock");
+ var on=a!==pending&&(a.seen==="on"||a.dir==="close"||(a.id==="lock"?!dual&&unlockedCar(state):a.id.indexOf("lynk_")===0&&a.dir==="lock"));
+ var ic=iconFor(a);
  var n=page?h>120?76:h>106?60:w<120?40:51:25;
  var label=page?w<120?17:h>106?22:19:18;
- var caption=state.brand==="DEEPAL"&&a.id==="climate"?"空调":a.title;
+ var caption=state.brand==="DEEPAL"&&a.id==="climate"&&!a.custom?"空调":a.title;
  var kids=[image(ic,n),text(caption,w,page?30:25,label+scale,a.reason?muted:ink)];
  return box(w,h,kids,false,a.reason?0x162235:on?blue:surface,19,function(){if(items[i]===a)control(vm,i)},
   state.trigger==="long_press"?function(){if(items[i]===a)control(vm,i,true)}:null)
@@ -584,7 +626,7 @@ function screen(vm){
    box(320,65,[button("返回",112,vm.back),box(10,1,[]),button(carInfo.id===state.vehicleId?"当前车辆":"切换车辆",149,vm.select,true)],true)])
  }
  if(mode==="confirm"){
-  return box(454,454,[text(vm.name,284,46,23,muted),image(icons[choice.id]||choice.id,48),
+  return box(454,454,[text(vm.name,284,46,23,muted),image(iconFor(choice),48),
    text(choice.title,310,60,34),text(function(){return vm.line},371,50,21),
    text("12 秒内确认，超时取消",291,40,19,muted),
    box(324,74,[button("取消",133,vm.back),box(12,1,[]),button("确认执行",151,vm.ok,true)],true)])
