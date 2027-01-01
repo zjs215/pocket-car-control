@@ -49,7 +49,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class GalaxyUnlockProfileDialogs {
-    static final int LOCATION_REQUEST = 77;
+    static final int LOCATION_REQUEST = MainActivityRequestCodes.PROXIMITY_LOCATION_PERMISSION_REQUEST;
     static final String PREFERENCES_DIALOG_TITLE = "测距、防误触与反馈";
     private static final String[] DAYS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 

@@ -46,7 +46,7 @@ final class SmartVehicleAlerts {
     static final int UNLOCK_ALERT_NOTIFICATION_ID = 4101;
     static final int LOW_BATTERY_ALERT_NOTIFICATION_ID = 4102;
     private static final int DEPARTURE_ALARM_REQUEST_CODE = 4103;
-    private static final int PERMISSION_REQUEST_CODE = 4104;
+    static final int PERMISSION_REQUEST_CODE = MainActivityRequestCodes.SMART_ALERTS_PERMISSION_REQUEST;
 
     static final int DEFAULT_DELAY_MINUTES = 3;
     static final int DEFAULT_LOW_BATTERY_THRESHOLD = 20;

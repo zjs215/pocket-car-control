@@ -75,9 +75,9 @@ import java.util.Locale;
  */
 final class WidgetProbeSandbox {
     static final int PROBE_HOST_ID = 0x2f505242;
-    static final int PROBE_BIND_REQUEST = 4025;
-    static final int PROBE_CONFIGURE_REQUEST = 4026;
-    static final int EXPORT_SNAPSHOT_REQUEST = 4027;
+    static final int PROBE_BIND_REQUEST = MainActivityRequestCodes.PROBE_BIND_REQUEST;
+    static final int PROBE_CONFIGURE_REQUEST = MainActivityRequestCodes.PROBE_CONFIGURE_REQUEST;
+    static final int EXPORT_SNAPSHOT_REQUEST = MainActivityRequestCodes.PROBE_EXPORT_SNAPSHOT_REQUEST;
 
     private static final int DEFAULT_PROBE_HEIGHT_DP = 172;
     private static final String PREF_PROBE_WIDGET_ID = "probeSandboxWidgetId";

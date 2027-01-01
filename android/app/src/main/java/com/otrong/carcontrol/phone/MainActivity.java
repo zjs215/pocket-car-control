@@ -72,15 +72,16 @@ public final class MainActivity extends Activity {
     private static final int INK = PhoneUiKit.INK;
     private static final int MUTED = PhoneUiKit.MUTED;
     private static final int MINT = PhoneUiKit.MINT;
-    private static final int BLUETOOTH_REQUEST = 73;
-    private static final int VOICE_NOTIFICATIONS_REQUEST = 74;
-    private static final int GALAXY_PROXIMITY_REQUEST = 76;
-    private static final int BLUEOS_BLUETOOTH_REQUEST = 77;
+    // Centralized in MainActivityRequestCodes (71..79 & 4021..4031) to prevent request-code collisions.
+    static final int BLUETOOTH_REQUEST = MainActivityRequestCodes.WEAR_BLUETOOTH_PERMISSION_REQUEST;
+    static final int VOICE_NOTIFICATIONS_REQUEST = MainActivityRequestCodes.VOICE_NOTIFICATIONS_PERMISSION_REQUEST;
+    static final int GALAXY_PROXIMITY_REQUEST = MainActivityRequestCodes.PROXIMITY_KEY_PERMISSION_REQUEST;
+    static final int BLUEOS_BLUETOOTH_REQUEST = MainActivityRequestCodes.BLUEOS_BLUETOOTH_PERMISSION_REQUEST;
     private static final String BIND_ID = "pendingWidgetId";
     private static final String SETTINGS_OPEN = "settingsOpen";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private static final int IMPORT_BRAND_PACK_REQUEST = 4024;
-    private static final int EXPORT_DIAGNOSTICS_REQUEST = 4021;
+    static final int IMPORT_BRAND_PACK_REQUEST = MainActivityRequestCodes.IMPORT_BRAND_PACK_REQUEST;
+    static final int EXPORT_DIAGNOSTICS_REQUEST = MainActivityRequestCodes.EXPORT_DIAGNOSTICS_REQUEST;
 
     enum KeyStep {
         CARD("待添加卡片", "添加官方卡片"),
@@ -3937,21 +3938,37 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        routePermissionResult(
+                request,
+                () -> bluetoothKeySection.onLocationPermissionResult(),
+                () -> bluetoothKeySection.onProximityPermissionResult(permissions, grants),
+                () -> wearableSection.onBlueOsPermissionResult(),
+                () -> wearableSection.onBluetoothPermissionResult());
+    }
+
+    static boolean routePermissionResult(
+            int request,
+            Runnable onLocation,
+            Runnable onGalaxyProximity,
+            Runnable onBlueOsBluetooth,
+            Runnable onWearBluetooth) {
         if (request == GalaxyUnlockProfileDialogs.LOCATION_REQUEST) {
-            bluetoothKeySection.onLocationPermissionResult();
-            return;
+            onLocation.run();
+            return true;
         }
         if (request == GALAXY_PROXIMITY_REQUEST) {
-            bluetoothKeySection.onProximityPermissionResult(permissions, grants);
-            return;
+            onGalaxyProximity.run();
+            return true;
         }
         if (request == BLUEOS_BLUETOOTH_REQUEST) {
-            wearableSection.onBlueOsPermissionResult();
-            return;
+            onBlueOsBluetooth.run();
+            return true;
         }
         if (request == BLUETOOTH_REQUEST) {
-            wearableSection.onBluetoothPermissionResult();
+            onWearBluetooth.run();
+            return true;
         }
+        return false;
     }
 
     private void requestControlAuthorization() {
@@ -4110,33 +4127,71 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
-        if (probeSandbox != null && probeSandbox.onActivityResult(request, resultCode, data)) return;
-        if (wearableSection != null && wearableSection.onActivityResult(request, resultCode, data)) return;
-        if (configBackup != null && configBackup.onActivityResult(request, resultCode, data)) return;
-        if (ledger.onActivityResult(request, resultCode, data)) return;
+        routeActivityResult(
+                request,
+                () -> probeSandbox != null && probeSandbox.onActivityResult(request, resultCode, data),
+                () -> wearableSection != null && wearableSection.onActivityResult(request, resultCode, data),
+                () -> configBackup != null && configBackup.onActivityResult(request, resultCode, data),
+                () -> ledger != null && ledger.onActivityResult(request, resultCode, data),
+                () -> {
+                    if (brandCenter != null) brandCenter.handleLocalImportResult(resultCode, data);
+                    else if (app.needsBrandSelection()) chooseBrand();
+                },
+                () -> pendingBind != NO_WIDGET,
+                () -> {
+                    int id = pendingBind;
+                    pendingBind = NO_WIDGET;
+                    if (resultCode == RESULT_OK) {
+                        if (!app.widgets.finishBind(id)) {
+                            toast("小组件绑定未完成");
+                        } else if (WidgetConfigurationPolicy.shouldAutoConfigureOnBind(
+                                true, app.widgets.hasSystemConfigure(id))) {
+                            launchWidgetConfiguration();
+                        }
+                    } else {
+                        app.widgets.cancelBind(id);
+                    }
+                    updateScreen();
+                },
+                () -> {
+                    if (app.widgets != null) app.widgets.onConfigureActivityResult(resultCode);
+                    updateScreen();
+                },
+                () -> runtimeLogs.handleExportResult(resultCode, data));
+    }
+
+    static boolean routeActivityResult(
+            int request,
+            BooleanSupplier tryProbeSandbox,
+            BooleanSupplier tryWearableSection,
+            BooleanSupplier tryConfigBackup,
+            BooleanSupplier tryLedger,
+            Runnable onImportBrandPack,
+            BooleanSupplier hasPendingWidgetBind,
+            Runnable onWidgetBind,
+            Runnable onWidgetConfigure,
+            Runnable onExportDiagnostics) {
+        if (tryProbeSandbox.getAsBoolean()) return true;
+        if (tryWearableSection.getAsBoolean()) return true;
+        if (tryConfigBackup.getAsBoolean()) return true;
+        if (tryLedger.getAsBoolean()) return true;
         if (request == IMPORT_BRAND_PACK_REQUEST) {
-            if (brandCenter != null) brandCenter.handleLocalImportResult(resultCode, data);
-            else if (app.needsBrandSelection()) chooseBrand();
-        } else if (request == GalaxyWidgets.BIND_REQUEST && pendingBind != NO_WIDGET) {
-            int id = pendingBind;
-            pendingBind = NO_WIDGET;
-            if (resultCode == RESULT_OK) {
-                if (!app.widgets.finishBind(id)) {
-                    toast("小组件绑定未完成");
-                } else if (WidgetConfigurationPolicy.shouldAutoConfigureOnBind(
-                        true, app.widgets.hasSystemConfigure(id))) {
-                    launchWidgetConfiguration();
-                }
-            } else {
-                app.widgets.cancelBind(id);
-            }
-            updateScreen();
-        } else if (request == GalaxyWidgets.CONFIGURE_REQUEST) {
-            if (app.widgets != null) app.widgets.onConfigureActivityResult(resultCode);
-            updateScreen();
-        } else if (request == EXPORT_DIAGNOSTICS_REQUEST) {
-            runtimeLogs.handleExportResult(resultCode, data);
+            onImportBrandPack.run();
+            return true;
         }
+        if (request == GalaxyWidgets.BIND_REQUEST && hasPendingWidgetBind.getAsBoolean()) {
+            onWidgetBind.run();
+            return true;
+        }
+        if (request == GalaxyWidgets.CONFIGURE_REQUEST) {
+            onWidgetConfigure.run();
+            return true;
+        }
+        if (request == EXPORT_DIAGNOSTICS_REQUEST) {
+            onExportDiagnostics.run();
+            return true;
+        }
+        return false;
     }
 
     private LinearLayout buildCockpitSwitcherBar() {
