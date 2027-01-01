@@ -4,6 +4,9 @@ import android.content.SharedPreferences;
 
 import org.junit.Test;
 import org.w3c.dom.Document;
+import org.w3c.dom.NamedNodeMap;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -34,8 +37,9 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Pure Java 8 unit and static contract tests verifying:
- * 1) Retirement of legacy ongoing notification 70588 (NATIVE_CARD -> SYSTEM_APP_CARD migration);
- * 2) Clean-room MAML rear-screen app card package (.so assets, deterministic resource ID, 0.33 lens-ring strip);
+ * 1) Transitional 3-mode coexistence (SYSTEM_APP_CARD + NATIVE_CARD + WINDOW_OVERLAY);
+ * 2) Clean-room MAML rear-screen app card package (.so assets, MAML expression grammar compliance,
+ *    zero-FPS repaint triggers, deterministic resource ID, 0.33 lens-ring strip);
  * 3) XiaomiRearContentProvider UID/package caller security whitelist;
  * 4) XiaomiRearTrustFaceService isolated child-process safety &amp; rear-camera face authentication policy;
  * 5) Mandatory community acknowledgment for netizen "捂耳听风".
@@ -203,7 +207,23 @@ public final class XiaomiRearAppCardAndFaceAuthTest {
                     .parse(new ByteArrayInputStream(manifestBytes));
             assertEquals("Widget", doc.getDocumentElement().getTagName());
 
+            // Regression guard: Xiaomi MAML ExpressionTokenizer rejects `>` / `<` (`&gt;` / `&lt;`) and `&&`
+            // (`&amp;&amp;`), returning null (0) and collapsing `#sw`/`#sh`/`#panelX` into the top-left camera cutout!
+            assertNoForbiddenMamlExpressionTokens(doc.getDocumentElement());
+
             String manifestXml = new String(manifestBytes, StandardCharsets.UTF_8);
+            assertFalse("Raw manifest.xml must never contain XML-escaped `&gt;`/`&lt;`/`&amp;&amp;` in expressions",
+                    manifestXml.contains("&gt;") || manifestXml.contains("&lt;") || manifestXml.contains("&amp;&amp;"));
+            assertFalse("String variables must use `strIsEmpty(@...)`, never numeric `isnull(@...)`",
+                    manifestXml.contains("isnull(@"));
+            assertTrue("MAML expressions must use `}` for greater-than and `**` for logical AND",
+                    manifestXml.contains("#view_width } 0") && manifestXml.contains("#hasBg == 1 ** #inAod == 0"));
+            assertTrue("Zero-FPS MAML widget must include FramerateController pulse and __requestUpdate triggers",
+                    manifestXml.contains("<FramerateController name=\"framerateAni\"")
+                            && manifestXml.contains("command=\"__requestUpdate\"")
+                            && manifestXml.contains("action=\"init,resume,exitAod\""));
+            assertTrue("Car showcase must preserve bitmap aspect ratio via #carImg.bmp_width/#carImg.bmp_height",
+                    manifestXml.contains("#carImg.bmp_width") && manifestXml.contains("#carImg.bmp_height"));
             assertTrue("MAML dual-camera ring strip must match 0.33 width ratio for 1:1 circularity",
                     manifestXml.contains("#sw * 0.33") && manifestXml.contains("w=\"#ringsStripW\""));
             assertTrue(manifestXml.contains("content://com.otrong.carcontrol.phone.rearscreen/state"));
@@ -431,6 +451,31 @@ public final class XiaomiRearAppCardAndFaceAuthTest {
             String src = readUtf8(rel);
             for (String bad : forbidden) {
                 assertFalse(rel + " must not contain forbidden string: " + bad, src.contains(bad));
+            }
+        }
+    }
+
+    private static void assertNoForbiddenMamlExpressionTokens(Node node) {
+        if (node == null) return;
+        NamedNodeMap attrs = node.getAttributes();
+        if (attrs != null) {
+            for (int i = 0; i < attrs.getLength(); i++) {
+                Node attr = attrs.item(i);
+                String name = attr.getNodeName();
+                String val = attr.getNodeValue();
+                if (val == null) continue;
+                assertFalse("Illegal `>`/`<` in MAML <" + node.getNodeName() + " " + name + "=\"" + val + "\">",
+                        val.contains(">") || val.contains("<"));
+                assertFalse("Illegal `&&` in MAML <" + node.getNodeName() + " " + name + "=\"" + val + "\">",
+                        val.contains("&&"));
+                assertFalse("Illegal `isnull(@...)` on string var in MAML <" + node.getNodeName() + " " + name + ">",
+                        val.contains("isnull(@"));
+            }
+        }
+        NodeList children = node.getChildNodes();
+        if (children != null) {
+            for (int i = 0; i < children.getLength(); i++) {
+                assertNoForbiddenMamlExpressionTokens(children.item(i));
             }
         }
     }
