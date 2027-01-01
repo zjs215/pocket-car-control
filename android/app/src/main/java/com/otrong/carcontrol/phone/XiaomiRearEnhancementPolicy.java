@@ -617,12 +617,13 @@ final class XiaomiRearEnhancementPolicy {
         if (XiaomiRearScreenModel.isRefreshTile(tile)) return XiaomiRearScreenModel.REFRESH_SHORT_LABEL;
         if (waitingSecondTap) return "确认";
         CarAction action = tile.slotAction();
+        CarAction semantic = tile.iconAction() != null ? tile.iconAction() : action;
         String sub = tile.subtitle() == null ? "" : tile.subtitle().trim();
         String raw = tile.label() == null ? "" : tile.label().trim();
-        if (action == CarAction.UNLOCK || action == CarAction.LYNK_UNLOCK) {
+        if (action == CarAction.UNLOCK || action == CarAction.LYNK_UNLOCK || semantic == CarAction.UNLOCK) {
             return "解锁";
         }
-        if (action == CarAction.LOCK) {
+        if (action == CarAction.LOCK || semantic == CarAction.LOCK) {
             if ("当前未锁".equals(sub) || "未上锁".equals(sub)) {
                 return "锁车";
             }
@@ -637,15 +638,27 @@ final class XiaomiRearEnhancementPolicy {
             }
             return tile.unlockedIcon() ? "锁车" : "车锁";
         }
-        if (action != null) {
-            switch (action) {
+        if (semantic != null) {
+            switch (semantic) {
                 case FIND:
+                    if ("闪灯".equals(raw) || "双闪".equals(raw)) return "闪灯";
+                    if ("鸣笛".equals(raw) || "喇叭".equals(raw)) return "鸣笛";
                     return "寻车";
                 case CLIMATE:
                 case CLIMATE_TOGGLE:
+                    if ("开空调".equals(raw) || "开启空调".equals(raw)) return "开空调";
+                    if ("关空调".equals(raw) || "关闭空调".equals(raw)) return "关空调";
                     return "空调";
                 case TRUNK:
-                    return (twoWheel || raw.contains("座桶")) ? "座桶" : "尾门";
+                    if (twoWheel || raw.contains("座桶")) return "座桶";
+                    if ("开后备箱".equals(raw) || "开启后备箱".equals(raw) || "打开后备箱".equals(raw)
+                            || "开尾门".equals(raw)) {
+                        return "开尾门";
+                    }
+                    if ("关后备箱".equals(raw) || "关闭后备箱".equals(raw) || "关尾门".equals(raw)) {
+                        return "关尾门";
+                    }
+                    return "尾门";
                 case LI_FRUNK:
                     return "前备";
                 case WINDOW_VENT:
