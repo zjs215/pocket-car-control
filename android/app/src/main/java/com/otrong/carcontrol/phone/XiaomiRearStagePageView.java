@@ -842,7 +842,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         mockupView.updatePreview(
                 XiaomiRearScreenModel.formatRearSwitchableTitle(cockpitModel, switchableCount, false),
                 XiaomiRearScreenModel.formatRearHeroLine(cockpitModel, rawReading),
-                XiaomiRearScreenModel.formatRearSubtitle(cockpitModel, "", ""),
+                XiaomiRearScreenModel.formatRearSubtitle(cockpitModel, rawReading, "", ""),
                 carBmp,
                 cfg.backgroundStyle(),
                 accent,

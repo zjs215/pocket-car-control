@@ -1481,7 +1481,7 @@ final class XiaomiRearCardController {
         String heroLine = XiaomiRearScreenModel.formatRearHeroLine(model, rawReading);
         String subtitleLine = pickerActive
                 ? "轻点下方座驾立即切换"
-                : XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
+                : XiaomiRearScreenModel.formatRearSubtitle(model, rawReading, transientFeedback, pendingLabel);
         int subtitleArgb = XiaomiRearEnhancementPolicy.subtitleColorForStage(
                 activeFeedbackStage, pendingConfirm != null || twinPending || pickerActive);
         String subtitleHex = String.format(Locale.US, "#%08X", subtitleArgb);
@@ -1726,7 +1726,7 @@ final class XiaomiRearCardController {
         } else if (pickerActive) {
             subtitleLine = "轻点下方座驾立即切换";
         } else {
-            subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
+            subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, rawReading, transientFeedback, pendingLabel);
         }
         boolean modelArmed = model.armed() && !model.readOnly();
 
@@ -1863,7 +1863,7 @@ final class XiaomiRearCardController {
                     layoutSpec,
                     openApp, piSlot0, piSlot1, piSlot2, piSlot3, piRefresh, piSwitchVehicle);
             String aodSubtitle = (pickerActive || faceModalVisible)
-                    ? XiaomiRearScreenModel.formatRearSubtitle(model, "", "")
+                    ? XiaomiRearScreenModel.formatRearSubtitle(model, rawReading, "", "")
                     : subtitleLine;
             RemoteViews rvAod = buildAodRemoteViews(
                     aodBaseTitle, heroLine, aodSubtitle, carThumb, lensRingsAod, layoutSpec);
@@ -1954,7 +1954,7 @@ final class XiaomiRearCardController {
         String title = XiaomiRearScreenModel.formatRearSwitchableTitle(
                 model, switchableVehicles.size(), false);
         String heroLine = XiaomiRearScreenModel.formatRearHeroLine(model, preReading);
-        String subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
+        String subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, preReading, transientFeedback, pendingLabel);
         boolean twinPending = twinConfirmGate.isPending(scope, SystemClock.elapsedRealtime());
         int subtitleColor = XiaomiRearEnhancementPolicy.subtitleColorForStage(
                 activeFeedbackStage, pendingConfirm != null || twinPending);
