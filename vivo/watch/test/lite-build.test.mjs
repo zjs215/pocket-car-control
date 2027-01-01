@@ -48,6 +48,17 @@ test('Garage/lite.ux eliminates gradients, rgba alpha blending, wallpapers, and 
   assert.equal(liteUx.includes('back.png'), false, 'Lite template must not reference stripped back.png')
 })
 
+test('Standard and Lite BlueOS packages omit network.fetch, storage.file, and car-image transfer modules to protect 20B BLE coexistence', () => {
+  const baseManifest = JSON.parse(fs.readFileSync(path.join(srcRoot, 'manifest.json'), 'utf8'))
+  assert.equal(baseManifest.features.some(f => f.name === 'blueos.network.fetch'), false, 'Standard manifest must omit blueos.network.fetch')
+  assert.equal(baseManifest.features.some(f => f.name === 'blueos.storage.file'), false, 'Standard manifest must omit blueos.storage.file')
+
+  const baseRuntime = fs.readFileSync(path.join(srcRoot, 'lib/runtime.js'), 'utf8')
+  assert.equal(baseRuntime.includes('@blueos.network.fetch'), false, 'runtime.js must omit @blueos.network.fetch import')
+  assert.equal(baseRuntime.includes('@blueos.storage.file'), false, 'runtime.js must omit @blueos.storage.file import')
+  assert.equal(fs.existsSync(path.join(srcRoot, 'lib/car-image-cache.mjs')), false, 'car-image-cache.mjs must stay removed')
+})
+
 test('stageVivoLiteBuild strips ~450 KB of wallpaper/day assets while preserving all night icons and manifest identity', () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pcc-vivo-lite-test-'))
   const stageDir = path.join(tmpRoot, 'stage')
@@ -56,20 +67,7 @@ test('stageVivoLiteBuild strips ~450 KB of wallpaper/day assets while preserving
 
     const baseManifest = JSON.parse(fs.readFileSync(path.join(srcRoot, 'manifest.json'), 'utf8'))
     const stagedManifest = JSON.parse(fs.readFileSync(path.join(stageDir, 'src/manifest.json'), 'utf8'))
-    assert.equal(stagedManifest.package, baseManifest.package)
-    assert.equal(stagedManifest.versionName, baseManifest.versionName)
-    assert.equal(stagedManifest.versionCode, baseManifest.versionCode)
-    assert.deepEqual(stagedManifest.permissions, baseManifest.permissions)
-    assert.equal(baseManifest.features.some(f => f.name === 'blueos.network.fetch'), true)
-    assert.equal(baseManifest.features.some(f => f.name === 'blueos.storage.file'), true)
-    assert.equal(stagedManifest.features.some(f => f.name === 'blueos.network.fetch'), false, 'Lite must omit blueos.network.fetch')
-    assert.equal(stagedManifest.features.some(f => f.name === 'blueos.storage.file'), false, 'Lite must omit blueos.storage.file')
-
-    const stagedRuntime = fs.readFileSync(path.join(stageDir, 'src/lib/runtime.js'), 'utf8')
-    assert.equal(stagedRuntime.includes('@blueos.network.fetch'), false, 'Lite runtime.js must strip @blueos.network.fetch import')
-    assert.equal(stagedRuntime.includes('@blueos.storage.file'), false, 'Lite runtime.js must strip @blueos.storage.file import')
-    const stagedCarCache = fs.readFileSync(path.join(stageDir, 'src/lib/car-image-cache.mjs'), 'utf8')
-    assert.equal(stagedCarCache.includes('sha256Bytes'), false, 'Lite must stub out car-image-cache.mjs crypto/cache code')
+    assert.deepEqual(stagedManifest, baseManifest, 'Lite stage must keep package and version identical to manifest.json')
 
     const liteFlagText = fs.readFileSync(path.join(stageDir, 'src/lib/lite-flag.mjs'), 'utf8')
     assert.equal(liteFlagText.includes('export const IS_LITE_BUILD = true'), true)
@@ -188,6 +186,7 @@ test('Lite controller sends hello.lite=true, omits status.themeDay, locks classi
   assert.equal(outbound[0].type, 'hello')
   assert.equal(outbound[0].bandApp, '0.7.6')
   assert.equal(outbound[0].lite, true)
+  assert.equal(Object.prototype.hasOwnProperty.call(outbound[0], 'carFetch'), false)
 
   controller.onPhoneMessage({
     v: 1,

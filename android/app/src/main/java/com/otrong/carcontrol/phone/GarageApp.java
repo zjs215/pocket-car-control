@@ -1305,15 +1305,8 @@ public final class GarageApp extends Application {
         return theme;
     }
 
-    private final BlueOsCarImageTransfer.Coordinator blueOsCarTransfer =
-            new BlueOsCarImageTransfer.Coordinator();
-
     boolean isBlueOsLiteActive() {
         return link != null && link.isBlueOsLiteActive();
-    }
-
-    boolean isBlueOsCarImageSupported() {
-        return link != null && !isBlueOsLiteActive() && link.isBlueOsCarFetchSupported();
     }
 
     BandDisplay bandDisplay() { return bandDisplay; }
@@ -2450,7 +2443,6 @@ public final class GarageApp extends Application {
             if (widgets != null) widgets.cancelRefresh("穿戴通信已停止");
             actions.finishControlObservation();
             if (watchSelfUpdate != null) watchSelfUpdate.stop();
-            blueOsCarTransfer.resetActiveTicket();
             link.stop();
         }
         syncNotificationListener();
@@ -2903,12 +2895,10 @@ public final class GarageApp extends Application {
             if (widgets == null) return;
             link.confirm(session);
             if (!"car_image".equals(request.type())
-                    && !BandMessage.CAR_FETCH_FEATURE.equals(request.type())
                     && !"control_icon".equals(request.type())
                     && !BandMessage.THEME_ASSET_FEATURE.equals(request.type())) {
                 String reqDetail = "hello".equals(request.type())
-                        ? ("ver=" + request.bandApp() + " lite=" + request.lite()
-                                + (request.carFetch() ? " carFetch=true" : ""))
+                        ? ("ver=" + request.bandApp() + " lite=" + request.lite())
                         : (request.action() != null ? ("action=" + request.action().id)
                                 : (!request.vehicleId().isEmpty() ? "vehicleSwitch" : ""));
                 diagnosticProbes.wearWireRing().recordInbound(
@@ -2924,9 +2914,8 @@ public final class GarageApp extends Application {
                             request.bandApp(),
                             request.lite(),
                             request.screenForm(),
-                            request.carFetch(),
                             helloNowMs);
-                    link.sessions().recordHello(session, request.bandApp(), request.lite(), request.carFetch(), helloNowMs);
+                    link.sessions().recordHello(session, request.bandApp(), request.lite(), helloNowMs);
                     link.sessions().recordScreenForm(session, request.screenForm());
                     link.refreshAutoResolution(false);
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
@@ -2995,7 +2984,6 @@ public final class GarageApp extends Application {
                 }
                 case "cancel" -> handleWearCancelRequest(session, request);
                 case "car_image" -> sendCarImageChunk(session, request);
-                case BandMessage.CAR_FETCH_FEATURE -> handleBlueOsCarFetchRequest(session, request);
                 case "control_icon" -> sendControlIconChunk(session, request);
                 case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
                 case BandMessage.OPEN_PHONE_FEATURE -> handleWearOpenPhoneRequest(session, request);
@@ -3122,7 +3110,6 @@ public final class GarageApp extends Application {
         ModuleRegistry.Wear transport = session.transport();
         boolean blueOs = transport == ModuleRegistry.Wear.BLUEOS_BLE;
         boolean lite = blueOs && link.sessions().isLiteSession(session);
-        boolean blueOsCarFetch = blueOs && !lite && link.sessions().isBlueOsCarFetchSession(session);
         boolean compact = blueOs && !link.isBlueOsDynamicMtuActive();
         JSONObject hello = BandMessage.helloReply(id, BuildConfig.VERSION_NAME)
                 .put("brand", brand.id).put("brandName", brand.name);
@@ -3138,16 +3125,12 @@ public final class GarageApp extends Application {
         if (!vehicleId.isEmpty()) hello.put("vehicleId", vehicleId);
 
         if (compact) {
-            WearWireState.applyBlueOsHelloFields(hello, null, null, lite, blueOsCarFetch);
+            applyBlueOsHelloFields(hello, null, null, lite);
             return compactBlueOsHelloReplyFor20B(hello);
         }
         if (blueOs || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
-            return WearWireState.applyBlueOsHelloFields(
-                    hello,
-                    WearConfig.sanitizeBlueOsTheme(hello.optJSONObject("theme")),
-                    bandDisplay.json(),
-                    lite,
-                    blueOsCarFetch);
+            return applyBlueOsHelloFields(hello, WearConfig.sanitizeBlueOsTheme(hello.optJSONObject("theme")),
+                    bandDisplay.json(), lite);
         }
         if (transport == ModuleRegistry.Wear.VELA) {
             hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
@@ -3172,68 +3155,6 @@ public final class GarageApp extends Application {
     static boolean shouldLogCarImageSyncStart(String previousKey, long previousAtMs, String nextKey, long nowMs) {
         return nextKey != null && !nextKey.isEmpty()
                 && (!nextKey.equals(previousKey) || nowMs - previousAtMs >= CAR_IMAGE_LOG_DEDUP_MS);
-    }
-
-    private void handleBlueOsCarFetchRequest(WearTransport.Session session, BandMessage request) {
-        if (session.transport() != ModuleRegistry.Wear.BLUEOS_BLE
-                || !link.sessions().isBlueOsCarFetchSession(session)) {
-            return;
-        }
-        // Absolute Car-Control Priority: never enqueue car_fetch_reply or run transfer prep while control is active.
-        if (actions.wearControlPause() != ActionRouter.ControlPause.NONE) {
-            return;
-        }
-        WearDialConfig.Snapshot dialSnap = wearDialSnapshot();
-        WearDialConfig.CarMode carMode = dialSnap.brandProfile().carMode();
-        String requestedHash = request.imageHash();
-        if (carMode.disablesCarImage()) {
-            sendBlueOsCarFetchError(session, request.id(), requestedHash, "disabled");
-            return;
-        }
-        String vehId = activeVehicleId();
-        CarImage.Packaged override = customCarImages == null
-                ? null : customCarImages.packagedByHashForVehicle(vehId, brand.id, carMode, requestedHash);
-        CarImage.Packaged image = override != null ? override : widgets.carImage(requestedHash);
-        byte[] pngBytes = BlueOsCarImageTransfer.extractPngBytes(image);
-        if (image == null || pngBytes == null) {
-            sendBlueOsCarFetchError(session, request.id(), requestedHash, "not_found");
-            return;
-        }
-        boolean isCustom = override != null;
-        String brandIdSnap = brand.id;
-        blueOsCarTransfer.prepareAsync(image.hash(), pngBytes, ticket -> main.post(() -> {
-            if (link == null || !link.isCurrent(session)) return;
-            // Re-verify control idle right before touching BLE attQueue.
-            if (actions.wearControlPause() != ActionRouter.ControlPause.NONE) return;
-            if (ticket == null || ticket.urls().isEmpty()) {
-                sendBlueOsCarFetchError(session, request.id(), requestedHash, "relay_unavailable");
-                return;
-            }
-            long now = System.currentTimeMillis();
-            String logKey = "BLUEOS_PROXY:" + brandIdSnap + ":" + ticket.hash();
-            if (shouldLogCarImageSyncStart(lastLoggedCarImageKey, lastLoggedCarImageAtMs, logKey, now)) {
-                lastLoggedCarImageKey = logKey;
-                lastLoggedCarImageAtMs = now;
-                String kind = isCustom ? "自定义相册车图" : "官方卡片车图";
-                String routeLabel = ticket.urls().size() >= 2 ? "局域网直连 + 加密中转双通道"
-                        : (ticket.urls().get(0).startsWith("http://") ? "局域网直连通道" : "端到端加密中转通道");
-                appendEvent("同步蓝河手表车图", "已为蓝河手表就绪" + kind + "（" + routeLabel + "，表端一次性落盘缓存）", false);
-            }
-            String text = BandMessage.encodeReply(
-                    request.id(),
-                    () -> BandMessage.carFetchReply(request.id(), ticket.hash(), ticket.urls(), ticket.keyB64Url(), ""),
-                    error -> Log.e(TAG, "event=car_fetch_reply_failed id=" + request.id(), error)).text();
-            link.send(session, text, reason -> Log.i(TAG, "event=car_fetch_send_failed id=" + request.id() + " reason=" + reason));
-        }));
-    }
-
-    private void sendBlueOsCarFetchError(WearTransport.Session session, String id, String hash, String errorCode) {
-        if (actions.wearControlPause() != ActionRouter.ControlPause.NONE) return;
-        String text = BandMessage.encodeReply(
-                id,
-                () -> BandMessage.carFetchReply(id, hash, java.util.Collections.emptyList(), "", errorCode),
-                error -> Log.e(TAG, "event=car_fetch_err_failed id=" + id, error)).text();
-        link.send(session, text, reason -> Log.i(TAG, "event=car_fetch_err_send_failed id=" + id));
     }
 
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
@@ -3291,14 +3212,13 @@ public final class GarageApp extends Application {
             JSONObject base = builder.build();
             if (blueOs && isBlueOsCompactConfirmReply(base)) return base;
             boolean lite = (blueOs || transport == ModuleRegistry.Wear.VELA) && link.sessions().isLiteSession(session);
-            boolean blueOsCarFetch = blueOs && !lite && link.sessions().isBlueOsCarFetchSession(session);
-            JSONObject response = wireState(base, themeDay, transport, lite, blueOsCarFetch);
+            JSONObject response = wireState(base, themeDay, transport, lite);
             if (transport == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
             } else if (blueOs || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                 JSONObject stateTheme = WearConfig.sanitizeBlueOsTheme(response.optJSONObject("theme"));
                 if (blueOs) stateTheme = link.sessions().filterUnchangedBlueOsStateTheme(session, stateTheme);
-                WearWireState.applyBlueOsStateFields(response, stateTheme, bandDisplay.json(), blueOsCarFetch);
+                applyBlueOsStateFields(response, stateTheme, bandDisplay.json());
             }
             return response;
         };
@@ -3330,13 +3250,12 @@ public final class GarageApp extends Application {
     }
 
     JSONObject wireState(JSONObject response, Boolean themeDay) throws JSONException {
-        return wireState(response, themeDay, ModuleRegistry.Wear.SPP, false, false);
+        return wireState(response, themeDay, ModuleRegistry.Wear.SPP, false);
     }
 
     private JSONObject wireState(JSONObject response, Boolean themeDay, ModuleRegistry.Wear transport,
-                                 boolean lite, boolean blueOsCarFetch) throws JSONException {
-        boolean includeChunkedRasterAssets = transport == ModuleRegistry.Wear.SPP || transport == ModuleRegistry.Wear.VELA;
-        boolean includeRasterAssets = includeChunkedRasterAssets || blueOsCarFetch;
+                                 boolean lite) throws JSONException {
+        boolean includeRasterAssets = transport == ModuleRegistry.Wear.SPP || transport == ModuleRegistry.Wear.VELA;
         boolean velaLiteSession = transport == ModuleRegistry.Wear.VELA && lite;
         var fleet = currentFleet();
         BrandConfig wireBrand = effectiveWireBrand(fleet.active);
@@ -3390,7 +3309,7 @@ public final class GarageApp extends Application {
         CarImage.Packaged overrideCarImage = !includeRasterAssets || customCarImages == null || dialSnapshot == null ? null
                 : customCarImages.packagedForVehicleMode(activeVehId, wireBrand.id,
                         dialSnapshot.brandProfile().carMode(), velaLiteSession);
-        boolean wantsHeadlightCrop = includeChunkedRasterAssets
+        boolean wantsHeadlightCrop = includeRasterAssets
                 && dialSnapshot != null
                 && dialSnapshot.brandProfile().hasHeadlightCropEnabled()
                 && !dialSnapshot.brandProfile().carMode().disablesCarImage();
@@ -3434,7 +3353,7 @@ public final class GarageApp extends Application {
             }
         }
         boolean dialDisablesCar = dialSnapshot != null && dialSnapshot.brandProfile().carMode().disablesCarImage();
-        Map<String, CarImage.Packaged> icons = includeChunkedRasterAssets
+        Map<String, CarImage.Packaged> icons = includeRasterAssets
                 ? widgets.controlIcons(controls, themeDay)
                 : Map.of();
         CarImage.Packaged wearCarImage = (includeRasterAssets && !dialDisablesCar

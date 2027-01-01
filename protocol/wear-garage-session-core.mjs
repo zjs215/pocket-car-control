@@ -517,8 +517,6 @@ export function createWearGarageSession(options) {
   const onSavePrefs = cfg.onSavePrefs || function () {}
   const onSaveSnapshot = cfg.onSaveSnapshot || function () {}
   const onHandshakeResult = cfg.onHandshakeResult || function () {}
-  const onStateCarImageHint = typeof cfg.onStateCarImageHint === 'function' ? cfg.onStateCarImageHint : null
-  const resolveSnapshotCarMeta = typeof cfg.resolveSnapshotCarMeta === 'function' ? cfg.resolveSnapshotCarMeta : null
   const confirmDefaultBody = cfg.confirmDefaultBody || function () {
     return DEFAULT_CONFIRM_DISABLE_HINT
   }
@@ -538,7 +536,6 @@ export function createWearGarageSession(options) {
 
   const appVersion = typeof cfg.appVersion === 'string' ? cfg.appVersion.trim() : ''
   const alwaysSendBandApp = !!cfg.alwaysSendBandApp
-  const advertiseCarFetch = !isLite && !!cfg.advertiseCarFetch
   const resolveScreenFormFactor = typeof cfg.resolveScreenFormFactor === 'function'
     ? cfg.resolveScreenFormFactor
     : function () { return cfg.screenFormFactor || '' }
@@ -808,16 +805,6 @@ export function createWearGarageSession(options) {
     view.motionWrap = formatted.motionWrap
     view.updatedText = '缓存 · ' + formatted.updatedLabel
     view.isCached = true
-    if (onStateCarImageHint) {
-      onStateCarImageHint({
-        vehicleId: vehicleId,
-        brand: brand,
-        carImageHash: typeof parsed.carImageHash === 'string' ? parsed.carImageHash : '',
-        noCarImage: parsed.noCarImage === true,
-        dialCarOff: !!(dialConfig && dialConfig.car === 'off'),
-        cachedOnly: true
-      })
-    }
     return true
   }
 
@@ -833,17 +820,6 @@ export function createWearGarageSession(options) {
       vehicle: vehicleObj
     }
     if (vehicleId) record.vehicleId = vehicleId
-    if (resolveSnapshotCarMeta) {
-      const carMeta = resolveSnapshotCarMeta()
-      if (carMeta && typeof carMeta === 'object') {
-        if (typeof carMeta.carImageHash === 'string' && carMeta.carImageHash) {
-          record.carImageHash = carMeta.carImageHash
-        }
-        if (carMeta.noCarImage === true) {
-          record.noCarImage = true
-        }
-      }
-    }
     onSaveSnapshot(record)
   }
 
@@ -1128,7 +1104,6 @@ export function createWearGarageSession(options) {
     }
     if (alwaysSendBandApp || appVersion) req.bandApp = appVersion
     if (isLite) req.lite = true
-    else if (advertiseCarFetch) req.carFetch = true
     const screen = normalizeScreenFormFactor(resolveScreenFormFactor())
     if (screen) req.screen = screen
     recentHelloIds.push(req.id)
@@ -1311,16 +1286,6 @@ export function createWearGarageSession(options) {
         clearWaitingUnlockToken()
       }
     }
-    if (onStateCarImageHint) {
-      onStateCarImageHint({
-        vehicleId: vehicleId,
-        brand: brand,
-        carImageHash: typeof msg.carImageHash === 'string' ? msg.carImageHash : '',
-        noCarImage: msg.noCarImage === true,
-        dialCarOff: !!(dialConfig && dialConfig.car === 'off'),
-        hasCarFetchFeature: features.indexOf('car_fetch') !== -1
-      })
-    }
     if (vehicleToPersist) saveCachedSnapshot(vehicleToPersist)
     rebuildSlots()
   }
@@ -1498,15 +1463,6 @@ export function createWearGarageSession(options) {
         view.motionWrap = false
         view.isCached = false
         view.updatedText = '同步中'
-        if (onStateCarImageHint) {
-          onStateCarImageHint({
-            vehicleId: vehicleId,
-            brand: brand,
-            carImageHash: '',
-            noCarImage: false,
-            switching: true
-          })
-        }
       } else {
         if (hasBrand && typeof msg.brandName === 'string') {
           brandName = msg.brandName
@@ -1516,15 +1472,6 @@ export function createWearGarageSession(options) {
         }
       }
       applyRemoteSettings(msg)
-      if (!brandChanged && !vehicleChanged && onStateCarImageHint && msg.dial && typeof msg.dial === 'object') {
-        onStateCarImageHint({
-          vehicleId: vehicleId,
-          brand: brand,
-          carImageHash: '',
-          noCarImage: msg.dial.car === 'off',
-          dialCarOff: msg.dial.car === 'off'
-        })
-      }
       rebuildSlots()
       emit()
       if (awaitingSwitchReply) {
@@ -2348,10 +2295,6 @@ export function createWearGarageSession(options) {
     isVisible: function () { return visible },
     isHandshakeDone: function () { return handshakeDone },
     hasPendingRequest: function () { return !!pendingReq },
-    isControlIdle: function () {
-      return !pendingReq && !view.executing && !view.confirmVisible &&
-        !view.holdingAction && !switchingVehicleId && !pendingCancelReqId
-    },
     emit: emit,
     savePrefs: savePrefs,
     applyPrefsObject: applyPrefsObject,

@@ -591,7 +591,7 @@ final class WearDialStudioDialog {
         ui.bindSurface(phoneSyncHintCard, PhoneUiKit.CONTROL, 12);
         phoneSyncNoteView = ui.text(
                 "✦ " + WearDialStudioModel.phoneToWearSyncHint(
-                        app.wearDeviceMode(), app.connectedWearDevices(), app.isBlueOsCarImageSupported()),
+                        app.wearDeviceMode(), app.connectedWearDevices()),
                 12,
                 PhoneUiKit.MINT,
                 false);
@@ -1811,7 +1811,7 @@ final class WearDialStudioDialog {
 
     private boolean wearableSupportsCarImage() {
         return WearDialStudioModel.supportsWearableCarImage(
-                app.wearDeviceMode(), app.connectedWearDevices(), app.isBlueOsCarImageSupported());
+                app.wearDeviceMode(), app.connectedWearDevices());
     }
 
     private String currentWearLinkStatus() {
@@ -2416,7 +2416,7 @@ final class WearDialStudioDialog {
 
             if (phoneSyncNoteView != null) {
                 phoneSyncNoteView.setText("✦ " + WearDialStudioModel.phoneToWearSyncHint(
-                        app.wearDeviceMode(), app.connectedWearDevices(), app.isBlueOsCarImageSupported()));
+                        app.wearDeviceMode(), app.connectedWearDevices()));
             }
             Bitmap previewCar = resolvePreviewCarBitmap();
             boolean showCar = !draftCarMode.disablesCarImage()
@@ -2598,9 +2598,7 @@ final class WearDialStudioDialog {
                         app.connectedWearDevices(),
                         draftCarMode,
                         app.brand.name,
-                        hasCustom,
-                        app.isBlueOsCarImageSupported(),
-                        app.isBlueOsLiteActive()));
+                        hasCustom));
             }
 
             // Font scale & Hero metric pills
