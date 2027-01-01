@@ -9,11 +9,18 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -453,6 +460,192 @@ public final class ZeppLoopbackLinkTest {
         assertEquals("已开启 90 秒配对窗口，请在手表打开「口袋车控」", link.status());
 
         HttpReply ping = request(occupiedPort, "GET", "/v1/ping", "", null);
+        assertEquals(200, ping.status());
+        assertTrue(ping.json().getBoolean("ok"));
+    }
+
+    @Test
+    public void allowsIpv4MappedIpv6AndLoopbackBoundPeersWhileRejectingExternalAddresses() throws Exception {
+        InetAddress v4Loop = ZeppLoopbackLink.ipv4LoopbackAddress();
+        byte[] mappedLoopbackBytes = new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                (byte) 0xff, (byte) 0xff, 127, 0, 0, 1
+        };
+        Inet6Address scopedMappedV6 = Inet6Address.getByAddress(null, mappedLoopbackBytes, 0);
+        // Reproduce Android libcore / OpenJDK dual-stack AF_INET6 trap: Inet6Address.isLoopbackAddress() is false!
+        assertFalse(scopedMappedV6.isLoopbackAddress());
+        assertTrue(ZeppLoopbackLink.isAllowedLoopbackPeer(scopedMappedV6, v4Loop, v4Loop));
+
+        byte[] compatLoopbackBytes = new byte[]{
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 127, 0, 0, 1
+        };
+        Inet6Address compatV6 = Inet6Address.getByAddress(null, compatLoopbackBytes, 0);
+        assertTrue(ZeppLoopbackLink.isAllowedLoopbackPeer(compatV6, v4Loop, v4Loop));
+
+        InetAddress v6Loop = InetAddress.getByName("::1");
+        assertTrue(ZeppLoopbackLink.isAllowedLoopbackPeer(v6Loop, v4Loop, v4Loop));
+        assertTrue(ZeppLoopbackLink.isAllowedLoopbackPeer(v4Loop, v4Loop, v4Loop));
+        assertTrue("Null peer on strictly 127.0.0.1-bound socket must be accepted",
+                ZeppLoopbackLink.isAllowedLoopbackPeer(null, v4Loop, v4Loop));
+
+        InetAddress lanPeer = InetAddress.getByAddress(new byte[]{(byte) 192, (byte) 168, (byte) 253, (byte) 201});
+        InetAddress publicV4 = InetAddress.getByAddress(new byte[]{8, 8, 8, 8});
+        InetAddress publicV6 = InetAddress.getByName("2001:4860:4860::8888");
+        InetAddress wildcardV4 = InetAddress.getByAddress(new byte[]{0, 0, 0, 0});
+        assertFalse(ZeppLoopbackLink.isAllowedLoopbackPeer(publicV4, v4Loop, v4Loop));
+        assertFalse(ZeppLoopbackLink.isAllowedLoopbackPeer(publicV6, v4Loop, v4Loop));
+        if (!ZeppLoopbackLink.isOwnedLocalInterfaceAddress(lanPeer)) {
+            assertFalse(ZeppLoopbackLink.isAllowedLoopbackPeer(lanPeer, v4Loop, v4Loop));
+        }
+        assertFalse(ZeppLoopbackLink.isAllowedLoopbackPeer(null, wildcardV4, wildcardV4));
+    }
+
+    @Test
+    public void selfCheckProbeBypassesSystemSocksProxyAndAvoidsFalseEofRebindStorm() throws Exception {
+        final ServerSocket eofSocksStub = new ServerSocket();
+        eofSocksStub.setReuseAddress(true);
+        eofSocksStub.bind(new InetSocketAddress(ZeppLoopbackLink.ipv4LoopbackAddress(), 0), 8);
+        final int socksPort = eofSocksStub.getLocalPort();
+        Thread dropThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (!eofSocksStub.isClosed()) {
+                    try {
+                        Socket accepted = eofSocksStub.accept();
+                        accepted.close();
+                    } catch (IOException ignored) {
+                        break;
+                    }
+                }
+            }
+        }, "Test-EofSocksStub");
+        dropThread.setDaemon(true);
+        dropThread.start();
+
+        ProxySelector originalSelector = ProxySelector.getDefault();
+        try {
+            AtomicLong clock = new AtomicLong(60_000L);
+            MemoryTokenStore store = new MemoryTokenStore();
+            link = new ZeppLoopbackLink(
+                    null,
+                    Runnable::run,
+                    (node, data) -> {},
+                    node -> {},
+                    () -> {},
+                    null,
+                    store,
+                    0,
+                    clock::get);
+            link.connect();
+            assertTrue(link.isListening());
+
+            ProxySelector.setDefault(new ProxySelector() {
+                @Override
+                public List<Proxy> select(URI uri) {
+                    if (uri != null && "socket".equalsIgnoreCase(uri.getScheme())) {
+                        return Collections.singletonList(new Proxy(
+                                Proxy.Type.SOCKS,
+                                new InetSocketAddress("127.0.0.1", socksPort)));
+                    }
+                    return Collections.singletonList(Proxy.NO_PROXY);
+                }
+
+                @Override
+                public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
+                }
+            });
+
+            assertTrue("Loopback self-check must bypass system SOCKS proxy via Proxy.NO_PROXY",
+                    link.runSelfCheckNow());
+            assertEquals(0, link.rebindCount());
+            assertTrue(link.listenerDiagnosticSummary().contains("自检=OK("));
+        } finally {
+            ProxySelector.setDefault(originalSelector);
+            eofSocksStub.close();
+        }
+    }
+
+    @Test
+    public void rebindDrainsActiveLongPollRecoversFromTransientEaddrInUseAndComputesExponentialBackoff()
+            throws Exception {
+        assertEquals(2_000L, ZeppLoopbackLink.computeRebindBackoffMs(0));
+        assertEquals(2_000L, ZeppLoopbackLink.computeRebindBackoffMs(1));
+        assertEquals(4_000L, ZeppLoopbackLink.computeRebindBackoffMs(2));
+        assertEquals(8_000L, ZeppLoopbackLink.computeRebindBackoffMs(3));
+        assertEquals(15_000L, ZeppLoopbackLink.computeRebindBackoffMs(4));
+        assertEquals(15_000L, ZeppLoopbackLink.computeRebindBackoffMs(12));
+
+        int dedicatedPort = reserveEphemeralIpv4Port();
+        AtomicLong clock = new AtomicLong(70_000L);
+        MemoryTokenStore store = new MemoryTokenStore();
+        store.save("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "Amazfit T-Rex 2", "zepp:watch");
+        final AtomicInteger factoryCalls = new AtomicInteger(0);
+
+        link = new ZeppLoopbackLink(
+                null,
+                Runnable::run,
+                (node, data) -> {},
+                node -> {},
+                () -> {},
+                null,
+                store,
+                dedicatedPort,
+                clock::get,
+                new ZeppLoopbackLink.ServerSocketFactory() {
+                    @Override
+                    public ServerSocket create() throws IOException {
+                        int call = factoryCalls.incrementAndGet();
+                        if (call == 2) {
+                            // Simulate transient kernel EADDRINUSE on the first rebind attempt
+                            return new ServerSocket() {
+                                @Override
+                                public void bind(SocketAddress endpoint, int backlog) throws IOException {
+                                    throw new BindException("bind failed: EADDRINUSE (Address already in use)");
+                                }
+                            };
+                        }
+                        return new ServerSocket();
+                    }
+                });
+        link.connect();
+        assertEquals(dedicatedPort, link.boundPort());
+
+        // Park an in-flight /v1/poll long-poll connection holding local port 127.0.0.1:<dedicatedPort>
+        final CompletableFuture<Long> pollFinishedElapsedMs = new CompletableFuture<Long>();
+        Thread pollClient = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                long t0 = System.nanoTime();
+                try {
+                    request(dedicatedPort, "GET", "/v1/poll?waitMs=6000", store.token(), null);
+                } catch (Exception ignored) {
+                } finally {
+                    pollFinishedElapsedMs.complete(Long.valueOf(
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)));
+                }
+            }
+        }, "Test-LongPollClient");
+        pollClient.setDaemon(true);
+        pollClient.start();
+        Thread.sleep(120L);
+
+        // Close underlying listener socket and trigger immediate self-check recovery
+        ServerSocket firstServer = link.activeServerSocketForTest();
+        assertNotNull(firstServer);
+        firstServer.close();
+
+        assertTrue("Rebind must drain active client socket and survive transient EADDRINUSE",
+                link.runSelfCheckNow());
+        long pollDurationMs = pollFinishedElapsedMs.get(2_000L, TimeUnit.MILLISECONDS).longValue();
+        assertTrue("Active long-poll client must be woken/closed promptly on rebind (<2000ms), actual=" + pollDurationMs,
+                pollDurationMs < 2_000L);
+        assertTrue(link.isListening());
+        assertEquals(dedicatedPort, link.boundPort());
+        assertTrue("Factory must have retried past transient EADDRINUSE", factoryCalls.get() >= 3);
+
+        HttpReply ping = request(dedicatedPort, "GET", "/v1/ping", "", null);
         assertEquals(200, ping.status());
         assertTrue(ping.json().getBoolean("ok"));
     }
