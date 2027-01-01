@@ -517,6 +517,10 @@ final class QuickTiles {
             }
             return "请先打开口袋车控，在座舱开启「允许车控」";
         }
+        if (control != null
+                && ControlPolicy.isTransientWidgetBlock(control.slotState(), control.blockedReason())) {
+            return "正在同步" + brandName + "小组件，请稍候再点";
+        }
         if (control == null || control.target() == null) {
             String safeVeh = (vehicleName == null || vehicleName.isBlank()) ? brandName : vehicleName.trim();
             return "当前「" + safeVeh + "」小组件未配置「" + actionLabel + "」按钮";

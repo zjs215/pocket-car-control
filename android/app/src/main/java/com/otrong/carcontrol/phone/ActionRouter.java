@@ -853,7 +853,23 @@ final class ActionRouter {
         return true;
     }
 
+    static final long MI_HOME_TRANSIENT_RETRY_INTERVAL_MS = 250L;
+    static final int MI_HOME_TRANSIENT_MAX_RETRIES = 3;
+
+    static boolean shouldRetryMiHomeTransientLoading(boolean hasExternalControls,
+                                                     BrandAdapter.Control control,
+                                                     int retriesRemaining) {
+        return hasExternalControls
+                && retriesRemaining > 0
+                && control != null
+                && ControlPolicy.isTransientWidgetBlock(control.slotState(), control.blockedReason());
+    }
+
     private void routeMiHome(String id, VoiceAdapter.Proposal proposal) {
+        routeMiHome(id, proposal, MI_HOME_TRANSIENT_MAX_RETRIES);
+    }
+
+    private void routeMiHome(String id, VoiceAdapter.Proposal proposal, int transientRetriesRemaining) {
         LynkConfirmation toggle = proposal.toggle();
         CarAction action;
         BrandAdapter.Control control;
@@ -879,6 +895,18 @@ final class ActionRouter {
             ResolvedVoiceControl resolved = resolveVoiceControl(controls, proposal.action(), proposal.direction());
             action = resolved.action();
             control = resolved.control();
+            if (shouldRetryMiHomeTransientLoading(
+                    app.brand != null && app.brand.controls != null,
+                    control,
+                    transientRetriesRemaining)) {
+                BrandConfig expectedBrand = app.brand;
+                int nextRetries = transientRetriesRemaining - 1;
+                main.postDelayed(() -> {
+                    if (app.brand != expectedBrand || !app.miHomeReady()) return;
+                    routeMiHome(id, proposal, nextRetries);
+                }, MI_HOME_TRANSIENT_RETRY_INTERVAL_MS);
+                return;
+            }
         }
         boolean stateCheck = confirmations.switchStateCheckEnabled();
         String blocked = voiceBlockedReason(action, control, proposal.direction(), proposal.label(), stateCheck);
@@ -1318,24 +1346,122 @@ final class ActionRouter {
                         brandName, state, elapsed, age, confirmations.strictRefreshEnabled()));
                 return;
             }
-            CarImage.Packaged afterImage = hasVehicleName ? null : widgets.carImage();
-            String afterImageHash = afterImage == null ? "" : afterImage.hash();
-            boolean vehicleChanged = hasVehicleName
-                    ? (vehicle.isEmpty() || !vehicle.equals(widgets.liVehicle()))
-                    : (widgets.showsSetup(card)
-                            || (!beforeImageHash.isEmpty() && !afterImageHash.isEmpty()
-                                    && !beforeImageHash.equals(afterImageHash)));
-            var after = control(action);
-            if (vehicleChanged || !isControlUsable(after)
-                    || !before.target().slot().equals(after.target().slot())
-                    || !before.target().title().equals(after.target().title())
-                    || (confirmations.switchStateCheckEnabled()
-                            && before.target().direction() != after.target().direction())) {
-                result.accept("blocked", brandName + "按钮或方向已变化，请重新选择");
+            verifyRefreshedLiControl(
+                    generation,
+                    brandName,
+                    action,
+                    before,
+                    widgets,
+                    card,
+                    hasVehicleName,
+                    vehicle,
+                    beforeImageHash,
+                    entryReady,
+                    ready,
+                    result,
+                    POST_REFRESH_TRANSIENT_MAX_RETRIES);
+        });
+    }
+
+    static final long POST_REFRESH_TRANSIENT_RETRY_INTERVAL_MS = 250L;
+    static final int POST_REFRESH_TRANSIENT_MAX_RETRIES = 4;
+
+    enum PostRefreshCheckOutcome {
+        READY,
+        WAIT_TRANSIENT,
+        BLOCK_TRANSIENT_TIMEOUT,
+        BLOCK_CHANGED
+    }
+
+    static boolean isTransientRefreshControl(BrandAdapter.Control control, boolean cardLoadingOrConfirmVisible) {
+        if (cardLoadingOrConfirmVisible) return true;
+        if (control == null) return false;
+        return ControlPolicy.isTransientWidgetBlock(control.slotState(), control.blockedReason());
+    }
+
+    static PostRefreshCheckOutcome evaluatePostRefreshControl(
+            boolean vehicleChanged,
+            BrandAdapter.Control before,
+            BrandAdapter.Control after,
+            boolean switchStateCheck,
+            boolean cardLoadingOrConfirmVisible) {
+        if (vehicleChanged) {
+            return cardLoadingOrConfirmVisible
+                    ? PostRefreshCheckOutcome.WAIT_TRANSIENT
+                    : PostRefreshCheckOutcome.BLOCK_CHANGED;
+        }
+        if (isTransientRefreshControl(after, cardLoadingOrConfirmVisible)) {
+            return PostRefreshCheckOutcome.WAIT_TRANSIENT;
+        }
+        if (!isControlUsableWithStatePolicy(after, switchStateCheck)
+                || before == null || before.target() == null
+                || !before.target().slot().equals(after.target().slot())
+                || !before.target().title().equals(after.target().title())
+                || (switchStateCheck && before.target().direction() != after.target().direction())) {
+            return PostRefreshCheckOutcome.BLOCK_CHANGED;
+        }
+        return PostRefreshCheckOutcome.READY;
+    }
+
+    static String postRefreshBlockMessage(String brandName, PostRefreshCheckOutcome outcome) {
+        if (outcome == PostRefreshCheckOutcome.BLOCK_TRANSIENT_TIMEOUT) {
+            return brandName + "小组件仍在刷新，请稍后重试";
+        }
+        return brandName + "按钮或方向已变化，请重新选择";
+    }
+
+    private void verifyRefreshedLiControl(long generation,
+                                          String brandName,
+                                          CarAction action,
+                                          BrandAdapter.Control before,
+                                          GalaxyWidgets widgets,
+                                          GalaxyWidgets.Card card,
+                                          boolean hasVehicleName,
+                                          String vehicle,
+                                          String beforeImageHash,
+                                          BooleanSupplier entryReady,
+                                          java.util.function.Consumer<BrandAdapter.Target> ready,
+                                          GalaxyWidgets.RefreshResult result,
+                                          int retriesRemaining) {
+        if (generation != liGeneration || !entryReady.getAsBoolean() || !app.isArmed()
+                || widgets != app.widgets || card != widgets.primary()) {
+            result.accept("blocked", brandName + "车况或确认已失效，请重新选择");
+            return;
+        }
+        CarImage.Packaged afterImage = hasVehicleName ? null : widgets.carImage();
+        String afterImageHash = afterImage == null ? "" : afterImage.hash();
+        boolean vehicleChanged = hasVehicleName
+                ? (vehicle.isEmpty() || !vehicle.equals(widgets.liVehicle()))
+                : (widgets.showsSetup(card)
+                        || (!beforeImageHash.isEmpty() && !afterImageHash.isEmpty()
+                                && !beforeImageHash.equals(afterImageHash)));
+        boolean cardLoadingOrConfirm = widgets.effectiveCardLoading(card)
+                || widgets.hasOfficialConfirmation(card.id);
+        BrandAdapter.Control after = control(action);
+        PostRefreshCheckOutcome outcome = evaluatePostRefreshControl(
+                vehicleChanged,
+                before,
+                after,
+                confirmations.switchStateCheckEnabled(),
+                cardLoadingOrConfirm);
+        if (outcome == PostRefreshCheckOutcome.WAIT_TRANSIENT) {
+            if (retriesRemaining > 0) {
+                int nextRetries = retriesRemaining - 1;
+                main.postDelayed(() -> verifyRefreshedLiControl(
+                        generation, brandName, action, before, widgets, card,
+                        hasVehicleName, vehicle, beforeImageHash, entryReady, ready, result,
+                        nextRetries), POST_REFRESH_TRANSIENT_RETRY_INTERVAL_MS);
                 return;
             }
-            ready.accept(after.target());
-        });
+            result.accept("blocked", postRefreshBlockMessage(
+                    brandName, PostRefreshCheckOutcome.BLOCK_TRANSIENT_TIMEOUT));
+            return;
+        }
+        if (outcome != PostRefreshCheckOutcome.READY) {
+            result.accept("blocked", postRefreshBlockMessage(brandName, outcome));
+            return;
+        }
+        ready.accept(after.target());
     }
 
     void confirmExternalOnPhone(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
