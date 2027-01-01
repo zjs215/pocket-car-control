@@ -26,6 +26,10 @@ final class CarProximityEngine {
     private static final long OPTIMISTIC_NEAR_DWELL_MS = 800L;
     private static final int OPTIMISTIC_HYSTERESIS_DB = 4;
     private static final long ABANDONED_WAKE_SILENCE_MS = 30_000L;
+    static final int STATIONARY_LOCK_REARM_MARGIN_DB = 8;
+    static final int STATIONARY_LOCK_REARM_CAP_DBM = -52;
+    static final long PASSIVE_CLOSE_REVERIFY_COOLDOWN_MS = 300_000L;
+    private static final long SUPPRESSED_LOCK_TRANSITION_THROTTLE_MS = 60_000L;
 
     record TransitionEntry(long timeMs, String fromState, String toState, String detail) {}
     private record FarEvidence(long atMs, GalaxyUnlockProfiles.Choice profile, boolean awaitingNewAddressSample) {
@@ -98,6 +102,13 @@ final class CarProximityEngine {
     private long currentApproachStartedWallMs = 0L;
     private boolean inferredLocked = false;
     private boolean unlockConsumedForVisit = false;
+    private boolean stationaryLockSuppressed = false;
+    private long lastConfirmedLockedAtMs = -1L;
+    private long lastConfirmedLockedWallMs = 0L;
+    private boolean passiveLockReverify = false;
+    private boolean satisfiedLockLogLatched = false;
+    private boolean lastSatisfiedLockLogDuplicate = false;
+    private long lastSuppressedLockTransitionAtMs = -1L;
     private int optimisticNearSamples = 0;
     private long optimisticNearStartMs = 0L;
     private GalaxyProximityPolicy.Proposal optimisticProposal = null;
@@ -128,6 +139,7 @@ final class CarProximityEngine {
         unlockEndReason = "";
         addressChangeFar = null;
         cancelPocketDeparture();
+        clearStationaryLockSuppression();
         resetDistanceEvidence();
         recordTransition("ANY", "WAITING", "sync_revision=" + nextRevision);
     }
@@ -261,6 +273,7 @@ final class CarProximityEngine {
      * when monitoring resumes, without synthesizing a beacon, a link or a distance. */
     void resumeAfterCabin(long now) {
         clearPriorityRanging();
+        clearStationaryLockSuppression();
         lastPresentAtMs = now;
         absentStartedAtMs = -1L;
         if (boundLink == GattState.ABSENT) linkLostAt = now;
@@ -268,6 +281,7 @@ final class CarProximityEngine {
 
     void onInCabinAudioDisconnected(long nowElapsedMs) {
         clearPriorityRanging();
+        clearStationaryLockSuppression();
         lockPolicy.rearmNearFromInCabinAudio(nowElapsedMs);
         departureFarRun = false;
         cancelPocketDeparture();
@@ -312,6 +326,7 @@ final class CarProximityEngine {
                 confirmedAbsentSinceMs = nowMs;
                 inferredLocked = true;
                 unlockConsumedForVisit = false;
+                clearStationaryLockSuppression();
                 clearPocketSuppression();
                 recordTransition("ABSENT", "CONFIRMED", "absent_25s_armed");
             }
@@ -350,12 +365,75 @@ final class CarProximityEngine {
         return currentApproachStartedWallMs;
     }
 
+    static int closeContactLockRearmDbm(int lockNearDbm) {
+        return Math.min(STATIONARY_LOCK_REARM_CAP_DBM, lockNearDbm + STATIONARY_LOCK_REARM_MARGIN_DB);
+    }
+
+    boolean isStationaryLockSuppressed() {
+        return stationaryLockSuppressed;
+    }
+
+    boolean isPassiveLockReverify() {
+        return passiveLockReverify;
+    }
+
+    long lastConfirmedLockedWallMs() {
+        return lastConfirmedLockedWallMs;
+    }
+
+    boolean consumeDuplicateSatisfiedLockLog() {
+        boolean duplicate = lastSatisfiedLockLogDuplicate;
+        lastSatisfiedLockLogDuplicate = false;
+        return duplicate;
+    }
+
+    void clearStationaryLockSuppression() {
+        stationaryLockSuppressed = false;
+        lastConfirmedLockedAtMs = -1L;
+        lastConfirmedLockedWallMs = 0L;
+        passiveLockReverify = false;
+        satisfiedLockLogLatched = false;
+        lastSatisfiedLockLogDuplicate = false;
+        lastSuppressedLockTransitionAtMs = -1L;
+    }
+
+    void onConfirmedWidgetAlreadyLocked(long nowElapsedMs) {
+        if (hasUnlockActivityThisVisit()) return;
+        inferredLocked = true;
+        stationaryLockSuppressed = true;
+        lastConfirmedLockedAtMs = nowElapsedMs;
+        lastConfirmedLockedWallMs = System.currentTimeMillis();
+        passiveLockReverify = false;
+        recordTransition("ENGINE", "ALREADY_LOCKED", "inferredLocked=true, post_refresh_settled");
+    }
+
+    private void suppressRedundantLockProposal(long nowElapsedMs) {
+        lockPolicy.consume();
+        if (lastSuppressedLockTransitionAtMs < 0L
+                || nowElapsedMs < lastSuppressedLockTransitionAtMs
+                || nowElapsedMs - lastSuppressedLockTransitionAtMs >= SUPPRESSED_LOCK_TRANSITION_THROTTLE_MS) {
+            lastSuppressedLockTransitionAtMs = nowElapsedMs;
+            recordTransition("PROPOSAL:LOCK", "SUPPRESSED_ALREADY_LOCKED",
+                    "rssi=" + lastRssi + ", keep_approach_armed");
+        }
+    }
+
     void onLocalLockTriggered() {
+        onLocalLockTriggered(lastSampleAtMs >= 0L ? lastSampleAtMs : 0L);
+    }
+
+    void onLocalLockTriggered(long nowElapsedMs) {
         clearPriorityRanging();
         confirmedAbsentSinceMs = 0L;
         absentStartedAtMs = -1L;
         inferredLocked = true;
         unlockConsumedForVisit = true;
+        stationaryLockSuppressed = true;
+        lastConfirmedLockedAtMs = nowElapsedMs;
+        lastConfirmedLockedWallMs = System.currentTimeMillis();
+        passiveLockReverify = false;
+        satisfiedLockLogLatched = true;
+        lastSatisfiedLockLogDuplicate = false;
         recentApproachAnchorRssi = Integer.MIN_VALUE;
         approachRangingBoostUntilMs = -1L;
         optimisticNearSamples = 0;
@@ -367,6 +445,7 @@ final class CarProximityEngine {
 
     void onLocalLockFailed() {
         inferredLocked = false;
+        clearStationaryLockSuppression();
         recordTransition("ENGINE", "LOCAL_LOCK_FAILED", "inferredLocked=false, official_failure_rollback");
     }
 
@@ -380,6 +459,7 @@ final class CarProximityEngine {
         absentStartedAtMs = -1L;
         inferredLocked = false;
         unlockConsumedForVisit = true;
+        clearStationaryLockSuppression();
         recentApproachAnchorRssi = Integer.MIN_VALUE;
         approachRangingBoostUntilMs = -1L;
         optimisticNearSamples = 0;
@@ -390,6 +470,7 @@ final class CarProximityEngine {
 
     void onFreshUnlockedObserved() {
         inferredLocked = false;
+        clearStationaryLockSuppression();
     }
 
     void restoreAbsenceFrom(CarProximityEngine previous) {
@@ -399,6 +480,11 @@ final class CarProximityEngine {
         confirmedAbsentSinceMs = previous.confirmedAbsentSinceMs;
         inferredLocked = previous.inferredLocked;
         unlockConsumedForVisit = previous.unlockConsumedForVisit;
+        stationaryLockSuppressed = previous.stationaryLockSuppressed;
+        lastConfirmedLockedAtMs = previous.lastConfirmedLockedAtMs;
+        lastConfirmedLockedWallMs = previous.lastConfirmedLockedWallMs;
+        passiveLockReverify = previous.passiveLockReverify;
+        satisfiedLockLogLatched = previous.satisfiedLockLogLatched;
         lastOwnSignalAtMs = Math.max(lastOwnSignalAtMs, previous.lastOwnSignalAtMs);
         pocketSuppressed = previous.pocketSuppressed;
         pocketRearmAfter = previous.pocketRearmAfter;
@@ -464,6 +550,7 @@ final class CarProximityEngine {
         resetRangingWindow(now);
         clearUnlockPath();
         cancelPocketDeparture();
+        clearStationaryLockSuppression();
         clearPocketSuppression();
         recordTransition("LINK_ABSENT", "UNKNOWN", "signal_lost_20s");
         return true;
@@ -551,6 +638,7 @@ final class CarProximityEngine {
     void selectLockProfile(GalaxyUnlockProfiles.Choice choice) {
         if (Objects.equals(lockProfile, choice)) return;
         clearPriorityRanging();
+        clearStationaryLockSuppression();
         int prevUnlockFarDbm = unlockFarDbm();
         lockProfile = choice;
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
@@ -584,6 +672,7 @@ final class CarProximityEngine {
     void markOfficialWakeChosen(long nowElapsedMs) {
         reconnectVisit.clear();
         clearPocketApproach();
+        clearStationaryLockSuppression();
         unlockPath = UnlockPath.OFFICIAL_WAKE;
         unlockPathReachedNear = sampleFresh(nowElapsedMs) && unlockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR;
         wakeRearmAfterMs = -1L;
@@ -733,12 +822,20 @@ final class CarProximityEngine {
      * without latching {@code unlockConsumedForVisit} or {@code pocketSuppressed}.
      */
     boolean recordAutoLockOutcome(boolean delivered, boolean carAudioDeparturePending, long nowElapsedMs) {
+        boolean wasSatisfiedLatched = satisfiedLockLogLatched;
         if (delivered || carAudioDeparturePending || hasUnlockActivityThisVisit()) {
             suppressPocketVisit(nowElapsedMs);
-            onLocalLockTriggered();
+            onLocalLockTriggered(nowElapsedMs);
+            lastSatisfiedLockLogDuplicate = !delivered && wasSatisfiedLatched;
             return true;
         }
         inferredLocked = true;
+        stationaryLockSuppressed = true;
+        lastConfirmedLockedAtMs = nowElapsedMs;
+        lastConfirmedLockedWallMs = System.currentTimeMillis();
+        passiveLockReverify = false;
+        satisfiedLockLogLatched = true;
+        lastSatisfiedLockLogDuplicate = wasSatisfiedLatched;
         recordTransition("ENGINE", "ALREADY_LOCKED", "inferredLocked=true, keep_approach_armed");
         return false;
     }
@@ -887,7 +984,31 @@ final class CarProximityEngine {
         GalaxyProximityPolicy.Visit prevUnlockVisit = unlockPolicy.visit();
         int rssi = sample.rssi();
         long retainedBefore = lockPolicy.retainedGaps() + unlockPolicy.retainedGaps();
-        if (lockEnabled) lockPolicy.receive(rssi, at, now);
+        if (lockEnabled) {
+            lockPolicy.receive(rssi, at, now);
+            if (stationaryLockSuppressed) {
+                int closeRearmDbm = closeContactLockRearmDbm(lockPolicy.sensitivity().dbm());
+                boolean cooldownElapsed = lastConfirmedLockedAtMs <= 0L
+                        || (at >= lastConfirmedLockedAtMs
+                                && at - lastConfirmedLockedAtMs >= PASSIVE_CLOSE_REVERIFY_COOLDOWN_MS);
+                if (cooldownElapsed
+                        && lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR
+                        && rssi >= closeRearmDbm
+                        && lockPolicy.smoothedRssi() >= closeRearmDbm
+                        && lockPolicy.medianRssi() >= closeRearmDbm) {
+                    stationaryLockSuppressed = false;
+                    passiveLockReverify = true;
+                    recordTransition("ENGINE", "PASSIVE_LOCK_REARM",
+                            "rssi=" + rssi + ", dbm=" + closeRearmDbm);
+                } else {
+                    GalaxyProximityPolicy.Proposal suppressedLock = lockPolicy.pending(now);
+                    if (suppressedLock != null && suppressedLock.direction() == ControlDirection.LOCK) {
+                        lastRssi = rssi;
+                        suppressRedundantLockProposal(now);
+                    }
+                }
+            }
+        }
         if (!lockEnabled || rssi <= farDbm()) trackingPriorityExit = false;
         if (!unlockEnabled) lastPriorityBandAt = -1L;
         boolean approachFallback = false;
@@ -1147,6 +1268,7 @@ final class CarProximityEngine {
             confirmedAbsentSinceMs = 0L;
             absentStartedAtMs = -1L;
             inferredLocked = false;
+            clearStationaryLockSuppression();
             optimisticNearSamples = 0;
             optimisticNearStartMs = 0L;
             optimisticProposal = null;
@@ -1261,6 +1383,10 @@ final class CarProximityEngine {
             optimisticWaitingForLock = false;
         }
         GalaxyProximityPolicy.Proposal lock = lockPolicy.pending(nowElapsedMs);
+        if (stationaryLockSuppressed && lock != null && lock.direction() == ControlDirection.LOCK) {
+            suppressRedundantLockProposal(nowElapsedMs);
+            lock = null;
+        }
         GalaxyProximityPolicy.Proposal unlock = unlockPolicy.pending(nowElapsedMs);
         if (lock != null && lock.direction() == ControlDirection.LOCK) return lock;
         if (pocketDeparture != null) {
@@ -1349,8 +1475,17 @@ final class CarProximityEngine {
             else if (observed.direction() == ControlDirection.LOCK && band == GalaxyProximityPolicy.Band.NEAR) reason = "本车信号已回到近场";
             else reason = "本轮距离条件未能再次确认";
             if (!expired && waitingForLockReadback) reason += "，此前在等待官方锁态";
-            recordUnlockEnd(observed, reason);
-            if (!waitingReason.isEmpty()) cancelledReason = reason;
+            if (observed.direction() == ControlDirection.LOCK
+                    && passiveLockReverify
+                    && inferredLocked
+                    && !hasUnlockActivityThisVisit()) {
+                passiveLockReverify = false;
+                stationaryLockSuppressed = true;
+                recordTransition("PROPOSAL:LOCK", "PASSIVE_REVERIFY_CANCELLED", reason);
+            } else {
+                recordUnlockEnd(observed, reason);
+                if (!waitingReason.isEmpty()) cancelledReason = reason;
+            }
         }
         if (journey != null) {
             if (next != null) journey.proposed(next.direction());
@@ -1366,7 +1501,10 @@ final class CarProximityEngine {
         recordTransition("PROPOSAL:" + direction, "CONSUMED", waitingReason.isEmpty() ? "completed" : waitingReason);
         activePolicy(direction).consume();
         if (direction == ControlDirection.UNLOCK && unlockPath != UnlockPath.POCKET_UNLOCK) clearPocketApproach();
-        else if (direction == ControlDirection.LOCK) cancelPocketDeparture();
+        else if (direction == ControlDirection.LOCK) {
+            cancelPocketDeparture();
+            passiveLockReverify = false;
+        }
         observed = null;
         clearWaitState();
     }
@@ -1447,6 +1585,7 @@ final class CarProximityEngine {
         currentApproachStartedWallMs = 0L;
         inferredLocked = false;
         unlockConsumedForVisit = false;
+        clearStationaryLockSuppression();
         optimisticNearSamples = 0;
         optimisticNearStartMs = 0L;
         optimisticProposal = null;

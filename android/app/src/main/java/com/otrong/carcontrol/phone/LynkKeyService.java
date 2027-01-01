@@ -988,8 +988,11 @@ public final class LynkKeyService extends Service {
             if (manualDir == ControlDirection.LOCK) {
                 runtime.arbiter.locked();
                 engine.onLocalLockTriggered();
+            } else if (manualDir == ControlDirection.UNLOCK) {
+                engine.onFreshUnlockedObserved();
+            } else {
+                engine.clearStationaryLockSuppression();
             }
-            else if (manualDir == ControlDirection.UNLOCK) engine.onFreshUnlockedObserved();
             pocket.reset();
         }
         if (app.lynkKey.cardState() == LynkKeyAutomation.CardState.READY) {
@@ -1444,7 +1447,10 @@ public final class LynkKeyService extends Service {
             }
             runtime.clearCarAudioDeparture();
         }
-        reportAction(action, result);
+        boolean quietDuplicateSatisfied = direction == ControlDirection.LOCK
+                && "satisfied".equals(result.state())
+                && engine.consumeDuplicateSatisfiedLockLog();
+        reportAction(action, result, quietDuplicateSatisfied);
         if ((proposal.pocketUnlock() || proposal.pocketResume() || proposal.pocketDeparture() || proposal.lateConnection())
                 && "unknown".equals(result.state())) {
             app.lynkKey.clearMonitoringIntent();
@@ -1507,10 +1513,18 @@ public final class LynkKeyService extends Service {
         if (token == 0L) return;
         app.actions.refresh((state, note) -> {
             boolean satisfied = "refreshed".equals(state);
-            if (satisfied && proposal.direction() == ControlDirection.UNLOCK) {
+            if (satisfied) {
                 var latest = observeCurrentWidgetSnapshot(System.currentTimeMillis());
-                satisfied = ProximityMonitorRuntime.refreshSatisfiedUnlockReadback(
-                        state, latest.state(), latest.observedWallMs(), engine.currentApproachStartedWallMs());
+                if (proposal.direction() == ControlDirection.UNLOCK) {
+                    satisfied = ProximityMonitorRuntime.refreshSatisfiedUnlockReadback(
+                            state, latest.state(), latest.observedWallMs(), engine.currentApproachStartedWallMs());
+                } else if (proposal.direction() == ControlDirection.LOCK
+                        && latest.state() == KeyLockRefreshCoordinator.LockState.LOCKED
+                        && engine.observed() == null
+                        && !runtime.hasPendingCarAudioDeparture()
+                        && !runtime.carAudioConnected()) {
+                    engine.onConfirmedWidgetAlreadyLocked(SystemClock.elapsedRealtime());
+                }
             }
             refreshCoordinator.complete(token, satisfied);
             if (app.lynkKey.current(expectedRun) && run == expectedRun) scheduleNow();
@@ -1740,8 +1754,15 @@ public final class LynkKeyService extends Service {
     }
 
     private void reportAction(String action, ActionRouter.DispatchResult result) {
+        reportAction(action, result, false);
+    }
+
+    private void reportAction(String action, ActionRouter.DispatchResult result, boolean quietLog) {
         lastAction = action + " · " + result.note();
-        app.appendEvent(action, result.note(), !("dispatched".equals(result.state()) || "satisfied".equals(result.state())));
+        if (!quietLog) {
+            app.appendEvent(action, result.note(),
+                    !("dispatched".equals(result.state()) || "satisfied".equals(result.state())));
+        }
     }
 
     private static String actionLabel(GalaxyProximityPolicy.Proposal proposal) {
