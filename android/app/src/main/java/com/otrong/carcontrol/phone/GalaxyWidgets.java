@@ -788,6 +788,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     void setListening(boolean active) {
         if (active == listening) return;
+        listening = active;
         if (active) {
             restore();
             host.startListening();
@@ -796,6 +797,7 @@ class GalaxyWidgets implements BrandAdapter {
                 AppWidgetProviderInfo info = manager.getAppWidgetInfo(current.id);
                 if (info != null && providerName.equals(info.provider)) {
                     reloadCardView(current, info);
+                    onChange.accept(current.id);
                 }
             }
         } else {
@@ -804,7 +806,6 @@ class GalaxyWidgets implements BrandAdapter {
             }
             host.stopListening();
         }
-        listening = active;
     }
 
     @Override public BrandConfig config() { return config; }
