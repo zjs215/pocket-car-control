@@ -8,6 +8,17 @@ Deterministic clean-room generator for Pocket Car Control's Xiaomi HyperOS rear-
   - libpocketrear_preview_dark.so  (976x596 RGB/Indexed PNG dark preview)
 
 Zero third-party assets or layouts copied; 100% original MIUIX visual geometry.
+
+CRITICAL XIAOMI MAML EXPRESSION GRAMMAR RULES:
+  1. Comparison operators MUST use MAML's brace tokens:
+       `}`  for `>`   | `}=` for `>=`
+       `{`  for `<`   | `{=` for `<=`
+     Standard `>` / `<` (`&gt;` / `&lt;`) are rejected by MAML's ExpressionTokenizer and return null (0).
+  2. Logical AND MUST use `**` (double asterisk), NEVER `&&` (`&amp;&amp;`).
+  3. String emptiness checks MUST use `strIsEmpty(@strVar)`, NEVER numeric-only `isnull(...)`.
+  4. Under `frameRate="0"`, async ContentProviderBinder / BroadcastBinder updates MUST pulse a short
+     `<FramerateController>` window and invoke `<ExternCommand command="__requestUpdate"/>` so MAML's
+     hardware canvas repaints immediately without continuous idle frame ticking.
 """
 
 import io
@@ -20,6 +31,26 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(REPO_ROOT, "android", "app", "src", "main", "jniLibs", "arm64-v8a")
 
 
+def assert_valid_maml_dom(root: ET.Element) -> None:
+    for elem in root.iter():
+        for attr_name, attr_val in elem.attrib.items():
+            if ">" in attr_val or "<" in attr_val:
+                raise ValueError(
+                    f"Illegal XML/C comparison operator in <{elem.tag} {attr_name}=\"{attr_val}\">; "
+                    "use MAML `}` / `}=` / `{` / `{=` instead."
+                )
+            if "&&" in attr_val:
+                raise ValueError(
+                    f"Illegal C logical-AND `&&` in <{elem.tag} {attr_name}=\"{attr_val}\">; "
+                    "use MAML `**` instead."
+                )
+            if "isnull(@" in attr_val:
+                raise ValueError(
+                    f"Illegal numeric `isnull(@...)` on string var in <{elem.tag} {attr_name}=\"{attr_val}\">; "
+                    "use `strIsEmpty(@...)` instead."
+                )
+
+
 def build_manifest_xml() -> str:
     slot_blocks = []
     for i in range(4):
@@ -30,13 +61,13 @@ def build_manifest_xml() -> str:
         <!-- Quick Control Slot {i} -->
         <Group visibility="#slot{i}Vis == 1">
             <Rectangle x="{x_expr}" y="#dockY" w="#slotW" h="#slotH" cornerRadius="34"
-                fillColor="#24FFFFFF" visibility="#showBtnBg == 1 &amp;&amp; #slot{i}State == 0"/>
+                fillColor="#24FFFFFF" visibility="#showBtnBg == 1 ** #slot{i}State == 0"/>
             <Rectangle x="{x_expr}" y="#dockY" w="#slotW" h="#slotH" cornerRadius="34"
-                fillColor="#DF256FF0" visibility="#showBtnBg == 1 &amp;&amp; #slot{i}State == 1"/>
+                fillColor="#DF256FF0" visibility="#showBtnBg == 1 ** #slot{i}State == 1"/>
             <Rectangle x="{x_expr}" y="#dockY" w="#slotW" h="#slotH" cornerRadius="34"
-                fillColor="#EBD97706" visibility="#showBtnBg == 1 &amp;&amp; #slot{i}State == 2"/>
+                fillColor="#EBD97706" visibility="#showBtnBg == 1 ** #slot{i}State == 2"/>
             <Rectangle x="{x_expr}" y="#dockY" w="#slotW" h="#slotH" cornerRadius="34"
-                fillColor="#14FFFFFF" visibility="#showBtnBg == 1 &amp;&amp; #slot{i}State == 3"/>
+                fillColor="#14FFFFFF" visibility="#showBtnBg == 1 ** #slot{i}State == 3"/>
 
             <Circle x="({x_expr}) + #slotW - 18" y="#dockY + 18" r="5"
                 fillColor="#FF5EEAD4" visibility="#slot{i}State == 1"/>
@@ -50,10 +81,11 @@ def build_manifest_xml() -> str:
             <Button x="{x_expr}" y="#dockY" w="#slotW" h="#slotH" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <AnimationCommand target="framerateAni" command="play"/>
                         <VariableCommand name="actionOp" expression="'slot'" type="string"/>
                         <VariableCommand name="actionSlot" expression="{i}"/>
                         <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -71,49 +103,53 @@ def build_manifest_xml() -> str:
     extraResources="den450::1,den520::1.15376106,sw1200-den480::1.05532787,sw1120-den480::1.05043859"
     extraScales="den450:1,den520:1.15376106,sw1200-den480:1.05532787,sw1120-den480:1.05043859">
 
+    <FramerateController name="framerateAni" initPause="true" loop="false">
+        <ControlPoint frameRate="60" time="0"/>
+        <ControlPoint frameRate="60" time="360"/>
+        <ControlPoint frameRate="0" time="400"/>
+    </FramerateController>
+
     <Var name="inAod" expression="0" const="false"/>
     <Var name="actionOp" expression="'noop'" type="string"/>
     <Var name="actionSlot" expression="-1"/>
     <Var name="actionSeq" expression="0"/>
 
-    <Var name="sw" expression="ifelse(#view_width &gt; 0, #view_width, 912)"/>
-    <Var name="sh" expression="ifelse(#view_height &gt; 0, #view_height, 596)"/>
-    <Var name="ringsStripW" expression="#sw * 0.33"/>
-    <Var name="cutoutW" expression="int(#sw * 0.303)"/>
-    <Var name="panelX" expression="#cutoutW"/>
-    <Var name="panelW" expression="#sw - #cutoutW"/>
-    <Var name="dockX" expression="#panelX + 18"/>
-    <Var name="dockY" expression="#sh - 126"/>
-    <Var name="dockH" expression="104"/>
-    <Var name="slotGap" expression="12"/>
-    <Var name="visCount" expression="max(1, #slot0Vis + #slot1Vis + #slot2Vis + #slot3Vis)"/>
-    <Var name="slotW" expression="int((#panelW - 36 - (#visCount - 1) * #slotGap) / #visCount)"/>
-    <Var name="slotH" expression="#dockH"/>
-    <Var name="anyConfirmWait" expression="#slot0State == 2 || #slot1State == 2 || #slot2State == 2 || #slot3State == 2"/>
+    <Var name="sw" expression="ifelse(#view_width }} 0, #view_width, ifelse(#screen_width }} 0, #screen_width, 912))" const="false"/>
+    <Var name="sh" expression="ifelse(#view_height }} 0, #view_height, ifelse(#screen_height }} 0, #screen_height, 596))" const="false"/>
+    <Var name="ringsStripW" expression="#sw * 0.33" const="false"/>
+    <Var name="cutoutW" expression="int(#sw * 0.303)" const="false"/>
+    <Var name="panelX" expression="#cutoutW" const="false"/>
+    <Var name="panelW" expression="max(320, #sw - #cutoutW)" const="false"/>
+    <Var name="dockX" expression="#panelX + 18" const="false"/>
+    <Var name="dockY" expression="#sh - 126" const="false"/>
+    <Var name="dockH" expression="104" const="false"/>
+    <Var name="slotGap" expression="12" const="false"/>
+    <Var name="visCount" expression="max(1, #slot0Vis + #slot1Vis + #slot2Vis + #slot3Vis)" const="false"/>
+    <Var name="slotW" expression="max(96, int((#panelW - 36 - (#visCount - 1) * #slotGap) / #visCount))" const="false"/>
+    <Var name="slotH" expression="#dockH" const="false"/>
+    <Var name="anyConfirmWait" expression="#slot0State == 2 || #slot1State == 2 || #slot2State == 2 || #slot3State == 2" const="false"/>
+    <Var name="subColorSafe" type="string" expression="ifelse(strIsEmpty(@subtitleColor), '#C8FFFFFF', @subtitleColor)" const="false"/>
+    <Var name="carFitScale" expression="ifelse(#carImg.bmp_width }} 0 ** #carImg.bmp_height }} 0, min(1.65, min((#panelW * 0.74) / #carImg.bmp_width, max(120, #dockY - 166) / #carImg.bmp_height)), 1)" const="false"/>
+    <Var name="aodCarScale" expression="ifelse(#aodCarImg.bmp_width }} 0 ** #aodCarImg.bmp_height }} 0, min(1.55, min((#panelW * 0.66) / #aodCarImg.bmp_width, 196 / #aodCarImg.bmp_height)), 1)" const="false"/>
 
     <ExternalCommands>
-        <Trigger action="init">
+        <Trigger action="init,resume,exitAod">
             <VariableCommand name="inAod" expression="0"/>
-        </Trigger>
-        <Trigger action="resume">
-            <VariableCommand name="inAod" expression="0"/>
+            <AnimationCommand target="framerateAni" command="play"/>
             <BinderCommand name="stateProvider" command="refresh"/>
             <BinderCommand name="visualProvider" command="refresh"/>
             <BinderCommand name="iconsProvider" command="refresh"/>
             <BinderCommand name="faceProvider" command="refresh"/>
+            <ExternCommand command="__requestUpdate"/>
         </Trigger>
         <Trigger action="enterAod">
             <VariableCommand name="inAod" expression="1"/>
-            <VariableCommand name="actionOp" expression="'aod_enter'" type="string"/>
-            <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-            <BinderCommand name="actionProvider" command="refresh" condition="#faceState == 1"/>
-        </Trigger>
-        <Trigger action="exitAod">
-            <VariableCommand name="inAod" expression="0"/>
-            <BinderCommand name="stateProvider" command="refresh"/>
-            <BinderCommand name="visualProvider" command="refresh"/>
-            <BinderCommand name="iconsProvider" command="refresh"/>
-            <BinderCommand name="faceProvider" command="refresh"/>
+            <MultiCommand condition="#faceState == 1">
+                <VariableCommand name="actionOp" expression="'aod_enter'" type="string"/>
+                <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
+                <BinderCommand name="actionProvider" command="refresh" delay="1"/>
+            </MultiCommand>
+            <ExternCommand command="__requestUpdate"/>
         </Trigger>
     </ExternalCommands>
 
@@ -140,6 +176,10 @@ def build_manifest_xml() -> str:
             <Variable name="slot1State" type="int" column="slot1_state" row="0"/>
             <Variable name="slot2State" type="int" column="slot2_state" row="0"/>
             <Variable name="slot3State" type="int" column="slot3_state" row="0"/>
+            <Trigger>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <ExternCommand command="__requestUpdate"/>
+            </Trigger>
         </ContentProviderBinder>
 
         <ContentProviderBinder
@@ -154,6 +194,10 @@ def build_manifest_xml() -> str:
             <Variable name="hasBg" type="int" column="has_bg" row="0"/>
             <Variable name="hasRings" type="int" column="has_rings" row="0"/>
             <Variable name="hasCar" type="int" column="has_car" row="0"/>
+            <Trigger>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <ExternCommand command="__requestUpdate"/>
+            </Trigger>
         </ContentProviderBinder>
 
         <ContentProviderBinder
@@ -165,6 +209,10 @@ def build_manifest_xml() -> str:
             <Variable name="slotIcon1" type="bitmap" column="icon_1" row="0"/>
             <Variable name="slotIcon2" type="bitmap" column="icon_2" row="0"/>
             <Variable name="slotIcon3" type="bitmap" column="icon_3" row="0"/>
+            <Trigger>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <ExternCommand command="__requestUpdate"/>
+            </Trigger>
         </ContentProviderBinder>
 
         <ContentProviderBinder
@@ -176,6 +224,10 @@ def build_manifest_xml() -> str:
             <Variable name="faceTitle" type="string" column="face_title" row="0"/>
             <Variable name="faceHint" type="string" column="face_hint" row="0"/>
             <Variable name="faceCanRetry" type="int" column="can_retry" row="0"/>
+            <Trigger>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <ExternCommand command="__requestUpdate"/>
+            </Trigger>
         </ContentProviderBinder>
 
         <ContentProviderBinder
@@ -189,11 +241,18 @@ def build_manifest_xml() -> str:
         <BroadcastBinder
             name="pushBinder"
             action="com.otrong.carcontrol.phone.ACTION_REAR_MAML_REFRESH">
+            <Variable name="refreshTarget" type="string" extra="target"/>
             <Trigger>
-                <BinderCommand name="stateProvider" command="refresh"/>
-                <BinderCommand name="visualProvider" command="refresh"/>
-                <BinderCommand name="iconsProvider" command="refresh"/>
-                <BinderCommand name="faceProvider" command="refresh"/>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <BinderCommand name="stateProvider" command="refresh"
+                    condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'state')"/>
+                <BinderCommand name="visualProvider" command="refresh"
+                    condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'visuals')"/>
+                <BinderCommand name="iconsProvider" command="refresh"
+                    condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'icons')"/>
+                <BinderCommand name="faceProvider" command="refresh"
+                    condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'face')"/>
+                <ExternCommand command="__requestUpdate"/>
             </Trigger>
         </BroadcastBinder>
     </VariableBinders>
@@ -201,40 +260,41 @@ def build_manifest_xml() -> str:
     <!-- 1. Base Backdrop & Dual-Camera EV/Fuel Neon Rings (33.0% strip for 1:1 circularity) -->
     <Rectangle x="0" y="0" w="#sw" h="#sh" fillColor="#FF05070B"/>
     <Image x="0" y="0" w="#sw" h="#sh" srcType="BitmapVar" src="bgBmp"
-        visibility="#hasBg == 1 &amp;&amp; #inAod == 0"/>
+        visibility="#hasBg == 1 ** #inAod == 0"/>
     <Image x="0" y="0" w="#ringsStripW" h="#sh" srcType="BitmapVar" src="ringsBmp"
-        visibility="#hasRings == 1 &amp;&amp; #inAod == 0"/>
+        visibility="#hasRings == 1 ** #inAod == 0"/>
     <Image x="0" y="0" w="#ringsStripW" h="#sh" srcType="BitmapVar" src="aodRingsBmp"
-        visibility="#hasRings == 1 &amp;&amp; #inAod == 1"/>
+        visibility="#hasRings == 1 ** #inAod == 1"/>
 
     <!-- 2. Screen-On Interactive Cockpit (Right 69.7% Safe Area) -->
     <Group visibility="#inAod == 0">
         <!-- Vehicle Title & Optional Multi-Vehicle Switch Hotspot -->
-        <Text x="#panelX + 20" y="24" w="#panelW - 186" size="28" color="#D8FFFFFF"
-            bold="true" multiLine="false" textExp="ifelse(isnull(@carTitle), '口袋车控', @carTitle)"/>
-        <Button x="#panelX + 12" y="14" w="#panelW - 174" h="52"
+        <Text x="#panelX + 20" y="24" w="max(120, #panelW - 186)" ellipsis="true" size="28" color="#D8FFFFFF"
+            bold="true" multiLine="false" textExp="ifelse(strIsEmpty(@carTitle), '口袋车控', @carTitle)"/>
+        <Button x="#panelX + 12" y="14" w="max(132, #panelW - 174)" h="52"
             visibility="#multiSwitch == 1" alignChildren="false">
             <Triggers>
                 <Trigger action="up">
+                    <AnimationCommand target="framerateAni" command="play"/>
                     <VariableCommand name="actionOp" expression="'switch_vehicle'" type="string"/>
                     <VariableCommand name="actionSlot" expression="-1"/>
                     <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                    <BinderCommand name="actionProvider" command="refresh"/>
+                    <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                 </Trigger>
             </Triggers>
         </Button>
 
         <!-- Hero Range / Energy Telemetry -->
-        <Text x="#panelX + 20" y="62" w="#panelW - 176" size="44" color="#FFFFFFFF"
-            bold="true" multiLine="false" textExp="ifelse(isnull(@heroText), '--', @heroText)"/>
+        <Text x="#panelX + 20" y="62" w="max(160, #panelW - 140)" ellipsis="true" size="44" color="#FFFFFFFF"
+            bold="true" multiLine="false" textExp="ifelse(strIsEmpty(@heroText), '--', @heroText)"/>
 
         <!-- Status / Execution Feedback Row + Inline Refresh Button -->
-        <Text x="#panelX + 20" y="118" w="#panelW - 104" size="25" color="#C8FFFFFF"
+        <Text x="#panelX + 20" y="118" w="max(140, #panelW - 104)" ellipsis="true" size="25" color="@subColorSafe"
             multiLine="false" visibility="#anyConfirmWait == 0"
-            textExp="ifelse(isnull(@subtitleText), '轻点刷新同步车况', @subtitleText)"/>
-        <Text x="#panelX + 20" y="118" w="#panelW - 104" size="25" color="#FFFFD166"
+            textExp="ifelse(strIsEmpty(@subtitleText), '轻点刷新同步车况', @subtitleText)"/>
+        <Text x="#panelX + 20" y="118" w="max(140, #panelW - 104)" ellipsis="true" size="25" color="#FFFFD166"
             bold="true" multiLine="false" visibility="#anyConfirmWait == 1"
-            textExp="ifelse(isnull(@subtitleText), '再点一次确认', @subtitleText)"/>
+            textExp="ifelse(strIsEmpty(@subtitleText), '再点一次确认', @subtitleText)"/>
 
         <Group>
             <Rectangle x="#sw - 78" y="110" w="52" h="46" cornerRadius="23"
@@ -244,43 +304,47 @@ def build_manifest_xml() -> str:
             <Button x="#sw - 86" y="104" w="68" h="58" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <AnimationCommand target="framerateAni" command="play"/>
                         <VariableCommand name="actionOp" expression="'refresh'" type="string"/>
                         <VariableCommand name="actionSlot" expression="-1"/>
                         <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
         </Group>
 
-        <!-- Enlarged Vehicle Showcase Stage -->
-        <Image x="#panelX + (#panelW * 0.52)" y="#dockY - 10" align="center" alignV="bottom"
-            w="#panelW * 0.72" h="222" srcType="BitmapVar" src="carBmp"
-            visibility="#hasCar == 1"/>
+        <!-- Aspect-Ratio-Preserving Vehicle Showcase Stage -->
+        <Image name="carImg" x="#panelX + (#panelW * 0.52)" y="#dockY - 12" align="center" alignV="bottom"
+            w="ifelse(#carImg.bmp_width }} 0, #carImg.bmp_width * #carFitScale, #panelW * 0.68)"
+            h="ifelse(#carImg.bmp_height }} 0, #carImg.bmp_height * #carFitScale, 180)"
+            srcType="BitmapVar" src="carBmp" visibility="#hasCar == 1"/>
 {slots_xml}
     </Group>
 
     <!-- 3. Always-On Display (AOD) Minimalist Low-Power Layer -->
     <Group visibility="#inAod == 1">
-        <Image x="#panelX + (#panelW * 0.5)" y="#sh * 0.44" align="center" alignV="center"
-            w="#panelW * 0.64" h="196" srcType="BitmapVar" src="carBmp"
-            alpha="196" visibility="#hasCar == 1"/>
-        <Text x="#panelX + (#panelW * 0.5)" y="#sh - 178" align="center" w="#panelW - 40"
+        <Image name="aodCarImg" x="#panelX + (#panelW * 0.5)" y="#sh * 0.44" align="center" alignV="center"
+            w="ifelse(#aodCarImg.bmp_width }} 0, #aodCarImg.bmp_width * #aodCarScale, #panelW * 0.60)"
+            h="ifelse(#aodCarImg.bmp_height }} 0, #aodCarImg.bmp_height * #aodCarScale, 168)"
+            srcType="BitmapVar" src="carBmp" alpha="196" visibility="#hasCar == 1"/>
+        <Text x="#panelX + (#panelW * 0.5)" y="#sh - 178" align="center" w="max(160, #panelW - 40)" ellipsis="true"
             size="28" color="#B0FFFFFF" bold="true" multiLine="false"
-            textExp="ifelse(isnull(@aodTitle), '口袋车控', @aodTitle)"/>
-        <Text x="#panelX + (#panelW * 0.5)" y="#sh - 136" align="center" w="#panelW - 40"
+            textExp="ifelse(strIsEmpty(@aodTitle), '口袋车控', @aodTitle)"/>
+        <Text x="#panelX + (#panelW * 0.5)" y="#sh - 136" align="center" w="max(160, #panelW - 40)" ellipsis="true"
             size="42" color="#E0FFFFFF" bold="true" multiLine="false"
-            textExp="ifelse(isnull(@heroText), '--', @heroText)"/>
-        <Text x="#panelX + (#panelW * 0.5)" y="#sh - 80" align="center" w="#panelW - 40"
+            textExp="ifelse(strIsEmpty(@heroText), '--', @heroText)"/>
+        <Text x="#panelX + (#panelW * 0.5)" y="#sh - 80" align="center" w="max(160, #panelW - 40)" ellipsis="true"
             size="23" color="#88FFFFFF" multiLine="false"
-            textExp="ifelse(isnull(@subtitleText), '', @subtitleText)"/>
+            textExp="ifelse(strIsEmpty(@subtitleText), '', @subtitleText)"/>
     </Group>
 
     <!-- 4. Rear-Camera Face Recognition Modal Layer -->
-    <Group visibility="#faceState &gt; 0 &amp;&amp; #inAod == 0">
+    <Group visibility="#faceState }} 0 ** #inAod == 0">
         <!-- Touch-absorbing backdrop over right panel -->
-        <Button x="#panelX + 8" y="14" w="#panelW - 20" h="#sh - 28" alignChildren="false"/>
-        <Rectangle x="#panelX + 14" y="20" w="#panelW - 32" h="#sh - 40"
+        <Button x="#panelX + 8" y="14" w="max(180, #panelW - 20)" h="max(180, #sh - 28)"
+            alignChildren="false" interceptTouch="true"/>
+        <Rectangle x="#panelX + 14" y="20" w="max(180, #panelW - 32)" h="max(180, #sh - 40)"
             cornerRadius="36" fillColor="#F2101722"/>
 
         <Image x="#panelX + (#panelW * 0.5)" y="142" align="center" alignV="center"
@@ -288,17 +352,17 @@ def build_manifest_xml() -> str:
         <Image x="#panelX + (#panelW * 0.5)" y="142" align="center" alignV="center"
             w="96" h="96" src="assets/ic_face_ok.png" visibility="#faceState == 2"/>
         <Image x="#panelX + (#panelW * 0.5)" y="142" align="center" alignV="center"
-            w="96" h="96" src="assets/ic_face_err.png" visibility="#faceState &gt;= 3"/>
+            w="96" h="96" src="assets/ic_face_err.png" visibility="#faceState }}= 3"/>
 
-        <Text x="#panelX + (#panelW * 0.5)" y="236" align="center" w="#panelW - 72"
+        <Text x="#panelX + (#panelW * 0.5)" y="236" align="center" w="max(160, #panelW - 72)" ellipsis="true"
             size="34" color="#FFFFFFFF" bold="true" multiLine="false"
             textExp="@faceTitle"/>
-        <Text x="#panelX + (#panelW * 0.5)" y="288" align="center" w="#panelW - 72"
+        <Text x="#panelX + (#panelW * 0.5)" y="288" align="center" w="max(160, #panelW - 72)" ellipsis="true"
             size="24" color="#B8FFFFFF" multiLine="false"
             textExp="@faceHint"/>
 
         <!-- Single Cancel Pill (Scanning / Non-retryable Error) -->
-        <Group visibility="#faceCanRetry == 0 &amp;&amp; #faceState != 2">
+        <Group visibility="#faceCanRetry == 0 ** #faceState != 2">
             <Rectangle x="#panelX + (#panelW * 0.5) - 110" y="#sh - 134" w="220" h="76"
                 cornerRadius="38" fillColor="#26FFFFFF"/>
             <Text x="#panelX + (#panelW * 0.5)" y="#sh - 96" align="center" alignV="center"
@@ -306,9 +370,10 @@ def build_manifest_xml() -> str:
             <Button x="#panelX + (#panelW * 0.5) - 110" y="#sh - 134" w="220" h="76" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <AnimationCommand target="framerateAni" command="play"/>
                         <VariableCommand name="actionOp" expression="'face_cancel'" type="string"/>
                         <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -323,9 +388,10 @@ def build_manifest_xml() -> str:
             <Button x="#panelX + (#panelW * 0.5) - 216" y="#sh - 134" w="198" h="76" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <AnimationCommand target="framerateAni" command="play"/>
                         <VariableCommand name="actionOp" expression="'face_cancel'" type="string"/>
                         <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -337,9 +403,10 @@ def build_manifest_xml() -> str:
             <Button x="#panelX + (#panelW * 0.5) + 18" y="#sh - 134" w="198" h="76" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <AnimationCommand target="framerateAni" command="play"/>
                         <VariableCommand name="actionOp" expression="'face_retry'" type="string"/>
                         <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -347,7 +414,8 @@ def build_manifest_xml() -> str:
     </Group>
 </Widget>
 """
-    ET.fromstring(manifest.encode("utf-8"))
+    root = ET.fromstring(manifest.encode("utf-8"))
+    assert_valid_maml_dom(root)
     return manifest
 
 
@@ -497,7 +565,7 @@ def make_preview_png(dark: bool) -> bytes:
 
 def build_maml_zip() -> bytes:
     buf = io.BytesIO()
-    fixed_dt = (2026, 12, 31, 0, 0, 0)
+    fixed_dt = (2027, 1, 1, 0, 0, 0)
     entries = [
         ("manifest.xml", build_manifest_xml().encode("utf-8")),
         ("strings/strings.xml", build_strings_xml().encode("utf-8")),
