@@ -30,7 +30,7 @@ if(['fail','redact','timeout','silent'].includes(mode)){
  assert.ok(!draw().lines.some(t=>/握手|重新同步|private/.test(t)));continue
 }
 if(mode==='wrongid'){cb({message:JSON.stringify({...fx.helloReply,id:'stale'})});assert.equal(frames.length,1)}
-assert.equal(frames.at(-1).bandApp,'0.1.17');assert.equal(frames.at(-1).minPhoneApp,'0.1.14')
+assert.equal(frames.at(-1).bandApp,'0.1.20');assert.equal(frames.at(-1).minPhoneApp,'0.1.14')
 cb({message:JSON.stringify({...fx.helloReply,id:frames.at(-1).id})})
 assert.equal(frames.at(-1).type,'status')
 if(mode==='statusfail'){assert.equal(model.line,'连接失败，点击重试');continue}
