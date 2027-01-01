@@ -44,11 +44,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Day/Night-adaptive MIUIX creator channels, video tutorial & open-source support hub for Pocket Car Control.
- * Supports four-platform switching (WeChat Official Account, Bilibili, Xiaohongshu, Douyin),
- * high-contrast light-paper QR rendering in dark mode, one-tap native app deep-linking with
- * browser fallback, account ID copying, self-labeled QR card saving to the system gallery, and
- * an inline optional support/donation card aligned with the official website layout.
+ * Day/Night-adaptive MIUIX creator channels, video tutorial, open-source support &amp; community
+ * acknowledgment hub for Pocket Car Control.
  */
 final class SocialFollowHub {
     static final String CREATOR_NAME = "其乐无穷啊";
@@ -58,7 +55,7 @@ final class SocialFollowHub {
     static final String SETTINGS_ROW_SUBTITLE = "公众号 · B站教程 · 小红书 · 抖音";
 
     static final String COMBINED_SETTINGS_ROW_TITLE = "关注作者与支持开发";
-    static final String COMBINED_SETTINGS_ROW_SUBTITLE = "公众号 · B站教程 · 小红书 · 抖音 · 支持与捐助";
+    static final String COMBINED_SETTINGS_ROW_SUBTITLE = "公众号 · B站教程 · 小红书 · 支持与捐助 · 特别鸣谢";
 
     static final String ONBOARDING_VIDEO_LINK_TEXT = "卡在安装或保活步骤？看 B 站 / 抖音真机实操视频 →";
     static final String DIAL_SHOWCASE_LINK_TEXT = "表盘搭配灵感 · 去小红书 @其乐无穷啊 看车主真机晒单 →";
@@ -308,7 +305,6 @@ final class SocialFollowHub {
         descLp.topMargin = Math.round(4 * density);
         card.addView(descView, descLp);
 
-        // Fixed light-paper QR well (#F8F8F9) so dark mode never interferes with QR recognition
         LinearLayout qrWell = new LinearLayout(dialogs.context());
         qrWell.setGravity(Gravity.CENTER);
         int wellPad = Math.round(8 * density);
@@ -338,7 +334,6 @@ final class SocialFollowHub {
         hintLp.topMargin = Math.round(8 * density);
         card.addView(hintView, hintLp);
 
-        // Primary action button (filled accent squircle)
         Button primaryBtn = new Button(dialogs.context());
         primaryBtn.setAllCaps(false);
         primaryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
@@ -355,7 +350,6 @@ final class SocialFollowHub {
         primaryLp.topMargin = Math.round(10 * density);
         card.addView(primaryBtn, primaryLp);
 
-        // Secondary action row: Copy Account | Save QR Card
         LinearLayout secRow = new LinearLayout(dialogs.context());
         secRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams secRowLp = new LinearLayout.LayoutParams(
@@ -387,6 +381,14 @@ final class SocialFollowHub {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         supportLp.topMargin = Math.round(10 * density);
         root.addView(supportCard, supportLp);
+
+        // 5. Community contributor acknowledgment card ("特别鸣谢 · 捂耳听风")
+        LinearLayout thanksCard = buildSpecialThanksCard(
+                dialogs, palette, density, innerFill, innerStroke, innerStrokePx);
+        LinearLayout.LayoutParams thanksLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        thanksLp.topMargin = Math.round(8 * density);
+        root.addView(thanksCard, thanksLp);
 
         int chipRadiusPx = Math.round(12 * density);
         Runnable refreshUi = () -> {
@@ -516,6 +518,39 @@ final class SocialFollowHub {
         box.addView(topRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.setOnClickListener(v -> openSupportPage(activity));
+        return box;
+    }
+
+    private static LinearLayout buildSpecialThanksCard(ThemeDialogs dialogs,
+                                                       ThemeStyles.Palette palette,
+                                                       float density,
+                                                       int innerFill,
+                                                       int innerStroke,
+                                                       float innerStrokePx) {
+        LinearLayout box = new LinearLayout(dialogs.context());
+        box.setOrientation(LinearLayout.VERTICAL);
+        int padH = Math.round(14 * density);
+        int padV = Math.round(11 * density);
+        box.setPadding(padH, padV, padH, padV);
+        box.setBackground(new SquircleDrawable(
+                innerFill, innerStroke, Math.round(16 * density), innerStrokePx));
+
+        TextView titleView = new TextView(dialogs.context());
+        titleView.setText(AppNotices.SPECIAL_THANKS_TITLE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        titleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleView.setTextColor(palette.ink());
+        box.addView(titleView);
+
+        TextView bodyView = new TextView(dialogs.context());
+        bodyView.setText(AppNotices.SPECIAL_THANKS_BODY);
+        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        bodyView.setTextColor(palette.muted());
+        bodyView.setLineSpacing(Math.round(2 * density), 1f);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bodyLp.topMargin = Math.round(3 * density);
+        box.addView(bodyView, bodyLp);
         return box;
     }
 
@@ -681,7 +716,6 @@ final class SocialFollowHub {
         canvas.drawRoundRect(cardRect, 32f, 32f, paint);
         paint.setStyle(Paint.Style.FILL);
 
-        // Accent dot + Title
         paint.setColor(channel.brandAccentColor);
         canvas.drawCircle(68f, 76f, 8f, paint);
 

@@ -65,6 +65,14 @@ android {
         buildConfig = true
         aidl = true
     }
+    packaging {
+        jniLibs {
+            // 安装时由系统 PackageManager 将 libpocketrear*.so 解压至 nativeLibraryDir (0755 全局可读)，
+            // 供小米智能助理 BackScreenDetailActivity 直接读取注册至系统背屏「我的应用」卡片列表。
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/libpocketrear*.so']
+        }
+    }
     sourceSets {
         main.java.srcDir '../shared/src/main/java'
         main.java.srcDir '../shared/src/handheld/java'

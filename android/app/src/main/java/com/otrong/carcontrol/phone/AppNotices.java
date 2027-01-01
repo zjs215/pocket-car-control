@@ -3,8 +3,8 @@ package com.otrong.carcontrol.phone;
 import android.content.SharedPreferences;
 
 /**
- * Shared copy constants and one-time display policy for the free-software notice
- * and the optional support/donation entry.
+ * Shared copy constants and one-time display policy for the free-software notice,
+ * optional support/donation entry, and community contributor acknowledgments.
  */
 final class AppNotices {
     static final String PREFS_NAME = "app_notices";
@@ -25,6 +25,11 @@ final class AppNotices {
     static final String SUPPORT_DIALOG_CANCEL = "关闭";
     static final String SUPPORT_URL = "https://otrong.com/support";
     static final String SUPPORT_OPEN_FAILED_TOAST = "未找到可用的浏览器，请手动访问 https://otrong.com/support";
+
+    static final String SPECIAL_THANKS_CONTRIBUTOR = "捂耳听风";
+    static final String SPECIAL_THANKS_TITLE = "特别鸣谢 · 捂耳听风";
+    static final String SPECIAL_THANKS_BODY =
+            "感谢网友「捂耳听风」提供小米背屏系统应用卡注册机制与后置镜头人脸验证技术思路分享。";
 
     private AppNotices() {}
 

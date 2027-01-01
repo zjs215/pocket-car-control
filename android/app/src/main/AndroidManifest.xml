@@ -58,6 +58,8 @@
         <package android:name="com.xiaomi.smarthome" />
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.xiaomi.subscreencenter" />
+        <package android:name="com.miui.personalassistant" />
+        <package android:name="com.xiaomi.trustservice" />
         <package android:name="com.coloros.shortcuts" />
         <package android:name="com.oplus.safecenter" />
         <package android:name="com.oplus.securitypermission" />
@@ -347,6 +349,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <meta-data
+            android:name="isEnableForSubScreen"
+            android:value="1" />
+        <service
+            android:name=".XiaomiRearTrustFaceService"
+            android:exported="false"
+            android:process="com.xiaomi.subscreencenter" />
+        <provider
+            android:name=".XiaomiRearContentProvider"
+            android:authorities="${applicationId}.rearscreen"
+            android:exported="true"
+            android:multiprocess="false" />
         <provider
             android:name=".UpdateApkProvider"
             android:authorities="${applicationId}.updates"

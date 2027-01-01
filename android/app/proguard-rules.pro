@@ -20,3 +20,8 @@
 -keep class com.otrong.carcontrol.phone.ITripSupport* { *; }
 -keep public class com.otrong.carcontrol.phone.XiaomiRearHostShellService { *; }
 -keep class com.otrong.carcontrol.phone.IRearHostShell* { *; }
+
+# 小米背屏后摄人脸识别独立进程服务与 MAML ContentProvider
+-keep public class com.otrong.carcontrol.phone.XiaomiRearTrustFaceService { *; }
+-keep class com.otrong.carcontrol.phone.IRearTrustFace* { *; }
+-keep public class com.otrong.carcontrol.phone.XiaomiRearContentProvider { *; }

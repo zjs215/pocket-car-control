@@ -142,8 +142,17 @@ public final class GarageApp extends Application {
     private XiaomiRearCardController xiaomiRearCard;
     private PhoneWatchSelfUpdateCoordinator watchSelfUpdate;
 
+    static boolean isPrimaryApplicationProcess(String packageName, String processName) {
+        if (packageName == null || packageName.isEmpty()) return true;
+        if (processName == null || processName.isEmpty()) return true;
+        return packageName.equals(processName);
+    }
+
     @Override public void onCreate() {
         super.onCreate();
+        if (!isPrimaryApplicationProcess(getPackageName(), Application.getProcessName())) {
+            return;
+        }
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
         crashRecovery = new CrashRecoveryStore(this);
         crashRecovery.installGlobalHandler(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT,
