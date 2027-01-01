@@ -2520,25 +2520,54 @@ class GalaxyWidgets implements BrandAdapter {
         return genericKeyCardSignature(providerIdentity());
     }
 
+    static String resolveGenericKeyCardSignature(
+            String identity,
+            int cardId,
+            String vehicleText,
+            CarImage.Packaged retainedOrLiveImage,
+            String canonicalCarKeyHash,
+            boolean carImageRejected,
+            boolean disablesCarImage,
+            boolean validReading,
+            boolean loading) {
+        if (identity == null || identity.isEmpty()
+                || cardId <= 0 || cardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            return "";
+        }
+        if (vehicleText != null && !vehicleText.trim().isEmpty()) {
+            return identity + ":veh_" + vehicleText.trim().replace(':', '_');
+        }
+        if (!loading && !disablesCarImage && !carImageRejected && retainedOrLiveImage != null) {
+            String hash = (canonicalCarKeyHash == null || canonicalCarKeyHash.isEmpty())
+                    ? retainedOrLiveImage.hash()
+                    : canonicalCarKeyHash;
+            if (hash != null && !hash.isEmpty()) {
+                return identity + ":" + hash;
+            }
+        }
+        if ((disablesCarImage || validReading) && !loading) {
+            return identity + ":card_" + cardId;
+        }
+        return "";
+    }
+
     String genericKeyCardSignature(String identity) {
         if (identity == null || !GenericKeyEligibility.supportsBrand(config, true)) return "";
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) return "";
-        if (config.external() && !config.mileageValue.isEmpty()) {
-            String vehicle = liVehicle().trim();
-            if (!vehicle.isEmpty()) {
-                return identity + ":veh_" + vehicle.replace(':', '_');
-            }
-        }
+        String vehicle = (config.external() && !config.mileageValue.isEmpty()) ? liVehicle().trim() : "";
+        boolean loading = effectiveCardLoading(card);
         CarImage.Packaged image = carImage();
-        if (image != null && card.carImageRevision == card.view.revision) {
-            String hash = card.canonicalCarKeyHash.isEmpty() ? image.hash() : card.canonicalCarKeyHash;
-            return identity + ":" + hash;
-        }
-        if ((currentCardDisablesCarImage() || card.validReading) && !effectiveCardLoading(card)) {
-            return identity + ":card_" + card.id;
-        }
-        return "";
+        return resolveGenericKeyCardSignature(
+                identity,
+                card.id,
+                vehicle,
+                image,
+                card.canonicalCarKeyHash,
+                card.carImageRejected,
+                currentCardDisablesCarImage(),
+                card.validReading,
+                loading);
     }
 
     record GenericLockCheck(CarAction action, Target target, Boolean locked, ControlDirection direction,
@@ -2724,9 +2753,35 @@ class GalaxyWidgets implements BrandAdapter {
         return savedParts.length >= 3 && liveParts.length >= 3 && savedParts[0].equals(liveParts[0]);
     }
 
+    static boolean isCardFallbackSignatureToken(String token, int cardId) {
+        return cardId > 0
+                && cardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                && token != null
+                && token.equals("card_" + cardId);
+    }
+
+    static boolean isVehicleImageSignatureToken(String token) {
+        return token != null
+                && !token.isEmpty()
+                && !token.startsWith("card_")
+                && !token.startsWith("veh_");
+    }
+
     static KeySignatureMatch evaluateKeySignature(String saved, String live,
                                                   Set<String> liveCompatibleImageHashes,
                                                   boolean lockControlsRecognized) {
+        return evaluateKeySignature(
+                saved,
+                live,
+                liveCompatibleImageHashes,
+                lockControlsRecognized,
+                AppWidgetManager.INVALID_APPWIDGET_ID);
+    }
+
+    static KeySignatureMatch evaluateKeySignature(String saved, String live,
+                                                  Set<String> liveCompatibleImageHashes,
+                                                  boolean lockControlsRecognized,
+                                                  int boundCardId) {
         if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) {
             return KeySignatureMatch.MISMATCH;
         }
@@ -2742,20 +2797,35 @@ class GalaxyWidgets implements BrandAdapter {
         String liveToken = liveParts[2];
         if (savedToken.isEmpty() || liveToken.isEmpty()) return KeySignatureMatch.MISMATCH;
 
+        boolean sameVersion = savedVersion.equals(liveVersion);
         boolean exactToken = savedToken.equals(liveToken);
         boolean compatibleImageToken = !exactToken
                 && liveCompatibleImageHashes != null
                 && liveCompatibleImageHashes.contains(savedToken)
                 && liveCompatibleImageHashes.contains(liveToken);
-        if (!exactToken && !compatibleImageToken) {
-            return KeySignatureMatch.MISMATCH;
+        if (exactToken || compatibleImageToken) {
+            if (sameVersion) {
+                return exactToken && savedParts.length == 3
+                        ? KeySignatureMatch.EXACT
+                        : KeySignatureMatch.MIGRATABLE;
+            }
+            return lockControlsRecognized ? KeySignatureMatch.MIGRATABLE : KeySignatureMatch.MISMATCH;
         }
-        if (savedVersion.equals(liveVersion)) {
-            return exactToken && savedParts.length == 3
+
+        if (isCardFallbackSignatureToken(savedToken, boundCardId)
+                && isVehicleImageSignatureToken(liveToken)) {
+            return (sameVersion || lockControlsRecognized)
+                    ? KeySignatureMatch.MIGRATABLE
+                    : KeySignatureMatch.MISMATCH;
+        }
+        if (isVehicleImageSignatureToken(savedToken)
+                && isCardFallbackSignatureToken(liveToken, boundCardId)) {
+            return (sameVersion || lockControlsRecognized)
                     ? KeySignatureMatch.EXACT
-                    : KeySignatureMatch.MIGRATABLE;
+                    : KeySignatureMatch.MISMATCH;
         }
-        return lockControlsRecognized ? KeySignatureMatch.MIGRATABLE : KeySignatureMatch.MISMATCH;
+
+        return KeySignatureMatch.MISMATCH;
     }
 
     boolean isLoadingPrimaryCard() {
@@ -2794,7 +2864,8 @@ class GalaxyWidgets implements BrandAdapter {
     KeySignatureMatch evaluatePrimaryKeySignature(String saved, String live) {
         Card card = primary();
         Set<String> compatibleHashes = card == null ? Set.of() : card.compatibleCarKeyHashes;
-        return evaluateKeySignature(saved, live, compatibleHashes, hasRecognizedKeyLockControl());
+        int cardId = card == null ? AppWidgetManager.INVALID_APPWIDGET_ID : card.id;
+        return evaluateKeySignature(saved, live, compatibleHashes, hasRecognizedKeyLockControl(), cardId);
     }
 
     boolean hasPersistedCard(int cardId) {

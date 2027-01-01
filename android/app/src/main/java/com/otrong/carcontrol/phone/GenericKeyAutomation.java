@@ -73,7 +73,9 @@ final class GenericKeyAutomation {
         static CardState compare(ReviewedWidget top, int savedId, String savedSignature) {
             if (top == null || top.id() != savedId) return NEEDS_REVIEW;
             if (top.signature().isEmpty()) return LOADING;
-            return GalaxyWidgets.sameAppVersionAndCarImage(savedSignature, top.signature()) ? READY : NEEDS_REVIEW;
+            GalaxyWidgets.KeySignatureMatch match = GalaxyWidgets.evaluateKeySignature(
+                    savedSignature, top.signature(), Set.of(), false, savedId);
+            return match == GalaxyWidgets.KeySignatureMatch.MISMATCH ? NEEDS_REVIEW : READY;
         }
     }
 

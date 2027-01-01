@@ -69,7 +69,7 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, QUICK_TILE, PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY, PHONE_WIDGET }
+    enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, QUICK_TILE, PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY, PHONE_WIDGET }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
@@ -4847,8 +4847,8 @@ final class ActionRouter {
                 app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, note);
             }
         } else if (finished.foregroundLaunch()
-                && widgetUpdated
-                && !timedOut
+                && effectiveWidgetUpdated
+                && !effectiveTimedOut
                 && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
             String appName = externalCarApp();
             String actionLabel = resolvedLockscreenActionLabel(finished.action(), null);
@@ -4869,7 +4869,7 @@ final class ActionRouter {
                 && app.widgets.hasValidReading(finished.cardId())) {
             app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, "官方卡片已确认目标状态");
         } else if (finished.foregroundLaunch()
-                && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
+                && (effectiveTimedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
             String appName = externalCarApp();
             String actionLabel = resolvedLockscreenActionLabel(finished.action(), null);
             LockedActionQueue.ReceiptStage receiptStage =
@@ -5158,12 +5158,14 @@ final class ActionRouter {
         boolean periodicRedrawNoise = app.brand != null && app.brand.hasPeriodicRedrawNoise();
         String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, sent.initialDetail());
 
-        boolean separateMode = false;
+        GenericKeyEligibility.LockMode liveLockMode = app.genericKey == null
+                ? GenericKeyEligibility.LockMode.NONE
+                : app.genericKey.lockMode();
+        boolean separateMode = isSeparateButtonsReadBackMode(app.brand, liveLockMode, currentControls);
         boolean externalConfirmed = false;
         if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
             externalConfirmed = lynkLockReadBack(sent);
         } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
-            separateMode = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS;
             if (!separateMode) {
                 externalConfirmed = genericLockReadBack(sent);
             }
@@ -5203,12 +5205,37 @@ final class ActionRouter {
                 currentReadingUpdatedAt, currentMotionText, hasValidReading, false);
     }
 
+    static boolean isSeparateButtonsReadBackMode(
+            BrandConfig brand,
+            GenericKeyEligibility.LockMode liveLockMode,
+            Map<CarAction, BrandAdapter.Control> currentControls) {
+        if (liveLockMode == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+            return true;
+        }
+        if (GenericKeyEligibility.widgetLockMode(brand) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+            return true;
+        }
+        return GalaxyWidgets.hasResolvedSeparateLockControls(currentControls);
+    }
+
     static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
                                             Dispatch dispatched,
                                             String currentVehicleId,
                                             long currentReadingUpdatedAt,
                                             String currentMotionText,
                                             boolean hasValidReading,
+                                            boolean periodicRedrawNoise) {
+        return evaluateReadBack(updated, dispatched, currentVehicleId,
+                currentReadingUpdatedAt, currentMotionText, hasValidReading, false, periodicRedrawNoise);
+    }
+
+    static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
+                                            Dispatch dispatched,
+                                            String currentVehicleId,
+                                            long currentReadingUpdatedAt,
+                                            String currentMotionText,
+                                            boolean hasValidReading,
+                                            boolean separateButtonsMode,
                                             boolean periodicRedrawNoise) {
         if (dispatched == null) return ReadBackVerdict.NO_UPDATE;
         if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) {
@@ -5233,7 +5260,7 @@ final class ActionRouter {
                 hasValidReading,
                 false,
                 false,
-                false,
+                separateButtonsMode,
                 periodicRedrawNoise);
         return switch (verdict) {
             case VEHICLE_MISMATCH -> ReadBackVerdict.VEHICLE_MISMATCH;
