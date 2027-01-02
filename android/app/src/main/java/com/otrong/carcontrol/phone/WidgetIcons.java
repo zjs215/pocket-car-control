@@ -254,8 +254,14 @@ final class WidgetIcons {
             }
             return matchRendered(drawable, catalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, false, false, false);
         }
-        if (config.iconPrefix == null) return null;
-        if (drawable instanceof BitmapDrawable bitmapDrawable) {
+        BrandPackDsl.Spec dsl = config.pack != null ? config.pack.dsl() : BrandPackDsl.Spec.DEFAULT_SCHEMA1;
+        boolean ignoreTint = dsl.iconMatching().ignoreTintColor();
+        boolean hasRealIconPrefix = config.iconPrefix != null
+                && !BrandPackDsl.SYNTHETIC_NO_ICON_PREFIX.equals(config.iconPrefix);
+        if (!hasRealIconPrefix && dsl.digest16Table().isEmpty() && dsl.supplementalRules().isEmpty()) {
+            return null;
+        }
+        if (hasRealIconPrefix && !ignoreTint && drawable instanceof BitmapDrawable bitmapDrawable) {
             Catalog catalog = catalogs.get(resources);
             if (catalog == null || !Objects.equals(catalog.version(), version)
                     || catalog.density() != density || catalog.nightMode() != nightMode) {
@@ -266,35 +272,48 @@ final class WidgetIcons {
             if (exact != null) return exact.action() != null ? exact : null;
         }
         if (allowsRenderedFallback(config)) {
-            boolean allowRasterAlpha = config.hasCollectionSlots()
+            boolean allowRasterAlpha = dsl.iconMatching().allowRasterAlpha()
+                    || config.hasCollectionSlots()
                     || image.getColorFilter() != null
                     || image.getImageTintList() != null
                     || "NIO".equals(config.id)
                     || "ONVO".equals(config.id)
                     || "FIREFLY".equals(config.id);
-            if (drawable instanceof BitmapDrawable bitmapDrawable) {
-                Bitmap raw = bitmapDrawable.getBitmap();
-                if (raw != null && !raw.isRecycled()) {
-                    int width = raw.getWidth();
-                    int height = raw.getHeight();
-                    if (shouldMatchNativeBitmapSize(width, height)) {
-                        Catalog nativeCatalog = getRenderedCatalog(
-                                resources, version, density, nightMode, width, height);
-                        Match nativeMatch = matchRendered(
-                                drawable, nativeCatalog, width, height, true, activeSlotView, allowRasterAlpha);
-                        if (nativeMatch != null) {
-                            return nativeMatch.action() != null ? nativeMatch : null;
+            if (hasRealIconPrefix) {
+                if (drawable instanceof BitmapDrawable bitmapDrawable) {
+                    Bitmap raw = bitmapDrawable.getBitmap();
+                    if (raw != null && !raw.isRecycled()) {
+                        int width = raw.getWidth();
+                        int height = raw.getHeight();
+                        if (shouldMatchNativeBitmapSize(width, height)) {
+                            Catalog nativeCatalog = getRenderedCatalog(
+                                    resources, version, density, nightMode, width, height);
+                            Match nativeMatch = matchRendered(
+                                    drawable, nativeCatalog, width, height, true, activeSlotView, allowRasterAlpha, ignoreTint);
+                            if (nativeMatch != null) {
+                                return nativeMatch.action() != null ? nativeMatch : null;
+                            }
                         }
                     }
                 }
+                Catalog renderedCatalog = getRenderedCatalog(
+                        resources, version, density, nightMode, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+                Match fallback = matchRendered(
+                        drawable, renderedCatalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, true, activeSlotView,
+                        allowRasterAlpha, ignoreTint);
+                if (fallback != null) {
+                    return fallback.action() != null ? fallback : null;
+                }
             }
-            Catalog renderedCatalog = getRenderedCatalog(
-                    resources, version, density, nightMode, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
-            Match fallback = matchRendered(
-                    drawable, renderedCatalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, true, activeSlotView,
-                    allowRasterAlpha);
-            if (fallback != null) {
-                return fallback.action() != null ? fallback : null;
+            if (!dsl.supplementalRules().isEmpty()) {
+                for (int i = 0; i < dsl.supplementalRules().size(); i++) {
+                    Match supp = matchDeclarativeSupplementalRule(resources, drawable, dsl.supplementalRules().get(i));
+                    if (supp != null) return supp.action() != null ? supp : null;
+                }
+            }
+            if (!dsl.digest16Table().isEmpty()) {
+                Match byDslDigest = matchDeclarativeRenderedDigest16(drawable, dsl.digest16Table(), dsl.iconMatching());
+                if (byDslDigest != null) return byDslDigest.action() != null ? byDslDigest : null;
             }
             if ("CHANGAN".equals(config.id)) {
                 return matchChanganDigest16(drawable);
@@ -1177,6 +1196,165 @@ final class WidgetIcons {
         return candidates;
     }
 
+    private Match matchDeclarativeSupplementalRule(Resources resources,
+                                                  Drawable drawable,
+                                                  BrandPackDsl.SupplementalIconRule rule) {
+        if (resources == null || drawable == null || rule == null || rule.icons().isEmpty()) return null;
+        String[] posNames = rule.icons().toArray(new String[0]);
+        String[] exNames = rule.excludeIcons().toArray(new String[0]);
+        List<Bitmap> posBitmaps = new ArrayList<Bitmap>(posNames.length);
+        List<Bitmap> exBitmaps = new ArrayList<Bitmap>(exNames.length);
+        loadSupplementalBitmaps(resources, posNames, posBitmaps);
+        if (posBitmaps.isEmpty()) return null;
+        loadSupplementalBitmaps(resources, exNames, exBitmaps);
+        if (drawable instanceof BitmapDrawable bitmapDrawable) {
+            Bitmap live = bitmapDrawable.getBitmap();
+            if (live != null && !live.isRecycled()) {
+                boolean exactHit = false;
+                for (int i = 0; i < posBitmaps.size(); i++) {
+                    if (live.sameAs(posBitmaps.get(i))) {
+                        exactHit = true;
+                        break;
+                    }
+                }
+                if (exactHit) {
+                    for (int i = 0; i < exBitmaps.size(); i++) {
+                        if (live.sameAs(exBitmaps.get(i))) return null;
+                    }
+                    return rule.match();
+                }
+            }
+        }
+        Bitmap rendered = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] sample = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            rendered.getPixels(sample, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            List<int[]> posRefs = extract48x48PixelList(resources, posNames);
+            List<int[]> exRefs = extract48x48PixelList(resources, exNames);
+            return matchDeclarativeSupplementalPixels(sample, posRefs, exRefs, rule.match(), rule.maxL1(), rule.minGap());
+        } finally {
+            rendered.recycle();
+        }
+    }
+
+    static Match matchDeclarativeSupplementalPixels(int[] sample,
+                                                    List<int[]> positiveRefs,
+                                                    List<int[]> excludeRefs,
+                                                    Match targetMatch,
+                                                    double maxL1,
+                                                    double minGap) {
+        if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
+                || positiveRefs == null || positiveRefs.isEmpty() || targetMatch == null) {
+            return null;
+        }
+        double bestPos = Double.POSITIVE_INFINITY;
+        int[] bestPosRef = null;
+        for (int i = 0; i < positiveRefs.size(); i++) {
+            int[] ref = positiveRefs.get(i);
+            double avg = premultipliedL1Average(sample, ref);
+            if (avg < bestPos) {
+                bestPos = avg;
+                bestPosRef = ref;
+            }
+        }
+        if (bestPosRef == null || bestPos > maxL1) return null;
+        if (excludeRefs != null && !excludeRefs.isEmpty()) {
+            double bestExclude = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < excludeRefs.size(); i++) {
+                double avg = premultipliedL1Average(sample, excludeRefs.get(i));
+                if (avg < bestExclude) bestExclude = avg;
+            }
+            if (bestExclude - bestPos < minGap) {
+                for (int i = 0; i < excludeRefs.size(); i++) {
+                    int[] ex = excludeRefs.get(i);
+                    double avg = premultipliedL1Average(sample, ex);
+                    if (avg - bestPos >= minGap) continue;
+                    if (!localizedPremultipliedStrokeSeparated(sample, bestPosRef, ex)
+                            && !localizedStrokeSeparated(sample, bestPosRef, ex)) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return targetMatch;
+    }
+
+    private static Match matchDeclarativeRenderedDigest16(Drawable drawable,
+                                                          Map<String, Match> table,
+                                                          BrandPackDsl.IconMatchingConfig cfg) {
+        Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            String d = SnapshotRedactor.computeIconDigest16(pixels);
+            return matchDeclarativeDigest16(d, table, cfg);
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static Match matchDeclarativeDigest16(String digest16,
+                                          Map<String, Match> table,
+                                          BrandPackDsl.IconMatchingConfig cfg) {
+        if (digest16 == null || table == null || table.isEmpty()) return null;
+        BrandPackDsl.IconMatchingConfig effective = cfg == null ? BrandPackDsl.IconMatchingConfig.DEFAULT : cfg;
+        int sep = digest16.indexOf(':');
+        if (sep != 64 || digest16.length() != 81) return null;
+        Match direct = table.get(digest16);
+        if (direct != null) return direct;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        List<DigestCandidate> candidates = distinctDigestCandidates(alphaHex, dhashHex, table);
+        DigestCandidate best = null;
+        int secondAlpha = Integer.MAX_VALUE;
+        for (int i = 0; i < candidates.size(); i++) {
+            DigestCandidate candidate = candidates.get(i);
+            if (best == null
+                    || candidate.alphaDist() < best.alphaDist()
+                    || (candidate.alphaDist() == best.alphaDist() && candidate.dhashDist() < best.dhashDist())) {
+                if (best != null) {
+                    secondAlpha = Math.min(secondAlpha, best.alphaDist());
+                }
+                best = candidate;
+            } else {
+                secondAlpha = Math.min(secondAlpha, candidate.alphaDist());
+            }
+        }
+        if (best == null) return null;
+        if (best.alphaDist() > effective.maxAlphaDistance() || best.dhashDist() > effective.maxDhashDistance()) {
+            return null;
+        }
+        if (!effective.allowDirectionalPair()) {
+            if (secondAlpha != Integer.MAX_VALUE && secondAlpha - best.alphaDist() < DIGEST_ALPHA_MIN_MARGIN) {
+                return null;
+            }
+            return best.match();
+        }
+        int secondOtherActionAlpha = Integer.MAX_VALUE;
+        int secondSameActionAlpha = Integer.MAX_VALUE;
+        int secondSameActionDhash = Integer.MAX_VALUE;
+        for (int i = 0; i < candidates.size(); i++) {
+            DigestCandidate candidate = candidates.get(i);
+            if (candidate == best) continue;
+            if (candidate.match().action() == best.match().action()) {
+                secondSameActionAlpha = Math.min(secondSameActionAlpha, candidate.alphaDist());
+                secondSameActionDhash = Math.min(secondSameActionDhash, candidate.dhashDist());
+            } else {
+                secondOtherActionAlpha = Math.min(secondOtherActionAlpha, candidate.alphaDist());
+            }
+        }
+        if (secondOtherActionAlpha != Integer.MAX_VALUE
+                && secondOtherActionAlpha - best.alphaDist() < DIGEST_ALPHA_MIN_MARGIN) {
+            return null;
+        }
+        if (secondSameActionAlpha != Integer.MAX_VALUE
+                && (secondSameActionAlpha - best.alphaDist() < 6
+                        || secondSameActionDhash - best.dhashDist() < 4)) {
+            return null;
+        }
+        return best.match();
+    }
+
     static Match matchDigest16(String digest16, Map<String, Match> table) {
         if (digest16 == null || table == null || table.isEmpty()) return null;
         int sep = digest16.indexOf(':');
@@ -1318,12 +1496,21 @@ final class WidgetIcons {
     private static Match matchRendered(Drawable drawable, Catalog catalog, int width, int height,
                                        boolean allowAlphaFallback, boolean activeSlotView,
                                        boolean allowRasterAlpha) {
+        return matchRendered(drawable, catalog, width, height, allowAlphaFallback, activeSlotView, allowRasterAlpha, false);
+    }
+
+    private static Match matchRendered(Drawable drawable, Catalog catalog, int width, int height,
+                                       boolean allowAlphaFallback, boolean activeSlotView,
+                                       boolean allowRasterAlpha, boolean ignoreTint) {
         Bitmap bitmap = renderIcon(drawable, width, height);
         try {
-            Match match = uniqueMatch(bitmap, catalog);
-            if (match == null) match = nearMatch(bitmap, catalog);
-            if (match == null && allowAlphaFallback) {
-                match = alphaMatch(bitmap, catalog, activeSlotView, allowRasterAlpha);
+            Match match = null;
+            if (!ignoreTint) {
+                match = uniqueMatch(bitmap, catalog);
+                if (match == null) match = nearMatch(bitmap, catalog);
+            }
+            if (match == null && (allowAlphaFallback || ignoreTint)) {
+                match = alphaMatch(bitmap, catalog, activeSlotView, allowRasterAlpha || ignoreTint);
             }
             return match;
         } finally {
@@ -1338,6 +1525,7 @@ final class WidgetIcons {
         var seenDisabled = new java.util.HashSet<String>();
         for (var entry : config.controls.icons().entrySet()) {
             String key = entry.getKey();
+            if (BrandPackDsl.isSyntheticDigestToken(key)) continue;
             addRenderedControlIcon(icons, resources, key, entry.getValue(), width, height);
             for (String dis : disabledCandidates(key)) {
                 if (!config.controls.icons().containsKey(dis) && seenDisabled.add(dis)) {
@@ -1348,6 +1536,13 @@ final class WidgetIcons {
         for (String dis : brandDisabledCandidates(config.id)) {
             if (!config.controls.icons().containsKey(dis) && seenDisabled.add(dis)) {
                 addRenderedControlIcon(icons, resources, dis, DISABLED, width, height);
+            }
+        }
+        if (config.pack != null) {
+            for (String dis : config.pack.dsl().globalExcludeIcons()) {
+                if (!config.controls.icons().containsKey(dis) && seenDisabled.add(dis)) {
+                    addRenderedControlIcon(icons, resources, dis, DISABLED, width, height);
+                }
             }
         }
         return icons;
@@ -1803,11 +1998,19 @@ final class WidgetIcons {
         }
         if (config.controls != null) {
             for (var entry : config.controls.icons().entrySet()) {
+                if (BrandPackDsl.isSyntheticDigestToken(entry.getKey())) continue;
                 add(icons, resources, entry.getValue(), entry.getKey());
             }
             for (String dis : brandDisabledCandidates(config.id)) {
                 if (!config.controls.icons().containsKey(dis)) {
                     add(icons, resources, DISABLED, dis);
+                }
+            }
+            if (config.pack != null) {
+                for (String dis : config.pack.dsl().globalExcludeIcons()) {
+                    if (!config.controls.icons().containsKey(dis)) {
+                        add(icons, resources, DISABLED, dis);
+                    }
                 }
             }
             return icons;

@@ -40,6 +40,8 @@ final class BrandResourceCenter {
         FIRST_IMPORT,
         UPDATE_CURRENT_BRAND,
         UPDATE_OTHER_BRAND,
+        RESTORE_CATALOG_CURRENT,
+        RESTORE_CATALOG_OTHER,
         REPAIR_ICON,
         ALREADY_INSTALLED,
         CONFLICT
@@ -67,6 +69,8 @@ final class BrandResourceCenter {
             return operation == ImportOperation.FIRST_IMPORT
                     || operation == ImportOperation.UPDATE_CURRENT_BRAND
                     || operation == ImportOperation.UPDATE_OTHER_BRAND
+                    || operation == ImportOperation.RESTORE_CATALOG_CURRENT
+                    || operation == ImportOperation.RESTORE_CATALOG_OTHER
                     || operation == ImportOperation.REPAIR_ICON;
         }
     }
@@ -280,8 +284,65 @@ final class BrandResourceCenter {
         verifyCatalogMatch(entry, pack);
         if (pack.icon() == null) throw new IOException("适配包缺少图标摘要");
         if (!entry.iconPath().equals(pack.icon().path())) throw new IOException("目录图标路径与签名包不一致");
-        URL iconUrl = BrandCatalog.resolve(catalogUrl, pack.icon().path());
-        byte[] iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
+        final byte[] iconBytes;
+        if (pack.hasInlineIcon() && pack.inlineIconBytes() != null) {
+            iconBytes = pack.inlineIconBytes();
+        } else {
+            URL iconUrl = BrandCatalog.resolve(catalogUrl, pack.icon().path());
+            iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
+        }
+        if (!BrandIcons.sha256(iconBytes).equals(pack.icon().sha256())) throw new IOException("图标摘要不匹配");
+        BrandIcons.ImageInfo info = verifier.verify(iconBytes);
+        if (!BrandIcons.extension(pack.icon().path()).equals(BrandIcons.extension(info.mimeType()))) {
+            throw new IOException("图标真实格式与路径不一致");
+        }
+        if (previewDir != null) {
+            try {
+                BrandIcons.storePreview(previewDir, entry, envelope, iconBytes, nowMs, verifier);
+            } catch (IOException ignored) {
+            }
+        }
+        return new OnlinePrepared(entry, prepared, iconBytes);
+    }
+
+    static OnlinePrepared downloadForCatalogRestore(Context context, URL catalogUrl,
+                                                    BrandCatalog.Entry entry, BrandPack installedPack,
+                                                    BooleanSupplier cancelled) throws IOException {
+        File previewDir = context == null ? null : BrandIcons.previewRoot(context);
+        return downloadForCatalogRestore(previewDir, catalogUrl, entry, installedPack, cancelled, BrandIcons::inspect);
+    }
+
+    static OnlinePrepared downloadForCatalogRestore(File previewDir, URL catalogUrl,
+                                                    BrandCatalog.Entry entry, BrandPack installedPack,
+                                                    BooleanSupplier cancelled,
+                                                    BrandIcons.ImageVerifier verifier) throws IOException {
+        if (entry == null) throw new IOException("目录条目为空");
+        long nowMs = System.currentTimeMillis();
+        BrandIcons.VerifiedPreviewBundle cachedPreview =
+                BrandIcons.readVerifiedPreviewBundle(previewDir, entry, nowMs, verifier);
+        if (cachedPreview != null) {
+            BrandPackStore.Prepared prepared = BrandPackStore.prepareCatalogRestore(cachedPreview.envelope(), installedPack);
+            BrandPack pack = prepared.pack();
+            verifyCatalogMatch(entry, pack);
+            if (pack.icon() != null && entry.iconPath().equals(pack.icon().path())
+                    && BrandIcons.sha256(cachedPreview.iconBytes()).equals(pack.icon().sha256())) {
+                BrandIcons.ImageInfo info = verifier.verify(cachedPreview.iconBytes());
+                if (BrandIcons.extension(pack.icon().path()).equals(BrandIcons.extension(info.mimeType()))) {
+                    return new OnlinePrepared(entry, prepared, cachedPreview.iconBytes());
+                }
+            }
+        }
+        URL packUrl = entry.packageUrl(catalogUrl);
+        byte[] envelope = BrandCatalog.fetch(packUrl, BrandPackStore.MAX_BYTES, catalogUrl, cancelled);
+        BrandPackStore.Prepared prepared = BrandPackStore.prepareCatalogRestore(envelope, installedPack);
+        BrandPack pack = prepared.pack();
+        verifyCatalogMatch(entry, pack);
+        if (pack.icon() == null) throw new IOException("适配包缺少图标摘要");
+        if (!entry.iconPath().equals(pack.icon().path())) throw new IOException("目录图标路径与签名包不一致");
+        byte[] iconBytes = (pack.hasInlineIcon() && pack.inlineIconBytes() != null)
+                ? pack.inlineIconBytes()
+                : BrandCatalog.fetch(BrandCatalog.resolve(catalogUrl, pack.icon().path()),
+                        BrandIcons.MAX_BYTES, catalogUrl, cancelled);
         if (!BrandIcons.sha256(iconBytes).equals(pack.icon().sha256())) throw new IOException("图标摘要不匹配");
         BrandIcons.ImageInfo info = verifier.verify(iconBytes);
         if (!BrandIcons.extension(pack.icon().path()).equals(BrandIcons.extension(info.mimeType()))) {
@@ -318,6 +379,11 @@ final class BrandResourceCenter {
         if (installedPack.icon() == null) {
             throw new IOException("当前适配包缺少图标摘要，请更新适配包");
         }
+        if (installedPack.hasInlineIcon() && installedPack.inlineIconBytes() != null) {
+            byte[] inlineBytes = installedPack.inlineIconBytes();
+            verifier.verify(inlineBytes);
+            return inlineBytes;
+        }
         URL iconUrl = BrandCatalog.resolve(catalogUrl, installedPack.icon().path());
         byte[] iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
         if (!BrandIcons.sha256(iconBytes).equals(installedPack.icon().sha256())) {
@@ -345,13 +411,16 @@ final class BrandResourceCenter {
         BrandPackStore.VerifiedPayload verified = BrandPackStore.verifyEnvelope(envelope);
         try {
             JSONObject value = new JSONObject(new String(verified.payload(), StandardCharsets.UTF_8));
-            if (value.optInt("schema", 0) != 2) {
-                throw new IOException("预览适配包需要 schema 2");
+            int schema = value.optInt("schema", 0);
+            if (schema != 2 && schema != 3) {
+                throw new IOException("预览适配包需要 schema 2 或 schema 3");
             }
             int version = value.getInt("version");
             long officialVersion = value.getLong("officialVersion");
-            int minPhone = value.getInt("minPhoneVersionCode");
-            if (version < 1 || officialVersion < 1 || minPhone < 1) {
+            int minPhone = schema == 3 && (!value.has("minPhoneVersionCode") || value.isNull("minPhoneVersionCode"))
+                    ? 0
+                    : value.getInt("minPhoneVersionCode");
+            if (version < 1 || officialVersion < 1 || (schema == 2 && minPhone < 1) || minPhone < 0) {
                 throw new IOException("预览适配包版本字段无效");
             }
             String id = BrandPack.field(value, "id", "[A-Z][A-Z0-9_]{1,23}");
@@ -370,7 +439,15 @@ final class BrandResourceCenter {
                 packType = parsedType;
             }
             String prefix = id.toLowerCase(Locale.ROOT) + "/v" + version + "/";
-            BrandPack.BrandIcon icon = BrandPack.BrandIcon.parse(value.getJSONObject("icon"), prefix);
+            final BrandPack.BrandIcon icon;
+            if (value.has("icon") && !value.isNull("icon")) {
+                icon = BrandPack.BrandIcon.parse(value.getJSONObject("icon"), prefix);
+            } else if (schema == 3 && value.has("iconInline") && !value.isNull("iconInline")) {
+                BrandPackDsl.InlineIcon inline = BrandPackDsl.InlineIcon.parse(value.getString("iconInline"), "iconInline");
+                icon = inline.toSyntheticBrandIcon(id, version, false);
+            } else {
+                throw new JSONException("缺少字段 icon");
+            }
             if (!entry.id().equals(id.toLowerCase(Locale.ROOT))
                     || entry.version() != version
                     || entry.officialVersion() != officialVersion
@@ -413,8 +490,18 @@ final class BrandResourceCenter {
                 URL packUrl = entry.packageUrl(catalogUrl);
                 byte[] envelope = BrandCatalog.fetch(packUrl, BrandPackStore.MAX_BYTES, catalogUrl, cancelled);
                 PreviewPack preview = verifyPreviewPack(envelope, entry);
-                URL iconUrl = BrandCatalog.resolve(catalogUrl, preview.icon().path());
-                byte[] iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
+                BrandPack parsedPack = null;
+                try {
+                    parsedPack = BrandPackStore.verified(envelope);
+                } catch (IOException ignored) {
+                }
+                final byte[] iconBytes;
+                if (parsedPack != null && parsedPack.hasInlineIcon() && parsedPack.inlineIconBytes() != null) {
+                    iconBytes = parsedPack.inlineIconBytes();
+                } else {
+                    URL iconUrl = BrandCatalog.resolve(catalogUrl, preview.icon().path());
+                    iconBytes = BrandCatalog.fetch(iconUrl, BrandIcons.MAX_BYTES, catalogUrl, cancelled);
+                }
                 return BrandIcons.storePreview(previewDir, entry, envelope, iconBytes, nowMs, verifier);
             }
         } catch (IOException ignored) {
@@ -514,6 +601,11 @@ final class BrandResourceCenter {
 
     static OperationPlan classifyOperation(BrandPack targetPack, boolean iconRepairOnly,
                                            BrandPack installedPack, boolean brandSelected, String currentBrandId) {
+        return classifyOperation(targetPack, iconRepairOnly, false, installedPack, brandSelected, currentBrandId);
+    }
+
+    static OperationPlan classifyOperation(BrandPack targetPack, boolean iconRepairOnly, boolean allowCatalogRestore,
+                                           BrandPack installedPack, boolean brandSelected, String currentBrandId) {
         String normalizedCurrent = brandSelected && currentBrandId != null ? currentBrandId : "";
         if (targetPack == null || !targetPack.hasVerifiedPayload()) {
             return new OperationPlan(ImportOperation.CONFLICT, "", 0, "", 0, "", normalizedCurrent, brandSelected);
@@ -536,20 +628,35 @@ final class BrandResourceCenter {
                     0, "", normalizedCurrent, brandSelected);
         }
         if (targetPack.version() < installedPack.version()) {
-            return new OperationPlan(ImportOperation.CONFLICT,
+            if (!allowCatalogRestore || !BrandPackStore.hasCompatibleOfficialIdentity(installedPack, targetPack)) {
+                return new OperationPlan(ImportOperation.CONFLICT,
+                        targetPack.id(), targetPack.version(), targetPack.payloadSha256(),
+                        installedVersion, installedDigest, normalizedCurrent, brandSelected);
+            }
+            boolean restoresCurrent = brandSelected && targetPack.id().equals(normalizedCurrent);
+            return new OperationPlan(
+                    restoresCurrent ? ImportOperation.RESTORE_CATALOG_CURRENT : ImportOperation.RESTORE_CATALOG_OTHER,
                     targetPack.id(), targetPack.version(), targetPack.payloadSha256(),
                     installedVersion, installedDigest, normalizedCurrent, brandSelected);
         }
         if (targetPack.version() == installedPack.version()) {
-            ImportOperation sameOp = targetPack.equals(installedPack)
-                    ? ImportOperation.ALREADY_INSTALLED : ImportOperation.CONFLICT;
-            return new OperationPlan(sameOp,
+            if (targetPack.equals(installedPack)) {
+                return new OperationPlan(ImportOperation.ALREADY_INSTALLED,
+                        targetPack.id(), targetPack.version(), targetPack.payloadSha256(),
+                        installedVersion, installedDigest, normalizedCurrent, brandSelected);
+            }
+            if (allowCatalogRestore && BrandPackStore.hasCompatibleOfficialIdentity(installedPack, targetPack)) {
+                boolean restoresCurrent = brandSelected && targetPack.id().equals(normalizedCurrent);
+                return new OperationPlan(
+                        restoresCurrent ? ImportOperation.RESTORE_CATALOG_CURRENT : ImportOperation.RESTORE_CATALOG_OTHER,
+                        targetPack.id(), targetPack.version(), targetPack.payloadSha256(),
+                        installedVersion, installedDigest, normalizedCurrent, brandSelected);
+            }
+            return new OperationPlan(ImportOperation.CONFLICT,
                     targetPack.id(), targetPack.version(), targetPack.payloadSha256(),
                     installedVersion, installedDigest, normalizedCurrent, brandSelected);
         }
-        if (!targetPack.packageName().equals(installedPack.packageName())
-                || !targetPack.provider().equals(installedPack.provider())
-                || !targetPack.certificate().equals(installedPack.certificate())) {
+        if (!BrandPackStore.hasCompatibleOfficialIdentity(installedPack, targetPack)) {
             return new OperationPlan(ImportOperation.CONFLICT,
                     targetPack.id(), targetPack.version(), targetPack.payloadSha256(),
                     installedVersion, installedDigest, normalizedCurrent, brandSelected);
@@ -565,6 +672,8 @@ final class BrandResourceCenter {
             case FIRST_IMPORT -> "导入后不会自动切换品牌或开启车控。";
             case UPDATE_CURRENT_BRAND -> "更新后将保留兼容的小组件绑定，原车控授权失效。请核对车辆后重新开启车控。";
             case UPDATE_OTHER_BRAND -> "仅更新该品牌适配包，当前品牌和车控授权不变。";
+            case RESTORE_CATALOG_CURRENT -> "将覆盖本地测试包并恢复官网目录正式版本，原车控授权失效。请核对车辆后重新开启车控。";
+            case RESTORE_CATALOG_OTHER -> "将覆盖该品牌本地测试包并恢复官网目录正式版本，当前品牌和车控授权不变。";
             case REPAIR_ICON -> "仅修复品牌图标，不改变绑定和车控授权。";
             case ALREADY_INSTALLED, CONFLICT -> "";
         };
@@ -574,6 +683,7 @@ final class BrandResourceCenter {
         return switch (operation) {
             case FIRST_IMPORT -> "确认导入";
             case UPDATE_CURRENT_BRAND, UPDATE_OTHER_BRAND -> "确认更新";
+            case RESTORE_CATALOG_CURRENT, RESTORE_CATALOG_OTHER -> "恢复正式版";
             case REPAIR_ICON -> "修复图标";
             case ALREADY_INSTALLED, CONFLICT -> "关闭";
         };
@@ -630,10 +740,14 @@ final class BrandResourceCenter {
                             byte[] iconBytes) throws IOException {
         File iconFile = null;
         boolean created = false;
-        if (iconBytes != null) {
+        byte[] effectiveIconBytes = iconBytes;
+        if (effectiveIconBytes == null && prepared != null && prepared.pack() != null && prepared.pack().hasInlineIcon()) {
+            effectiveIconBytes = prepared.pack().inlineIconBytes();
+        }
+        if (effectiveIconBytes != null && context != null) {
             File previous = BrandIcons.cached(context, prepared.pack());
             boolean existed = previous != null && previous.isFile();
-            iconFile = BrandIcons.store(context, prepared.pack(), iconBytes);
+            iconFile = BrandIcons.store(context, prepared.pack(), effectiveIconBytes);
             created = !existed;
         }
         try {

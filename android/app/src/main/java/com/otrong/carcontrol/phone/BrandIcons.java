@@ -183,8 +183,16 @@ final class BrandIcons {
             if (hit != null && !hit.isRecycled()) return hit;
         }
         File verified = verifiedCached(context, pack);
-        if (verified == null) return null;
-        android.graphics.Bitmap decoded = BitmapFactory.decodeFile(verified.getAbsolutePath());
+        android.graphics.Bitmap decoded = null;
+        if (verified != null) {
+            decoded = BitmapFactory.decodeFile(verified.getAbsolutePath());
+        } else if (pack != null && pack.hasInlineIcon()) {
+            byte[] inlineBytes = pack.inlineIconBytes();
+            if (inlineBytes != null && inlineBytes.length > 0) {
+                decoded = BitmapFactory.decodeByteArray(inlineBytes, 0, inlineBytes.length);
+            }
+        }
+        if (decoded == null) return null;
         if (decoded != null) {
             synchronized (MEMORY_BITMAP_LOCK) {
                 MEMORY_BITMAPS.put(key, decoded);
@@ -199,7 +207,17 @@ final class BrandIcons {
 
     static File verifiedCached(File root, BrandPack pack, ImageVerifier verifier) {
         File file = cached(root, pack);
-        if (file == null || !file.isFile() || file.length() == 0 || file.length() > MAX_BYTES) return null;
+        if (file == null) return null;
+        if (!file.isFile() && pack != null && pack.hasInlineIcon()) {
+            byte[] inlineBytes = pack.inlineIconBytes();
+            if (inlineBytes != null && inlineBytes.length > 0) {
+                try {
+                    store(root, pack, inlineBytes, verifier);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        if (!file.isFile() || file.length() == 0 || file.length() > MAX_BYTES) return null;
         try {
             byte[] bytes = Files.readAllBytes(file.toPath());
             if (!sha256(bytes).equals(pack.icon().sha256())) return null;
@@ -515,10 +533,15 @@ final class BrandIcons {
                 File[] files = version.listFiles(File::isFile);
                 if (files == null) continue;
                 String expected = match.icon() == null ? "" : match.icon().sha256();
+                String expectedDark = match.darkIcon() == null ? "" : match.darkIcon().sha256();
                 for (File file : files) {
                     String name = file.getName();
                     int dot = name.lastIndexOf('.');
-                    if (!expected.isEmpty() && name.substring(0, dot < 0 ? name.length() : dot).equals(expected)) continue;
+                    String stem = name.substring(0, dot < 0 ? name.length() : dot);
+                    if ((!expected.isEmpty() && stem.equals(expected))
+                            || (!expectedDark.isEmpty() && stem.equals(expectedDark))) {
+                        continue;
+                    }
                     file.delete();
                 }
             }

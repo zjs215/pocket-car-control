@@ -397,6 +397,7 @@ final class WidgetTree {
     }
 
     boolean externalTransientTimeTipVisible(View root) {
+        if (config.pack != null && config.pack.dsl().ignoreTransientCheck()) return false;
         if (!externalOwnerContainerActive(root)) return false;
         List<String> timeTexts = new ArrayList<>(config.pack.times().size());
         for (String timeName : config.pack.times()) {
@@ -480,7 +481,12 @@ final class WidgetTree {
         if (root == null || model == null) return null;
         if (!model.isCollectionItem()) {
             View slot = named(root, model.container());
-            if (slot == null && ("CHANGAN".equals(config.id) || "FORTHING".equals(config.id))) {
+            BrandPackDsl.SlotFallback slotFallback = config.pack != null
+                    ? config.pack.dsl().slotFallback()
+                    : BrandPackDsl.SlotFallback.NONE;
+            if (slot == null && (slotFallback.allowsContainerFallback()
+                    || "CHANGAN".equals(config.id)
+                    || "FORTHING".equals(config.id))) {
                 if (!model.icon().isEmpty()) {
                     slot = named(root, model.icon());
                 }
@@ -514,6 +520,13 @@ final class WidgetTree {
         if (direct instanceof ImageView) return direct;
         if (direct == slot && slot instanceof ViewGroup) {
             return unique(slot, view -> view instanceof ImageView);
+        }
+        if (direct == null
+                && config.pack != null
+                && config.pack.dsl().slotFallback().allowsSiblingIconLookup()
+                && slot.getParent() instanceof ViewGroup parent) {
+            View sibling = named(parent, model.icon());
+            if (sibling instanceof ImageView) return sibling;
         }
         return direct;
     }
