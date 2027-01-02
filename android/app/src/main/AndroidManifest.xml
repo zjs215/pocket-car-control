@@ -60,6 +60,7 @@
         <package android:name="com.xiaomi.subscreencenter" />
         <package android:name="com.miui.personalassistant" />
         <package android:name="com.xiaomi.trustservice" />
+        <package android:name="com.miui.weather2" />
         <package android:name="com.coloros.shortcuts" />
         <package android:name="com.oplus.safecenter" />
         <package android:name="com.oplus.securitypermission" />

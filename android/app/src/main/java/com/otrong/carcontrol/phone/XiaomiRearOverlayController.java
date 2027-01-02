@@ -110,7 +110,8 @@ final class XiaomiRearOverlayController {
             XiaomiRearScreenModel.LensGeometry lensGeo,
             XiaomiRearScreenModel.LensRingsSpec ringsSpec,
             List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
-            XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi) {}
+            XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec) {}
 
     private final Context appContext;
     private final IntConsumer onSlotTapped;
@@ -584,7 +585,7 @@ final class XiaomiRearOverlayController {
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
                     snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
-                    snap.switchableVehicles(), snap.faceUi(), initialCollapsed);
+                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), initialCollapsed);
         } else {
             view.setCollapsed(initialCollapsed);
         }
@@ -629,7 +630,7 @@ final class XiaomiRearOverlayController {
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
                     snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
-                    snap.switchableVehicles(), snap.faceUi(), view.isCollapsed());
+                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), view.isCollapsed());
         }
     }
 
@@ -899,7 +900,8 @@ final class XiaomiRearOverlayController {
                 lensGeo,
                 ringsSpec,
                 switchableVehicles,
-                XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE);
+                XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE,
+                XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN);
     }
 
     void syncOverlay(
@@ -923,10 +925,58 @@ final class XiaomiRearOverlayController {
             XiaomiRearScreenModel.LensRingsSpec ringsSpec,
             List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
             XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi) {
+        syncOverlay(
+                rearDisplayId,
+                rearInteractive,
+                deviceLocked,
+                wakePresentation,
+                title,
+                heroLine,
+                subtitleLine,
+                subtitleColor,
+                carThumb,
+                bgStyle,
+                accentColor,
+                slots,
+                renderedSlotIcons,
+                modelArmed,
+                showButtonBackground,
+                pendingConfirm,
+                lensGeo,
+                ringsSpec,
+                switchableVehicles,
+                faceUi,
+                XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN);
+    }
+
+    void syncOverlay(
+            int rearDisplayId,
+            boolean rearInteractive,
+            boolean deviceLocked,
+            XiaomiRearEnhancementPolicy.WakePresentation wakePresentation,
+            String title,
+            String heroLine,
+            String subtitleLine,
+            int subtitleColor,
+            Bitmap carThumb,
+            XiaomiRearScreenModel.BackgroundStyle bgStyle,
+            int accentColor,
+            List<PhoneCockpitCard.TileModel> slots,
+            List<Bitmap> renderedSlotIcons,
+            boolean modelArmed,
+            boolean showButtonBackground,
+            CarAction pendingConfirm,
+            XiaomiRearScreenModel.LensGeometry lensGeo,
+            XiaomiRearScreenModel.LensRingsSpec ringsSpec,
+            List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
+            XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec) {
         List<XiaomiRearScreenModel.RearSwitchableVehicle> safeVehicles =
                 switchableVehicles == null ? Collections.emptyList() : switchableVehicles;
         XiaomiRearFaceAuthCoordinator.FaceUiSnapshot safeFace =
                 faceUi == null ? XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE : faceUi;
+        XiaomiRearEnvironmentModel.EnvironmentDisplaySpec safeEnv =
+                envSpec == null ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN : envSpec;
         this.currentWakePresentation = wakePresentation == null
                 ? XiaomiRearEnhancementPolicy.WakePresentation.EXPANDED
                 : wakePresentation;
@@ -953,7 +1003,7 @@ final class XiaomiRearOverlayController {
         latestFrame = new FramePayload(
                 title, heroLine, subtitleLine, subtitleColor, carThumb,
                 bgStyle, accentColor, slots, renderedSlotIcons, modelArmed,
-                showButtonBackground, pendingConfirm, lensGeo, ringsSpec, safeVehicles, safeFace);
+                showButtonBackground, pendingConfirm, lensGeo, ringsSpec, safeVehicles, safeFace, safeEnv);
 
         if (isHostActivityAlive()
                 && attachedDisplayId == rearDisplay.getDisplayId()
@@ -978,6 +1028,7 @@ final class XiaomiRearOverlayController {
                     showButtonBackground, pendingConfirm, lensGeo, ringsSpec,
                     safeVehicles,
                     safeFace,
+                    safeEnv,
                     attachedView.isCollapsed());
             return;
         }
@@ -997,6 +1048,7 @@ final class XiaomiRearOverlayController {
                     showButtonBackground, pendingConfirm, lensGeo, ringsSpec,
                     safeVehicles,
                     safeFace,
+                    safeEnv,
                     collapsedToCapsule);
             return;
         }
@@ -1118,7 +1170,7 @@ final class XiaomiRearOverlayController {
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
                     snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
-                    snap.switchableVehicles(), snap.faceUi(), collapsedToCapsule);
+                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), collapsedToCapsule);
             WindowManager.LayoutParams lp = buildLayoutParams(collapsedToCapsule, physW, physH);
             wm.addView(view, lp);
             mainHandler.removeCallbacks(launchWatchdogRunnable);
@@ -1333,6 +1385,7 @@ final class XiaomiRearOverlayController {
         private final RectF rootRect = new RectF();
         private final RectF ringOvalRect = new RectF();
         private final RectF carDstRect = new RectF();
+        private final RectF envPillRect = new RectF();
         private final RectF iconDstRect = new RectF();
         private final RectF clockPillRect = new RectF();
         private final RectF collapseHitRect = new RectF();
@@ -1372,6 +1425,8 @@ final class XiaomiRearOverlayController {
         private List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles = Collections.emptyList();
         private XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi =
                 XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE;
+        private XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec =
+                XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN;
         private boolean modelArmed;
         private boolean showButtonBackground = true;
         private CarAction pendingConfirm;
@@ -1515,6 +1570,7 @@ final class XiaomiRearOverlayController {
                 XiaomiRearScreenModel.LensRingsSpec ringsSpec,
                 List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
                 XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
+                XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
                 boolean collapsed) {
             this.title = title == null ? "" : title;
             this.heroLine = heroLine == null ? "--" : heroLine;
@@ -1527,6 +1583,7 @@ final class XiaomiRearOverlayController {
             this.slotIcons = slotIcons == null ? Collections.emptyList() : slotIcons;
             this.switchableVehicles = switchableVehicles == null ? Collections.emptyList() : switchableVehicles;
             this.faceUi = faceUi == null ? XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE : faceUi;
+            this.envSpec = envSpec == null ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN : envSpec;
             if (this.switchableVehicles.size() < 3 || collapsed || this.faceUi.isVisible()) {
                 this.vehiclePickerOpen = false;
             }
@@ -1789,10 +1846,11 @@ final class XiaomiRearOverlayController {
             float btnH = 42f * u;
             float btnTop = safeBottom - btnH;
 
+            carDstRect.setEmpty();
+            float stageBottom = btnTop - 4f * u;
             if (carThumb != null && !carThumb.isRecycled()) {
                 float stageTop = safeTop + (title.isEmpty() ? 26f * u : 38f * u);
-                float stageBottom = btnTop - 4f * u;
-                float maxCarW = fullSafeW * 0.72f;
+                float maxCarW = fullSafeW * XiaomiRearEnvironmentRenderer.recommendedMaxCarWidthRatio(envSpec);
                 float maxCarH = Math.max(36f * u, stageBottom - stageTop);
                 float scale = Math.min(maxCarW / carThumb.getWidth(), maxCarH / carThumb.getHeight());
                 float cw = carThumb.getWidth() * scale;
@@ -1800,6 +1858,14 @@ final class XiaomiRearOverlayController {
                 carDstRect.set(safeRight - cw, stageBottom - ch, safeRight, stageBottom);
                 bmpPaint.setAlpha(255);
                 canvas.drawBitmap(carThumb, null, carDstRect, bmpPaint);
+            }
+            if (envSpec != null && envSpec.visible()) {
+                float envAvailW = !carDstRect.isEmpty()
+                        ? Math.max(52f * u, carDstRect.left - safeLeft - 5.0f * u)
+                        : Math.max(64f * u, fullSafeW * 0.65f);
+                XiaomiRearEnvironmentRenderer.drawEnvironmentBadge(
+                        canvas, paint, textPaint, envPillRect, envSpec,
+                        safeLeft, stageBottom, envAvailW, u);
             }
 
             titleSwitchHitRect.setEmpty();
