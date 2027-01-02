@@ -428,7 +428,7 @@ public final class BoundEmptyFuelTelemetryGateTest {
         assertNull(gwmNeutral.totalKm());
         assertNull(gwmNeutral.fuelPercent());
 
-        BrandPack fawvw = loadSignedPack("fawvw-v2.brandpack");
+        BrandPack fawvw = loadSignedPack("fawvw-v3.brandpack");
         Map<String, String> fawvwTexts = new HashMap<String, String>();
         fawvwTexts.put("txt_widget_car_type", "迈腾");
         fawvwTexts.put("txt_widget_remain_mileage", "--");

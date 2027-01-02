@@ -41,7 +41,7 @@
 - [奇瑞QQ v1](cheryqq-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [赛力斯蓝电 v1](landian-v1.brandpack)
 - [丰云行 v2](fengyunxing-v2.brandpack)
-- [一汽大众 v2](fawvw-v2.brandpack)
+- [一汽大众 v3](fawvw-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [北京越野 v1](baic-v1.brandpack)
 - [东风风行 v1](forthing-v1.brandpack)
 - [奔腾 v2](bestune-v2.brandpack)
@@ -332,11 +332,13 @@
 - 目标组件：`com.yongyou.widget.LaunchWidget4x2`（`layout_widget4x2_internet_car_on`，兼容 `launch_widget_4x2` / `launch_widget_4x4` / `layout_widget4x4_internet_car_on`）。
 - 真机快照实证：确认激活图标层为 `clickImage1..4T`（`clickImage1..4G` 隐藏），后台直控不拉起官方 App（`foregroundLaunch=false`）；v2 补齐云端动态位图（上锁、解锁、开空调、关空调）`digest16` 指纹识别，并移除 `lockLabels` 中泛化「车锁」以保留单键开闭锁图标方向判断。
 
-## 一汽大众 v2（`fawvw-v2.brandpack`）
+## 一汽大众 v3（`fawvw-v3.brandpack`）
+
+> **使用条件标记（`foregroundLaunch: true`）**：一汽大众官方 `CarWidget2x4Provider` 仅注册 `APPWIDGET_UPDATE` 刷新广播，无后台控车 BroadcastReceiver，点击车控按钮需拉起一汽大众 App 前台执行控车与安全校验（真机点击快照 `N3FJ` / `ZXJS` 及车主实测反馈确认 `redirectedToOfficialApp: true`；此前 `5ZBZ` 会话无控车点击记录才默认留 `false`）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合座舱、穿戴、语音或系统快捷磁贴**即可顺畅控车（Android 14+ 开启 Shizuku 增强后支持虚拟屏接力，纯后台无感靠近钥匙默认禁用）。
 
 - 对应官方 APK：`一汽大众` `4.29.1`（`versionCode=20261210`，`com.timanetworks.android.faw.vw.aftermarket.release`），证书 SHA-256：`34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf`。
-- 目标组件：`com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider`，覆盖 `mdk_meb/mqb/phev/pko_widget_2x4` 与 `mos_cea_meb/mqb/phev_widget_2x4` 多套布局。
-- 真机快照实证（v2）：确认 MOS CEA 单键「车锁」状态图标 `cea_ic_widget_locked`（闭锁图标）表示车辆当前已闭锁、点击执行解锁（`unlock`），`cea_ic_widget_unlock`（开锁图标）表示车辆当前未闭锁、点击执行上锁（`lock`），同时保留 MDK 分体双锁键 `ic_mdk_widget_unlock`（开锁）+ `ic_mdk_widget_locked`（上锁）；清理 `openLabels` 中性名词对空调/尾箱/通风在途开关图标的遮蔽，并补齐寻车鸣笛/喇叭与闪灯双槽共存标签识别（后台广播直控 `foregroundLaunch=false`）。
+- 目标组件：`com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider`，覆盖 `mdk_meb/mqb/phev/pko_widget_2x4` 与 `mos_cea_meb/mqb/phev_widget_2x4` 多套布局（旧代际 MOS 3.x `mos_love_car_*_widget_2x4` 官方原卡本身无远控按钮）。
+- 槽位与状态映射（沿用 v2 实证）：确认 MOS CEA 单键「车锁」状态图标 `cea_ic_widget_locked`（闭锁图标）表示车辆当前已闭锁、点击执行解锁（`unlock`），`cea_ic_widget_unlock`（开锁图标）表示车辆当前未闭锁、点击执行上锁（`lock`），同时保留 MDK 分体双锁键 `ic_mdk_widget_unlock`（开锁）+ `ic_mdk_widget_locked`（上锁）；清理 `openLabels` 中性名词对空调/尾箱/通风在途开关图标的遮蔽，并补齐寻车鸣笛/喇叭与闪灯双槽共存标签识别。
 
 ## 北京越野 v1（`baic-v1.brandpack`）
 
