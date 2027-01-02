@@ -39,6 +39,9 @@ final class GenericKeyAutomation {
     static final String KEY_PROBE_SENSITIVITY = "genericKey.probeSensitivity";
     static final String KEY_MONITORING = "genericKey.monitoring";
     static final String KEY_RESUME_ON_ARM = "genericKey.resumeOnArm";
+    static final String KEY_RESUME_ON_FOREGROUND_UNBLOCK = "genericKey.resumeOnFgUnblock";
+    static final String UNAUTHORIZED_PAUSED_STATUS = "车控授权已关闭，监测已暂停";
+    static final String FOREGROUND_PAUSED_STATUS = "已开启跳转官方 App，后台无感监测已暂停";
     static final String PLAN_PREFS_NAME = "genericUnlockProfiles";
     static final String RUN_ID = "genericKeyRunId";
 
@@ -177,6 +180,18 @@ final class GenericKeyAutomation {
 
     void onShizukuConnectionChanged() {
         if (!requiresShizukuRelay()) return;
+        if (!blockedByForegroundLaunch()) {
+            if (FOREGROUND_PAUSED_STATUS.equals(status)) {
+                status = "";
+            }
+            CardState card = cardState();
+            boolean eligible = supported()
+                    && profileConfigured()
+                    && hasEnabledAction()
+                    && (card == CardState.READY || card == CardState.LOADING)
+                    && GalaxyKeyScan.missingPermissions(app).length == 0;
+            consumeDeferredMonitoringOnForegroundUnblock(prefs, eligible);
+        }
         if (run == null && wantsMonitoring()) {
             resumeMonitoring();
         } else {
@@ -610,7 +625,11 @@ final class GenericKeyAutomation {
     }
 
     void clearMonitoringIntent() {
-        prefs.edit().remove(KEY_MONITORING).remove(KEY_RESUME_ON_ARM).apply();
+        prefs.edit()
+                .remove(KEY_MONITORING)
+                .remove(KEY_RESUME_ON_ARM)
+                .remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK)
+                .apply();
     }
 
     void reload() {
@@ -638,11 +657,79 @@ final class GenericKeyAutomation {
         pauseForDisarm(false);
     }
 
+    static boolean pauseSavedMonitoringForForegroundBlock(SharedPreferences prefs, boolean currentlyRunning) {
+        if (prefs == null) return false;
+        boolean wasMonitoring = currentlyRunning
+                || prefs.getBoolean(KEY_MONITORING, false)
+                || prefs.getBoolean(KEY_RESUME_ON_FOREGROUND_UNBLOCK, false);
+        SharedPreferences.Editor editor = prefs.edit().remove(KEY_MONITORING);
+        if (wasMonitoring) {
+            editor.putBoolean(KEY_RESUME_ON_FOREGROUND_UNBLOCK, true);
+        } else {
+            editor.remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK);
+        }
+        editor.apply();
+        return wasMonitoring;
+    }
+
+    static boolean consumeDeferredMonitoringOnForegroundUnblock(SharedPreferences prefs, boolean eligibleToResume) {
+        if (prefs == null || !prefs.getBoolean(KEY_RESUME_ON_FOREGROUND_UNBLOCK, false)) {
+            return false;
+        }
+        SharedPreferences.Editor editor = prefs.edit().remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK);
+        if (!eligibleToResume) {
+            editor.apply();
+            return false;
+        }
+        editor.putBoolean(KEY_MONITORING, true).apply();
+        return true;
+    }
+
+    void pauseForForegroundBlocked() {
+        pauseSavedMonitoringForForegroundBlock(prefs, run != null);
+        GalaxyLiveIsland.cancel(app);
+        if (run != null) {
+            stop(FOREGROUND_PAUSED_STATUS);
+        } else {
+            if (UNAUTHORIZED_PAUSED_STATUS.equals(status)) {
+                status = FOREGROUND_PAUSED_STATUS;
+            }
+            app.changed();
+        }
+    }
+
+    boolean onForegroundLaunchPolicyChanged() {
+        if (!supportedForCurrentBrand()) return false;
+        if (blockedByForegroundLaunch()) {
+            pauseForForegroundBlocked();
+            return false;
+        }
+        if (FOREGROUND_PAUSED_STATUS.equals(status)
+                || (app.isArmed() && UNAUTHORIZED_PAUSED_STATUS.equals(status))) {
+            status = "";
+        }
+        CardState card = cardState();
+        boolean eligible = supported()
+                && profileConfigured()
+                && hasEnabledAction()
+                && (card == CardState.READY || card == CardState.LOADING)
+                && GalaxyKeyScan.missingPermissions(app).length == 0;
+        if (consumeDeferredMonitoringOnForegroundUnblock(prefs, eligible)) {
+            if (run != null) return true;
+            return resumeMonitoring();
+        }
+        app.changed();
+        return run != null;
+    }
+
     void pauseForDisarm(boolean preserveResumeOnArm) {
         boolean wasMonitoring = run != null
                 || prefs.getBoolean(KEY_MONITORING, false)
-                || prefs.getBoolean(KEY_RESUME_ON_ARM, false);
-        SharedPreferences.Editor editor = prefs.edit().remove(KEY_MONITORING);
+                || prefs.getBoolean(KEY_RESUME_ON_ARM, false)
+                || prefs.getBoolean(KEY_RESUME_ON_FOREGROUND_UNBLOCK, false);
+        SharedPreferences.Editor editor = prefs.edit()
+                .remove(KEY_MONITORING)
+                .remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK);
         if (preserveResumeOnArm && wasMonitoring) {
             editor.putBoolean(KEY_RESUME_ON_ARM, true);
         } else {
@@ -650,15 +737,21 @@ final class GenericKeyAutomation {
         }
         editor.apply();
         GalaxyLiveIsland.cancel(app);
-        stop("车控授权已关闭，监测已暂停");
+        stop(UNAUTHORIZED_PAUSED_STATUS);
     }
 
     boolean restoreDeferredMonitoringOnArm() {
         if (!prefs.getBoolean(KEY_RESUME_ON_ARM, false)) return false;
         prefs.edit().remove(KEY_RESUME_ON_ARM).apply();
-        if (!supported() || !supportedForCurrentBrand() || blockedByForegroundLaunch()
-                || !profileConfigured() || !hasEnabledAction()
-                || cardState() != CardState.READY) {
+        if (!supported() || !supportedForCurrentBrand()
+                || !profileConfigured() || !hasEnabledAction()) {
+            return false;
+        }
+        if (blockedByForegroundLaunch()) {
+            prefs.edit().putBoolean(KEY_RESUME_ON_FOREGROUND_UNBLOCK, true).apply();
+            return false;
+        }
+        if (cardState() != CardState.READY) {
             return false;
         }
         prefs.edit().putBoolean(KEY_MONITORING, true).apply();
@@ -671,6 +764,7 @@ final class GenericKeyAutomation {
                 .remove(KEY_WIDGET_SIGNATURE)
                 .remove(KEY_MONITORING)
                 .remove(KEY_RESUME_ON_ARM)
+                .remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK)
                 .remove(KEY_NEAR_QUICK_NOTICE)
                 .remove(KEY_NOTICE_DISMISSED)
                 .remove(KEY_POCKET_UNLOCK)
@@ -696,6 +790,7 @@ final class GenericKeyAutomation {
         editor.putInt(KEY_WIDGET_ID, reviewed.id())
                 .putString(KEY_WIDGET_SIGNATURE, reviewed.signature())
                 .remove(KEY_RESUME_ON_ARM)
+                .remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK)
                 .remove(KEY_NOTICE_DISMISSED);
         if (!keepActionToggles) {
             editor.putBoolean(KEY_UNLOCK, true)
@@ -838,7 +933,11 @@ final class GenericKeyAutomation {
         prefs.edit().remove(KEY_NOTICE_DISMISSED).apply();
         Run selected = new Run(++nextId, app.brand.id, unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
-        prefs.edit().putBoolean(KEY_MONITORING, true).remove(KEY_RESUME_ON_ARM).apply();
+        prefs.edit()
+                .putBoolean(KEY_MONITORING, true)
+                .remove(KEY_RESUME_ON_ARM)
+                .remove(KEY_RESUME_ON_FOREGROUND_UNBLOCK)
+                .apply();
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
         try {
             app.startForegroundService(new Intent(app, GenericKeyService.class).putExtra(RUN_ID, selected.id()));

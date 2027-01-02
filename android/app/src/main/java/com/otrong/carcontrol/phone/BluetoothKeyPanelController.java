@@ -282,7 +282,7 @@ final class BluetoothKeyPanelController {
                     yield "点击下方「启用监测」或右上角开关，将自动开启靠近解锁与离开上锁。";
                 }
                 String standby = backend == Backend.GENERIC ? app.genericKey.shizukuRuntimeStandbyHint() : "";
-                String cleanStatus = "监测已暂停".equals(currentStatus) ? "" : currentStatus;
+                String cleanStatus = sanitizeReadyStatusWhenArmed(currentStatus);
                 if (!standby.isEmpty() && !cleanStatus.contains(standby)) {
                     yield cleanStatus.isEmpty() ? standby : (standby + "\n" + cleanStatus);
                 }
@@ -312,7 +312,9 @@ final class BluetoothKeyPanelController {
                         : KeySetupAdvisor.onboardingStepBanner(step, false, brandLabel);
                 case GENERIC -> app.genericKey.blockedByForegroundLaunch()
                         ? (canSwitchToBackgroundSilentControl()
-                                ? "当前已开启「前台拉起官方 App」，点击下方按钮切回后台静默控车即可使用无感钥匙。"
+                                ? foregroundSwitchSilentBlockDetail(
+                                        app.genericKey.profileConfigured(),
+                                        app.genericKey.savedKeyLabel())
                                 : app.genericKey.foregroundBlockGuidance())
                         : (app.genericKey.profileConfigured()
                                 ? "小组件或车辆已变化，请重新完成钥匙核对"
@@ -595,8 +597,14 @@ final class BluetoothKeyPanelController {
             boolean quickNoticeOn = content.quickNotice();
             String detail = content.detail();
             boolean missingOfficialApp = content.missingOfficialApp();
+            boolean genericFgBlocked = backend == Backend.GENERIC
+                    && step == MainActivity.KeyStep.KEY
+                    && app.genericKey.blockedByForegroundLaunch();
+            boolean canSwitchSilent = genericFgBlocked && canSwitchToBackgroundSilentControl();
+            boolean fgBlockedWithSavedProfile = genericFgBlocked && app.genericKey.profileConfigured();
             state.setActivated(scan.scanning() || monitoring);
-            updateKeyText(state, keyPanelStateLabel(step, monitoring, scan, detail));
+            updateKeyText(state, keyPanelStateLabel(
+                    step, monitoring, scan, detail, fgBlockedWithSavedProfile, canSwitchSilent));
             signal.setVisibility(monitoring && (scan.scanning() || reading != null) ? View.VISIBLE : View.GONE);
             signal.setActivated(reading != null);
             updateKeyText(signal, reading == null ? "车机信号 · 等待测距" : reading.label());
@@ -639,10 +647,6 @@ final class BluetoothKeyPanelController {
                 case GALAXY -> "打开银河 App";
                 case GENERIC -> "打开" + app.brand.name + " App";
             };
-            boolean genericFgBlocked = backend == Backend.GENERIC
-                    && step == MainActivity.KeyStep.KEY
-                    && app.genericKey.blockedByForegroundLaunch();
-            boolean canSwitchSilent = genericFgBlocked && canSwitchToBackgroundSilentControl();
             boolean canConfigureShizukuRelay = genericFgBlocked
                     && !canSwitchSilent
                     && canConfigureShizukuForegroundRelay();
@@ -701,6 +705,48 @@ final class BluetoothKeyPanelController {
             if (!reason.isEmpty()) return "已暂停 · " + reason;
         }
         return "监测中 · " + scan.label;
+    }
+
+    static String keyPanelStateLabel(MainActivity.KeyStep step, boolean monitoring,
+                                     GalaxyProximity.ScanState scan, String detail,
+                                     boolean foregroundBlockedWithSavedProfile,
+                                     boolean canSwitchToSilentControl) {
+        if (!monitoring && step == MainActivity.KeyStep.KEY && foregroundBlockedWithSavedProfile) {
+            return canSwitchToSilentControl
+                    ? "已暂停 · 前台跳转已开启"
+                    : "已暂停 · 待配置无感接力";
+        }
+        return keyPanelStateLabel(step, monitoring, scan, detail);
+    }
+
+    static String sanitizeReadyStatusWhenArmed(String currentStatus) {
+        if (currentStatus == null) return "";
+        if ("监测已暂停".equals(currentStatus)
+                || GenericKeyAutomation.UNAUTHORIZED_PAUSED_STATUS.equals(currentStatus)
+                || GenericKeyAutomation.FOREGROUND_PAUSED_STATUS.equals(currentStatus)) {
+            return "";
+        }
+        return currentStatus;
+    }
+
+    static String foregroundSwitchSilentBlockDetail(boolean hasSavedProfile, String savedKeyLabel) {
+        String cleanSaved = savedKeyLabel == null ? "" : savedKeyLabel.trim();
+        if (hasSavedProfile) {
+            return "已保留无感钥匙配置"
+                    + (cleanSaved.isEmpty() ? "" : "（" + cleanSaved + "）")
+                    + "。当前已开启「允许跳转官方 App 执行」，点击下方按钮切回后台静默控车即可恢复无感钥匙。";
+        }
+        return "当前已开启「允许跳转官方 App 执行」，点击下方按钮切回后台静默控车即可绑定无感钥匙。";
+    }
+
+    static String silentControlSwitchToast(boolean resumedMonitoring, boolean profileConfigured) {
+        if (resumedMonitoring) {
+            return "已切换为后台静默控车，无感钥匙监测已自动恢复";
+        }
+        if (profileConfigured) {
+            return "已切换为后台静默控车，点击右上角开关即可启动监测";
+        }
+        return "已切换为后台静默控车，请点击「绑定无感钥匙」继续";
     }
 
     void stopRehearsal() {
@@ -1114,10 +1160,8 @@ final class BluetoothKeyPanelController {
             case KEY -> {
                 if (backend == Backend.GENERIC && app.genericKey.blockedByForegroundLaunch()) {
                     if (canSwitchToBackgroundSilentControl()) {
-                        app.actions.confirmations.setForegroundLaunchEnabled(false);
-                        app.changed();
-                        renderIfReady();
-                        host.toast("已切换为后台静默控车，请点击「绑定无感钥匙」继续");
+                        boolean resumed = switchToBackgroundSilentControl();
+                        host.toast(silentControlSwitchToast(resumed, app.genericKey.profileConfigured()));
                         return;
                     }
                     if (canConfigureShizukuForegroundRelay()) {
@@ -1133,6 +1177,18 @@ final class BluetoothKeyPanelController {
             case MONITORING -> confirmStopKeyMonitoring(backend, galaxy);
             case INACTIVE, UNSUPPORTED, LOADING -> { }
         }
+    }
+
+    private boolean switchToBackgroundSilentControl() {
+        app.actions.confirmations.setForegroundLaunchEnabled(false);
+        if (app.trip != null && app.trip.enabled(TripPolicy.Feature.QUIET)) {
+            app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.QUIET.name()), false).apply();
+            app.trip.reload();
+        }
+        app.genericKey.onForegroundLaunchPolicyChanged();
+        app.changed();
+        renderIfReady();
+        return app.genericKey.run() != null;
     }
 
     private boolean canSwitchToBackgroundSilentControl() {
@@ -1316,9 +1372,7 @@ final class BluetoothKeyPanelController {
         }
         if (app.genericKey.blockedByForegroundLaunch()) {
             if (canSwitchToBackgroundSilentControl()) {
-                app.actions.confirmations.setForegroundLaunchEnabled(false);
-                app.changed();
-                renderIfReady();
+                switchToBackgroundSilentControl();
             } else if (canConfigureShizukuForegroundRelay()) {
                 openShizukuRelaySettings();
                 return;

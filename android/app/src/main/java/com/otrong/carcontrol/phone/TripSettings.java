@@ -575,6 +575,8 @@ final class TripSettings {
                 if (syncForegroundLaunchDraft != null) {
                     syncForegroundLaunchDraft.accept(true);
                 }
+            } else if (app.genericKey != null) {
+                app.genericKey.onForegroundLaunchPolicyChanged();
             }
         }
 
