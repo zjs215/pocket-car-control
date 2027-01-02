@@ -34,6 +34,108 @@ public final class WearAutoModeResolverTest {
     }
 
     @Test
+    public void huaweiRemainsSelectableAndUsesItsOwnChannelAfterMigration() {
+        WearDeviceMode[] modes = WearAutoModeResolver.policyChoiceModes();
+        String[] labels = WearAutoModeResolver.policyChoiceLabels();
+        assertEquals(modes.length, labels.length);
+        assertEquals(WearDeviceMode.AUTO, modes[0]);
+        assertEquals(EnumSet.allOf(WearDeviceMode.class), EnumSet.copyOf(Arrays.asList(modes)));
+        int index = Arrays.asList(modes).indexOf(WearDeviceMode.HUAWEI);
+        assertEquals(WearDeviceMode.HUAWEI.choiceLabel, labels[index]);
+        assertEquals(WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED,
+                WearAutoModeResolver.resolvePolicy("", modes[index].id));
+        ModuleRegistry.Wear channel = ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE;
+        assertEquals(channel, WearAutoModeResolver.transportForConcreteMode(modes[index]));
+        assertEquals(modes[index], WearAutoModeResolver.modeForTransport(channel));
+        assertEquals(channel, WearConnectionReview.Signal.waiting(modes[index],
+                XiaomiNodeDiscovery.Result.INACTIVE, Collections.<String>emptySet(), "").channel());
+    }
+
+    @Test
+    public void autoDetectsPairedHuaweiWatchGt7IntoHuaweiChannelWithoutFalseUnsupportedNotice() {
+        assertTrue(WearDeviceMode.HUAWEI.choiceLabel.contains("GT 3–7"));
+
+        WearAutoModeResolver.Resolution gt7Paired = WearAutoModeResolver.evaluate(
+                new WearAutoModeResolver.Input(
+                        WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
+                        WearDeviceMode.AUTO,
+                        null,
+                        Collections.<ModuleRegistry.Wear>emptySet(),
+                        false,
+                        false,
+                        false,
+                        null,
+                        Long.MAX_VALUE,
+                        null,
+                        "",
+                        false,
+                        "",
+                        false,
+                        "",
+                        "",
+                        false,
+                        Collections.singletonList(peer("C0:11:22:33:44:55", "HUAWEI WATCH GT 7-E64", true, false)),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        ""));
+        assertEquals(WearDeviceMode.HUAWEI, gt7Paired.effectiveTarget());
+        assertEquals(WearAutoModeResolver.ConfidenceLevel.L3_BLUETOOTH_HARDWARE, gt7Paired.confidenceLevel());
+        assertEquals("HUAWEI WATCH GT 7-E64", gt7Paired.matchedDeviceLabel());
+        assertNull(gt7Paired.unsupportedOnlyPeer());
+        assertTrue(gt7Paired.effectiveTarget().runsHuawei());
+        String cardSummary = WearableCardModel.modeCardSummary(gt7Paired, gt7Paired.effectiveTarget());
+        assertTrue(cardSummary.contains("已匹配 HUAWEI WATCH GT 7-E64"));
+        assertFalse(cardSummary.contains("未开放第三方车控应用"));
+        assertEquals("自动识别 · 华为运动手表（GT / FIT）（点击可手动锁定）",
+                WearableCardModel.modeButtonLabel(gt7Paired, gt7Paired.effectiveTarget()));
+
+        // L1 live Wear Engine session & L4 third-party ROM Huawei Health fallback (while Huawei/Honor ROM preinstall stays standby)
+        WearAutoModeResolver.Resolution liveHuawei = WearAutoModeResolver.evaluate(
+                new WearAutoModeResolver.Input(
+                        WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
+                        WearDeviceMode.AUTO,
+                        null,
+                        EnumSet.of(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE),
+                        false, false, false, null, Long.MAX_VALUE, null, "",
+                        false, "", false, "", "HUAWEI WATCH GT 7-E64", false,
+                        Collections.<WearAutoModeResolver.Peer>emptyList(),
+                        false, false, false, false, true, false, ""));
+        assertEquals(WearDeviceMode.HUAWEI, liveHuawei.effectiveTarget());
+        assertEquals(WearAutoModeResolver.ConfidenceLevel.L1_ACTIVE_SESSION, liveHuawei.confidenceLevel());
+        assertEquals("HUAWEI WATCH GT 7-E64", liveHuawei.matchedDeviceLabel());
+
+        WearAutoModeResolver.Resolution thirdPartyHuaweiHealthOnly = WearAutoModeResolver.evaluate(
+                new WearAutoModeResolver.Input(
+                        WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
+                        WearDeviceMode.AUTO,
+                        null,
+                        Collections.<ModuleRegistry.Wear>emptySet(),
+                        false, false, false, null, Long.MAX_VALUE, null, "",
+                        false, "", false, "", "", false,
+                        Collections.<WearAutoModeResolver.Peer>emptyList(),
+                        false, false, false, false, true, false, ""));
+        assertEquals(WearDeviceMode.HUAWEI, thirdPartyHuaweiHealthOnly.effectiveTarget());
+        assertEquals(WearAutoModeResolver.ConfidenceLevel.L4_COMPANION_ECOSYSTEM, thirdPartyHuaweiHealthOnly.confidenceLevel());
+
+        WearAutoModeResolver.Resolution huaweiRomPreinstallNoWatch = WearAutoModeResolver.evaluate(
+                new WearAutoModeResolver.Input(
+                        WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
+                        WearDeviceMode.AUTO,
+                        null,
+                        Collections.<ModuleRegistry.Wear>emptySet(),
+                        false, false, false, null, Long.MAX_VALUE, null, "",
+                        false, "", false, "", "", false,
+                        Collections.<WearAutoModeResolver.Peer>emptyList(),
+                        false, false, false, false, true, true, ""));
+        assertEquals(WearDeviceMode.AUTO, huaweiRomPreinstallNoWatch.effectiveTarget());
+        assertEquals(WearAutoModeResolver.ConfidenceLevel.L5_DEFAULT_STANDBY, huaweiRomPreinstallNoWatch.confidenceLevel());
+    }
+
+    @Test
     public void migratesLegacyPreferencesLosslesslyBetweenAutoDetectAndManualLocked() {
         assertEquals(WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
                 WearAutoModeResolver.resolvePolicy("", ""));
@@ -310,7 +412,7 @@ public final class WearAutoModeResolverTest {
                         false,
                         "",
                         false,
-                        Collections.singletonList(peer("AA:11:22:33:44:55", "HUAWEI WATCH GT 5", true, true)),
+                        Collections.singletonList(peer("AA:11:22:33:44:55", "HUAWEI WATCH GT 2-8AB", true, true)),
                         true,
                         false,
                         false,
@@ -318,7 +420,7 @@ public final class WearAutoModeResolverTest {
                         ""));
         assertNotNull(unsupportedOnly.unsupportedOnlyPeer());
         assertTrue(WearableCardModel.formatUnsupportedPeerNotice(unsupportedOnly.unsupportedOnlyPeer())
-                .contains("HUAWEI WATCH GT 5"));
+                .contains("HUAWEI WATCH GT 2-8AB"));
 
         // MANUAL_LOCKED emits dismissible suggestion when locked mode is offline and another watch connects
         WearAutoModeResolver.Resolution manualSuggest = WearAutoModeResolver.evaluate(

@@ -1,0 +1,117 @@
+<stack class="root" style="background-color: {{ themeDay ? '#e9f1f7' : '#091119' }};">
+  <image if="{{ hasThemeArt }}" class="bg-img" src="{{ themeArt }}"></image>
+  <div if="{{ hasThemeArt }}" class="bg-mask" style="background-color: {{ themeDay ? '#66eef5fa' : '#88081018' }};"></div>
+
+  <list class="main-list" style="padding-top: {{ isRound ? '30px' : '16px' }}; padding-bottom: {{ isRound ? '54px' : '26px' }}; padding-left: {{ isRound ? '34px' : '20px' }}; padding-right: {{ isRound ? '34px' : '20px' }};">
+    <list-item class="item-header">
+      <div class="top-row">
+        <div class="title-pill" onclick="onTitleTap">
+          <text if="{{ showTitle }}" class="veh-name" style="color: {{ themeDay ? '#10202d' : '#f2f7fb' }};">{{ vehicleTitleDisplay }}</text>
+          <text if="{{ canSwitchVehicles }}" class="switch-tag">切车 ›</text>
+        </div>
+      </div>
+      <div class="status-row" onclick="onRefreshTap">
+        <div class="motion-dot" style="background-color: {{ motionDotColor }};"></div>
+        <text class="status-text" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ statusLine }}</text>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showSetupSection }}" class="item-setup">
+      <div class="setup-card" style="background-color: {{ themeDay ? '#d9ffffff' : '#cc16222d' }};" onclick="onEmptySetupTap">
+        <text class="setup-title" style="color: {{ themeDay ? '#10202d' : '#f2f7fb' }};">{{ setupTitle }}</text>
+        <text class="setup-hint" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ setupHint }}</text>
+        <div class="setup-btn">
+          <text class="setup-btn-text">{{ setupActionLabel }}</text>
+        </div>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showCockpitSection }}" class="item-cockpit">
+      <div class="cockpit-box" onclick="onRefreshTap">
+        <image if="{{ showCarImage }}" class="car-img" src="{{ carImage }}"></image>
+        <div class="hero-row">
+          <text style="font-size: {{ heroSize }}; color: {{ themeDay ? '#10202d' : '#f2f7fb' }};">{{ heroValue }}</text>
+          <text if="{{ hasHeroUnit }}" class="hero-unit" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ heroUnit }}</text>
+        </div>
+        <div if="{{ hasEnergy0 }}" class="energy-wrap">
+          <div class="energy-row">
+            <text class="energy-label" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ energy0Text }}</text>
+            <div class="bar-track">
+              <div class="bar-fill-ev" style="width: {{ energy0BarPx }}px;"></div>
+            </div>
+          </div>
+          <div if="{{ hasEnergy1 }}" class="energy-row">
+            <text class="energy-label" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ energy1Text }}</text>
+            <div class="bar-track">
+              <div class="bar-fill-fuel" style="width: {{ energy1BarPx }}px;"></div>
+            </div>
+          </div>
+        </div>
+        <text class="updated-text" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ updatedLine }}</text>
+      </div>
+    </list-item>
+
+    <list-item if="{{ useTwoPage }}" class="item-pager">
+      <div class="pager-row">
+        <div class="pager-pill" style="background-color: {{ watchPage === 0 ? '#1f8a70' : '#441c2a36' }};" onclick="onSelectPage0">
+          <text class="pager-text">车况</text>
+        </div>
+        <div class="pager-pill" style="background-color: {{ watchPage === 1 ? '#1f8a70' : '#441c2a36' }};" onclick="onSelectPage1">
+          <text class="pager-text">车控</text>
+        </div>
+      </div>
+    </list-item>
+
+    <list-item if="{{ waitingUnlockCancelable }}" class="item-unlock-banner">
+      <div class="unlock-banner" onclick="onCancelWaitingUnlock">
+        <text class="unlock-banner-text">锁屏待续发 · 点此撤销</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-slots" for="{{ slotRows }}" tid="id">
+      <div class="slot-row">
+        <div class="slot-tile"
+             style="width: {{ $item.isTrio ? '118px' : '178px' }}; border-radius: {{ $item.isTrio ? '22px' : '24px' }}; margin-left: {{ $item.isTrio ? '3px' : '5px' }}; margin-right: {{ $item.isTrio ? '3px' : '5px' }}; border-width: {{ tile.active ? '2px' : '0px' }}; background-color: {{ tile.active ? '#cc1b5e4d' : (themeDay ? '#d9ffffff' : '#cc16222d') }};"
+             for="{{ tile in $item.tiles }}"
+             tid="id"
+             onclick="onSlotTap(tile.id)"
+             ontouchstart="onSlotHoldStart(tile.id)"
+             ontouchend="onSlotHoldEnd"
+             ontouchcancel="onSlotHoldEnd">
+          <image class="slot-icon" src="{{ tile.icon }}"></image>
+          <text class="slot-label" style="color: {{ tile.ready ? (themeDay ? '#10202d' : '#f2f7fb') : '#637584' }};">{{ tile.label }}</text>
+          <text if="{{ holdingAction === tile.id }}" class="hold-hint">{{ holdProgress }}%</text>
+        </div>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showSettings }}" class="item-footer">
+      <div class="settings-pill" style="background-color: {{ themeDay ? '#d9ffffff' : '#cc16222d' }};" onclick="onOpenSettings">
+        <image class="settings-icon" src="{{ settingsIcon }}"></image>
+        <text class="settings-text" style="color: {{ themeDay ? '#485e70' : '#96a9b8' }};">{{ footerSettingsLabel }}</text>
+      </div>
+    </list-item>
+  </list>
+
+  <div if="{{ confirmVisible }}" class="modal-mask">
+    <div class="modal-box">
+      <image class="confirm-icon" src="{{ confirmIcon }}"></image>
+      <text class="confirm-title">{{ confirmTitle }}</text>
+      <text class="confirm-body">{{ confirmBody }}</text>
+      <div class="confirm-actions">
+        <div class="btn-cancel" onclick="onDismissConfirm">
+          <text class="btn-cancel-text">取消</text>
+        </div>
+        <div class="btn-confirm" onclick="onConfirmExecute">
+          <text class="btn-confirm-text">{{ executing ? '发送中' : '确认' }}</text>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div if="{{ hasToast }}" class="toast-wrap" onclick="onRefreshTap">
+    <div class="toast-pill">
+      <text class="toast-text">{{ toastText }}</text>
+    </div>
+  </div>
+</stack>

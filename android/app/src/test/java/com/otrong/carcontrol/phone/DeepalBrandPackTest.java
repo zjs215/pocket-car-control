@@ -29,6 +29,81 @@ public final class DeepalBrandPackTest {
                 .map(Path::of).filter(Files::isDirectory).findFirst().orElseThrow();
     }
 
+    @Test public void windowArtIsOnlyDisplayEvidenceAndBusyMasksIt() throws Exception {
+        BrandPack pack = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("deepal-v4.brandpack")));
+        var action = CarAction.WINDOW_TOGGLE;
+        var neutral = new WidgetIcons.Match(action, "");
+        for (String prefix : List.of("", "night_", "follow_system_")) {
+            String name = prefix + "icon_widget_car_window";
+            var closed = WidgetIcons.ownerDisplayMatch(pack.id(), name, pack.ownerButtons().icons().get(name));
+            var open = WidgetIcons.ownerDisplayMatch(pack.id(), name + "_open", pack.ownerButtons().icons().get(name + "_open"));
+            assertEquals("on", open.variantLabel());
+            assertEquals("off", closed.variantLabel());
+            assertEquals("", WidgetIcons.mergeExactMatch(open, closed).variantLabel());
+            assertNull(WidgetIcons.mergeExactMatch(open, new WidgetIcons.Match(CarAction.FIND, "")));
+            assertEquals("", WidgetIcons.ownerDisplayMatch("OTHER", name, neutral).variantLabel());
+            for (var m : List.of(closed, open, neutral)) {
+                assertNull(m.direction());
+                assertEquals(action, m.action());
+                var control = new BrandAdapter.Control(null, "", m.variantLabel(), "切换车窗", null, true);
+                assertNull(control.wearDirection());
+                JSONObject wire = new JSONObject();
+                GarageApp.putControlDisplay(wire, null, Map.of(action, control), false, Set.of(), true);
+                if (m.variantLabel().isEmpty()) assertTrue(!wire.has("controlStates"));
+                else assertEquals(m.variantLabel(), wire.getJSONObject("controlStates").getString(action.id));
+                GarageApp.putControlDisplay(wire, null, Map.of(action, control), false, Set.of(action), true);
+                assertEquals("loading", wire.getJSONObject("controlStates").getString(action.id));
+            }
+        }
+    }
+
+    @Test public void scaledArtworkKeepsOnlyAnUnambiguousWindowDisplayStateOnHuawei() throws Exception {
+        var action = CarAction.WINDOW_TOGGLE;
+        var neutral = new WidgetIcons.Match(action, "");
+        var on = WidgetIcons.ownerDisplayMatch("DEEPAL", "night_icon_widget_car_window_open", neutral);
+        var off = WidgetIcons.ownerDisplayMatch("DEEPAL", "night_icon_widget_car_window", neutral);
+        int[] active = new int[48 * 48], inactive = new int[active.length];
+        java.util.Arrays.fill(active, 0xff2488e0);
+        java.util.Arrays.fill(inactive, 0xff41464b);
+        var onRef = Map.entry(on, active);
+        var offRef = Map.entry(off, inactive);
+        for (boolean enabled : List.of(true, false)) {
+            int[] sample = (enabled ? active : inactive).clone();
+            for (int i = 0; i < sample.length; i += 3) sample[i] += 0x020202;
+            for (var refs : List.of(List.of(onRef, offRef), List.of(offRef, onRef))) {
+                var match = WidgetIcons.nearMatchForPixels(sample, refs);
+                assertEquals(enabled ? "on" : "off", match.variantLabel());
+                assertNull(match.direction());
+                var control = new BrandAdapter.Control(null, "", match.variantLabel(), "切换车窗", null, true);
+                var wire = new JSONObject().put("status", "ready").put("actionIcons", new JSONObject());
+                GarageApp.putControlDisplay(wire, null, Map.of(action, control), false, Set.of(), true);
+                GarageApp.applyHuaweiStateFields(wire, new JSONObject());
+                assertTrue(!wire.has("actionIcons"));
+                assertEquals(enabled ? "on" : "off", wire.getJSONObject("controlStates").getString(action.id));
+                assertNull(control.wearDirection());
+            }
+        }
+        // No state from just one reference, from conflicting variants or from a generic blue icon.
+        assertEquals("", WidgetIcons.nearMatchForPixels(active, List.of(onRef)).variantLabel());
+        assertEquals("", WidgetIcons.nearMatchForPixels(active,
+                List.of(onRef, Map.entry(off, active))).variantLabel());
+        assertEquals("", WidgetIcons.nearMatchForPixels(active,
+                List.of(offRef, onRef, Map.entry(neutral, active))).variantLabel());
+        int[] ambiguous = active.clone();
+        for (int i = 0; i < ambiguous.length; ++i) ambiguous[i] += 0x020202;
+        assertEquals("", WidgetIcons.nearMatchForPixels(active,
+                List.of(onRef, Map.entry(off, ambiguous))).variantLabel());
+        assertNull(WidgetIcons.nearMatchForPixels(new int[active.length], List.of(offRef, onRef)));
+    }
+
+    @Test public void cachedIsNotAConfirmedUpdateAndMissingReplyIsNotSameTime() {
+        assertTrue(!GarageApp.warnOnWearRefresh("cached", GalaxyWidgets.RefreshEvidence.SAME_TIME));
+        assertTrue(!GarageApp.warnOnWearRefresh("refreshed", GalaxyWidgets.RefreshEvidence.OTHER));
+        assertTrue(GarageApp.warnOnWearRefresh("cached", GalaxyWidgets.RefreshEvidence.NO_REPLY));
+        assertTrue(GarageApp.warnOnWearRefresh("blocked", GalaxyWidgets.RefreshEvidence.SAME_TIME));
+        assertTrue(GarageApp.warnOnWearRefresh("cached", GalaxyWidgets.RefreshEvidence.INCONCLUSIVE));
+    }
+
     @Test public void deepalV4MapsTrunkSentryAndFlashOnlyFindWhileKeepingV2AndV3Compatible() throws Exception {
         BrandPack v2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("deepal-v2.brandpack")));
         BrandPack v3 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("deepal-v3.brandpack")));

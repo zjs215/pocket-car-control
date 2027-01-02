@@ -27,6 +27,7 @@ public class WearConfigBroadcastTest {
         WearTransport.Session blue = connect(ModuleRegistry.Wear.BLUEOS_BLE, "blue");
         WearTransport.Session lite = connect(ModuleRegistry.Wear.BLUEOS_BLE, "lite");
         WearTransport.Session zepp = connect(ModuleRegistry.Wear.ZEPP_LOOPBACK, "zepp");
+        WearTransport.Session huawei = connect(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE, "huawei");
         link.sessions().recordHello(lite, "1.1.4", true);
         link.attachSession(new WearTransport.Session(ModuleRegistry.Wear.SPP, "pending", 2L), transport);
 
@@ -34,16 +35,16 @@ public class WearConfigBroadcastTest {
                 .put("online", new JSONObject().put("id", "sky"))
                 .put(ThemeConfig.FOLLOW_TOKEN, "follow").put(WearThemeSync.RETRY_TOKEN, "retry");
         link.broadcastConfig(config(theme), delivered::add);
-        assertEquals(Set.of("watch", "vela", "blue", "lite", "zepp"), transport.pending.keySet());
+        assertEquals(Set.of("watch", "vela", "blue", "lite", "zepp", "huawei"), transport.pending.keySet());
         assertTrue(delivered.isEmpty());
-        for (var session : List.of(watch, vela, blue, lite, zepp)) {
+        for (var session : List.of(watch, vela, blue, lite, zepp, huawei)) {
             Pending pending = transport.pending.get(session.node());
             JSONObject payload = new JSONObject(pending.text());
             assertEquals("veh_1", payload.getString("vehicleId"));
-            assertEquals(session == vela || session == blue || session == lite, payload.has("bandDisplay"));
+            assertEquals(session == vela || session == huawei || session == blue || session == lite, payload.has("bandDisplay"));
             if (session == lite) {
                 assertFalse(payload.has("theme"));
-            } else if (session == watch || session == vela) {
+            } else if (session == watch || session == vela || session == huawei) {
                 JSONObject full = payload.getJSONObject("theme");
                 assertEquals("classic", full.getString("themeId"));
                 assertEquals("sky", full.getJSONObject("online").getString("id"));
@@ -56,7 +57,7 @@ public class WearConfigBroadcastTest {
             }
             pending.complete().run();
         }
-        assertEquals(List.of(watch, vela, blue, lite, zepp), delivered);
+        assertEquals(List.of(watch, vela, blue, lite, zepp, huawei), delivered);
         assertNull(link.sessions().filterUnchangedBlueOsStateTheme(blue, new JSONObject().put("themeId", "sky")));
         assertNotNull(link.sessions().filterUnchangedBlueOsStateTheme(lite, new JSONObject().put("themeId", "sky")));
         assertTrue(theme.has("online"));

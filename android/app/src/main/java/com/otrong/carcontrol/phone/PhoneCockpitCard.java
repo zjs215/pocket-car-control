@@ -1212,6 +1212,10 @@ final class PhoneCockpitCard extends LinearLayout {
                     subtitle = "已上锁";
                 }
             }
+        } else if (slotAction == CarAction.WINDOW_TOGGLE
+                && ("on".equals(slotState) || "off".equals(slotState))) {
+            active = "on".equals(slotState);
+            subtitle = active ? "车窗已开" : "车窗已关";
         } else if (!MiHomeVoice.usesStaticDirectionalButtons(brand)
                 && ("on".equals(slotState) || dir == ControlDirection.CLOSE)) {
             active = true;

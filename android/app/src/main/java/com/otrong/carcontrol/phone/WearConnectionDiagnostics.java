@@ -46,6 +46,7 @@ final class WearConnectionDiagnostics {
         OTHER_ANDROID_WATCH("安卓/Wear OS 全智能表"),
         BLUEOS_WATCH("vivo/iQOO 蓝河手表"),
         ZEPP_WATCH("华米 Amazfit/Zepp 手表"),
+        HUAWEI_LITE_WATCH("华为轻鸿蒙运动手表"),
         UNSUPPORTED_REDMI_WATCH_4("REDMI Watch 4（官方未开放跨端通信节点）"),
         UNSUPPORTED_XIAOMI_RTOS("小米/红米封闭系统机型"),
         UNSUPPORTED_OTHER_RTOS("非开放第三方应用的轻智能穿戴"),
@@ -86,6 +87,7 @@ final class WearConnectionDiagnostics {
         CHANNEL_MISMATCH_XIAOMI_ANDROID_WATCH,
         CHANNEL_MISMATCH_BLUEOS_WATCH,
         CHANNEL_MISMATCH_ZEPP_WATCH,
+        CHANNEL_MISMATCH_HUAWEI_LITE_WATCH,
         CHANNEL_MISMATCH_OTHER_ANDROID_WATCH,
         DEVICE_UNSUPPORTED_REDMI_WATCH_4,
         DEVICE_UNSUPPORTED_XIAOMI_RTOS,
@@ -226,6 +228,7 @@ final class WearConnectionDiagnostics {
                     : PeerFamily.OTHER_ANDROID_WATCH;
             case VIVO_BLUEOS -> PeerFamily.BLUEOS_WATCH;
             case HUAMI_ZEPP -> PeerFamily.ZEPP_WATCH;
+            case HUAWEI_LITE -> PeerFamily.HUAWEI_LITE_WATCH;
             case UNSUPPORTED_REDMI_WATCH_4 -> PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
             case UNSUPPORTED_XIAOMI_RTOS -> PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
             case UNSUPPORTED_OTHER_RTOS -> PeerFamily.UNSUPPORTED_OTHER_RTOS;
@@ -298,7 +301,7 @@ final class WearConnectionDiagnostics {
             case XIAOMI_VELA -> snap.miHealth();
             case BLUEOS -> snap.vivoHealth();
             case ZEPP_OS -> snap.zeppApp();
-            case AUTO, ANDROID_WATCH -> null;
+            case AUTO, ANDROID_WATCH, HUAWEI -> null;
         };
         if (companion != null && companion.installed() && !companion.appEnabled()) {
             String label = companion.label();
@@ -650,6 +653,19 @@ final class WearConnectionDiagnostics {
                     "");
         }
 
+        ObservedWearablePeer huaweiWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.HUAWEI_LITE_WATCH);
+        if (huaweiWatch != null) {
+            return new Diagnosis(
+                    Verdict.CHANNEL_MISMATCH_HUAWEI_LITE_WATCH,
+                    "检测到华为手表 " + huaweiWatch.displayName() + "（请切换穿戴类型）",
+                    "系统蓝牙已配对 " + huaweiWatch.displayName() + "（华为轻鸿蒙 Lite Wearable）",
+                    "该手表不走小米运动健康通道，请在「穿戴设备类型」切换为「华为运动手表（GT / FIT）」配合华为运动健康连接。",
+                    true,
+                    "",
+                    "",
+                    "");
+        }
+
         ObservedWearablePeer otherAndroidWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.OTHER_ANDROID_WATCH);
         if (otherAndroidWatch != null && effectiveMode == WearDeviceMode.XIAOMI_VELA) {
             return new Diagnosis(
@@ -758,6 +774,18 @@ final class WearConnectionDiagnostics {
                     "检测到华米手表 " + zeppWatch.displayName(),
                     "系统蓝牙已配对 " + zeppWatch.displayName() + "（华米 Zepp OS）",
                     "请在「穿戴设备类型」切换为「华米手表（Amazfit / Zepp）」配合 Zepp App 配对连接。",
+                    false,
+                    "",
+                    "",
+                    "");
+        }
+        ObservedWearablePeer huaweiWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.HUAWEI_LITE_WATCH);
+        if (huaweiWatch != null) {
+            return new Diagnosis(
+                    Verdict.CHANNEL_MISMATCH_HUAWEI_LITE_WATCH,
+                    "检测到华为手表 " + huaweiWatch.displayName(),
+                    "系统蓝牙已配对 " + huaweiWatch.displayName() + "（华为轻鸿蒙 Lite Wearable）",
+                    "请在「穿戴设备类型」切换为「华为运动手表（GT / FIT）」配合华为运动健康连接。",
                     false,
                     "",
                     "",
@@ -898,13 +926,24 @@ final class WearConnectionDiagnostics {
             boolean miHealthInstalled,
             boolean vivoHealthInstalled,
             boolean hostIsVivoOriginOs,
-            boolean zeppAppInstalled
-    ) {}
+            boolean zeppAppInstalled,
+            boolean huaweiHealthInstalled,
+            boolean hostIsHuaweiOrHonorRom
+    ) {
+        AutoEnvironmentProbe(
+                List<WearAutoModeResolver.Peer> peers,
+                boolean miHealthInstalled,
+                boolean vivoHealthInstalled,
+                boolean hostIsVivoOriginOs,
+                boolean zeppAppInstalled) {
+            this(peers, miHealthInstalled, vivoHealthInstalled, hostIsVivoOriginOs, zeppAppInstalled, false, false);
+        }
+    }
 
     static AutoEnvironmentProbe collectAutoEnvironment(Context context) {
         if (context == null) {
             return new AutoEnvironmentProbe(
-                    Collections.<WearAutoModeResolver.Peer>emptyList(), false, false, false, false);
+                    Collections.<WearAutoModeResolver.Peer>emptyList(), false, false, false, false, false, false);
         }
         boolean btConnect = Build.VERSION.SDK_INT < 31 || hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT);
         List<WearAutoModeResolver.Peer> peers = Collections.emptyList();
@@ -922,8 +961,13 @@ final class WearConnectionDiagnostics {
                 || isPackageInstalled(pm, LEGACY_MI_WEAR_PACKAGE);
         boolean vivoInstalled = isPackageInstalled(pm, VIVO_HEALTH_PACKAGE);
         boolean zeppInstalled = isPackageInstalled(pm, ZEPP_PACKAGE);
-        boolean vivoRom = VendorKeepAlive.currentRomFamily() == VendorKeepAlive.RomFamily.VIVO_ORIGINOS;
-        return new AutoEnvironmentProbe(peers, miInstalled, vivoInstalled, vivoRom, zeppInstalled);
+        boolean huaweiInstalled = isPackageInstalled(pm, HuaweiWearConfig.HUAWEI_HEALTH_PACKAGE);
+        VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
+        boolean vivoRom = rom == VendorKeepAlive.RomFamily.VIVO_ORIGINOS;
+        boolean huaweiOrHonorRom = rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI
+                || rom == VendorKeepAlive.RomFamily.HONOR_MAGICOS;
+        return new AutoEnvironmentProbe(
+                peers, miInstalled, vivoInstalled, vivoRom, zeppInstalled, huaweiInstalled, huaweiOrHonorRom);
     }
 
     private static boolean isPackageInstalled(PackageManager pm, String pkg) {

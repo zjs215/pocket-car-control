@@ -23,6 +23,7 @@ public final class WearDeviceClassifier {
         ANDROID_WATCH_APK("android_watch", "安卓手表 APK"),
         VIVO_BLUEOS("blueos", "蓝河手表（vivo / iQOO）"),
         HUAMI_ZEPP("zepp", "华米手表（Amazfit / Zepp）"),
+        HUAWEI_LITE("huawei_lite", "华为运动手表（GT / FIT）"),
         UNSUPPORTED_REDMI_WATCH_4("unsupported_rw4", "REDMI Watch 4（官方未开放跨端通信节点）"),
         UNSUPPORTED_XIAOMI_RTOS("unsupported_xiaomi_rtos", "小米/红米封闭系统机型"),
         UNSUPPORTED_OTHER_RTOS("unsupported_other_rtos", "非开放第三方应用的轻智能穿戴"),
@@ -41,7 +42,8 @@ public final class WearDeviceClassifier {
             return this == XIAOMI_VELA
                     || this == ANDROID_WATCH_APK
                     || this == VIVO_BLUEOS
-                    || this == HUAMI_ZEPP;
+                    || this == HUAMI_ZEPP
+                    || this == HUAWEI_LITE;
         }
 
         public boolean isInstallerSupported() {
@@ -155,7 +157,7 @@ public final class WearDeviceClassifier {
 
     private static final String BAND_PREFIX = "(?:小米手环|xiaomi(?:smart)?band|mismartband|miband)";
     private static final Pattern TRAILING_BT_HEX_SUFFIX =
-            Pattern.compile("(?:[\\s_-]*\\([0-9a-fA-F]{3,8}\\)|[\\s_-]+(?!2019(?![0-9a-fA-F]))[0-9a-fA-F]{4,12})+$");
+            Pattern.compile("(?:[\\s_-]*\\([0-9a-fA-F]{3,8}\\)|[_-][0-9a-fA-F]{3}|[\\s_-]+(?!2019(?![0-9a-fA-F]))[0-9a-fA-F]{4,12})+$");
     private static final Pattern INTERNAL_MODEL_CODE = Pattern.compile(
             "(?:lchz|miwear|mijia|hqbd3|hmpace)\\.watch\\.[a-z0-9]+");
 
@@ -232,6 +234,10 @@ public final class WearDeviceClassifier {
             ".*(?:vivo|iqoo)(?:watch|手表).*");
     private static final Pattern ZEPP_WATCH_PATTERN = Pattern.compile(
             ".*(?:amazfit|zepp|华米).*");
+    private static final Pattern HUAWEI_LITE_SQUARE_PATTERN = Pattern.compile(
+            ".*(?:(?:huawei|华为)(?:watch|手表)?fit|(?:^|[^a-z0-9])watchfit)(?:[2-9]|1[0-9])(?![0-9]).*");
+    private static final Pattern HUAWEI_LITE_ROUND_PATTERN = Pattern.compile(
+            ".*(?:(?:huawei|华为)(?:watch|手表)?|(?:^|[^a-z0-9])watch)(?:gt(?:(?:[3-9]|1[0-9])(?![0-9])|runner|cyber)|ultimate|非凡大师).*");
 
     private static final Pattern OPPO_SQUARE_WATCH_PATTERN = Pattern.compile(
             ".*oppo(?:watch|手表)(?:[123](?:pro)?|4pro|se)(?![0-9]).*");
@@ -374,6 +380,20 @@ public final class WearDeviceClassifier {
             return new Classification(
                     Ecosystem.HUAMI_ZEPP, inferZeppFormFactor(normalized), VelaGeneration.NONE,
                     "", false, false, "华米 Amazfit 手表");
+        }
+
+        if (HUAWEI_LITE_SQUARE_PATTERN.matcher(normalized).matches()) {
+            return new Classification(
+                    Ecosystem.HUAWEI_LITE, ScreenFormFactor.SQUARE, VelaGeneration.NONE,
+                    "", false, false, "华为 WATCH FIT");
+        }
+        if (HUAWEI_LITE_ROUND_PATTERN.matcher(normalized).matches()) {
+            String huaweiLabel = (normalized.contains("ultimate") || normalized.contains("非凡大师"))
+                    ? "华为 WATCH Ultimate"
+                    : "华为 WATCH GT";
+            return new Classification(
+                    Ecosystem.HUAWEI_LITE, ScreenFormFactor.ROUND, VelaGeneration.NONE,
+                    "", false, false, huaweiLabel);
         }
 
         if (UNSUPPORTED_OTHER_RTOS_PATTERN.matcher(normalized).matches()) {

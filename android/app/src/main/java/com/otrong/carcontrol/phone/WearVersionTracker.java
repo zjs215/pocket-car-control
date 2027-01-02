@@ -32,6 +32,9 @@ final class WearVersionTracker {
     static final String KEY_HELLO_AT_BLUEOS = "wearHelloAt_BLUEOS_BLE";
     static final String KEY_SCREEN_BLUEOS = "wearHelloScreen_BLUEOS_BLE";
     static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
+    static final String KEY_VERSION_HUAWEI = "wearHelloVersion_HUAWEI_WEAR_ENGINE";
+    static final String KEY_HELLO_AT_HUAWEI = "wearHelloAt_HUAWEI_WEAR_ENGINE";
+    static final String KEY_SCREEN_HUAWEI = "wearHelloScreen_HUAWEI_WEAR_ENGINE";
     static final String KEY_HELLO_AT_ZEPP = "wearHelloAt_ZEPP_LOOPBACK";
     static final String KEY_SCREEN_ZEPP = "wearHelloScreen_ZEPP_LOOPBACK";
     static final String KEY_LAST_TRANSPORT = "wearHelloLastTransport";
@@ -48,6 +51,7 @@ final class WearVersionTracker {
 
     static final String LABEL_BLUEOS = "vivo / iQOO 蓝河手表";
     static final String LABEL_ZEPP = "华米 Amazfit / Zepp 手表";
+    static final String LABEL_HUAWEI = "华为运动手表";
     static final String LABEL_VELA = "小米手环 / Vela 穿戴端";
     static final String LABEL_ANDROID_WATCH = "安卓手表端";
     static final String LABEL_GENERIC = "穿戴端";
@@ -269,6 +273,9 @@ final class WearVersionTracker {
         if (effective == WearDeviceMode.ZEPP_OS) {
             return hasZeppTarget ? store.get(KEY_SCREEN_ZEPP) : "";
         }
+        if (effective == WearDeviceMode.HUAWEI) {
+            return store.get(KEY_SCREEN_HUAWEI);
+        }
         if (effective == WearDeviceMode.XIAOMI_VELA) {
             return store.get(KEY_SCREEN_VELA);
         }
@@ -287,6 +294,9 @@ final class WearVersionTracker {
             }
             if (liveTransports.contains(ModuleRegistry.Wear.ZEPP_LOOPBACK) && !store.get(KEY_SCREEN_ZEPP).isEmpty()) {
                 return store.get(KEY_SCREEN_ZEPP);
+            }
+            if (liveTransports.contains(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) && !store.get(KEY_SCREEN_HUAWEI).isEmpty()) {
+                return store.get(KEY_SCREEN_HUAWEI);
             }
         }
         ModuleRegistry.Wear last = parseTransport(store.get(KEY_LAST_TRANSPORT));
@@ -520,6 +530,28 @@ final class WearVersionTracker {
         return changed;
     }
 
+    static boolean clearHuaweiVersion(Store store) {
+        if (store == null) return false;
+        boolean changed = false;
+        if (!store.get(KEY_VERSION_HUAWEI).isEmpty()) {
+            store.put(KEY_VERSION_HUAWEI, "");
+            changed = true;
+        }
+        if (!store.get(KEY_SCREEN_HUAWEI).isEmpty()) {
+            store.put(KEY_SCREEN_HUAWEI, "");
+            changed = true;
+        }
+        if (!store.get(KEY_HELLO_AT_HUAWEI).isEmpty()) {
+            store.put(KEY_HELLO_AT_HUAWEI, "");
+            changed = true;
+        }
+        if (ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE.name().equals(store.get(KEY_LAST_TRANSPORT))) {
+            store.put(KEY_LAST_TRANSPORT, "");
+            changed = true;
+        }
+        return changed;
+    }
+
     static Snapshot resolve(Store store,
                             WearDeviceMode mode,
                             Set<ModuleRegistry.Wear> liveTransports,
@@ -539,6 +571,7 @@ final class WearVersionTracker {
         boolean velaLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.VELA);
         boolean blueLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.BLUEOS_BLE);
         boolean zeppLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.ZEPP_LOOPBACK);
+        boolean huaweiLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE);
 
         if (effective == WearDeviceMode.BLUEOS) {
             if (!hasBlueOsTarget || store == null) {
@@ -554,6 +587,10 @@ final class WearVersionTracker {
             }
             String version = validOrEmpty(store.get(KEY_VERSION_ZEPP));
             return new Snapshot(version, LABEL_ZEPP, false, "", "", zeppLive);
+        }
+        if (effective == WearDeviceMode.HUAWEI) {
+            String version = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_HUAWEI));
+            return new Snapshot(version, LABEL_HUAWEI, false, "", "", huaweiLive);
         }
         if (effective == WearDeviceMode.XIAOMI_VELA) {
             String version = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_VELA));
@@ -636,6 +673,7 @@ final class WearVersionTracker {
             case SPP -> KEY_VERSION_SPP;
             case BLUEOS_BLE -> KEY_VERSION_BLUEOS;
             case ZEPP_LOOPBACK -> KEY_VERSION_ZEPP;
+            case HUAWEI_WEAR_ENGINE -> KEY_VERSION_HUAWEI;
         };
     }
 
@@ -645,6 +683,7 @@ final class WearVersionTracker {
             case SPP -> KEY_HELLO_AT_SPP;
             case BLUEOS_BLE -> KEY_HELLO_AT_BLUEOS;
             case ZEPP_LOOPBACK -> KEY_HELLO_AT_ZEPP;
+            case HUAWEI_WEAR_ENGINE -> KEY_HELLO_AT_HUAWEI;
         };
     }
 
@@ -654,6 +693,7 @@ final class WearVersionTracker {
             case SPP -> KEY_SCREEN_SPP;
             case BLUEOS_BLE -> KEY_SCREEN_BLUEOS;
             case ZEPP_LOOPBACK -> KEY_SCREEN_ZEPP;
+            case HUAWEI_WEAR_ENGINE -> KEY_SCREEN_HUAWEI;
         };
     }
 

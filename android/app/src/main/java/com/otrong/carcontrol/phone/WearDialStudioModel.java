@@ -191,6 +191,13 @@ final class WearDialStudioModel {
             if (connectedDevices != null) {
                 for (String raw : connectedDevices) {
                     if (raw == null || raw.isBlank()) continue;
+                    String lower = raw.toLowerCase(Locale.ROOT);
+                    if (mode == WearDeviceMode.HUAWEI || lower.contains("huawei") || lower.contains("华为")) {
+                        if (lower.contains("fit") || lower.contains("watch d") || lower.contains("方表")) {
+                            return SQUARE;
+                        }
+                        if (!lower.contains("手环") && !lower.contains("band")) return ROUND;
+                    }
                     PreviewFrame matched = fromScreenFormFactor(
                             WearDeviceClassifier.resolveScreenFormFactorFromLabel(raw));
                     if (matched != null) {

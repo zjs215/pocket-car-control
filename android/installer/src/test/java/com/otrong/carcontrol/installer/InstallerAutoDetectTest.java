@@ -238,5 +238,23 @@ public class InstallerAutoDetectTest {
                 InstallerAutoDetector.describeEcosystemLookupHint("iQOO WATCH GT", true);
         assertNotNull(blueOsLookup);
         assertEquals(InstallerAutoDetector.TriageKind.BLUEOS_NO_INSTALLER_NEEDED, blueOsLookup.kind());
+
+        InstallerAutoDetector.Resolution huaweiGt7Res = InstallerAutoDetector.evaluate(
+                InstallerAutoDetector.PermissionState.GRANTED,
+                Collections.singletonList(new InstallerAutoDetector.RawBondedPeer(
+                        "B4:22:33:44:55:66", "HUAWEI WATCH GT 7-E64", true,
+                        WearDeviceClassifier.BT_MAJOR_WEARABLE, 0x0704, null)),
+                true);
+        assertEquals(InstallerAutoDetector.ResolutionKind.TRIAGE_ONLY, huaweiGt7Res.kind());
+        assertNotNull(huaweiGt7Res.triageNotice());
+        assertEquals(InstallerAutoDetector.TriageKind.HUAWEI_LITE_USE_HEALTH_HAP,
+                huaweiGt7Res.triageNotice().kind());
+        assertTrue(huaweiGt7Res.triageNotice().body().contains(".hap"));
+        assertEquals("打开口袋车控", huaweiGt7Res.triageNotice().actionLabel());
+
+        InstallerAutoDetector.TriageNotice huaweiLookup =
+                InstallerAutoDetector.describeEcosystemLookupHint("HUAWEI WATCH GT 7", true);
+        assertNotNull(huaweiLookup);
+        assertEquals(InstallerAutoDetector.TriageKind.HUAWEI_LITE_USE_HEALTH_HAP, huaweiLookup.kind());
     }
 }

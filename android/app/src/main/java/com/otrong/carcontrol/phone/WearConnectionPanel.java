@@ -190,9 +190,11 @@ final class WearConnectionPanel {
         if (!authorizing && review.take(AUTHORIZATION)) recheck = true;
         if (recheck) collect();
         boolean canAuthorize = app.link.canAuthorize();
-        authorize.setVisibility(mode.runsVela() && (canAuthorize || authorizing) ? View.VISIBLE : View.GONE);
+        authorize.setVisibility((mode.runsVela() || mode.runsHuawei()) && (canAuthorize || authorizing) ? View.VISIBLE : View.GONE);
         authorize.setEnabled(canAuthorize);
-        authorize.setText(authorizing ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+        authorize.setText(mode.runsHuawei()
+                ? (authorizing ? "正在拉起华为运动健康授权…" : "授权华为穿戴通信")
+                : (authorizing ? "正在等待小米运动健康授权…" : "授权小米设备通信"));
         check.setEnabled(!checking && !authorizing);
         check.setText(checking ? "检查中…" : "重新检查");
         quickAction.setEnabled(!checking && !authorizing);

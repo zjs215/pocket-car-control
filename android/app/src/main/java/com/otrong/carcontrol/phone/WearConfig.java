@@ -17,7 +17,7 @@ record WearConfig(String trigger, boolean haptics, JSONObject dial, String brand
         static Target forSession(WearTransport.Session session, WearSessionRegistry sessions) {
             return switch (session.transport()) {
                 case SPP -> WATCH;
-                case VELA -> VELA;
+                case VELA, HUAWEI_WEAR_ENGINE -> VELA;
                 case BLUEOS_BLE -> sessions.isLiteSession(session) ? BLUE_OS_LITE : BLUE_OS;
                 case ZEPP_LOOPBACK -> ZEPP;
             };
