@@ -928,13 +928,14 @@ test('disabling switchStateCheck and wearable confirmation dispatches directionl
   assert.equal(execute.token, token)
 })
 
-test('Lite capsule CSS uses vertical full-width cards and stacked 100% confirmation buttons', () => {
+test('Lite capsule CSS uses concentric horizontal stadium pills with frosted circular icon orbs and 90px stadium confirmation buttons', () => {
   const sharedBaseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
   const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
-  assert.match(sharedBaseCss, /\.tile-capsule\s*\{[^}]*height:\s*138px;[^}]*flex-direction:\s*column;/)
+  assert.match(sharedBaseCss, /\.tile-capsule\s*\{[^}]*width:\s*298px;[^}]*height:\s*132px;[^}]*border-radius:\s*48px;[^}]*flex-direction:\s*row;/)
+  assert.match(sharedBaseCss, /\.tile-symbol-capsule\s*\{[^}]*width:\s*68px;[^}]*height:\s*68px;[^}]*border-radius:\s*34px;/)
   assert.match(sharedBaseCss, /\.confirm-actions-capsule\s*\{[^}]*flex-direction:\s*column;/)
   assert.match(sharedBaseCss, /\.cancel-button-capsule\s*\{[^}]*margin-top:\s*14px;/)
-  assert.match(liteSource, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;/)
+  assert.match(liteSource, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;[^}]*height:\s*90px;[^}]*border-radius:\s*45px;/)
 })
 
 test('Lite syncs long_press trigger mode, charges for 700ms to auto-execute without dialog, cancels on scroll, and hints on short tap', () => {
@@ -1678,35 +1679,67 @@ test('all wearable .ux stylesheets keep @import before selector rules and compil
   }
 
   function assertCapsuleCascadeInvariants(styles, label) {
+    const cellHero = styles.resolveCascade('watch-cell watch-cell-single watch-cell-capsule watch-cell-capsule-hero watch-cell-ready')
+    assert.equal(cellHero.flexDirection, 'row', label + ' .watch-cell-capsule-hero horizontal stadium layout')
+    assert.equal(cellHero.width, '292px', label + ' .watch-cell-capsule-hero width')
+    assert.equal(cellHero.height, '170px', label + ' .watch-cell-capsule-hero 1-2 slot height')
+    assert.equal(cellHero.borderRadius, '54px', label + ' .watch-cell-capsule-hero stadium radius')
+
+    const cellTrio = styles.resolveCascade('watch-cell watch-cell-single watch-cell-capsule watch-cell-capsule-trio watch-cell-ready')
+    assert.equal(cellTrio.height, '160px', label + ' .watch-cell-capsule-trio 3-slot height')
+    assert.equal(cellTrio.borderRadius, '52px', label + ' .watch-cell-capsule-trio stadium radius')
+
     const cell4 = styles.resolveCascade('watch-cell watch-cell-single watch-cell-capsule watch-cell-ready')
-    assert.equal(cell4.flexDirection, 'column', label + ' .watch-cell-capsule must override .watch-cell-single flexDirection')
-    assert.equal(cell4.width, '272px', label + ' .watch-cell-capsule width')
-    assert.equal(cell4.height, '118px', label + ' .watch-cell-capsule 4-slot height')
+    assert.equal(cell4.flexDirection, 'row', label + ' .watch-cell-capsule horizontal stadium layout')
+    assert.equal(cell4.width, '292px', label + ' .watch-cell-capsule width')
+    assert.equal(cell4.height, '132px', label + ' .watch-cell-capsule 4-slot height')
+    assert.equal(cell4.borderRadius, '46px', label + ' .watch-cell-capsule stadium radius')
 
     const cell5 = styles.resolveCascade('watch-cell watch-cell-single watch-cell-capsule watch-cell-capsule-five watch-cell-ready')
-    assert.equal(cell5.height, '94px', label + ' .watch-cell-capsule-five 5-slot height')
+    assert.equal(cell5.height, '106px', label + ' .watch-cell-capsule-five 5-slot height')
+    assert.equal(cell5.borderRadius, '38px', label + ' .watch-cell-capsule-five stadium radius')
 
-    const orb = styles.resolveCascade('watch-orb watch-orb-single watch-orb-capsule watch-orb-ready')
-    assert.equal(orb.width, '44px', label + ' .watch-orb-capsule width')
-    assert.equal(orb.height, '44px', label + ' .watch-orb-capsule height')
-    assert.equal(orb.marginRight, '0px', label + ' .watch-orb-capsule marginRight')
+    const orbTrio = styles.resolveCascade('watch-orb watch-orb-ready watch-orb-single watch-orb-capsule watch-orb-capsule-trio')
+    assert.equal(orbTrio.width, '76px', label + ' .watch-orb-capsule-trio width')
+    assert.equal(orbTrio.height, '76px', label + ' .watch-orb-capsule-trio height')
+    assert.equal(orbTrio.borderRadius, '38px', label + ' .watch-orb-capsule-trio circular radius')
+
+    const orb4 = styles.resolveCascade('watch-orb watch-orb-ready watch-orb-single watch-orb-capsule')
+    assert.equal(orb4.width, '68px', label + ' .watch-orb-capsule width')
+    assert.equal(orb4.height, '68px', label + ' .watch-orb-capsule height')
+    assert.equal(orb4.marginRight, '14px', label + ' .watch-orb-capsule marginRight')
+
+    const iconTrio = styles.resolveCascade('watch-orb-icon watch-orb-icon-single watch-orb-icon-capsule watch-orb-icon-capsule-trio')
+    assert.equal(iconTrio.width, '48px', label + ' .watch-orb-icon-capsule-trio width')
+    assert.equal(iconTrio.height, '48px', label + ' .watch-orb-icon-capsule-trio height')
 
     const cellLabel = styles.resolveCascade('watch-cell-label watch-cell-label-single watch-cell-label-capsule')
-    assert.equal(cellLabel.fontSize, '26px', label + ' .watch-cell-label-capsule fontSize')
-    assert.equal(cellLabel.width, '244px', label + ' .watch-cell-label-capsule width')
+    assert.equal(cellLabel.fontSize, '37px', label + ' .watch-cell-label-capsule M fontSize')
+    assert.equal(cellLabel.width, '172px', label + ' .watch-cell-label-capsule width')
+    assert.equal(cellLabel.textAlign, 'left', label + ' .watch-cell-label-capsule textAlign')
 
-    const connCenter = styles.resolveCascade('watch-connection-row watch-connection-row-sb-center')
+    const cellLabelTrioL = styles.resolveCascade('watch-cell-label watch-cell-label-single watch-cell-label-capsule watch-cell-label-capsule-trio dial-cell-capsule-trio-l')
+    assert.equal(cellLabelTrioL.fontSize, '45px', label + ' .dial-cell-capsule-trio-l L fontSize for 1-3 char labels')
+
+    const cellLabel4cL = styles.resolveCascade('watch-cell-label watch-cell-label-single watch-cell-label-capsule watch-cell-label-capsule-trio dial-cell-capsule-trio-l cap-label-4c-l')
+    assert.equal(cellLabel4cL.fontSize, '40px', label + ' .cap-label-4c-l clamps 4-char L labels to fit 172px without ellipsis')
+
+    const cellLabel5cL = styles.resolveCascade('watch-cell-label watch-cell-label-single watch-cell-label-capsule watch-cell-label-capsule-trio dial-cell-capsule-trio-l cap-label-5c')
+    assert.equal(cellLabel5cL.fontSize, '28px', label + ' .cap-label-5c fits 5-6 char labels cleanly')
+
+    const connCenter = styles.resolveCascade('watch-connection-row watch-connection-row-sb-center watch-connection-row-capsule')
     assert.equal(connCenter.justifyContent, 'center', label + ' .watch-connection-row-sb-center must center connection pill')
+    assert.equal(connCenter.height, '32px', label + ' .watch-connection-row-capsule height')
 
     const mileagePerim = styles.resolveCascade('watch-mileage-page watch-mileage-page-tall watch-mileage-page-capsule watch-mileage-sb-clear watch-mileage-sb-crown')
-    assert.equal(mileagePerim.paddingTop, '28px', label + ' .watch-mileage-page-capsule dome top padding')
-    assert.equal(mileagePerim.paddingLeft, '22px', label + ' .watch-mileage-page-capsule horizontal padding')
-    assert.equal(mileagePerim.paddingBottom, '26px', label + ' .watch-mileage-page-capsule dome bottom padding')
+    assert.equal(mileagePerim.paddingTop, '36px', label + ' .watch-mileage-page-capsule dome top padding')
+    assert.equal(mileagePerim.paddingLeft, '20px', label + ' .watch-mileage-page-capsule horizontal padding')
+    assert.equal(mileagePerim.paddingBottom, '30px', label + ' .watch-mileage-page-capsule dome bottom padding')
 
     const carCrop = styles.resolveCascade('watch-car watch-car-tall watch-car-capsule watch-car-headlight')
     assert.equal(carCrop.width, '272px', label + ' .watch-car-capsule must clamp headlight crop width inside capsule rails')
     assert.equal(carCrop.height, '164px', label + ' .watch-car-headlight height preserved on capsule')
-    assert.equal(carCrop.marginTop, '28px', label + ' .watch-car-capsule marginTop')
+    assert.equal(carCrop.marginTop, '34px', label + ' .watch-car-capsule marginTop')
   }
 
   const rectStyles = loadCompiledStyleMap(compiledGarage)
@@ -2140,4 +2173,104 @@ test('FB-270101-HP7M / 75US: Band 11 NFC (q66) Lite RPK enforces <= 250 KiB (256
     fullPage.openSettings()
     assert.ok(Array.isArray(fullPage.diagnosticLines) && fullPage.diagnosticLines.some(line => line.includes('init_failed')))
   }
+})
+
+test('Lite capsule adapts Screen 2 slot density (2/3/4/5 actions), dialScale S/M/L typography, 4-6 char label auto-fit, and 18px/42px touch ergonomics', () => {
+  const link = startLite({
+    now: 1700000000000,
+    stored: { 'rect-two-page': 'on', 'dial-text-scale': 'L', 'control-trigger': 'long_press', 'rect-display-rev': '1' },
+    deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' }
+  })
+  assert.equal(link.page.layoutProfile, 'capsule')
+  assert.equal(link.page.useTwoPageShell, true)
+
+  link.hello({ trigger: 'long_press', dialScale: 'L' })
+
+  // 1) 3-action layout (matching Xiaomi Smart Band 9 NFC screenshot: 解锁 / 上锁 / 鸣笛)
+  link.reply({
+    mapped: ['unlock', 'lock', 'find'],
+    available: ['unlock', 'lock', 'find'],
+    vehicle: { totalKm: 486, electricKm: 168, fuelKm: 318, electricPercent: 78, fuelPercent: 64, motion: '已驻车', model: '深蓝 S07' },
+    dial: { scale: 'L', slots: 5 }
+  })
+  assert.equal(link.page.displayRows.length, 3)
+  assert.match(link.page.displayRows[0].first.watchCellStyle, /watch-cell-capsule-trio/)
+  assert.match(link.page.displayRows[0].first.watchOrbSizeStyle, /watch-orb-capsule-trio/)
+  assert.match(link.page.displayRows[0].first.watchOrbIconStyle, /watch-orb-icon-capsule-trio/)
+  assert.match(link.page.displayRows[0].first.watchCellLabelStyle, /dial-cell-capsule-trio-l/)
+  assert.match(link.page.dialWatchHeroScale, /dial-watch-hero-cap-nocar-l/)
+  assert.match(link.page.dialWatchModelScale, /dial-watch-model-cap-l/)
+  assert.match(link.page.dialWatchEnergyScale, /dial-watch-energy-cap-l/)
+  assert.match(link.page.dialCapsuleTopTextScale, /dial-cap-top-l/)
+  assert.match(link.page.dialCapsuleMotionScale, /dial-cap-motion-l/)
+
+  // 2) 2-action hero tier + long 4-char & 6-char labels auto-fit without overflow
+  link.page.refresh()
+  link.reply({
+    mapped: ['charge_port', 'li_wheel'],
+    available: ['charge_port', 'li_wheel'],
+    brand: 'LI',
+    brandControls: true,
+    controlDirections: { li_wheel: 'close' },
+    controlStates: { li_wheel: 'on' },
+    vehicle: { totalKm: 1280 },
+    dial: { scale: 'L', slots: 5 }
+  })
+  assert.equal(link.page.displayRows.length, 2)
+  const chargeTile = link.page.displayRows[0].first
+  const steerTile = link.page.displayRows[1].first
+  assert.match(chargeTile.watchCellStyle, /watch-cell-capsule-hero/)
+  assert.equal(chargeTile.displayLabel, '充电口盖')
+  assert.match(chargeTile.watchCellLabelStyle, /cap-label-4c-l/)
+  assert.equal(steerTile.displayLabel, '关方向盘加热')
+  assert.match(steerTile.watchCellLabelStyle, /cap-label-5c/)
+  assert.match(steerTile.watchOrbSizeStyle, /watch-orb-capsule-active/)
+  assert.match(link.page.dialWatchHeroScale, /watch-hero-cap-nocar-4d dial-watch-hero-cap-nocar-4d-l/)
+
+  // 3) 4-action base tier & 5-action compact tier
+  link.page.refresh()
+  link.reply({
+    mapped: ['unlock', 'lock', 'climate', 'trunk'],
+    available: ['unlock', 'lock', 'climate', 'trunk'],
+    vehicle: { totalKm: 520 },
+    dial: { scale: 'S' }
+  })
+  assert.equal(link.page.displayRows.length, 4)
+  assert.doesNotMatch(link.page.displayRows[0].first.watchCellStyle, /watch-cell-capsule-(hero|trio|five)/)
+  assert.match(link.page.displayRows[0].first.watchCellLabelStyle, /dial-cell-capsule-s/)
+
+  link.page.refresh()
+  link.reply({
+    mapped: ['unlock', 'lock', 'climate', 'trunk', 'find'],
+    available: ['unlock', 'lock', 'climate', 'trunk', 'find'],
+    vehicle: { totalKm: 520 },
+    dial: { scale: 'L', slots: 5 }
+  })
+  assert.equal(link.page.displayRows.length, 5)
+  assert.match(link.page.displayRows[0].first.watchCellStyle, /watch-cell-capsule-five/)
+  assert.match(link.page.displayRows[0].first.watchOrbSizeStyle, /watch-orb-capsule-five/)
+  assert.match(link.page.displayRows[0].first.watchOrbIconStyle, /watch-orb-icon-capsule-five/)
+  assert.match(link.page.displayRows[0].first.watchCellLabelStyle, /dial-cell-capsule-five-l/)
+
+  // 4) Capsule hold slop (18px) tolerates 16px natural thumb roll on 192px narrow screen, cancels at 20px
+  link.page.setWatchPage(1)
+  const findFirstWatchCell = () => walk([link.page.template(link.page)]).find(node =>
+    node.classes.includes('watch-cell-capsule'))
+  let cell = findFirstWatchCell()
+  cell.events.touchstart({ touches: [{ identifier: 7, clientX: 140, clientY: 220 }] })
+  assert.equal(link.page.holdingAction, 'unlock')
+  cell.events.touchmove({ touches: [{ identifier: 7, clientX: 140, clientY: 236 }] }) // 16px <= 18px
+  assert.equal(link.page.holdingAction, 'unlock', '16px thumb roll on narrow capsule band must not abort long-press')
+  cell.events.touchmove({ touches: [{ identifier: 7, clientX: 140, clientY: 241 }] }) // 21px > 18px
+  assert.equal(link.page.holdingAction, '', '21px swipe on capsule band must cancel long-press')
+
+  // 5) Capsule Screen 2 pull-up-to-refresh triggers at 42px threshold (vs 50px on watches)
+  link.page.startControlsPull({ touches: [{ identifier: 9, clientX: 150, clientY: 260 }] })
+  link.page.moveControlsPull({ touches: [{ identifier: 9, clientX: 150, clientY: 216 }] }) // 44px >= 42px
+  assert.equal(link.page.controlsPullProgress, 100)
+  assert.equal(link.page.controlsPullText, '松手刷新')
+  const sentBefore = link.sent.length
+  link.page.endControlsPull({ changedTouches: [{ identifier: 9, clientX: 150, clientY: 216 }] })
+  assert.equal(link.sent.length, sentBefore + 1)
+  assert.equal(link.sent.at(-1).data.type, 'refresh')
 })

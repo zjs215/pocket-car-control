@@ -3,15 +3,15 @@
     <stack class="theme-layer">
       <image class="{{ 'theme-background' + (layoutProfile === 'circle' && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
-    <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" focusable="true" if="{{ !settingsOpen && !setupGuideOpen && !confirmTitle && homePhase !== 'ready' }}">
-      <image if="{{ homePhase === 'loading' }}" class="startup-logo" src="/common/icon.png"></image>
-      <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '腕上车控' : homeStatusMessage }}</text>
-      <text class="{{ 'startup-subtext' + themeMuted }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}">{{ homeStatusDetail }}</text>
-      <text class="startup-button startup-button-primary" if="{{ homePhase === 'unavailable' && !compatibilityNotice && canOpenPhoneSetup }}" @click="requestOpenPhone">在手机上打开</text>
-      <div class="startup-actions-row" if="{{ homePhase === 'unavailable' }}">
-        <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ !compatibilityNotice }}" @click="retryVehicle">重试</text>
-        <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ !compatibilityNotice && !linked }}" @click="openSetupGuide">设置指引</text>
-        <text class="{{ 'startup-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
+    <div id="startupScreen" class="{{ 'startup-screen' + (layoutProfile === 'capsule' ? ' startup-screen-capsule' : '') + themeStage }}" focusable="true" if="{{ !settingsOpen && !setupGuideOpen && !confirmTitle && homePhase !== 'ready' }}">
+      <image if="{{ homePhase === 'loading' }}" class="{{ 'startup-logo' + (layoutProfile === 'capsule' ? ' startup-logo-capsule' : '') }}" src="/common/icon.png"></image>
+      <text class="{{ 'startup-text' + (layoutProfile === 'capsule' ? ' startup-text-capsule' : '') + themeInk }}">{{ homePhase === 'loading' ? '腕上车控' : homeStatusMessage }}</text>
+      <text class="{{ 'startup-subtext' + (layoutProfile === 'capsule' ? ' startup-subtext-capsule' : '') + themeMuted }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}">{{ homeStatusDetail }}</text>
+      <text class="{{ 'startup-button startup-button-primary' + (layoutProfile === 'capsule' ? ' startup-button-capsule startup-button-primary-capsule' : '') }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice && canOpenPhoneSetup }}" @click="requestOpenPhone">在手机上打开</text>
+      <div class="{{ 'startup-actions-row' + (layoutProfile === 'capsule' ? ' startup-actions-row-capsule' : '') }}" if="{{ homePhase === 'unavailable' }}">
+        <text class="{{ 'startup-button' + (layoutProfile === 'capsule' ? ' startup-button-capsule' : '') + themeInk + themeControl }}" if="{{ !compatibilityNotice }}" @click="retryVehicle">重试</text>
+        <text class="{{ 'startup-button' + (layoutProfile === 'capsule' ? ' startup-button-capsule' : '') + themeInk + themeControl }}" if="{{ !compatibilityNotice && !linked }}" @click="openSetupGuide">设置指引</text>
+        <text class="{{ 'startup-button' + (layoutProfile === 'capsule' ? ' startup-button-capsule' : '') + themeInk + themeControl }}" @click="openSettings">设置</text>
       </div>
     </div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
@@ -379,52 +379,52 @@
       </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ((outerRing.enabled || squareBandDial.perimeterEnabled) ? ' watch-mileage-ring-clear' : ' watch-mileage-page-classic')) + (outerRing.enabled ? ' watch-mileage-ring-inset' : '') }}" @click="onBackdropAbsorb">
-          <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : ((layoutProfile === 'capsule' || squareBandDial.perimeterEnabled) ? ' watch-connection-row-sb-center' : ((layoutProfile === 'rect' || layoutProfile === 'square') ? ' watch-connection-row-rect' : ''))) }}">
+          <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : ((layoutProfile === 'capsule' || squareBandDial.perimeterEnabled) ? ' watch-connection-row-sb-center' : ((layoutProfile === 'rect' || layoutProfile === 'square') ? ' watch-connection-row-rect' : ''))) + (layoutProfile === 'capsule' ? ' watch-connection-row-capsule' : '') }}">
             <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ (layoutProfile === 'rect' || layoutProfile === 'square') && !squareBandDial.perimeterEnabled }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
-            <div class="watch-connection" @click="refresh">
-              <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
-              <text class="watch-connection-text">{{ modeLabel }}</text>
+            <div class="{{ watchHomeUi.connection }}" @click="refresh">
+              <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? watchHomeUi.dot + ' online' : watchHomeUi.dot }}"></div>
+              <text class="{{ watchHomeUi.connectionText }}">{{ modeLabel }}</text>
             </div>
           </div>
-          <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? ' watch-hero-header-with-car' : ' watch-hero-header-no-car') }}">
+          <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? ' watch-hero-header-with-car' : (' watch-hero-header-no-car' + (layoutProfile === 'capsule' ? ' watch-hero-header-capsule-no-car' : ''))) }}">
             <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ !!vehicleTitleDisplay && ((layoutProfile !== 'rect' && layoutProfile !== 'square') || squareBandDial.perimeterEnabled) }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="watch-hero-num-row">
               <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || '\u00a0km' }}</text>
-              <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) + dialWatchHeroScale }}">{{ total }}</text>
+              <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' ? ' watch-hero-tall-no-car' : '')) + dialWatchHeroScale }}">{{ total }}</text>
               <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
             </div>
-            <div class="sb-watch-badge-row" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgePrimaryText }}">
-              <div class="sb-watch-badge-pill">
-                <text class="{{ 'sb-pill-text ' + squareBandDial.badgePrimaryClass }}">{{ squareBandDial.badgePrimaryText }}</text>
-                <text class="sb-pill-sep" show="{{ !!squareBandDial.badgeSecondaryText }}"> · </text>
-                <text class="{{ 'sb-pill-text ' + squareBandDial.badgeSecondaryClass }}" show="{{ !!squareBandDial.badgeSecondaryText }}">{{ squareBandDial.badgeSecondaryText }}</text>
+            <div class="{{ watchHomeUi.badgeRow }}" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgePrimaryText }}">
+              <div class="{{ watchHomeUi.badgePill }}">
+                <text class="{{ watchHomeUi.pillText + ' ' + squareBandDial.badgePrimaryClass }}">{{ squareBandDial.badgePrimaryText }}</text>
+                <text class="{{ watchHomeUi.pillSep }}" show="{{ !!squareBandDial.badgeSecondaryText }}"> · </text>
+                <text class="{{ watchHomeUi.pillText + ' ' + squareBandDial.badgeSecondaryClass }}" show="{{ !!squareBandDial.badgeSecondaryText }}">{{ squareBandDial.badgeSecondaryText }}</text>
               </div>
             </div>
-            <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? ' watch-energy-summary-with-car' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
-              <div class="{{ 'watch-energy-item' + (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-energy-item-wide' : '') }}" for="{{ rangeBreakdown }}" tid="id">
-                <div class="watch-energy-reading">
-                  <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-                  <text class="{{ 'watch-energy-value' + (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-energy-value-wide' : '') + dialWatchEnergyScale }}">{{ $item.value }}</text>
+            <div class="{{ watchHomeUi.energySummary + (hasRealCarImage ? ' watch-energy-summary-with-car' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
+              <div class="{{ watchHomeUi.energyItem }}" for="{{ rangeBreakdown }}" tid="id">
+                <div class="{{ watchHomeUi.energyReading }}">
+                  <image class="{{ watchHomeUi.energyIcon }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+                  <text class="{{ watchHomeUi.energyValue + dialWatchEnergyScale }}">{{ $item.value }}</text>
                 </div>
-                <div class="watch-energy-track">
-                  <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
+                <div class="{{ watchHomeUi.energyTrack }}">
+                  <div class="{{ watchHomeUi.energyFill + ' ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
                 </div>
               </div>
             </div>
           </div>
           <image class="{{ watchHomeUi.car + (outerRing.enabled ? (rangeBreakdown.length ? ' watch-car-ring' : ' watch-car-ring-nobars') : ((layoutProfile === 'circle' || layoutProfile === 'square') && !squareBandDial.perimeterEnabled && !rangeBreakdown.length ? ' watch-car-circle-nobars' : '')) }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-          <div class="{{ 'watch-home-footer' + (outerRing.enabled ? ' watch-home-footer-ring' : (squareBandDial.crownBottomShow || squareBandDial.isPerimeterRing ? ' watch-home-footer-sb-arc' : '')) }}">
-            <div class="{{ 'watch-motion-group' + (isWrapMotion ? ' watch-motion-group-wrap' : (isLongMotion ? ' watch-motion-group-long' : '')) }}" if="{{ hasDisplayMotion }}">
-              <div class="vehicle-motion-dot" style="background-color: {{ photoMotionDotColor }}"></div>
-              <text class="{{ 'watch-motion' + (isWrapMotion ? ' watch-motion-wrap' : (isLongMotion ? ' watch-motion-long' : '')) }}">{{ motionDisplay }}</text>
+          <div class="{{ watchHomeUi.footer + (outerRing.enabled ? ' watch-home-footer-ring' : (squareBandDial.crownBottomShow || squareBandDial.isPerimeterRing ? ' watch-home-footer-sb-arc' : '')) }}">
+            <div class="{{ watchHomeUi.motionGroup + (isWrapMotion ? ' watch-motion-group-wrap' : (isLongMotion ? ' watch-motion-group-long' : '')) }}" if="{{ hasDisplayMotion }}">
+              <div class="{{ watchHomeUi.motionDot }}" style="background-color: {{ photoMotionDotColor }}"></div>
+              <text class="{{ 'watch-motion' + (isWrapMotion ? ' watch-motion-wrap' : (isLongMotion ? ' watch-motion-long' : '')) + (layoutProfile === 'capsule' ? (isWrapMotion ? ' watch-motion-capsule-wrap' : (isLongMotion ? ' watch-motion-capsule-long' : ' watch-motion-capsule')) : '') + dialCapsuleMotionScale }}">{{ motionDisplay }}</text>
             </div>
-            <div class="sb-watch-bottom-badge-row" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgeBottomText }}">
-              <div class="sb-watch-bottom-badge-pill">
-                <text class="{{ 'sb-pill-text ' + squareBandDial.badgeBottomClass }}">{{ squareBandDial.badgeBottomText }}</text>
+            <div class="{{ watchHomeUi.bottomBadgeRow }}" show="{{ squareBandDial.perimeterEnabled && !!squareBandDial.badgeBottomText }}">
+              <div class="{{ watchHomeUi.bottomBadgePill }}">
+                <text class="{{ watchHomeUi.pillText + ' ' + squareBandDial.badgeBottomClass }}">{{ squareBandDial.badgeBottomText }}</text>
               </div>
             </div>
-            <div class="watch-next-page" @click="setWatchPage(1)">
-              <image class="watch-next-icon" src="/common/images/chevron-down.png"></image>
+            <div class="{{ watchHomeUi.nextPage }}" @click="setWatchPage(1)">
+              <image class="{{ watchHomeUi.nextIcon }}" src="/common/images/chevron-down.png"></image>
             </div>
           </div>
         </div>
@@ -432,22 +432,22 @@
              @touchstart="startControlsPull" @touchmove="moveControlsPull" @touchend="endControlsPull">
           <div class="{{ watchControlsUi.topPill + (themeDay ? ' round-surface-day' : '') }}" @click="refresh">
             <image class="{{ watchControlsUi.refreshIcon }}" src="{{ themeIconPath + 'refresh.png' }}"></image>
-            <text class="{{ watchControlsUi.topText + themeInk }}">{{ controlsPullText || refreshText }}</text>
+            <text class="{{ watchControlsUi.topText + dialCapsuleTopTextScale + themeInk }}">{{ controlsPullText || refreshText }}</text>
             <div class="watch-pull-progress" if="{{ controlsPullProgress > 0 || refreshing }}">
               <div class="{{ 'watch-pull-fill' + (themeDay ? ' watch-pull-fill-day' : '') }}" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
             </div>
           </div>
           <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
           <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}" style="transform: {{ controlsPullTransform }}">
-            <div class="{{ watchControlsUi.controlRow }}" for="{{ displayRows }}" tid="id">
+            <div class="{{ watchControlsUi.controlRow + (layoutProfile === 'capsule' ? (displayRows.length <= 2 ? ' watch-control-row-capsule-hero' : (displayRows.length === 3 ? ' watch-control-row-capsule-trio' : '')) : '') }}" for="{{ displayRows }}" tid="id">
               <div class="{{ $item.first.watchCellStyle + themeTileClass + $item.first.watchCellStateStyle + (holdingAction === $item.first.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
                 <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle + $item.first.watchOrbDayStyle }}">
                   <image class="{{ $item.first.watchOrbIconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
                 </div>
                 <div class="{{ $item.first.watchCellCopyStyle }}">
                   <text class="{{ $item.first.watchCellLabelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                  <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.first.displayHint }}</text>
-                  <div class="{{ 'tile-hold-track-compact' + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.first.id }}">
+                  <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ $item.first.watchCellHintStyle + themeMuted }}">{{ $item.first.displayHint }}</text>
+                  <div class="{{ ui.holdTrackCompact + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.first.id }}">
                     <div class="{{ 'tile-hold-fill' + (themeDay ? ' tile-hold-fill-day' : '') }}" style="width: {{ holdProgress }}%"></div>
                   </div>
                 </div>
@@ -458,8 +458,8 @@
                 </div>
                 <div class="{{ $item.second.watchCellCopyStyle }}">
                   <text class="{{ $item.second.watchCellLabelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
-                  <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.second.displayHint }}</text>
-                  <div class="{{ 'tile-hold-track-compact' + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.second.id }}">
+                  <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="{{ $item.second.watchCellHintStyle + themeMuted }}">{{ $item.second.displayHint }}</text>
+                  <div class="{{ ui.holdTrackCompact + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.second.id }}">
                     <div class="{{ 'tile-hold-fill' + (themeDay ? ' tile-hold-fill-day' : '') }}" style="width: {{ holdProgress }}%"></div>
                   </div>
                 </div>
@@ -470,8 +470,8 @@
                 </div>
                 <div class="{{ $item.third.watchCellCopyStyle }}">
                   <text class="{{ $item.third.watchCellLabelStyle + $item.third.labelToneStyle }}">{{ $item.third.displayLabel }}</text>
-                  <text if="{{ $item.third.displayHint && holdingAction !== $item.third.id }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.third.displayHint }}</text>
-                  <div class="{{ 'tile-hold-track-compact' + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.third.id }}">
+                  <text if="{{ $item.third.displayHint && holdingAction !== $item.third.id }}" class="{{ $item.third.watchCellHintStyle + themeMuted }}">{{ $item.third.displayHint }}</text>
+                  <div class="{{ ui.holdTrackCompact + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.third.id }}">
                     <div class="{{ 'tile-hold-fill' + (themeDay ? ' tile-hold-fill-day' : '') }}" style="width: {{ holdProgress }}%"></div>
                   </div>
                 </div>
@@ -483,37 +483,37 @@
             <image class="{{ watchControlsUi.settingsIcon }}" src="{{ themeIconPath + 'settings.png' }}"></image>
             <text class="{{ watchControlsUi.settingsText + themeInk }}">设置</text>
           </div>
-          <div class="watch-controls-spacer" if="{{ !showSettings }}"></div>
+          <div class="watch-controls-spacer" if="{{ !showSettings && layoutProfile !== 'capsule' }}"></div>
         </div>
       </swiper>
       <div class="{{ watchControlsUi.pager }}">
-        <div class="{{ watchPage === 0 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(0)"></div>
-        <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
+        <div class="{{ watchPage === 0 ? watchControlsUi.pagerDotActive : watchControlsUi.pagerDot }}" @click="setWatchPage(0)"></div>
+        <div class="{{ watchPage === 1 ? watchControlsUi.pagerDotActive : watchControlsUi.pagerDot }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
     <scroll id="vehiclePickerScroll" class="{{ 'vehicle-picker-overlay' + (themeDay ? ' vehicle-picker-overlay-day' : '') }}" scroll-y="true" focusable="true" if="{{ vehiclePickerOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
-      <div class="{{ 'vehicle-picker-sheet' + (layoutProfile === 'circle' ? ' vehicle-picker-sheet-dial' : (layoutProfile === 'capsule' ? ' vehicle-picker-sheet-capsule' : '')) }}">
-        <text class="{{ 'vehicle-picker-title' + themeInk }}">切换车辆</text>
-        <div class="{{ 'vehicle-picker-row' + ($item.active ? (themeDay ? ' vehicle-picker-row-active-day' : ' vehicle-picker-row-active') : ($item.focused ? (themeDay ? ' vehicle-picker-row-focus-day' : ' vehicle-picker-row-focus') : (themeDay ? ' vehicle-picker-row-day' : ''))) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
-          <div class="{{ layoutProfile === 'capsule' ? 'vehicle-picker-copy vehicle-picker-copy-wide' : 'vehicle-picker-copy' }}">
-            <text class="{{ 'vehicle-picker-name' + themeInk }}">{{ $item.name }}</text>
-            <text class="{{ 'vehicle-picker-sub' + themeMuted }}">{{ $item.subtitle }}</text>
+      <div class="{{ ui.pickerSheet + (layoutProfile === 'circle' ? ' vehicle-picker-sheet-dial' : '') }}">
+        <text class="{{ ui.pickerTitle + themeInk }}">切换车辆</text>
+        <div class="{{ ui.pickerRow + ($item.active ? (themeDay ? ' vehicle-picker-row-active-day' : ' vehicle-picker-row-active') : ($item.focused ? (themeDay ? ' vehicle-picker-row-focus-day' : ' vehicle-picker-row-focus') : (themeDay ? ' vehicle-picker-row-day' : ''))) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
+          <div class="{{ ui.pickerCopy }}">
+            <text class="{{ ui.pickerName + themeInk }}">{{ $item.name }}</text>
+            <text class="{{ ui.pickerSub + themeMuted }}">{{ $item.subtitle }}</text>
           </div>
           <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : ($item.focused ? ' vehicle-picker-badge-focus' : '')) }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
         </div>
-        <text class="{{ 'vehicle-picker-settings' + themeInk + themeControl }}" @click="openSettingsFromPicker">进入设置</text>
-        <text class="{{ 'vehicle-picker-close' + themeInk + themeControl }}" @click="closeVehiclePicker">返回</text>
+        <text class="{{ 'vehicle-picker-settings' + (layoutProfile === 'capsule' ? ' vehicle-picker-btn-capsule' : '') + themeInk + themeControl }}" @click="openSettingsFromPicker">进入设置</text>
+        <text class="{{ ui.pickerClose + themeInk + themeControl }}" @click="closeVehiclePicker">返回</text>
       </div>
     </scroll>
     <div class="{{ 'guide-overlay' + themeStage }}" if="{{ setupGuideOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
-      <div class="{{ 'guide-card' + themeControl }}">
-        <text class="{{ 'guide-title' + themeInk }}">手机端设置指引</text>
-        <text class="{{ 'guide-step' + themeMuted }}">① 手机访问 otrong.com 安装「口袋车控」</text>
-        <text class="{{ 'guide-step' + themeMuted }}">② 选择车辆品牌并添加官方车控小组件</text>
-        <text class="{{ 'guide-step' + themeMuted }}">③ 开启穿戴通信，允许手机后台运行</text>
-        <div class="guide-actions">
-          <text class="guide-btn-primary" @click="retryFromSetupGuide">立即检测</text>
-          <text class="{{ 'guide-btn-close' + themeInk + themeControl }}" @click="closeSetupGuide">关闭</text>
+      <div class="{{ ui.guideCard + themeControl }}">
+        <text class="{{ ui.guideTitle + themeInk }}">手机端设置指引</text>
+        <text class="{{ ui.guideStep + themeMuted }}">① 手机访问 otrong.com 安装「口袋车控」</text>
+        <text class="{{ ui.guideStep + themeMuted }}">② 选择车辆品牌并添加官方车控小组件</text>
+        <text class="{{ ui.guideStep + themeMuted }}">③ 开启穿戴通信，允许手机后台运行</text>
+        <div class="{{ ui.guideActions }}">
+          <text class="{{ ui.guidePrimary }}" @click="retryFromSetupGuide">立即检测</text>
+          <text class="{{ ui.guideClose + themeInk + themeControl }}" @click="closeSetupGuide">关闭</text>
         </div>
       </div>
     </div>
@@ -677,6 +677,47 @@ export default createGaragePage({ lite: false })
   font-weight: bold;
 }
 
+  .startup-screen-capsule {
+  padding: 40px 20px;
+}
+
+  .startup-logo-capsule {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 16px;
+}
+
+  .startup-text-capsule {
+  font-size: 31px;
+}
+
+  .startup-subtext-capsule {
+  max-width: 280px;
+  margin-top: 12px;
+  font-size: 23px;
+  line-height: 30px;
+  lines: 3;
+}
+
+  .startup-actions-row-capsule {
+  width: 276px;
+  margin-top: 14px;
+  flex-direction: column;
+}
+
+  .startup-button-capsule {
+  width: 276px;
+  min-height: 68px;
+  margin: 10px 0 0;
+  padding: 14px 18px;
+  border-radius: 34px;
+  font-size: 26px;
+}
+
+  .startup-button-primary-capsule {
+  margin-top: 18px;
+}
+
   .refresh {
   width: 174px;
   height: 48px;
@@ -821,36 +862,37 @@ export default createGaragePage({ lite: false })
 }
 
   .refresh-capsule {
-  width: 270px;
-  height: 44px;
+  width: 262px;
+  height: 48px;
   padding: 0;
 }
 
   .updated-capsule {
-  width: 228px;
-  font-size: 26px;
+  width: 218px;
+  font-size: 28px;
 }
 
   .connection-capsule {
-  width: 270px;
-  height: 44px;
+  width: 262px;
+  height: 48px;
 }
 
   .connection-status-capsule {
-  width: 226px;
+  width: 216px;
   margin-left: 0;
 }
 
   .mode-capsule {
-  width: 206px;
-  font-size: 25px;
+  width: 196px;
+  font-size: 28px;
 }
 
   .confirm-button-capsule, .cancel-button-capsule {
   width: 100%;
-  height: 80px;
-  border-radius: 22px;
-  font-size: 28px;
+  height: 90px;
+  border-radius: 45px;
+  font-size: 33px;
+  font-weight: bold;
 }
 
   .settings-screen-capsule {
@@ -1451,6 +1493,18 @@ export default createGaragePage({ lite: false })
   background-color: rgba(0, 0, 0, 0);
 }
 
+  .watch-orb-capsule {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+  .watch-orb-capsule-active {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+  .watch-orb-capsule-day {
+  background-color: rgba(21, 44, 60, 0.09);
+}
+
   .watch-orb-icon-hero {
   width: 60px;
   height: 60px;
@@ -1555,11 +1609,34 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-mileage-page-capsule {
-  padding: 28px 22px 26px;
+  padding: 36px 20px 30px;
+}
+
+  .watch-connection-row-capsule {
+  height: 32px;
+  margin-bottom: 6px;
+}
+
+  .watch-connection-capsule {
+  height: 32px;
+}
+
+  .dot-watch-capsule {
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 5px;
+}
+
+  .watch-connection-text-capsule {
+  max-width: 168px;
+  font-size: 22px;
 }
 
   .watch-model-capsule {
-  max-width: 236px;
+  height: 44px;
+  max-width: 268px;
+  font-size: 33px;
 }
 
   .watch-hero-unit-tall, .watch-hero-unit-ghost-tall {
@@ -1631,7 +1708,7 @@ export default createGaragePage({ lite: false })
 
   .watch-car-capsule {
   width: 272px;
-  margin-top: 28px;
+  margin-top: 34px;
 }
 
   .watch-car-short {
@@ -1645,13 +1722,39 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-hero-header-capsule {
-  width: 272px;
-  margin-top: 14px;
+  width: 284px;
+  margin-top: 10px;
 }
 
   .watch-hero-header-no-car {
   margin-top: 38px;
   justify-content: center;
+}
+
+  .watch-hero-header-capsule-no-car {
+  margin-top: 142px;
+}
+
+  .watch-hero-capsule {
+  font-size: 74px;
+}
+
+  .watch-hero-cap-4d {
+  font-size: 62px;
+}
+
+  .watch-hero-cap-nocar {
+  font-size: 86px;
+}
+
+  .watch-hero-cap-nocar-4d {
+  font-size: 70px;
+}
+
+  .watch-hero-unit-capsule, .watch-hero-unit-ghost-capsule {
+  width: 48px;
+  font-size: 24px;
+  padding-bottom: 11px;
 }
 
   .watch-hero-no-car {
@@ -1668,6 +1771,86 @@ export default createGaragePage({ lite: false })
 
   .watch-energy-summary-no-car {
   margin-top: 12px;
+}
+
+  .watch-energy-summary-capsule {
+  height: auto;
+  margin-top: 10px;
+  flex-direction: column;
+}
+
+  .watch-energy-item-capsule {
+  width: 248px;
+  margin: 5px 0;
+}
+
+  .watch-energy-reading-capsule {
+  width: 248px;
+  height: 34px;
+  justify-content: center;
+}
+
+  .watch-energy-icon-capsule {
+  width: 26px;
+  height: 26px;
+  margin-right: 7px;
+}
+
+  .watch-energy-value-capsule {
+  max-width: 204px;
+  font-size: 26px;
+}
+
+  .watch-energy-track-capsule {
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 4px;
+}
+
+  .watch-energy-fill-capsule {
+  height: 7px;
+  border-radius: 4px;
+}
+
+  .watch-home-footer-capsule {
+  bottom: 24px;
+}
+
+  .watch-motion-group-capsule {
+  width: 268px;
+  height: auto;
+  min-height: 36px;
+  margin-bottom: 8px;
+}
+
+  .watch-motion-capsule {
+  max-width: 236px;
+  font-size: 24px;
+}
+
+  .watch-motion-capsule-long {
+  max-width: 256px;
+  font-size: 20px;
+  line-height: 25px;
+}
+
+  .watch-motion-capsule-wrap {
+  max-width: 256px;
+  font-size: 19px;
+  line-height: 24px;
+  lines: 2;
+}
+
+  .watch-next-page-capsule {
+  width: 108px;
+  height: 40px;
+  border-radius: 20px;
+  background-color: rgba(25, 39, 58, 0.62);
+}
+
+  .watch-next-icon-capsule {
+  width: 24px;
+  height: 15px;
 }
 
   .watch-controls-page-tall {
@@ -1694,30 +1877,76 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-controls-page-capsule {
-  padding: 32px 24px 32px;
+  padding: 44px 20px 44px;
+  justify-content: space-between;
+}
+
+  .watch-top-pill-capsule {
+  height: 46px;
+  padding: 0 18px;
+  border-radius: 23px;
+  background-color: rgba(25, 39, 58, 0.86);
+}
+
+  .watch-refresh-icon-capsule {
+  width: 22px;
+  height: 22px;
+  margin-left: 0px;
+}
+
+  .watch-top-text-capsule {
+  font-size: 22px;
+  margin-left: 7px;
+  font-weight: bold;
+}
+
+  .watch-empty-capsule {
+  width: 288px;
+  padding: 26px 16px;
+  border-radius: 30px;
+  font-size: 26px;
 }
 
   .watch-grid-capsule {
-  width: 272px;
+  width: 292px;
+  height: 604px;
+  margin-top: 6px;
+  margin-bottom: 6px;
+  justify-content: center;
 }
 
   .watch-control-row-capsule {
-  width: 272px;
-  margin-top: 10px;
+  width: 292px;
+  margin-top: 12px;
+}
+
+  .watch-control-row-capsule-hero {
+  margin-top: 18px;
+}
+
+  .watch-control-row-capsule-trio {
+  margin-top: 16px;
 }
 
   .watch-pager-capsule {
-  right: 18px;
-  top: 396px;
+  width: 12px;
+  height: 46px;
+  padding: 5px 0;
+  right: 4px;
+  top: 394px;
+  border-radius: 6px;
 }
 
-  .watch-cell-single {
-  width: 300px;
-  height: 72px;
-  padding: 0 12px;
-  flex-direction: row;
-  justify-content: center;
-  background-color: #19263a;
+  .watch-pager-dot-capsule {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+}
+
+  .watch-pager-active-capsule {
+  width: 7px;
+  height: 18px;
+  border-radius: 4px;
 }
 
   .watch-cell-rect {
@@ -1731,23 +1960,6 @@ export default createGaragePage({ lite: false })
 
   .watch-cell-five {
   height: 48px;
-}
-
-  .watch-orb-single {
-  width: 42px;
-  height: 42px;
-  margin-right: 8px;
-  border-radius: 12px;
-}
-
-  .watch-orb-icon-single {
-  width: 33px;
-  height: 33px;
-}
-
-  .watch-cell-label-single {
-  margin-top: 0;
-  font-size: 20px;
 }
 
   .watch-settings-pill-tall {
@@ -1771,6 +1983,24 @@ export default createGaragePage({ lite: false })
 
   .watch-settings-text-tall {
   font-size: 16px;
+}
+
+  .watch-settings-pill-capsule {
+  width: 176px;
+  height: 56px;
+  padding: 0 22px;
+  border-radius: 28px;
+}
+
+  .watch-settings-icon-capsule {
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+}
+
+  .watch-settings-text-capsule {
+  font-size: 24px;
+  font-weight: bold;
 }
 
   .theme-layer, .theme-background {
@@ -1844,6 +2074,11 @@ export default createGaragePage({ lite: false })
   .watch-cell-active-day {
   border-width: 0px;
   background-color: rgba(142, 197, 255, 0.88);
+}
+
+  .watch-cell-capsule {
+  border-width: 1px;
+  border-color: rgba(126, 172, 224, 0.20);
 }
 
   .tile-active {
@@ -2763,14 +2998,17 @@ export default createGaragePage({ lite: false })
 
   .dial-tile-label-s { font-size: 19px; }
   .dial-tile-label-l { font-size: 25px; }
-  .dial-tile-label-capsule-s { font-size: 26px; }
-  .dial-tile-label-capsule-l { font-size: 34px; }
+  .dial-tile-label-capsule-s { font-size: 32px; }
+  .dial-tile-label-capsule-l { font-size: 43px; }
   .dial-scroll-model-s { font-size: 23px; }
   .dial-scroll-model-l { font-size: 29px; }
-  .dial-scroll-model-capsule-s { font-size: 24px; }
-  .dial-scroll-model-capsule-l { font-size: 30px; }
+  .dial-scroll-model-capsule-s { font-size: 28px; }
+  .dial-scroll-model-capsule-l { font-size: 37px; }
+  .range-total-capsule { font-size: 56px; }
   .dial-range-total-s { font-size: 40px; }
   .dial-range-total-l { font-size: 52px; }
+  .dial-range-total-cap-s { font-size: 48px; }
+  .dial-range-total-cap-l { font-size: 64px; }
   .dial-watch-hero-s { font-size: 40px; }
   .dial-watch-hero-l { font-size: 52px; }
   .dial-watch-hero-tall-s { font-size: 47px; }
@@ -2779,18 +3017,40 @@ export default createGaragePage({ lite: false })
   .dial-watch-hero-nocar-l { font-size: 65px; }
   .dial-watch-hero-tall-nocar-s { font-size: 58px; }
   .dial-watch-hero-tall-nocar-l { font-size: 74px; }
+  .dial-watch-hero-cap-s { font-size: 64px; }
+  .dial-watch-hero-cap-l { font-size: 84px; }
+  .dial-watch-hero-cap-4d-s { font-size: 56px; }
+  .dial-watch-hero-cap-4d-l { font-size: 68px; }
+  .dial-watch-hero-cap-nocar-s { font-size: 76px; }
+  .dial-watch-hero-cap-nocar-l { font-size: 96px; }
+  .dial-watch-hero-cap-nocar-4d-s { font-size: 62px; }
+  .dial-watch-hero-cap-nocar-4d-l { font-size: 76px; }
   .dial-watch-model-s { font-size: 18px; }
   .dial-watch-model-l { font-size: 22px; }
   .dial-watch-model-tall-s { font-size: 24px; }
   .dial-watch-model-tall-l { font-size: 30px; }
+  .dial-watch-model-cap-s { font-size: 29px; }
+  .dial-watch-model-cap-l { font-size: 38px; }
   .dial-watch-topleft-s { font-size: 28px; }
   .dial-watch-topleft-l { font-size: 35px; }
   .dial-watch-energy-s { font-size: 15px; }
   .dial-watch-energy-l { font-size: 19px; }
+  .dial-watch-energy-cap-s { font-size: 23px; }
+  .dial-watch-energy-cap-l { font-size: 30px; }
+  .dial-cap-top-s { font-size: 20px; }
+  .dial-cap-top-l { font-size: 24px; }
+  .dial-cap-motion-s { font-size: 21px; }
+  .dial-cap-motion-l { font-size: 27px; }
   .dial-cell-single-s { font-size: 18px; }
   .dial-cell-single-l { font-size: 22px; }
-  .dial-cell-capsule-s { font-size: 23px; }
-  .dial-cell-capsule-l { font-size: 29px; }
+  .dial-cell-capsule-s { font-size: 32px; }
+  .dial-cell-capsule-l { font-size: 43px; }
+  .dial-cell-capsule-trio-s { font-size: 34px; }
+  .dial-cell-capsule-trio-l { font-size: 45px; }
+  .dial-cell-capsule-five-s { font-size: 29px; }
+  .dial-cell-capsule-five-l { font-size: 37px; }
+  .cap-label-4c-l { font-size: 40px; }
+  .cap-label-5c { font-size: 28px; }
   .dial-cell-hero-s { font-size: 16px; line-height: 18px; }
   .dial-cell-hero-l { font-size: 20px; line-height: 22px; }
   .dial-cell-pair-s { font-size: 14px; line-height: 16px; }

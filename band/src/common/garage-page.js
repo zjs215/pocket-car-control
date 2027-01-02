@@ -85,6 +85,7 @@ const TRIGGER_LONG_PRESS = 'long_press'
 const HOLD_STEP_MS = 140
 const HOLD_STEPS = 5
 const HOLD_SLOP_PX = 12
+const CAPSULE_HOLD_SLOP_PX = 18
 const HOME_LEFT_SWIPE_MIN_PX = 48
 const HOME_VERTICAL_SWIPE_MIN_PX = 46
 const HOME_EDGE_BACK_GUARD_PX = 32
@@ -109,6 +110,7 @@ const STARTUP_DISPLAY_WAIT_MS = 3200
 const CAR_IMAGE_SYNC_RETRIES = 2
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
+const CAPSULE_CONTROLS_PULL_THRESHOLD = 42
 function validBandDisplay(value) {
   return value && typeof value.twoPage === 'boolean' && isNonNegativeInt(value.revision)
 }
@@ -169,7 +171,7 @@ const BUILTIN_REQUIRED_STATUS = ['GALAXY', 'GEELY']
 const NO_ACTION = {
   id: '', label: '', displayLabel: '', displayHint: '', labelToneStyle: '', style: '', tileStateStyle: '', icon: '', iconStyle: '', symbolStyle: '', labelStyle: '', hintStyle: '',
   watchOrbStyle: '', watchOrbSizeStyle: '', watchOrbDayStyle: '', watchOrbIconStyle: '', watchCellStyle: '',
-  watchCellStateStyle: '', watchCellLabelStyle: '', watchCellCopyStyle: '', hint: ''
+  watchCellStateStyle: '', watchCellLabelStyle: '', watchCellHintStyle: '', watchCellCopyStyle: '', hint: ''
 }
 
 function normalizeVehicleName(value) {
@@ -382,6 +384,9 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
   const watchTileClass = base => base + ' ' + base + '-' + watchSize
   const rect = profile === 'rect'
   const capsule = profile === 'capsule'
+  const capTier = !capsule ? ''
+    : (ids.length <= 2 ? 'hero' : (ids.length === 3 ? 'trio' : (ids.length >= 5 ? 'five' : '')))
+  const capScaleSuffix = textScale === 'S' ? 's' : (textScale === 'L' ? 'l' : '')
   const dedicatedUnlock = ids.indexOf('unlock') >= 0
   function tile(id, solo) {
     const unverified = id.indexOf('lynk_') === 0 && !labels[id]
@@ -406,6 +411,13 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
     const labelToneStyle = isLoading
       ? (day ? ' watch-cell-label-loading-day' : ' watch-cell-label-loading')
       : (day ? ' theme-ink-day' : '')
+    const labelChars = capsule ? Array.from(displayLabel).length : 0
+    const capLabelFit = !capsule ? ''
+      : (labelChars >= 5 ? ' cap-label-5c' : (labelChars === 4 && textScale === 'L' ? ' cap-label-4c-l' : ''))
+    const capTierClass = capTier ? ('-' + capTier) : ''
+    const capScaleGroup = capTier === 'hero' || capTier === 'trio'
+      ? 'trio-'
+      : (capTier === 'five' ? 'five-' : '')
     return {
       id, label, displayLabel, displayHint, labelToneStyle, icon, hint, isAvailable, isActive, isLoading,
       style: variantClass('tile ' + state + size, profile) + (rect ? ' tile-rect' : ''),
@@ -414,31 +426,40 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
         : (isAvailable ? (isActive ? ' tile-active' : '') : ' tile-paused'),
       iconStyle: variantClass(isAvailable ? 'tile-icon' : 'tile-icon muted-icon', profile) + (rect ? ' tile-icon-rect' : ''),
       symbolStyle: variantClass(isAvailable ? 'tile-symbol symbol-ready' : 'tile-symbol', profile)
-        + (rect ? ' tile-symbol-rect' : ''),
+        + (rect ? ' tile-symbol-rect' : '')
+        + (capsule && day ? ' tile-symbol-capsule-day' : ''),
       labelStyle: variantClass('tile-label', profile)
-        + (textScale === 'S' ? (capsule ? ' dial-tile-label-capsule-s' : ' dial-tile-label-s')
-          : (textScale === 'L' ? (capsule ? ' dial-tile-label-capsule-l' : ' dial-tile-label-l') : '')),
+        + (capScaleSuffix ? (capsule ? (' dial-tile-label-capsule-' + capScaleSuffix) : (' dial-tile-label-' + capScaleSuffix)) : '')
+        + capLabelFit,
       copyStyle: variantClass('tile-copy', profile) + (rect ? ' tile-copy-rect' : ''),
       hintStyle: variantClass('tile-hint', profile),
       watchOrbStyle: isAvailable
         ? (isActive ? 'watch-orb watch-orb-ready watch-orb-active' : 'watch-orb watch-orb-ready')
         : linked ? 'watch-orb watch-orb-paused' : 'watch-orb',
-      watchOrbSizeStyle: 'watch-orb-' + watchSize + (capsule ? ' watch-orb-capsule' : ''),
+      watchOrbSizeStyle: 'watch-orb-' + watchSize
+        + (capsule ? (' watch-orb-capsule' + (capTier ? (' watch-orb-capsule' + capTierClass) : '')
+          + (isActive ? ' watch-orb-capsule-active' : '')) : ''),
       watchOrbDayStyle: day
-        ? (isAvailable ? (isActive ? ' watch-orb-active-day' : ' watch-orb-ready-day') : ' watch-orb-paused-day')
+        ? ((isAvailable ? (isActive ? ' watch-orb-active-day' : ' watch-orb-ready-day') : ' watch-orb-paused-day')
+          + (capsule ? ' watch-orb-capsule-day' : ''))
         : '',
-      watchOrbIconStyle: watchTileClass('watch-orb-icon') + (isAvailable ? '' : ' muted-icon'),
+      watchOrbIconStyle: watchTileClass('watch-orb-icon')
+        + (capsule ? (' watch-orb-icon-capsule' + (capTier ? (' watch-orb-icon-capsule' + capTierClass) : '')) : '')
+        + (isAvailable ? '' : ' muted-icon'),
       watchCellStyle: watchTileClass('watch-cell') + (rect ? ' watch-cell-rect' : '')
-        + (capsule ? ' watch-cell-capsule' : '')
+        + (capsule ? (' watch-cell-capsule' + (capTier ? (' watch-cell-capsule' + capTierClass) : '')) : '')
         + (shortRect ? ' watch-cell-rect-short' : '')
-        + (rect && ids.length === 5 ? ' watch-cell-five' : '')
-        + (capsule && ids.length === 5 ? ' watch-cell-capsule-five' : ''),
+        + (rect && ids.length === 5 ? ' watch-cell-five' : ''),
       watchCellStateStyle: day
         ? (isAvailable ? (isActive ? ' watch-cell-active-day' : ' watch-cell-ready-day') : ' watch-cell-paused-day')
         : (isAvailable ? (isActive ? ' watch-cell-active' : ' watch-cell-ready') : ' watch-cell-paused'),
-      watchCellLabelStyle: watchTileClass('watch-cell-label') + (capsule ? ' watch-cell-label-capsule' : '')
-        + (textScale === 'S' ? (capsule ? ' dial-cell-capsule-s' : ' dial-cell-' + watchSize + '-s')
-          : (textScale === 'L' ? (capsule ? ' dial-cell-capsule-l' : ' dial-cell-' + watchSize + '-l') : '')),
+      watchCellLabelStyle: watchTileClass('watch-cell-label')
+        + (capsule ? (' watch-cell-label-capsule' + (capTier ? (' watch-cell-label-capsule' + capTierClass) : '')) : '')
+        + (capScaleSuffix
+          ? (capsule ? (' dial-cell-capsule-' + capScaleGroup + capScaleSuffix) : (' dial-cell-' + watchSize + '-' + capScaleSuffix))
+          : '')
+        + capLabelFit,
+      watchCellHintStyle: 'watch-cell-hint' + (capsule ? ' watch-cell-hint-capsule' : ''),
       watchCellCopyStyle: watchTileClass('watch-control-copy') + (capsule ? ' watch-control-copy-capsule' : '')
     }
   }
@@ -736,16 +757,27 @@ export function createGaragePage(options = {}) {
     },
     dialWatchHeroScale() {
       const s = this.dialScaleTag
+      if (this.layoutProfile === 'capsule') {
+        const fourDigit = String(this.total || '').length > 3
+        const base = this.hasRealCarImage
+          ? (fourDigit ? ' watch-hero-cap-4d' : '')
+          : (fourDigit ? ' watch-hero-cap-nocar-4d' : ' watch-hero-cap-nocar')
+        if (!s) return base
+        const tier = this.hasRealCarImage
+          ? (fourDigit ? 'cap-4d-' : 'cap-')
+          : (fourDigit ? 'cap-nocar-4d-' : 'cap-nocar-')
+        return base + ' dial-watch-hero-' + tier + s
+      }
       if (!s) return ''
-      const tall = this.layoutProfile === 'rect' || this.layoutProfile === 'capsule'
+      const tall = this.layoutProfile === 'rect'
       if (!this.hasRealCarImage) return tall ? (' dial-watch-hero-tall-nocar-' + s) : (' dial-watch-hero-nocar-' + s)
       return tall ? (' dial-watch-hero-tall-' + s) : (' dial-watch-hero-' + s)
     },
     dialWatchModelScale() {
       const s = this.dialScaleTag
       if (!s) return ''
-      const tall = this.layoutProfile === 'rect' || this.layoutProfile === 'capsule'
-      return tall ? (' dial-watch-model-tall-' + s) : (' dial-watch-model-' + s)
+      if (this.layoutProfile === 'capsule') return ' dial-watch-model-cap-' + s
+      return this.layoutProfile === 'rect' ? (' dial-watch-model-tall-' + s) : (' dial-watch-model-' + s)
     },
     dialWatchTopLeftScale() {
       const s = this.dialScaleTag
@@ -753,7 +785,8 @@ export function createGaragePage(options = {}) {
     },
     dialWatchEnergyScale() {
       const s = this.dialScaleTag
-      return s ? (' dial-watch-energy-' + s) : ''
+      if (!s) return ''
+      return this.layoutProfile === 'capsule' ? (' dial-watch-energy-cap-' + s) : (' dial-watch-energy-' + s)
     },
     dialScrollModelScale() {
       const s = this.dialScaleTag
@@ -762,7 +795,18 @@ export function createGaragePage(options = {}) {
     },
     dialScrollTotalScale() {
       const s = this.dialScaleTag
+      if (this.layoutProfile === 'capsule') {
+        return ' range-total-capsule' + (s ? (' dial-range-total-cap-' + s) : '')
+      }
       return s ? (' dial-range-total-' + s) : ''
+    },
+    dialCapsuleTopTextScale() {
+      const s = this.dialScaleTag
+      return (this.layoutProfile === 'capsule' && s) ? (' dial-cap-top-' + s) : ''
+    },
+    dialCapsuleMotionScale() {
+      const s = this.dialScaleTag
+      return (this.layoutProfile === 'capsule' && s && !this.isLongMotion) ? (' dial-cap-motion-' + s) : ''
     },
     isPureFuelPercentHero() {
       return this.totalUnit === '%' && this.fuelPercent !== null && this.electricPercent === null
@@ -3036,23 +3080,26 @@ export function createGaragePage(options = {}) {
       return
     }
     const distance = this.controlsPullDistance(event.touches[0])
-    if (distance >= HOLD_SLOP_PX && this.holdSession) {
+    const slop = this.layoutProfile === 'capsule' ? CAPSULE_HOLD_SLOP_PX : HOLD_SLOP_PX
+    const threshold = this.layoutProfile === 'capsule' ? CAPSULE_CONTROLS_PULL_THRESHOLD : CONTROLS_PULL_THRESHOLD
+    if (distance >= slop && this.holdSession) {
       this.holdSession.moved = true
       this.clearHoldVisual()
     }
     this.controlsPullOffset = -Math.min(20, Math.round(distance * 0.25))
-    this.controlsPullProgress = Math.min(100, Math.round(distance * 100 / CONTROLS_PULL_THRESHOLD))
-    if (distance >= CONTROLS_PULL_THRESHOLD && !this.controlsPullPulsed) {
+    this.controlsPullProgress = Math.min(100, Math.round(distance * 100 / threshold))
+    if (distance >= threshold && !this.controlsPullPulsed) {
       this.controlsPullPulsed = true
       this.vibrateShort()
     }
-    this.controlsPullText = distance >= CONTROLS_PULL_THRESHOLD ? '松手刷新' : distance >= 12 ? '上拉刷新' : ''
+    this.controlsPullText = distance >= threshold ? '松手刷新' : distance >= 12 ? '上拉刷新' : ''
   },
 
   endControlsPull(event) {
     const distance = this.controlsPullDistance(event.changedTouches && event.changedTouches[0])
+    const threshold = this.layoutProfile === 'capsule' ? CAPSULE_CONTROLS_PULL_THRESHOLD : CONTROLS_PULL_THRESHOLD
     this.clearControlsPull()
-    if (this.watchPage === 1 && !this.settingsOpen && distance >= CONTROLS_PULL_THRESHOLD) this.refresh()
+    if (this.watchPage === 1 && !this.settingsOpen && distance >= threshold) this.refresh()
   },
 
   clearControlsPull() {
@@ -3160,7 +3207,8 @@ export function createGaragePage(options = {}) {
     const y = Number(touch.clientY !== undefined ? touch.clientY : touch.pageY || 0)
     const dx = x - session.startX
     const dy = y - session.startY
-    if (Math.abs(dx) > HOLD_SLOP_PX || Math.abs(dy) > HOLD_SLOP_PX || (dx * dx + dy * dy) > HOLD_SLOP_PX * HOLD_SLOP_PX) {
+    const slop = this.layoutProfile === 'capsule' ? CAPSULE_HOLD_SLOP_PX : HOLD_SLOP_PX
+    if (Math.abs(dx) > slop || Math.abs(dy) > slop || (dx * dx + dy * dy) > slop * slop) {
       session.moved = true
       this.clearHoldVisual()
     }

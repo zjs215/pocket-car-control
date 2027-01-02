@@ -1786,4 +1786,126 @@ final class WearDialStudioModel {
         }
         return "";
     }
+
+    static final class CapsuleControlLayoutSpec {
+        private final int shownCount;
+        private final float buttonHeight;
+        private final float verticalGap;
+        private final float totalHeight;
+        private final float startOffsetY;
+        private final float cornerRadius;
+        private final float orbDiameter;
+        private final float orbMarginLeft;
+        private final float labelBaseDp;
+
+        CapsuleControlLayoutSpec(
+                int shownCount,
+                float buttonHeight,
+                float verticalGap,
+                float totalHeight,
+                float startOffsetY,
+                float cornerRadius,
+                float orbDiameter,
+                float orbMarginLeft,
+                float labelBaseDp) {
+            this.shownCount = shownCount;
+            this.buttonHeight = buttonHeight;
+            this.verticalGap = verticalGap;
+            this.totalHeight = totalHeight;
+            this.startOffsetY = startOffsetY;
+            this.cornerRadius = cornerRadius;
+            this.orbDiameter = orbDiameter;
+            this.orbMarginLeft = orbMarginLeft;
+            this.labelBaseDp = labelBaseDp;
+        }
+
+        int shownCount() {
+            return shownCount;
+        }
+
+        float buttonHeight() {
+            return buttonHeight;
+        }
+
+        float verticalGap() {
+            return verticalGap;
+        }
+
+        float totalHeight() {
+            return totalHeight;
+        }
+
+        float startOffsetY() {
+            return startOffsetY;
+        }
+
+        float cornerRadius() {
+            return cornerRadius;
+        }
+
+        float orbDiameter() {
+            return orbDiameter;
+        }
+
+        float orbMarginLeft() {
+            return orbMarginLeft;
+        }
+
+        float labelTextSize(float scaleFactor, float density) {
+            float d = density > 0f ? density : 1f;
+            float safeScale = Math.max(0.85f, Math.min(1.22f, scaleFactor));
+            float raw = labelBaseDp * d * safeScale;
+            float maxByHeight = Math.max(6.2f * d, buttonHeight * 0.48f);
+            return Math.min(maxByHeight, raw);
+        }
+    }
+
+    static CapsuleControlLayoutSpec resolveCapsuleControlLayout(
+            int buttonCount,
+            float availGridH,
+            float density) {
+        float d = density > 0f ? density : 1f;
+        int shown = Math.min(5, Math.max(0, buttonCount));
+        if (shown == 0) {
+            return new CapsuleControlLayoutSpec(0, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 7.8f);
+        }
+        float safeAvailH = Math.max(20f * d, availGridH);
+        final float targetMaxH;
+        final float gap;
+        final float baseLabelDp;
+        if (shown <= 2) {
+            targetMaxH = 24.5f * d;
+            gap = 4.0f * d;
+            baseLabelDp = 8.6f;
+        } else if (shown == 3) {
+            targetMaxH = 22.0f * d;
+            gap = 3.5f * d;
+            baseLabelDp = 8.4f;
+        } else if (shown == 4) {
+            targetMaxH = 18.6f * d;
+            gap = 2.9f * d;
+            baseLabelDp = 7.8f;
+        } else {
+            targetMaxH = 15.2f * d;
+            gap = 2.3f * d;
+            baseLabelDp = 7.1f;
+        }
+        float fitH = (safeAvailH - Math.max(0, shown - 1) * gap) / shown;
+        float btnH = Math.max(11.0f * d, Math.min(targetMaxH, fitH));
+        float totalH = shown * btnH + Math.max(0, shown - 1) * gap;
+        float startOffsetY = Math.max(0f, (safeAvailH - totalH) / 2f);
+        float cornerRadius = btnH * 0.43f;
+        float orbDiameter = Math.min(btnH - 3.6f * d, Math.max(7.2f * d, btnH * 0.58f));
+        float orbMarginLeft = Math.max(2.6f * d, btnH * 0.16f);
+        return new CapsuleControlLayoutSpec(
+                shown,
+                btnH,
+                gap,
+                totalH,
+                startOffsetY,
+                cornerRadius,
+                orbDiameter,
+                orbMarginLeft,
+                baseLabelDp);
+    }
 }

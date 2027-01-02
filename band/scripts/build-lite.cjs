@@ -72,6 +72,7 @@ function fullOnlyClass(cls) {
     || cls.startsWith('theme-') || cls.startsWith('settings-')
     || cls.startsWith('flat-') || cls.startsWith('square-')
     || cls.startsWith('sb-cperim-') || cls.startsWith('sb-range-') || cls === 'range-sb-clear'
+    || cls === 'vehicle-picker-settings' || cls === 'vehicle-picker-sheet-dial'
 }
 
 function roundOnlyClass(cls) {
@@ -83,6 +84,7 @@ function rectOnlyClass(cls) {
   return cls.startsWith('sb-perim-') || cls.startsWith('sb-parc') || cls.startsWith('sb-cap-')
     || cls.startsWith('sb-crown-') || cls.startsWith('sb-watch-') || cls.startsWith('sb-halo-')
     || cls.startsWith('sb-pill-') || cls.startsWith('sb-fill-') || cls.startsWith('sb-badge-')
+    || cls.endsWith('-capsule') || cls.includes('-capsule-') || cls.startsWith('cap-label-')
 }
 
 function litePageStyles(cssText) {

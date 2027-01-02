@@ -451,31 +451,32 @@
 
 .home-screen-capsule {
   width: 336px;
-  padding: 44px 19px 56px;
+  padding: 48px 19px 64px;
   align-items: center;
 }
 
 .range-capsule {
   width: 298px;
-  height: 312px;
-  padding: 16px 16px 12px;
-  border-radius: 30px;
+  height: 328px;
+  padding: 18px 16px 14px;
+  border-radius: 38px;
 }
 
 .range-capsule-no-car {
-  height: 218px;
-  padding: 16px 16px 14px;
+  height: 234px;
+  padding: 18px 16px 16px;
 }
 
 .range-header-capsule {
   width: 266px;
-  height: 36px;
+  height: 42px;
   padding: 0 2px;
 }
 
 .model-capsule {
-  width: 170px;
-  font-size: 27px;
+  width: 168px;
+  height: 42px;
+  font-size: 32px;
 }
 
 .model-wide-capsule {
@@ -483,75 +484,75 @@
 }
 
 .motion-capsule {
-  max-width: 96px;
-  font-size: 22px;
+  max-width: 98px;
+  font-size: 25px;
 }
 
 .range-header-capsule-long {
-  height: 44px;
+  height: 52px;
 }
 
 .model-capsule-motion-long {
   width: 112px;
-  font-size: 24px;
+  font-size: 27px;
 }
 
 .motion-capsule-long {
-  max-width: 144px;
-  font-size: 16px;
-  line-height: 20px;
+  max-width: 146px;
+  font-size: 20px;
+  line-height: 24px;
   lines: 2;
 }
 
 .vehicle-image-capsule {
   width: 266px;
-  height: 86px;
+  height: 92px;
 }
 
 .split-capsule {
   width: 266px;
-  height: 136px;
+  height: 144px;
   flex-direction: column;
   justify-content: space-between;
 }
 
 .energy-capsule {
   width: 266px;
-  height: 64px;
+  height: 68px;
   padding: 8px 14px 10px;
-  border-radius: 16px;
+  border-radius: 18px;
 }
 
 .total-energy-capsule {
   width: 266px;
-  height: 88px;
+  height: 92px;
   padding: 0 12px;
 }
 
 .energy-reading-capsule {
-  height: 38px;
+  height: 42px;
 }
 
 .energy-icon-capsule {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   margin-right: 10px;
 }
 
 .distance-capsule {
-  font-size: 34px;
+  font-size: 38px;
 }
 
 .compact-capsule {
-  font-size: 28px;
+  font-size: 32px;
 }
 
 .total-label-capsule {
-  font-size: 24px;
+  font-size: 26px;
 }
 
 .unit-capsule {
-  font-size: 22px;
+  font-size: 25px;
 }
 
 .energy-track-capsule {
@@ -582,37 +583,37 @@
 
 .vehicle-meta-capsule {
   width: 298px;
-  height: 112px;
+  height: 120px;
   margin-top: 12px;
-  padding: 8px 14px;
-  border-radius: 20px;
+  padding: 10px 18px;
+  border-radius: 30px;
   flex-direction: column;
   align-items: stretch;
   justify-content: space-between;
 }
 
 .refresh-icon-capsule {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   margin-left: 0;
   margin-right: 10px;
 }
 
 .meta-divider-capsule {
-  width: 270px;
+  width: 262px;
   height: 1px;
 }
 
 .dot-capsule {
-  width: 11px;
-  height: 11px;
-  margin-right: 9px;
+  width: 12px;
+  height: 12px;
+  margin-right: 10px;
   border-radius: 6px;
 }
 
 .settings-icon-capsule {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   margin-right: 0;
 }
 
@@ -627,20 +628,27 @@
 
 .tile-capsule {
   width: 298px;
-  height: 138px;
-  padding: 12px 16px 10px;
-  border-radius: 26px;
-  flex-direction: column;
+  height: 132px;
+  padding: 0 18px;
+  border-radius: 48px;
+  border-width: 1px;
+  border-color: rgba(126, 172, 224, 0.18);
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .tile-symbol-capsule {
-  width: 54px;
-  height: 54px;
-  margin-right: 0;
-  margin-bottom: 6px;
-  border-radius: 16px;
+  width: 68px;
+  height: 68px;
+  margin-right: 14px;
+  margin-bottom: 0;
+  border-radius: 34px;
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+.tile-symbol-capsule-day {
+  background-color: rgba(21, 44, 60, 0.09);
 }
 
 .tile-icon-capsule {
@@ -649,83 +657,86 @@
 }
 
 .tile-copy-capsule {
-  width: 266px;
-  align-items: center;
+  width: 180px;
+  align-items: flex-start;
 }
 
 .tile-label-capsule {
-  width: 266px;
-  font-size: 30px;
-  text-align: center;
+  width: 180px;
+  font-size: 37px;
+  text-align: left;
 }
 
 .tile-hint-capsule {
-  width: 266px;
-  margin-top: 2px;
-  font-size: 22px;
-  text-align: center;
+  width: 180px;
+  margin-top: 3px;
+  font-size: 23px;
+  text-align: left;
   lines: 1;
   text-overflow: ellipsis;
 }
 
 .empty-capsule {
   width: 298px;
-  height: 124px;
+  height: 136px;
   margin-top: 14px;
-  border-radius: 22px;
+  padding: 14px 16px;
+  border-radius: 32px;
   font-size: 28px;
 }
 
 .toast-capsule {
   width: 304px;
-  height: 132px;
+  height: 152px;
   left: 16px;
-  top: 210px;
-  padding: 10px 16px;
-  border-radius: 22px;
+  top: 320px;
+  padding: 14px 18px;
+  border-radius: 34px;
 }
 
 .toast-text-capsule {
-  width: 272px;
-  font-size: 27px;
-  line-height: 33px;
+  width: 268px;
+  font-size: 30px;
+  line-height: 38px;
 }
 
 .confirmation-capsule {
-  width: 298px;
-  padding: 20px 16px;
+  width: 300px;
+  padding: 24px 18px;
+  border-radius: 38px;
 }
 
 .confirm-action-capsule {
-  min-height: 96px;
+  min-height: 112px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
 
 .confirm-icon-capsule {
-  width: 46px;
-  height: 46px;
+  width: 58px;
+  height: 58px;
   margin-right: 0;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .confirm-title-capsule {
-  width: 266px;
+  width: 264px;
   max-width: 100%;
-  font-size: 30px;
+  font-size: 35px;
   text-align: center;
 }
 
 .confirm-hint-capsule {
-  width: 266px;
+  width: 264px;
   margin-top: 8px;
-  font-size: 20px;
+  font-size: 24px;
+  line-height: 30px;
 }
 
 .confirm-actions-capsule {
   width: 100%;
-  margin-top: 18px;
+  margin-top: 20px;
   flex-direction: column;
 }
 
@@ -1150,8 +1161,8 @@
 }
 
 .range-breakdown-icon-narrow {
-  width: 25px;
-  height: 25px;
+  width: 28px;
+  height: 28px;
 }
 
 .range-breakdown-value {
@@ -1161,41 +1172,113 @@
 }
 
 .range-breakdown-value-narrow {
-  font-size: 22px;
+  font-size: 26px;
 }
 
 .watch-cell-capsule {
-  width: 272px;
-  height: 118px;
-  padding: 8px 14px;
-  border-radius: 24px;
-  flex-direction: column;
+  width: 292px;
+  height: 132px;
+  padding: 0 18px;
+  border-radius: 46px;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+}
+
+.watch-cell-capsule-hero {
+  height: 170px;
+  padding: 0 20px;
+  border-radius: 54px;
+}
+
+.watch-cell-capsule-trio {
+  height: 160px;
+  padding: 0 20px;
+  border-radius: 52px;
 }
 
 .watch-cell-capsule-five {
-  height: 94px;
-  padding: 4px 14px;
+  height: 106px;
+  padding: 0 16px;
+  border-radius: 38px;
 }
 
 .watch-orb-capsule {
+  width: 68px;
+  height: 68px;
+  margin-right: 14px;
+  margin-bottom: 0px;
+  border-radius: 34px;
+}
+
+.watch-orb-capsule-hero {
+  width: 80px;
+  height: 80px;
+  margin-right: 16px;
+  border-radius: 40px;
+}
+
+.watch-orb-capsule-trio {
+  width: 76px;
+  height: 76px;
+  margin-right: 16px;
+  border-radius: 38px;
+}
+
+.watch-orb-capsule-five {
+  width: 56px;
+  height: 56px;
+  margin-right: 12px;
+  border-radius: 28px;
+}
+
+.watch-orb-icon-capsule {
   width: 44px;
   height: 44px;
-  margin-right: 0px;
-  margin-bottom: 4px;
+}
+
+.watch-orb-icon-capsule-hero {
+  width: 52px;
+  height: 52px;
+}
+
+.watch-orb-icon-capsule-trio {
+  width: 48px;
+  height: 48px;
+}
+
+.watch-orb-icon-capsule-five {
+  width: 36px;
+  height: 36px;
 }
 
 .watch-control-copy-capsule {
-  width: 244px;
-  align-items: center;
+  width: 172px;
+  align-items: flex-start;
 }
 
 .watch-cell-label-capsule {
-  width: 244px;
-  margin-top: 2px;
-  font-size: 26px;
-  text-align: center;
+  width: 172px;
+  margin-top: 0px;
+  font-size: 37px;
+  text-align: left;
+}
+
+.watch-cell-label-capsule-hero,
+.watch-cell-label-capsule-trio {
+  font-size: 39px;
+}
+
+.watch-cell-label-capsule-five {
+  font-size: 33px;
+}
+
+.watch-cell-hint-capsule {
+  width: 172px;
+  margin-top: 3px;
+  font-size: 22px;
+  line-height: 25px;
+  text-align: left;
 }
 
 .tile-holding {
@@ -1220,6 +1303,13 @@
   margin-top: 2px;
   border-radius: 2px;
   background-color: rgba(211, 226, 238, 0.28);
+}
+
+.tile-hold-track-capsule {
+  width: 92%;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 4px;
 }
 
 .tile-hold-track-day {
@@ -1248,9 +1338,9 @@
 
 .setup-card-capsule {
   width: 298px;
-  margin-top: 14px;
-  padding: 20px 16px 18px;
-  border-radius: 26px;
+  margin-top: 16px;
+  padding: 24px 16px 22px;
+  border-radius: 34px;
 }
 
 .setup-card-title {
@@ -1265,7 +1355,7 @@
 
 .setup-card-title-capsule {
   width: 266px;
-  font-size: 29px;
+  font-size: 32px;
 }
 
 .setup-card-hint {
@@ -1282,8 +1372,8 @@
 .setup-card-hint-capsule {
   width: 266px;
   margin-top: 10px;
-  font-size: 24px;
-  line-height: 30px;
+  font-size: 25px;
+  line-height: 32px;
 }
 
 .setup-card-actions {
@@ -1322,9 +1412,9 @@
 
 .setup-btn-capsule {
   width: 266px;
-  height: 68px;
-  border-radius: 20px;
-  font-size: 26px;
+  height: 78px;
+  border-radius: 39px;
+  font-size: 29px;
 }
 
 .setup-btn-gap-capsule {
@@ -1397,6 +1487,42 @@
   text-align: center;
 }
 
+.guide-card-capsule {
+  width: 300px;
+  padding: 22px 16px 20px;
+  border-radius: 34px;
+}
+
+.guide-title-capsule {
+  width: 268px;
+  font-size: 30px;
+}
+
+.guide-step-capsule {
+  width: 268px;
+  margin-top: 10px;
+  font-size: 22px;
+  line-height: 28px;
+  lines: 3;
+}
+
+.guide-actions-capsule {
+  width: 268px;
+  margin-top: 18px;
+  flex-direction: column;
+}
+
+.guide-btn-capsule {
+  width: 268px;
+  height: 74px;
+  border-radius: 37px;
+  font-size: 28px;
+}
+
+.guide-btn-close-capsule {
+  margin-top: 12px;
+}
+
 .vehicle-picker-overlay {
   width: 100%;
   height: 100%;
@@ -1420,7 +1546,7 @@
 }
 
 .vehicle-picker-sheet-capsule {
-  padding: 18px 8px 26px;
+  padding: 40px 12px 48px;
 }
 
 .vehicle-picker-title {
@@ -1534,6 +1660,35 @@
 
 .vehicle-picker-copy-wide {
   width: 100%;
+}
+
+.vehicle-picker-title-capsule {
+  font-size: 32px;
+  margin-bottom: 14px;
+}
+
+.vehicle-picker-row-capsule {
+  min-height: 92px;
+  margin-top: 12px;
+  padding: 14px 18px;
+  border-radius: 28px;
+}
+
+.vehicle-picker-name-capsule {
+  font-size: 29px;
+}
+
+.vehicle-picker-sub-capsule {
+  margin-top: 4px;
+  font-size: 22px;
+}
+
+.vehicle-picker-btn-capsule {
+  height: 76px;
+  margin-top: 14px;
+  border-radius: 38px;
+  font-size: 28px;
+  font-weight: bold;
 }
 
 .sb-fill-ev {
@@ -1834,6 +1989,37 @@
   lines: 1;
 }
 
+.sb-watch-badge-row-capsule {
+  width: 276px;
+  height: 42px;
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.sb-watch-badge-pill-capsule {
+  height: 40px;
+  padding-left: 18px;
+  padding-right: 18px;
+  border-radius: 20px;
+}
+
+.sb-watch-bottom-badge-row-capsule {
+  width: 256px;
+  height: 40px;
+  margin-bottom: 8px;
+}
+
+.sb-watch-bottom-badge-pill-capsule {
+  height: 38px;
+  padding-left: 18px;
+  padding-right: 18px;
+  border-radius: 19px;
+}
+
+.sb-pill-text-capsule {
+  font-size: 23px;
+}
+
 .sb-pill-ev {
   color: #4ade80;
 }
@@ -1858,7 +2044,7 @@
 
 .sb-range-stack-capsule {
   width: 298px;
-  border-radius: 30px;
+  border-radius: 38px;
 }
 
 .sb-range-underlay {
