@@ -53,7 +53,7 @@ final class GenericKeyAutomation {
     }
 
     static final long UNVERIFIED_CANDIDATE_TTL_MS = 15_000L;
-    private static final long UNVERIFIED_OBSERVER_THROTTLE_MS = 2_000L;
+    static final long UNVERIFIED_OBSERVER_THROTTLE_MS = 2_000L;
 
     record ReviewedWidget(int id, String signature) {}
 
@@ -446,13 +446,17 @@ final class GenericKeyAutomation {
         if (genericGeelyAutoRule && result != null) {
             maybeWakeOfficialGeelyApp(activeRun, result, true, nowElapsedMs);
         }
-        boolean switchedDevice = prev == null || !normAddr.equalsIgnoreCase(prev.address());
-        if (monitorObserver != null && (switchedDevice
-                || lastUnverifiedObserverNotifyAtMs < 0L
-                || nowElapsedMs - lastUnverifiedObserverNotifyAtMs >= UNVERIFIED_OBSERVER_THROTTLE_MS)) {
+        if (monitorObserver != null
+                && shouldNotifyUnverifiedCandidateObserver(lastUnverifiedObserverNotifyAtMs, nowElapsedMs)) {
             lastUnverifiedObserverNotifyAtMs = nowElapsedMs;
             monitorObserver.run();
         }
+    }
+
+    static boolean shouldNotifyUnverifiedCandidateObserver(long lastNotifyAtElapsedMs, long nowElapsedMs) {
+        return lastNotifyAtElapsedMs < 0L
+                || nowElapsedMs < lastNotifyAtElapsedMs
+                || (nowElapsedMs - lastNotifyAtElapsedMs) >= UNVERIFIED_OBSERVER_THROTTLE_MS;
     }
 
     void onUnverifiedGenericAutoDiscovery(Run activeRun, ScanResult result, String seenAddress, String resolvedName, long nowElapsedMs) {
@@ -889,7 +893,7 @@ final class GenericKeyAutomation {
         scanState = scan;
         status = message;
         signal = reading;
-        if (app.phoneVisible()) app.changed();
+        app.keyTelemetryChanged();
     }
 
     void finished(Run selected, String message) {
