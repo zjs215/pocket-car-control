@@ -57,6 +57,7 @@ public final class LynkKeyService extends Service {
     private final BroadcastReceiver btStateChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
+            CarKeyConnections.invalidateCache();
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
             if (state == BluetoothAdapter.STATE_ON) {
                 if (broadcast != null) broadcast.resetStaleRestarts();

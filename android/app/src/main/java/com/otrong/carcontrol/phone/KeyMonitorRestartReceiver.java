@@ -47,6 +47,7 @@ public final class KeyMonitorRestartReceiver extends BroadcastReceiver {
                 || Intent.ACTION_USER_UNLOCKED.equals(action)
                 || BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)
                 || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+            CarKeyConnections.invalidateCache();
             GarageApp app = (GarageApp) context.getApplicationContext();
             if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                 BluetoothDevice connectedDevice = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);

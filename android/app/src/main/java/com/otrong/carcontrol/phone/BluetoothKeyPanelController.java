@@ -1626,7 +1626,7 @@ final class BluetoothKeyPanelController {
     private void checkLynkVehicle(LynkBindingReview review) {
         if (!currentLynkReview(review)) return;
         var key = app.lynkKey;
-        var snapshot = CarKeyConnections.read(activity);
+        var snapshot = CarKeyConnections.readFresh(activity);
         var candidate = key.candidate(snapshot);
         var peer = candidate.peer();
         if (peer == null) {

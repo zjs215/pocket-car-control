@@ -608,6 +608,7 @@ public final class GalaxyProximityService extends Service {
     private void onKeyLinkChanged(Intent intent) {
         if (proximity == null || !proximity.current(session) || keyAcl == null || selected != proximity.binding()) return;
         if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) {
+            proximity.invalidateConnectionCache();
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
             if (state == BluetoothAdapter.STATE_OFF) pocket.reset();
             if (state == BluetoothAdapter.STATE_ON) {
@@ -648,6 +649,7 @@ public final class GalaxyProximityService extends Service {
         }
         boolean connected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction());
         if (!connected && !BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction())) return;
+        proximity.invalidateConnectionCache();
         try {
             long now = SystemClock.elapsedRealtime();
             if (!keyAcl.observe(device.getAddress(), connected, now)) {

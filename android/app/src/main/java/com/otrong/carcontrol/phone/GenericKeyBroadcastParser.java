@@ -193,8 +193,18 @@ final class GenericKeyBroadcastParser {
         }
     }
 
-    @SuppressLint("MissingPermission")
+    static boolean shouldAllowWizardSystemNameLookup(
+            boolean connectedGatt, boolean bonded, int rssiDbm, int minRssiDbm) {
+        return connectedGatt || bonded || rssiDbm >= minRssiDbm;
+    }
+
     static ParsedAd parseScanResult(ScanResult result, StickyNameCache cache) {
+        return parseScanResult(result, cache, true);
+    }
+
+    @SuppressLint("MissingPermission")
+    static ParsedAd parseScanResult(
+            ScanResult result, StickyNameCache cache, boolean allowSystemDeviceNameFallback) {
         if (result == null) return ParsedAd.EMPTY;
         ScanRecord record = result.getScanRecord();
         byte[] raw = record == null ? null : record.getBytes();
@@ -207,13 +217,15 @@ final class GenericKeyBroadcastParser {
         if (device != null) {
             try {
                 address = GenericKeyProfile.normalizeMac(device.getAddress());
-                boolean needSystemName = cache != null
-                        ? cache.shouldQuerySystemName(address, parsed.name(), recordName, nowElapsed)
-                        : firstNonEmptyName(parsed.name(), recordName).isEmpty();
-                if (needSystemName) {
-                    systemName = device.getName();
-                    if (cache != null) {
-                        cache.recordSystemNameLookup(address, systemName, nowElapsed);
+                if (allowSystemDeviceNameFallback) {
+                    boolean needSystemName = cache != null
+                            ? cache.shouldQuerySystemName(address, parsed.name(), recordName, nowElapsed)
+                            : firstNonEmptyName(parsed.name(), recordName).isEmpty();
+                    if (needSystemName) {
+                        systemName = device.getName();
+                        if (cache != null) {
+                            cache.recordSystemNameLookup(address, systemName, nowElapsed);
+                        }
                     }
                 }
             } catch (SecurityException ignored) {
