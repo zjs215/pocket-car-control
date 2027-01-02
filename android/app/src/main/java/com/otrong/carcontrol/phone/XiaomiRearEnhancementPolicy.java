@@ -1109,6 +1109,9 @@ final class XiaomiRearEnhancementPolicy {
         String note = rawNote == null ? "" : rawNote.trim();
 
         if ("dispatched".equals(state)) {
+            if (!foregroundSwitchEnabled && isAutoLearnedForegroundPromptNote(note)) {
+                return "请在主屏开启允许跳转";
+            }
             if (officialAppConfirmRequired) {
                 return "请翻转在官方App确认";
             }
@@ -1169,6 +1172,39 @@ final class XiaomiRearEnhancementPolicy {
             return compactRawNote(note, 14);
         }
         return shortAct + " · " + (state.isEmpty() ? "未生效" : state);
+    }
+
+    static boolean isAutoLearnedForegroundPromptNote(String rawNote) {
+        return rawNote != null && rawNote.contains("允许跳转官方");
+    }
+
+    static ExecutionStage classifyRearDispatchStage(
+            String rawState,
+            String rawNote,
+            boolean officialAppConfirmRequired,
+            boolean foregroundSwitchEnabled) {
+        String state = rawState == null ? "" : rawState.trim();
+        String note = rawNote == null ? "" : rawNote.trim();
+        if ("dispatched".equals(state)) {
+            if (!foregroundSwitchEnabled && isAutoLearnedForegroundPromptNote(note)) {
+                return ExecutionStage.NEED_FLIP_UNLOCK;
+            }
+            return officialAppConfirmRequired
+                    ? ExecutionStage.NEED_FLIP_UNLOCK
+                    : ExecutionStage.HANDED_OFF;
+        }
+        if ("waiting_unlock".equals(state)) {
+            return (note.contains("正在尝试锁屏跳转") || note.contains("无打扰临时屏"))
+                    ? ExecutionStage.RELAYING
+                    : ExecutionStage.NEED_FLIP_UNLOCK;
+        }
+        if ("blocked".equals(state)
+                && ((!foregroundSwitchEnabled && isAutoLearnedForegroundPromptNote(note))
+                        || note.contains("仅亮屏解锁态可用")
+                        || note.contains("翻转"))) {
+            return ExecutionStage.NEED_FLIP_UNLOCK;
+        }
+        return ExecutionStage.FAILED;
     }
 
     static String formatCompactObservationOutcome(

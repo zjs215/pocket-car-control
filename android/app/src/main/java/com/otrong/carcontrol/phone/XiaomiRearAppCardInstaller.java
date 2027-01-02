@@ -55,6 +55,8 @@ final class XiaomiRearAppCardInstaller {
     static final String DESCRIPTION_MAP_JSON = "{\"zh_CN\":\"多品牌背屏车控、多车切换与后摄刷脸卡片\"}";
 
     static final String KEY_REGISTERED_CARD_VERSION = "rear.system_card.registered_vc";
+    static final String KEY_REGISTERED_MAML_REVISION = "rear.system_card.registered_maml_rev";
+    static final int CURRENT_MAML_TEMPLATE_REVISION = 2;
 
     record AssetInspection(
             boolean ready,
@@ -121,13 +123,24 @@ final class XiaomiRearAppCardInstaller {
         return rearPrefs != null && rearPrefs.getInt(KEY_REGISTERED_CARD_VERSION, 0) > 0;
     }
 
+    static boolean needsSystemCardTemplateRefresh(SharedPreferences rearPrefs) {
+        return hasRegisteredSystemCard(rearPrefs)
+                && rearPrefs.getInt(KEY_REGISTERED_MAML_REVISION, 0) < CURRENT_MAML_TEMPLATE_REVISION;
+    }
+
     static void recordRegistrationLaunched(SharedPreferences rearPrefs, int versionCode) {
         if (rearPrefs != null) {
-            rearPrefs.edit().putInt(KEY_REGISTERED_CARD_VERSION, Math.max(1, versionCode)).apply();
+            rearPrefs.edit()
+                    .putInt(KEY_REGISTERED_CARD_VERSION, Math.max(1, versionCode))
+                    .putInt(KEY_REGISTERED_MAML_REVISION, CURRENT_MAML_TEMPLATE_REVISION)
+                    .apply();
         }
     }
 
     static String formatInstallButtonLabel(SharedPreferences rearPrefs) {
+        if (needsSystemCardTemplateRefresh(rearPrefs)) {
+            return "升级背屏应用卡模板（必点）";
+        }
         return hasRegisteredSystemCard(rearPrefs)
                 ? "更新/重添背屏应用卡"
                 : "添加至背屏「我的应用」";

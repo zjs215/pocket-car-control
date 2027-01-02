@@ -64,6 +64,15 @@ final class ActionDispatchLedger {
         if (!isProximityEntry(entry)) {
             nonProximityDispatchSeq++;
         }
+        recordHistoryOnly(timeMs, entry, action, state, note);
+    }
+
+    /**
+     * Records a diagnostic pre-gate block or confirmation prompt into {@link #history} without
+     * advancing {@link #nonProximityDispatchSeq}, so rejected/mistouch rear-screen taps remain 100%
+     * visible in {@code -diag.txt} without falsely pausing active BLE proximity key monitoring.
+     */
+    void recordHistoryOnly(long timeMs, String entry, String action, String state, String note) {
         history.add(new ActionRouter.DispatchHistoryEntry(
                 timeMs, entry, action, state, note == null ? "" : note));
         if (history.size() > MAX_HISTORY) {
