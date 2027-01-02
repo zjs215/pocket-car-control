@@ -2274,3 +2274,51 @@ test('Lite capsule adapts Screen 2 slot density (2/3/4/5 actions), dialScale S/M
   assert.equal(link.sent.length, sentBefore + 1)
   assert.equal(link.sent.at(-1).data.type, 'refresh')
 })
+
+test('Lite surfaces foreground-launch block hints, blocks bogus hold charging, and uses controlNotice for empty state (FB-270102-PVRP)', () => {
+  const notice = '需跳蔚来执行，请在手机「车控授权」开启「允许跳转官方 App 执行」'
+  const link = startLite({
+    now: 1700000000000,
+    stored: { 'rect-two-page': 'on', 'control-trigger': 'long_press', 'rect-display-rev': '1' },
+    deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' }
+  })
+  link.hello({ brand: 'NIO', brandName: '蔚来', brandControls: true, trigger: 'long_press' })
+  link.reply({
+    brand: 'NIO',
+    brandName: '蔚来',
+    brandControls: true,
+    mapped: ['unlock', 'trunk'],
+    available: [],
+    blocked: { unlock: notice, trunk: notice },
+    controlNotice: notice,
+    vehicle: { totalKm: 410 }
+  })
+
+  assert.equal(link.page.displayRows.length, 2)
+  assert.equal(link.page.displayRows[0].first.displayHint, '需开允许跳转')
+  assert.equal(link.page.displayRows[1].first.displayHint, '需开允许跳转')
+
+  link.page.setWatchPage(1)
+  const cells = walk([link.page.template(link.page)]).filter(node =>
+    node.classes.includes('watch-cell-capsule'))
+  assert.equal(cells.length, 2)
+
+  const sentBefore = link.sent.length
+  cells[1].events.touchstart({ touches: [{ identifier: 1, clientX: 96, clientY: 320 }] })
+  assert.equal(link.page.holdingAction, '')
+  cells[1].events.click()
+  assert.equal(link.page.toastText, notice)
+  assert.equal(link.sent.length, sentBefore)
+
+  link.page.refresh()
+  link.reply({
+    brand: 'NIO',
+    brandName: '蔚来',
+    brandControls: true,
+    mapped: [],
+    available: [],
+    controlNotice: notice,
+    vehicle: { totalKm: 410 }
+  })
+  assert.equal(link.page.emptyLabel, notice)
+})

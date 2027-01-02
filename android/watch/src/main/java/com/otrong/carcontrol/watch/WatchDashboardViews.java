@@ -136,7 +136,12 @@ final class WatchDashboardViews {
                      boolean linked, boolean canOpenPhoneSetup, boolean phoneConfirmation, boolean controlPending,
                      boolean lockUnlocked, String compatibilityNotice, List<String> mapped,
                      List<String> available, Map<String, String> controlDirections,
-                     JSONObject lynkControlLabels, JSONObject controlStates, boolean longPressMode) {}
+                     JSONObject lynkControlLabels, JSONObject controlStates, boolean longPressMode,
+                     String controlNotice, JSONObject blockedControls) {
+        String blockedReasonFor(String action) {
+            return (blockedControls == null || action == null) ? "" : blockedControls.optString(action, "");
+        }
+    }
 
     record VehicleDisplayResult(boolean vehicleReady, String motionLabel, String updatedLabel,
                                 String singleRangeSummary) {}
@@ -844,9 +849,11 @@ final class WatchDashboardViews {
         List<String> mapped = state.mapped();
         if (mapped.isEmpty()) {
             boolean readOnly = state.externalBrand() && !state.brandControls();
+            String notice = state.controlNotice() == null ? "" : state.controlNotice().trim();
             targetEmpty.setText(readOnly ? "当前品牌仅支持读取车况"
                     : state.linked()
-                    ? ("请在手机添加" + state.brandName() + "组件" + (state.canOpenPhoneSetup() ? "\n点此在手机打开" : ""))
+                    ? ((!notice.isEmpty() ? notice : ("请在手机添加" + state.brandName() + "组件"))
+                            + (state.canOpenPhoneSetup() ? "\n点此在手机打开" : ""))
                     : "在手机打开「口袋车控」绑定车辆后即可抬腕控车\n点此查看指引");
             targetEmpty.setOnClickListener(v -> {
                 if (readOnly) host.onTriggerRefresh();
@@ -943,7 +950,8 @@ final class WatchDashboardViews {
         String slotHint = lynk && state.phoneConfirmation() ? "" : WatchProtocol.controlHint(state.controlStates(), action);
         String hint = !state.linked() ? "待连接" : !slotHint.isEmpty() ? slotHint
                 : unverified ? WatchProtocol.controlLabel(action, null)
-                : (!isAvailable && !state.controlPending() ? "暂不可用" : "");
+                : (!isAvailable && !state.controlPending()
+                        ? WatchProtocol.unavailableTileHint(state.blockedReasonFor(action), state.controlNotice()) : "");
 
         boolean day = themeStyles.isDay();
         int panel = isAvailable

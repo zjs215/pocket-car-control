@@ -2595,7 +2595,34 @@ public final class GarageApp extends Application {
         else syncRestartReceiver();
     }
 
+    static final long REPEAT_HELLO_UI_REFRESH_THROTTLE_MS = 15_000L;
+    private WearTransport.Session lastHelloUiRefreshSession;
+    private long lastHelloUiRefreshElapsedMs = -1L;
+
+    static boolean shouldRefreshUiOnWearHello(
+            boolean versionChanged,
+            ModuleRegistry.Wear transport,
+            WearTransport.Session previousHelloSession,
+            WearTransport.Session currentSession,
+            long lastUiRefreshElapsedMs,
+            long nowElapsedMs) {
+        if (versionChanged) return true;
+        if (transport != ModuleRegistry.Wear.VELA && transport != ModuleRegistry.Wear.SPP) {
+            return false;
+        }
+        if (previousHelloSession == null || !previousHelloSession.equals(currentSession)) {
+            return true;
+        }
+        return lastUiRefreshElapsedMs < 0L
+                || nowElapsedMs < lastUiRefreshElapsedMs
+                || (nowElapsedMs - lastUiRefreshElapsedMs) >= REPEAT_HELLO_UI_REFRESH_THROTTLE_MS;
+    }
+
     private void onWearDisconnected(WearTransport.Session session) {
+        if (session != null && session.equals(lastHelloUiRefreshSession)) {
+            lastHelloUiRefreshSession = null;
+            lastHelloUiRefreshElapsedMs = -1L;
+        }
         diagnosticProbes.wearWireRing().recordInbound(
                 System.currentTimeMillis(), session, "disconnect", "穿戴会话断开");
         if (watchSelfUpdate != null) watchSelfUpdate.onWatchSppDisconnected(session);
@@ -3331,10 +3358,18 @@ public final class GarageApp extends Application {
                     link.sessions().recordHello(session, request.bandApp(), request.lite(), helloNowMs);
                     link.sessions().recordScreenForm(session, request.screenForm());
                     link.refreshAutoResolution(false);
+                    long helloElapsedMs = SystemClock.elapsedRealtime();
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
                         updateThemeSyncLite(session, versionChanged);
-                    } else if (versionChanged || session.transport() == ModuleRegistry.Wear.VELA
-                            || session.transport() == ModuleRegistry.Wear.SPP) {
+                    } else if (shouldRefreshUiOnWearHello(
+                            versionChanged,
+                            session.transport(),
+                            lastHelloUiRefreshSession,
+                            session,
+                            lastHelloUiRefreshElapsedMs,
+                            helloElapsedMs)) {
+                        lastHelloUiRefreshSession = session;
+                        lastHelloUiRefreshElapsedMs = helloElapsedMs;
                         changed();
                     }
                     BrandConfig helloBrand = effectiveWireBrand();
@@ -3867,7 +3902,10 @@ public final class GarageApp extends Application {
                         hasUpdatedReading,
                         hasRetainedDisplay,
                         primaryRefreshing,
-                        loggedMissingCarImage));
+                        loggedMissingCarImage,
+                        actions != null && actions.confirmations.foregroundLaunchEnabled(),
+                        actions != null && actions.jump != null ? actions.jump.prereqSnapshot() : null,
+                        learnedForegroundSnapshot()));
         loggedMissingCarImage = logDecision.nextLoggedMissingCarImage();
         if (logDecision.emitMissingEvent()) {
             appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);

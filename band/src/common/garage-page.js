@@ -375,8 +375,13 @@ function blocksControl(action, labels, states) {
   return states[action] === 'loading' || states[action] === 'unknown' || (action.indexOf('lynk_') === 0 && !labels[action])
 }
 
+function isForegroundBlockedCopy(text) {
+  return typeof text === 'string' && text.indexOf('允许跳转官方 App 执行') >= 0
+}
+
 function actionRows(ids, available, linked, controlPending, directions, profile = DEFAULT_LAYOUT,
-  labels = {}, day = false, states = {}, shortRect = false, syncedIcons = null, lockUnlocked = false, textScale = 'M') {
+  labels = {}, day = false, states = {}, shortRect = false, syncedIcons = null, lockUnlocked = false, textScale = 'M',
+  blocked = {}, controlNotice = '') {
   const columns = layoutConfig(profile).columns
   const rowSize = columns === 1 ? 1 : gridColumns(ids.length)
   const watchSize = columns === 1 ? 'single'
@@ -405,7 +410,10 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
     if (!linked) hint = '待连接'
     else if (slotHint) hint = slotHint
     else if (unverified) hint = controlLabel(id, null)
-    else if (!isAvailable && !controlPending) hint = '暂不可用'
+    else if (!isAvailable && !controlPending) {
+      hint = (isForegroundBlockedCopy(blocked && blocked[id]) || isForegroundBlockedCopy(controlNotice))
+        ? '需开允许跳转' : '暂不可用'
+    }
     const displayLabel = isLoading ? '加载中' : label
     const displayHint = isLoading ? '' : hint
     const labelToneStyle = isLoading
@@ -3129,10 +3137,15 @@ export function createGaragePage(options = {}) {
     if (!action || this.busy || this.switchingVehicleId || this.vehicleGuard === 'tier3_confirm' || this.confirmTitle) return false
     if (!this.linked || this.controlPending || this.mapped.indexOf(action) < 0) return false
     if (blocksControl(action, this.lynkControlLabels, this.controlStates)) return false
-    if (this.mode === 'live' && !this.available.includes(action)
-        && (action.indexOf('lynk_') === 0
-          || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported, this.tapActions) || action === 'lock' && this.cachedVehicle)))) {
-      return false
+    if (this.mode === 'live' && !this.available.includes(action)) {
+      if ((this.blockedControls && typeof this.blockedControls[action] === 'string' && this.blockedControls[action])
+          || this.controlNotice) {
+        return false
+      }
+      if (action.indexOf('lynk_') === 0
+          || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported, this.tapActions) || action === 'lock' && this.cachedVehicle))) {
+        return false
+      }
     }
     return true
   },
@@ -3302,17 +3315,24 @@ export function createGaragePage(options = {}) {
       this.showToast(controlHint(action, this.controlStates[action]) || '待验证')
       return
     }
-    if (this.mode === 'live' && !this.available.includes(action)
-        && (action.indexOf('lynk_') === 0
-          || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported, this.tapActions) || action === 'lock' && this.cachedVehicle)))) {
-      const reason = this.blockedControls[action]
+    if (this.mode === 'live' && !this.available.includes(action)) {
+      const reason = this.blockedControls && this.blockedControls[action]
       const serverNotice = this.blockedNoticeSticky && this.controlNotice === this.blockedNoticeSticky ? '' : this.controlNotice
-      const notice = this.controlDirectionsSupported || action === 'lock'
-        ? serverNotice || (typeof reason === 'string' && reason) || this.controlNotice || '请刷新车况，核对按钮状态'
-        : '请更新手机端后使用此项车控'
-      this.showToast(notice)
-      this.vibrateFailure()
-      return
+      const explicitBlock = (typeof reason === 'string' && reason) || serverNotice || this.controlNotice
+      if (explicitBlock) {
+        this.showToast(explicitBlock, BLOCKED_TOAST_DURATION_MS)
+        this.vibrateFailure()
+        return
+      }
+      if (action.indexOf('lynk_') === 0
+          || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported, this.tapActions) || action === 'lock' && this.cachedVehicle))) {
+        const notice = this.controlDirectionsSupported || action === 'lock'
+          ? '请刷新车况，核对按钮状态'
+          : '请更新手机端后使用此项车控'
+        this.showToast(notice)
+        this.vibrateFailure()
+        return
+      }
     }
     this.clearToast()
     if (this.supportsRequest('prepare')) this.vibrateShort()
@@ -3885,7 +3905,9 @@ export function createGaragePage(options = {}) {
       ? Object.assign({}, this.controlDirections, directions) : directions
     const vehicle = reply.vehicle || {}
     this.lockUnlocked = !cachedVehicle && isVehicleUnlocked(reply.lockState, vehicle.motion)
-    this.emptyLabel = externalBrand && reply.brandControls !== true ? '当前品牌仅支持读取车况' : '请在手机「口袋车控」添加' + this.brandName() + '组件'
+    this.emptyLabel = externalBrand && reply.brandControls !== true
+      ? '当前品牌仅支持读取车况'
+      : (this.controlNotice || ('请在手机「口袋车控」添加' + this.brandName() + '组件'))
     this.syncActionIconMetadata(reply.actionIcons)
     this.updateRows()
     if (this.dial && this.dial.title === false) {
@@ -4358,16 +4380,18 @@ export function createGaragePage(options = {}) {
     const scale = this.dialScale || 'M'
     const syncedIcons = this.controlIconThemeDay === day ? this.controlIconUris : null
     const key = [this.layoutProfile, this.shortRect, this.linked, this.mapped.join(), this.available.join(), this.controlPending, day,
-      this.lockUnlocked, scale,
+      this.lockUnlocked, scale, isForegroundBlockedCopy(this.controlNotice) ? 'fg1' : '',
       this.mapped.map(action => this.controlDirections[action] || '').join(),
       this.mapped.map(action => this.lynkControlLabels[action] || '').join(),
       this.mapped.map(action => this.controlStates[action] || '').join(),
+      this.mapped.map(action => (this.blockedControls && isForegroundBlockedCopy(this.blockedControls[action])) ? '1' : '').join(),
       this.mapped.map(action => syncedIcons && syncedIcons[action] || '').join()].join('|')
     if (key === this.rowsKey) return
     this.rowsKey = key
     this.displayRows = actionRows(
       this.mapped, this.available, this.linked, this.controlPending, this.controlDirections,
-      this.layoutProfile, this.lynkControlLabels, day, this.controlStates, this.shortRect, syncedIcons, this.lockUnlocked, scale)
+      this.layoutProfile, this.lynkControlLabels, day, this.controlStates, this.shortRect, syncedIcons, this.lockUnlocked, scale,
+      this.blockedControls, this.controlNotice)
   },
 
   clearRequest() {

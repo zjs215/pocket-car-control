@@ -696,6 +696,25 @@ final class ForegroundLaunchPolicy {
         }
     }
 
+    static final String WEAR_FOREGROUND_BLOCKED_TILE_HINT = "需开允许跳转";
+
+    static String wearStatusForegroundBlockNotice(
+            BrandConfig brand,
+            boolean userForegroundSwitchEnabled,
+            String appName,
+            ShizukuJump.PrereqSnapshot shizuku,
+            LearnedExecutionStore.BrandSnapshot learned) {
+        if (brand == null || brand.controls == null) return "";
+        boolean globalDeclared = brand.controls.foregroundLaunch()
+                || (learned != null && learned.requiresGlobalForeground());
+        if (!globalDeclared || userForegroundSwitchEnabled) return "";
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        if (!"台铃智能".equals(name) && isShizukuVirtualRelayActive(shizuku)) {
+            return "";
+        }
+        return "需跳" + name + "执行，请在手机「车控授权」开启「允许跳转官方 App 执行」";
+    }
+
     static String prepareBlockedHint(BrandConfig brand,
                                      CarAction action,
                                      ControlDirection direction,

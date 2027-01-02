@@ -1390,7 +1390,19 @@ final class FeedbackDiagnosticProbes {
      * outbound phone replies / send failures) so wearable issues are diagnosable even after BLE drops.
      */
     static final class WearWireEventRing {
+        static final long RAPID_HELLO_FLAP_WINDOW_MS = 30_000L;
+        static final long BURST_HANDSHAKE_COALESCE_WINDOW_MS = 12_000L;
+
         private final List<WearWireEvent> events = new ArrayList<>();
+        private final java.util.Set<String> observedEndpoints = new java.util.LinkedHashSet<>();
+        private int totalHelloCount;
+        private int totalDisconnectCount;
+        private int rapidHelloCount;
+        private int coalescedHandshakeFrames;
+        private long lastHelloWallMs = -1L;
+        private String lastHelloEndpoint = "";
+        private long minHelloIntervalMs = Long.MAX_VALUE;
+        private boolean activeBurstCoalescing;
 
         synchronized void recordInbound(long wallTimeMs,
                                         WearTransport.Session session,
@@ -1406,6 +1418,41 @@ final class FeedbackDiagnosticProbes {
             appendLocked(wallTimeMs, false, session, msgType, detail);
         }
 
+        private static boolean isHandshakeNoiseFrame(String cleanType) {
+            return "hello".equals(cleanType)
+                    || "hello-reply".equals(cleanType)
+                    || "status".equals(cleanType);
+        }
+
+        private static String stripRepeatSuffix(String detail) {
+            if (detail == null || detail.isEmpty()) return "";
+            int idx = detail.lastIndexOf(" ×");
+            if (idx >= 0) {
+                boolean digits = idx + 2 < detail.length();
+                for (int i = idx + 2; i < detail.length(); i++) {
+                    if (!Character.isDigit(detail.charAt(i))) {
+                        digits = false;
+                        break;
+                    }
+                }
+                if (digits) return detail.substring(0, idx);
+            }
+            return detail;
+        }
+
+        private static int parseRepeatCount(String detail) {
+            if (detail == null || detail.isEmpty()) return 1;
+            int idx = detail.lastIndexOf(" ×");
+            if (idx >= 0 && idx + 2 < detail.length()) {
+                try {
+                    return Math.max(1, Integer.parseInt(detail.substring(idx + 2)));
+                } catch (NumberFormatException ignored) {
+                    return 1;
+                }
+            }
+            return 1;
+        }
+
         private void appendLocked(long wallTimeMs,
                                   boolean inbound,
                                   WearTransport.Session session,
@@ -1413,26 +1460,84 @@ final class FeedbackDiagnosticProbes {
                                   String detail) {
             String transport = session == null || session.transport() == null
                     ? "-" : session.transport().name();
-            String node = session == null ? "-" : WearDiagnostics.formatNodeLabel(session.node(), "");
+            String node = sanitizeDiagnosticText(
+                    session == null ? "-" : WearDiagnostics.formatNodeLabel(session.node(), ""));
             String cleanType = safeToken(msgType);
             String cleanDetail = sanitizeDiagnosticText(detail);
+            String endpoint = (!node.isEmpty() && !"-".equals(node))
+                    ? (transport + "(" + node + ")") : transport;
+
+            if (inbound && "hello".equals(cleanType)) {
+                totalHelloCount++;
+                if (observedEndpoints.size() < 6) observedEndpoints.add(endpoint);
+                if (lastHelloWallMs > 0L
+                        && endpoint.equals(lastHelloEndpoint)
+                        && wallTimeMs >= lastHelloWallMs) {
+                    long delta = wallTimeMs - lastHelloWallMs;
+                    if (delta < minHelloIntervalMs) minHelloIntervalMs = delta;
+                    if (delta <= RAPID_HELLO_FLAP_WINDOW_MS) {
+                        rapidHelloCount++;
+                    }
+                    activeBurstCoalescing = delta <= BURST_HANDSHAKE_COALESCE_WINDOW_MS;
+                } else {
+                    activeBurstCoalescing = false;
+                }
+                lastHelloWallMs = wallTimeMs;
+                lastHelloEndpoint = endpoint;
+            } else if (inbound && "disconnect".equals(cleanType)) {
+                totalDisconnectCount++;
+                if (observedEndpoints.size() < 6) observedEndpoints.add(endpoint);
+                activeBurstCoalescing = false;
+            } else if (!isHandshakeNoiseFrame(cleanType)) {
+                activeBurstCoalescing = false;
+            }
+
             // Deduplicate rapid identical status polls within 2 seconds to preserve 30-slot window for real actions
             if ("status".equals(cleanType) && !events.isEmpty()) {
                 WearWireEvent last = events.get(events.size() - 1);
                 if (last.inbound() == inbound
                         && "status".equals(last.msgType())
                         && last.transport().equals(transport)
-                        && cleanEquals(last.detail(), cleanDetail)
+                        && cleanEquals(stripRepeatSuffix(last.detail()), cleanDetail)
                         && wallTimeMs >= last.wallTimeMs()
                         && (wallTimeMs - last.wallTimeMs()) < 2_000L) {
                     return;
                 }
             }
+
+            // Coalesce rapid back-to-back identical hello / hello-reply / status frames (<= 12s burst)
+            // when no real control action intervened so 30-slot ring retains prepare/execute evidence.
+            if (activeBurstCoalescing && isHandshakeNoiseFrame(cleanType)) {
+                for (int i = events.size() - 1; i >= Math.max(0, events.size() - 6); i--) {
+                    WearWireEvent prev = events.get(i);
+                    if (!isHandshakeNoiseFrame(prev.msgType())) {
+                        break;
+                    }
+                    if (prev.inbound() == inbound
+                            && prev.msgType().equals(cleanType)
+                            && prev.transport().equals(transport)
+                            && cleanEquals(prev.shortNode(), node)
+                            && cleanEquals(stripRepeatSuffix(prev.detail()), cleanDetail)
+                            && wallTimeMs >= prev.wallTimeMs()
+                            && (wallTimeMs - prev.wallTimeMs()) <= BURST_HANDSHAKE_COALESCE_WINDOW_MS) {
+                        int nextCount = parseRepeatCount(prev.detail()) + 1;
+                        String mergedDetail = cleanDetail.isEmpty()
+                                ? ("×" + nextCount)
+                                : (cleanDetail + " ×" + nextCount);
+                        events.remove(i);
+                        events.add(new WearWireEvent(
+                                wallTimeMs, inbound, transport, node, cleanType, mergedDetail));
+                        coalescedHandshakeFrames++;
+                        return;
+                    }
+                }
+            }
+
             events.add(new WearWireEvent(
                     wallTimeMs,
                     inbound,
                     transport,
-                    sanitizeDiagnosticText(node),
+                    node,
                     cleanType,
                     cleanDetail));
             while (events.size() > MAX_WEAR_WIRE_EVENTS) {
@@ -1446,6 +1551,36 @@ final class FeedbackDiagnosticProbes {
 
         synchronized void clear() {
             events.clear();
+            observedEndpoints.clear();
+            totalHelloCount = 0;
+            totalDisconnectCount = 0;
+            rapidHelloCount = 0;
+            coalescedHandshakeFrames = 0;
+            lastHelloWallMs = -1L;
+            lastHelloEndpoint = "";
+            minHelloIntervalMs = Long.MAX_VALUE;
+            activeBurstCoalescing = false;
+        }
+
+        private synchronized String buildFlapSummaryLine() {
+            if (totalHelloCount < 3 || (totalDisconnectCount < 2 && rapidHelloCount < 2)) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder("[重连抖动汇总] ");
+            sb.append("hello=").append(totalHelloCount).append("次")
+                    .append(" / disconnect=").append(totalDisconnectCount).append("次")
+                    .append(" / 短间隔重握(<30s)=").append(rapidHelloCount).append("次");
+            if (minHelloIntervalMs > 0L && minHelloIntervalMs < Long.MAX_VALUE) {
+                sb.append("(最短").append(minHelloIntervalMs).append("ms)");
+            }
+            if (coalescedHandshakeFrames > 0) {
+                sb.append(" / 折叠重复握手帧=").append(coalescedHandshakeFrames).append("条");
+            }
+            if (!observedEndpoints.isEmpty()) {
+                sb.append(" / 节点=").append(String.join(",", observedEndpoints));
+            }
+            sb.append('\n');
+            return sb.toString();
         }
 
         String formatSection() {
@@ -1453,8 +1588,12 @@ final class FeedbackDiagnosticProbes {
             if (list.isEmpty()) {
                 return "本次会话暂无穿戴跨端报文记录\n";
             }
+            String summary = buildFlapSummaryLine();
             SimpleDateFormat fmt = beijingFormat("HH:mm:ss.SSS");
             StringBuilder out = new StringBuilder();
+            if (!summary.isEmpty()) {
+                out.append(summary);
+            }
             for (int i = list.size() - 1; i >= 0; i--) {
                 WearWireEvent e = list.get(i);
                 out.append('[').append(fmt.format(new Date(e.wallTimeMs()))).append("] ")

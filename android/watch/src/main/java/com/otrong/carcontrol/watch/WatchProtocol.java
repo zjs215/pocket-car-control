@@ -40,6 +40,17 @@ final class WatchProtocol {
     static final String GUARD_TIER3_CONFIRM = "tier3_confirm";
     static final String TIER3_CONFIRM_TOKEN = "__confirm_vehicle_switch__";
     static final String CONFIRM_AUTH_DISABLE_HINT = "可在手机「车控授权」关闭确认";
+    static final String FOREGROUND_BLOCKED_TILE_HINT = "需开允许跳转";
+
+    static boolean isForegroundBlockedReason(String text) {
+        return text != null && text.contains("允许跳转官方 App 执行");
+    }
+
+    static String unavailableTileHint(String blockedReason, String controlNotice) {
+        return (isForegroundBlockedReason(blockedReason) || isForegroundBlockedReason(controlNotice))
+                ? FOREGROUND_BLOCKED_TILE_HINT
+                : "暂不可用";
+    }
 
     static String resolveConfirmHint(String confirmTitle, String confirmToken) {
         if (confirmTitle == null || confirmTitle.isEmpty() || TIER3_CONFIRM_TOKEN.equals(confirmToken)) {
