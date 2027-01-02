@@ -26,7 +26,7 @@
 - [iCAR v1](icar-v1.brandpack)
 - [东风奕派 v1](yipai-v1.brandpack)
 - [极狐 v2](arcfox-v2.brandpack)
-- [广汽埃安 v1](aion-v1.brandpack)
+- [广汽埃安 v2](aion-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [广汽传祺 v2](trumpchi-v2.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
 - [极越汽车 v4](jiyue-v4.brandpack)
@@ -252,11 +252,13 @@
 
 四槽 `icon_buttons`（`action_lock` / `action_air` / `action_window` / `action_find`）结合槽位文本标签（`tv_action_lock` / `tv_action_air` / `tv_action_window` / `tv_action_find`）与 `ic_widgets_*` 图标精确识别车锁、空调、车窗与寻车开关方向；点击任一车控后由 `confirmOverlay` 状态机等待卡内确认遮罩（`layout_confirm_overlay`）可见、核对确认标题（`tv_confirm_title`）与待执行动作关键字一致后自动补点 `action_confirm_submit`（超时或取消时自动点击 `action_confirm_cancel` 复位遮罩）。接入米家语音（`ARCFOX_EXTERNAL`：测试、切换车锁、上锁、解锁、空调、开启空调、关闭空调、切换车窗、开窗、关窗、寻车）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `380af38c43652169f3be47391324537c76c69437ee74184cb3b3c7881b0bbd95`；因 APK 经百度加固，登录态下各车型的按钮开关文案变体及确认后后台广播表现仍请车主在安全环境下实车确认。
 
-## 广汽埃安 v1
+## 广汽埃安 v2（`aion-v2.brandpack`）
 
-官方 App 3.9.26（236，`com.gacne.www`），支持官方 4×2 车控小组件 `com.gacne.www.main.widget.MiddleAppWidget`（布局 `middle_app_widget`，同时兼容带车型大图 `iv_car` 的 4×4 布局 `normal_app_widget`）；不要绑定无车控按钮的 2×2 `SmallAppWidget`。建议在系统多任务锁定「**广汽埃安**」App 后台运行以保持 `action_button_refresh` 与 `action_item_click_*` 后台广播静默响应。
+> **使用条件标记（`foregroundLaunch: true`）**：广汽埃安官方 `MiddleAppWidget` / `NormalAppWidget` 的 `GridView` 虽通过 `PendingIntent.getBroadcast`（`action_item_click_*`）派发点击（因此快照探针记录 `redirectedToOfficialApp: false`，且 APK 经腾讯乐固加固遮蔽），但多台真机实测与诊断黑匣子（`2XXQ` / `4E62` / `VYYN` / `W6FM` / `5WWE`+`9UPS`）证实：在未连接原厂银基蓝牙钥匙走远程网络控车或官方进程后台休眠时，埃安收到广播后会拉起官方 App 前台并弹出二次确认（「确定 / 立即执行」）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予双端后台弹出界面/悬浮窗权限；在**手机解锁状态下配合座舱、穿戴、语音或系统快捷磁贴**即可顺畅衔接前台执行（Android 14+ 开启 Shizuku 增强后支持虚拟屏接力，纯后台无感靠近钥匙默认禁用，建议使用广汽埃安 App 内置原厂蓝牙钥匙）。
 
-支持纯电续航（`tv_mileage` + `tv_mileage_unit`）、电量百分比（`tv_show_progress`）与电量进度条（`p_bar_charge`）、分钟精度更新时间兼刷新胶囊（`tv_refresh`）以及功能配置入口（`iv_edit_capability`）回读，并在切换至未登录/未绑车空态布局（`middle_app_empty_widget` / `vgContainer` / `tv_start_hyper`「开启埃安便捷生活」）或 `--` 占位时自动拦截。右侧车控区采用 `GridView`（`gv_feature` + `ActionButtonListService` 集合子项 `fl_btn_bg` / `iv_img`），由手机端引擎按集合索引展开槽位并通过 `AdapterView.performItemClick` 触发 `PendingIntentTemplate` 广播，识别十项车控：车锁（`ic_lock_open` / `ic_lock_close`）、空调、车窗、透气模式、后备箱、天窗、远程启动（启动/下电）、一键备车、杀毒净化与寻车（含闪灯/鸣笛），排除电池管理、查看车况、遥控泊车与一键救援等前台页面入口；接入米家语音（`AION_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d`。
+官方 App 3.9.26（236，`com.gacne.www`），支持官方 4×2 车控小组件 `com.gacne.www.main.widget.MiddleAppWidget`（布局 `middle_app_widget`，同时兼容带车型大图 `iv_car` 的 4×4 布局 `normal_app_widget`）；不要绑定无车控按钮的 2×2 `SmallAppWidget`。
+
+支持纯电续航（`tv_mileage` + `tv_mileage_unit`）、电量百分比（`tv_show_progress`）与电量进度条（`p_bar_charge`）、分钟精度更新时间兼刷新胶囊（`tv_refresh`）以及功能配置入口（`iv_edit_capability`）回读，并在切换至未登录/未绑车空态布局（`middle_app_empty_widget` / `vgContainer` / `tv_start_hyper`「开启埃安便捷生活」）或 `--` 占位时自动拦截。右侧车控区采用 `GridView`（`gv_feature` + `ActionButtonListService` 集合子项 `fl_btn_bg` / `iv_img`），由手机端引擎按集合索引展开槽位并通过 `AdapterView.performItemClick` 触发 `PendingIntentTemplate` 广播及 `+180ms` 前台接力拉起，识别十项车控：车锁（`ic_lock_open` / `ic_lock_close`）、空调、车窗、透气模式、后备箱、天窗、远程启动（启动/下电）、一键备车、杀毒净化与寻车（含闪灯/鸣笛），排除电池管理、查看车况、遥控泊车与一键救援等纯页面入口；接入米家语音（`AION_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d`。
 
 ## 广汽传祺 v2
 
