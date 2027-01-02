@@ -923,12 +923,8 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 
   .dial-tile-label-s { font-size: 19px; }
   .dial-tile-label-l { font-size: 25px; }
-  .dial-tile-label-capsule-s { font-size: 26px; }
-  .dial-tile-label-capsule-l { font-size: 34px; }
   .dial-scroll-model-s { font-size: 23px; }
   .dial-scroll-model-l { font-size: 29px; }
-  .dial-scroll-model-capsule-s { font-size: 24px; }
-  .dial-scroll-model-capsule-l { font-size: 30px; }
   .dial-range-total-s { font-size: 40px; }
   .dial-range-total-l { font-size: 52px; }
   .dial-watch-hero-s { font-size: 40px; }
@@ -949,8 +945,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .dial-watch-energy-l { font-size: 19px; }
   .dial-cell-single-s { font-size: 18px; }
   .dial-cell-single-l { font-size: 22px; }
-  .dial-cell-capsule-s { font-size: 23px; }
-  .dial-cell-capsule-l { font-size: 29px; }
+
   .dial-cell-hero-s { font-size: 16px; line-height: 18px; }
   .dial-cell-hero-l { font-size: 20px; line-height: 22px; }
   .dial-cell-pair-s { font-size: 14px; line-height: 16px; }

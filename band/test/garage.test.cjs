@@ -3017,8 +3017,8 @@ test('Full RPK capsule layout recognizes narrow strip screens and stacks vertica
   }
   const ux = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
   const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
-  assert.match(baseCss, /\.watch-cell-capsule\s*\{[^}]*height:\s*118px;[^}]*flex-direction:\s*column;/)
-  assert.match(ux, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;/)
+  assert.match(baseCss, /\.watch-cell-capsule\s*\{[^}]*width:\s*292px;[^}]*height:\s*132px;[^}]*border-radius:\s*46px;[^}]*flex-direction:\s*row;/)
+  assert.match(ux, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;[^}]*height:\s*90px;[^}]*border-radius:\s*45px;/)
 })
 
 test('Full RPK long_press charges across round, square, two-page, and capsule shells and never bypasses phoneConfirmation', () => {
@@ -4678,4 +4678,53 @@ test('FB-270102-X32Z: Vela converges stalled slot loading after 15s without bypa
   assert.equal(link.page.pending, null)
   link.advance(2000)
   assert.equal(link.page.pending, null)
+})
+
+test('Full RPK capsule Single-Page and Two-Page modes scale dialScale S/M/L, isolate 18px/42px touch thresholds from standard watches, and style day/night frosted icon orbs', () => {
+  const capSingleFixture = hapticsFixture(new Map([
+    ['rect-two-page', 'off'],
+    ['dial-text-scale', 'L'],
+    ['control-trigger', 'long_press']
+  ]))
+  capSingleFixture.native['@app-module/system.device'] = {
+    getInfo: ({ success }) => success({ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' })
+  }
+  const capSingle = start(capSingleFixture)
+  assert.equal(capSingle.page.layoutProfile, 'capsule')
+  capSingle.hello({ trigger: 'long_press', dialScale: 'L' })
+  capSingle.reply({
+    mapped: ['unlock', 'charge_port', 'li_wheel'],
+    available: ['unlock', 'charge_port', 'li_wheel'],
+    brand: 'LI',
+    brandControls: true,
+    controlDirections: { li_wheel: 'open' },
+    vehicle: { totalKm: 512 },
+    dial: { scale: 'L' }
+  })
+  assert.match(capSingle.page.dialScrollTotalScale, /range-total-capsule dial-range-total-cap-l/)
+  assert.match(capSingle.page.displayRows[0].first.labelStyle, /dial-tile-label-capsule-l/)
+  assert.match(capSingle.page.displayRows[1].first.labelStyle, /cap-label-4c-l/)
+  assert.match(capSingle.page.displayRows[2].first.labelStyle, /cap-label-5c/)
+
+  // Verify standard circular watch retains strict 12px hold slop and 50px pull threshold
+  const roundFixture = hapticsFixture(new Map([
+    ['circle-two-page', 'on'],
+    ['circle-display-rev', '1'],
+    ['control-trigger', 'long_press']
+  ]))
+  roundFixture.native['@app-module/system.device'] = {
+    getInfo: ({ success }) => success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' })
+  }
+  const roundLink = start(roundFixture)
+  roundLink.hello({ trigger: 'long_press' })
+  roundLink.reply({ mapped: ['unlock', 'lock'], available: ['unlock', 'lock'], vehicle: { totalKm: 500 } })
+  roundLink.page.setWatchPage(1)
+  const roundCell = shellElements(roundLink, 'watchSwiper').find(n => n.classes.includes('watch-cell'))
+  roundCell.events.touchstart({ touches: [{ identifier: 1, clientX: 100, clientY: 160 }] })
+  assert.equal(roundLink.page.holdingAction, 'unlock')
+  roundCell.events.touchmove({ touches: [{ identifier: 1, clientX: 100, clientY: 176 }] }) // 16px > 12px on watch
+  assert.equal(roundLink.page.holdingAction, '', 'standard watch must preserve 12px hold slop')
+  roundLink.page.startControlsPull({ touches: [{ identifier: 9, clientX: 180, clientY: 260 }] })
+  roundLink.page.moveControlsPull({ touches: [{ identifier: 9, clientX: 180, clientY: 216 }] }) // 44px < 50px on watch
+  assert.equal(roundLink.page.controlsPullText, '上拉刷新', 'standard watch must preserve 50px pull threshold')
 })

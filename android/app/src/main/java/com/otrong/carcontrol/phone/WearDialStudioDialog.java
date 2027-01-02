@@ -4446,16 +4446,16 @@ final class WearDialStudioDialog {
                 if (draftShowTitle) {
                     textPaint.setColor(0xFFE6F0FA);
                     textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    textPaint.setTextSize((capsule ? 7.4f : (outerRingOn ? 8.0f : 8.6f)) * d * Math.min(1.12f, scale));
+                    textPaint.setTextSize((capsule ? 8.2f : (outerRingOn ? 8.0f : 8.6f)) * d * Math.min(1.14f, scale));
                     textPaint.setTextAlign(Paint.Align.CENTER);
                     String displayTitle = resolvePreviewDisplayTitle();
                     int maxChars = capsule ? 5 : (outerRingOn ? 7 : 8);
                     String title = displayTitle.length() > maxChars
                             ? displayTitle.substring(0, maxChars - 1) + "…" : displayTitle;
-                    canvas.drawText(title, cx, cursorY + 6.8f * d, textPaint);
-                    registerHotspot(left + innerPadX, top + ringInsetTop, right - innerPadX, cursorY + 10.2f * d,
+                    canvas.drawText(title, cx, cursorY + 7.2f * d, textPaint);
+                    registerHotspot(left + innerPadX, top + ringInsetTop, right - innerPadX, cursorY + 10.8f * d,
                             WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
-                    cursorY += (capsule ? 10.2f : (outerRingOn ? 11.2f : 12.0f)) * d;
+                    cursorY += (capsule ? 10.8f : (outerRingOn ? 11.2f : 12.0f)) * d;
                 } else {
                     registerHotspot(left + innerPadX + 2 * d, top + ringInsetTop, right - innerPadX - 2 * d, cursorY + 5 * d,
                             WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
@@ -4465,8 +4465,8 @@ final class WearDialStudioDialog {
 
             float heroStartTop = cursorY;
             float baseHeroDp = showCar
-                    ? (capsule ? 13.0f : (outerRingOn ? 15.5f : ((bandGaugeOn || squareGaugeOn) ? 16.2f : 17.5f)))
-                    : (capsule ? 16.0f : (orbitalDock ? 20.5f : (outerRingOn ? 19.5f : 21.5f)));
+                    ? (capsule ? 15.2f : (outerRingOn ? 15.5f : ((bandGaugeOn || squareGaugeOn) ? 16.2f : 17.5f)))
+                    : (capsule ? 18.6f : (orbitalDock ? 20.5f : (outerRingOn ? 19.5f : 21.5f)));
             textPaint.setColor(Color.WHITE);
             textPaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             textPaint.setTextSize(baseHeroDp * d * scale);
@@ -4613,16 +4613,26 @@ final class WearDialStudioDialog {
                 }
 
                 if (!quickBtns.isEmpty()) {
-                    float gridPad = round ? (outerRingOn ? 18 * d : 14 * d)
-                            : ((squareGaugeOn || bandGaugeOn) ? 9.5f * d : 8 * d);
-                    float gridW = bezelW - gridPad * 2f;
-                    float gap = 3 * d;
-                    int cols = Math.min(3, quickBtns.size());
-                    float cellW = (gridW - gap * (cols - 1)) / cols;
-                    for (int i = 0; i < cols; i++) {
-                        float bx = left + gridPad + i * (cellW + gap);
-                        rect.set(bx, quickStartY, bx + cellW, quickStartY + 12.5f * d);
-                        drawMiniButton(canvas, rect, quickBtns.get(i), i == 0, scale, d);
+                    if (capsule) {
+                        float gridPad = 5.5f * d;
+                        float pillH = 15.0f * d;
+                        float pillTop = Math.max(cursorY + 2 * d, bottom - footerBottomReserve - pillH);
+                        rect.set(left + gridPad, pillTop, right - gridPad, pillTop + pillH);
+                        WearDialStudioModel.CapsuleControlLayoutSpec quickSpec =
+                                WearDialStudioModel.resolveCapsuleControlLayout(1, pillH, d);
+                        drawCapsuleStadiumButton(canvas, rect, quickSpec, quickBtns.get(0), true, scale, d);
+                    } else {
+                        float gridPad = round ? (outerRingOn ? 18 * d : 14 * d)
+                                : ((squareGaugeOn || bandGaugeOn) ? 9.5f * d : 8 * d);
+                        float gridW = bezelW - gridPad * 2f;
+                        float gap = 3 * d;
+                        int cols = Math.min(3, quickBtns.size());
+                        float cellW = (gridW - gap * (cols - 1)) / cols;
+                        for (int i = 0; i < cols; i++) {
+                            float bx = left + gridPad + i * (cellW + gap);
+                            rect.set(bx, quickStartY, bx + cellW, quickStartY + 12.5f * d);
+                            drawMiniButton(canvas, rect, quickBtns.get(i), i == 0, scale, d);
+                        }
                     }
                     registerHotspot(left + innerPadX, quickStartY - 2 * d, right - innerPadX, bottom - 4 * d,
                             WearDialStudioModel.HotspotTarget.CONTROL_SLOTS);
@@ -5449,21 +5459,25 @@ final class WearDialStudioDialog {
 
             List<String> btns = spec.screen2ControlButtons();
             int count = btns.size();
-            float gridPadL = round ? 13 * d : 7.5f * d;
-            float gridPadR = (round ? 13 * d : 7.5f * d) + (spec.twoPageLayout() ? 3 * d : 0f);
+            float gridPadL = round ? 13 * d : (capsule ? 5.2f * d : 7.5f * d);
+            float gridPadR = (round ? 13 * d : (capsule ? 5.2f * d : 7.5f * d))
+                    + (spec.twoPageLayout() ? (capsule ? 2.2f * d : 3 * d) : 0f);
             float gridW = Math.max(20 * d, right - gridPadR - (left + gridPadL));
             float gridStartX = left + gridPadL;
             float gap = 3.2f * d;
 
             if (capsule) {
-                int shown = Math.min(4, count);
-                float btnH = Math.min(16 * d, (availGridH - Math.max(0, shown - 1) * 2.8f * d) / Math.max(1, shown));
-                float totalH = shown * btnH + Math.max(0, shown - 1) * 2.8f * d;
-                float startY = gridTopBound + (availGridH - totalH) / 2f;
+                WearDialStudioModel.CapsuleControlLayoutSpec capSpec =
+                        WearDialStudioModel.resolveCapsuleControlLayout(count, availGridH, d);
+                int shown = capSpec.shownCount();
+                float btnH = capSpec.buttonHeight();
+                float capGap = capSpec.verticalGap();
+                float startY = gridTopBound + capSpec.startOffsetY();
                 for (int i = 0; i < shown; i++) {
-                    float by = startY + i * (btnH + 2.8f * d);
+                    float by = startY + i * (btnH + capGap);
                     rect.set(gridStartX, by, gridStartX + gridW, by + btnH);
-                    drawMiniButton(canvas, rect, btns.get(i), i == 0 && spec.twoPageLayout(), scale, d);
+                    drawCapsuleStadiumButton(
+                            canvas, rect, capSpec, btns.get(i), i == 0 && spec.twoPageLayout(), scale, d);
                 }
             } else if (count == 5) {
                 float btnH = Math.min(22 * d, (availGridH - gap) / 2f);
@@ -5583,6 +5597,69 @@ final class WearDialStudioDialog {
             String shortText = label.codePointCount(0, label.length()) > 4
                     ? label.substring(0, label.offsetByCodePoints(0, 4)) : label;
             canvas.drawText(shortText, bounds.centerX(), bounds.centerY() + 2.5f * d, textPaint);
+        }
+
+        private void drawCapsuleStadiumButton(
+                Canvas canvas,
+                RectF bounds,
+                WearDialStudioModel.CapsuleControlLayoutSpec capSpec,
+                String label,
+                boolean active,
+                float scale,
+                float d) {
+            float rx = capSpec.cornerRadius();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(active ? 0xD8236E5C : 0xDC182738);
+            canvas.drawRoundRect(bounds, rx, rx, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(0.75f * d);
+            paint.setColor(active ? 0x669EE9CE : 0x367EACE0);
+            canvas.drawRoundRect(bounds, rx, rx, paint);
+            paint.setStyle(Paint.Style.FILL);
+
+            float orbD = capSpec.orbDiameter();
+            float orbR = orbD / 2f;
+            float orbCx = bounds.left + capSpec.orbMarginLeft() + orbR;
+            float orbCy = bounds.centerY();
+            paint.setColor(active ? 0x38FFFFFF : 0x18FFFFFF);
+            canvas.drawCircle(orbCx, orbCy, orbR, paint);
+
+            // Minimal crisp vector glyph inside frosted orb
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.05f * d);
+            paint.setColor(active ? 0xFFECFDF5 : 0xFFD8E8F8);
+            float gr = orbR * 0.42f;
+            if (label.contains("锁")) {
+                canvas.drawRoundRect(orbCx - gr, orbCy - gr * 0.2f, orbCx + gr, orbCy + gr * 0.95f,
+                        1.1f * d, 1.1f * d, paint);
+                canvas.drawArc(orbCx - gr * 0.65f, orbCy - gr * 1.05f, orbCx + gr * 0.65f, orbCy + gr * 0.15f,
+                        label.contains("解") ? 215f : 180f, label.contains("解") ? 145f : 180f, false, paint);
+            } else if (label.contains("寻") || label.contains("鸣") || label.contains("闪")) {
+                canvas.drawCircle(orbCx, orbCy, gr * 0.48f, paint);
+                canvas.drawArc(orbCx - gr, orbCy - gr, orbCx + gr, orbCy + gr, -45f, 90f, false, paint);
+            } else {
+                canvas.drawCircle(orbCx, orbCy, gr * 0.72f, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+
+            float textLeft = orbCx + orbR + Math.max(2.4f * d, bounds.height() * 0.13f);
+            float availTextW = Math.max(10f * d, bounds.right - 3.2f * d - textLeft);
+            float size = capSpec.labelTextSize(scale, d);
+            float minSize = 5.8f * d;
+            textPaint.setColor(0xFFF4F8FF);
+            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            textPaint.setTextSize(size);
+            String shortText = label.codePointCount(0, label.length()) > 4
+                    ? label.substring(0, label.offsetByCodePoints(0, 4)) : label;
+            while (size > minSize && textPaint.measureText(shortText) > availTextW) {
+                size -= 0.35f * d;
+                textPaint.setTextSize(Math.max(minSize, size));
+            }
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float baseline = bounds.centerY() - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(shortText, textLeft, baseline, textPaint);
         }
     }
 }

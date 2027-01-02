@@ -106,11 +106,49 @@ export function variantClass(base, profile) {
   return base + ' ' + base.split(' ').map(name => name + suffix).join(' ')
 }
 
+const CAPSULE_SIMPLE_BASES = {
+  parkingLine: 'parking-line',
+  setupCard: 'setup-card',
+  setupTitle: 'setup-card-title',
+  setupHint: 'setup-card-hint',
+  setupActions: 'setup-card-actions',
+  pickerSheet: 'vehicle-picker-sheet',
+  pickerTitle: 'vehicle-picker-title',
+  pickerRow: 'vehicle-picker-row',
+  pickerName: 'vehicle-picker-name',
+  pickerSub: 'vehicle-picker-sub',
+  guideCard: 'guide-card',
+  guideTitle: 'guide-title',
+  guideStep: 'guide-step',
+  guideActions: 'guide-actions'
+}
+
+const CAPSULE_CUSTOM_BASES = {
+  setupPrimary: ['setup-btn-primary', 'setup-btn-capsule'],
+  setupSecondary: ['setup-btn-secondary', 'setup-btn-capsule setup-btn-gap-capsule'],
+  pickerCopy: ['vehicle-picker-copy', 'vehicle-picker-copy-wide'],
+  pickerClose: ['vehicle-picker-close', 'vehicle-picker-btn-capsule'],
+  guidePrimary: ['guide-btn-primary', 'guide-btn-capsule'],
+  guideClose: ['guide-btn-close', 'guide-btn-capsule guide-btn-close-capsule'],
+  holdTrackCompact: ['tile-hold-track-compact', 'tile-hold-track-capsule'],
+  breakdownIcon: ['range-breakdown-icon', 'range-breakdown-icon-narrow'],
+  breakdownValue: ['range-breakdown-value', 'range-breakdown-value-narrow']
+}
+
 export function layoutClasses(profile) {
   const active = PROFILES[profile] ? profile : DEFAULT_LAYOUT
   const result = {}
   for (const key of CLASS_KEYS) {
     result[key] = variantClass(BASE_NAMES[key], active)
+  }
+  const isCap = active === 'capsule'
+  const capMode = isCap ? 'capsule' : 'rect'
+  for (const key of Object.keys(CAPSULE_SIMPLE_BASES)) {
+    result[key] = variantClass(CAPSULE_SIMPLE_BASES[key], capMode)
+  }
+  for (const key of Object.keys(CAPSULE_CUSTOM_BASES)) {
+    const pair = CAPSULE_CUSTOM_BASES[key]
+    result[key] = isCap ? pair[0] + ' ' + pair[1] : pair[0]
   }
   return result
 }
@@ -132,7 +170,29 @@ const WATCH_HOME_BASES = {
   hero: 'watch-hero',
   heroUnit: 'watch-hero-unit',
   heroUnitGhost: 'watch-hero-unit-ghost',
-  car: 'watch-car'
+  car: 'watch-car',
+  connection: 'watch-connection',
+  connectionText: 'watch-connection-text',
+  energySummary: 'watch-energy-summary',
+  energyItem: 'watch-energy-item',
+  energyReading: 'watch-energy-reading',
+  energyIcon: 'watch-energy-icon',
+  energyValue: 'watch-energy-value',
+  energyTrack: 'watch-energy-track',
+  energyFill: 'watch-energy-fill',
+  footer: 'watch-home-footer',
+  motionGroup: 'watch-motion-group',
+  motionIcon: 'watch-motion-icon',
+  nextPage: 'watch-next-page',
+  nextIcon: 'watch-next-icon',
+  badgeRow: 'sb-watch-badge-row',
+  badgePill: 'sb-watch-badge-pill',
+  bottomBadgeRow: 'sb-watch-bottom-badge-row',
+  bottomBadgePill: 'sb-watch-bottom-badge-pill',
+  pillText: 'sb-pill-text',
+  pillSep: 'sb-pill-sep',
+  dot: 'dot',
+  motionDot: 'vehicle-motion-dot'
 }
 
 const WATCH_CONTROLS_BASES = {
@@ -146,8 +206,13 @@ const WATCH_CONTROLS_BASES = {
   settingsPill: 'watch-settings-pill',
   settingsIcon: 'watch-settings-icon',
   settingsText: 'watch-settings-text',
-  pager: 'watch-pager'
+  pager: 'watch-pager',
+  topPillRow: 'watch-top-pill-row',
+  pagerDot: 'watch-pager-dot',
+  pagerDotActive: 'watch-pager-dot watch-pager-active'
 }
+
+const WATCH_HOME_TIERED = ['mileagePage', 'heroHeader', 'model', 'hero', 'heroUnit', 'heroUnitGhost', 'car']
 
 export function watchHomeClasses(size, profile = 'circle', shortRect = false) {
   const tier = profile === 'rect' || profile === 'capsule'
@@ -156,7 +221,7 @@ export function watchHomeClasses(size, profile = 'circle', shortRect = false) {
   const result = {}
   for (const key of Object.keys(WATCH_HOME_BASES)) {
     const base = WATCH_HOME_BASES[key]
-    if (tier === 'standard') {
+    if (tier === 'standard' || WATCH_HOME_TIERED.indexOf(key) < 0) {
       result[key] = base
     } else {
       const target = key === 'mileagePage' ? 'watch-mileage-page' : base
@@ -167,7 +232,36 @@ export function watchHomeClasses(size, profile = 'circle', shortRect = false) {
     result.mileagePage += ' watch-mileage-page-capsule'
     result.heroHeader += ' watch-hero-header-capsule'
     result.model += ' watch-model-capsule'
+    result.hero += ' watch-hero-capsule'
+    result.heroUnit += ' watch-hero-unit-capsule'
+    result.heroUnitGhost += ' watch-hero-unit-ghost-capsule'
     result.car += ' watch-car-capsule'
+    result.connection += ' watch-connection-capsule'
+    result.connectionText += ' watch-connection-text-capsule'
+    result.energySummary += ' watch-energy-summary-capsule'
+    result.energyItem += ' watch-energy-item-capsule'
+    result.energyReading += ' watch-energy-reading-capsule'
+    result.energyIcon += ' watch-energy-icon-capsule'
+    result.energyValue += ' watch-energy-value-capsule'
+    result.energyTrack += ' watch-energy-track-capsule'
+    result.energyFill += ' watch-energy-fill-capsule'
+    result.footer += ' watch-home-footer-capsule'
+    result.motionGroup += ' watch-motion-group-capsule'
+    result.motionIcon += ' watch-motion-icon-capsule'
+    result.nextPage += ' watch-next-page-capsule'
+    result.nextIcon += ' watch-next-icon-capsule'
+    result.badgeRow += ' sb-watch-badge-row-capsule'
+    result.badgePill += ' sb-watch-badge-pill-capsule'
+    result.bottomBadgeRow += ' sb-watch-bottom-badge-row-capsule'
+    result.bottomBadgePill += ' sb-watch-bottom-badge-pill-capsule'
+    result.pillText += ' sb-pill-text-capsule'
+    result.pillSep += ' sb-pill-text-capsule'
+    result.dot += ' dot-watch-capsule'
+    result.motionDot += ' dot-watch-capsule'
+  }
+  if (profile === 'rect' || profile === 'square') {
+    result.energyItem += ' watch-energy-item-wide'
+    result.energyValue += ' watch-energy-value-wide'
   }
   if (shortRect) result.car += ' watch-car-short'
   if (profile === 'circle' || profile === 'square') result.car += ' watch-car-circle'
@@ -179,7 +273,7 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
   const result = {}
   for (const key of Object.keys(WATCH_CONTROLS_BASES)) {
     const base = WATCH_CONTROLS_BASES[key]
-    if (!tall) {
+    if (!tall || key === 'topPillRow' || key === 'pagerDot' || key === 'pagerDotActive') {
       result[key] = base
     } else {
       const target = key === 'controlsPage' ? 'watch-controls-page' : base
@@ -188,9 +282,19 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
   }
   if (profile === 'capsule') {
     result.controlsPage += ' watch-controls-page-capsule'
+    result.topPill += ' watch-top-pill-capsule'
+    result.refreshIcon += ' watch-refresh-icon-capsule'
+    result.topText += ' watch-top-text-capsule'
+    result.empty += ' watch-empty-capsule'
     result.grid += ' watch-grid-capsule'
     result.controlRow += ' watch-control-row-capsule'
+    result.settingsPill += ' watch-settings-pill-capsule'
+    result.settingsIcon += ' watch-settings-icon-capsule'
+    result.settingsText += ' watch-settings-text-capsule'
     result.pager += ' watch-pager-capsule'
+    result.topPillRow += ' watch-top-pill-row-capsule'
+    result.pagerDot += ' watch-pager-dot-capsule'
+    result.pagerDotActive += ' watch-pager-dot-capsule watch-pager-active-capsule'
   }
   if (shortRect) {
     result.controlsPage += ' watch-controls-page-short'
