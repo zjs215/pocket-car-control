@@ -249,6 +249,7 @@ final class SmartVehicleAlerts {
     static boolean matchesLikelyCarAudioName(String deviceName, String activeBrandName) {
         if (deviceName == null || deviceName.isBlank()) return false;
         String upper = deviceName.trim().toUpperCase(Locale.ROOT);
+        if (BrandPackDsl.matchesRegisteredCarAudioKeyword(upper)) return true;
         if (activeBrandName != null && !activeBrandName.isBlank()) {
             String brandTrimmed = activeBrandName.trim().toUpperCase(Locale.ROOT);
             if (brandTrimmed.length() >= 2 && upper.contains(brandTrimmed)) {

@@ -26,7 +26,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
                  String changeNotes, String payloadSha256, VehicleType vehicleType,
                  boolean contentDescriptionFallback, boolean periodicRedrawNoise,
-                 String fuelTotal, boolean dualPowertrain) {
+                 String fuelTotal, boolean dualPowertrain, BrandPackDsl.Spec dsl) {
     static final String VEHICLE_IMAGE_NONE = "none";
     static final String TIME_POLICY_WIDGET = "widget";
     static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
@@ -77,9 +77,60 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     private record NormalizedStamp(String stamp, int seconds) {}
 
-    BrandPack {
-        vehicleType = vehicleType == null ? VehicleType.CAR : vehicleType;
-        fuelTotal = fuelTotal == null ? "" : fuelTotal;
+    @Override
+    public VehicleType vehicleType() {
+        return vehicleType == null ? VehicleType.CAR : vehicleType;
+    }
+
+    @Override
+    public String fuelTotal() {
+        return fuelTotal == null ? "" : fuelTotal;
+    }
+
+    @Override
+    public BrandPackDsl.Spec dsl() {
+        return dsl == null ? BrandPackDsl.Spec.DEFAULT_SCHEMA1 : dsl;
+    }
+
+    int schema() {
+        return dsl().schema();
+    }
+
+    boolean hasInlineIcon() {
+        return dsl().inlineIcon() != null;
+    }
+
+    byte[] inlineIconBytes() {
+        return dsl().inlineIcon() == null ? null : dsl().inlineIcon().bytes();
+    }
+
+    byte[] inlineDarkIconBytes() {
+        return dsl().inlineDarkIcon() == null ? null : dsl().inlineDarkIcon().bytes();
+    }
+
+    List<String> unknownFields() {
+        return dsl().unknownFields();
+    }
+
+    BrandPack(String id, String name, int version, String packageName, String provider,
+              long officialVersion, String certificate, String layout, String vehicleName, List<String> vehicleImages,
+              String login, String noCar, List<String> noCars, String total, String totalUnit, String totalLabel,
+              String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
+              String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
+              String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
+              String motion, String time, List<String> times, boolean hostObservedTime,
+              OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+              int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
+              String changeNotes, String payloadSha256, VehicleType vehicleType,
+              boolean contentDescriptionFallback, boolean periodicRedrawNoise,
+              String fuelTotal, boolean dualPowertrain) {
+        this(id, name, version, packageName, provider, officialVersion, certificate, layout, vehicleName, vehicleImages,
+                login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
+                fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
+                motion, time, times, hostObservedTime, owner, controls, ownerButtons,
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256,
+                vehicleType, contentDescriptionFallback, periodicRedrawNoise, fuelTotal, dualPowertrain,
+                BrandPackDsl.Spec.DEFAULT_SCHEMA1);
     }
 
     BrandPack(String id, String name, int version, String packageName, String provider,
@@ -155,7 +206,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     }
 
     boolean isTwoWheel() {
-        return vehicleType == VehicleType.TWO_WHEEL;
+        return vehicleType() == VehicleType.TWO_WHEEL;
     }
 
     record OwnerLayout(String panel, String loading,
@@ -263,7 +314,7 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         int schema = value.optInt("schema", 0);
         int version = value.getInt("version");
-        if ((schema != 1 && schema != 2) || version < 1 || value.getLong("officialVersion") < 1)
+        if ((schema < 1 || schema > 3) || version < 1 || value.getLong("officialVersion") < 1)
             throw new JSONException("不支持的适配包版本");
         String id = field(value, "id", "[A-Z][A-Z0-9_]{1,23}");
         if (reservedId(id))
@@ -298,12 +349,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (owner != null && value.has("controls")) throw new JSONException("车控配置需要车辆名称字段");
         if (value.has("ownerButtons") && (owner == null || version < 2))
             throw new JSONException("车控按钮需要支持的车主卡片配置");
-        if (schema == 2 && value.has("minPhoneVersionCode")
+        if ((schema == 2 || schema == 3) && value.has("minPhoneVersionCode") && !value.isNull("minPhoneVersionCode")
                 && value.getInt("minPhoneVersionCode") > BuildConfig.VERSION_CODE) {
             throw new JSONException("请先升级口袋车控");
         }
-        LiAuto.Profile controls = value.has("controls")
-                ? LiAuto.Profile.parse(value.getJSONObject("controls"), version, vehicleType) : null;
+        BrandPackDsl.PreprocessedControls preControls = BrandPackDsl.preprocessControls(
+                value.has("controls") && !value.isNull("controls") ? value.getJSONObject("controls") : null,
+                vehicleType,
+                schema);
+        LiAuto.Profile controls = preControls.sanitizedControlsJson != null
+                ? LiAuto.Profile.parse(preControls.sanitizedControlsJson, version, vehicleType) : null;
         OwnerButtons ownerButtons = value.has("ownerButtons")
                 ? OwnerButtons.parse(value.getJSONObject("ownerButtons")) : null;
         if (vehicleType == VehicleType.TWO_WHEEL) {
@@ -313,13 +368,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         String officialVersionName = "";
         BrandIcon icon = null;
         BrandIcon darkIcon = null;
+        BrandPackDsl.InlineIcon inlineIcon = null;
+        BrandPackDsl.InlineIcon inlineDarkIcon = null;
         String changeNotes = "";
         boolean extended = value.has("minPhoneVersionCode") || value.has("officialVersionName")
                 || value.has("icon") || value.has("darkIcon") || value.has("changeNotes")
+                || value.has("iconInline") || value.has("darkIconInline")
                 || hasVehicleType;
         if (schema == 1) {
             if (extended) throw new JSONException("扩展字段需要适配包 schema 2");
-        } else {
+        } else if (schema == 2) {
             minPhoneVersionCode = value.getInt("minPhoneVersionCode");
             if (minPhoneVersionCode < 1) throw new JSONException("无效的最低手机版本");
             if (minPhoneVersionCode > BuildConfig.VERSION_CODE) throw new JSONException("请先升级口袋车控");
@@ -329,6 +387,60 @@ record BrandPack(String id, String name, int version, String packageName, String
             if (value.has("darkIcon") && !value.isNull("darkIcon")) {
                 darkIcon = BrandIcon.parse(value.getJSONObject("darkIcon"), prefix);
                 if (darkIcon.path().equals(icon.path())) throw new JSONException("深色图标路径重复");
+            }
+            if (value.has("iconInline") && !value.isNull("iconInline")) {
+                inlineIcon = BrandPackDsl.InlineIcon.parse(value.getString("iconInline"), "iconInline");
+                if (!icon.sha256().equals(inlineIcon.sha256())
+                        || !BrandIcons.extension(icon.path()).equals(inlineIcon.extension())) {
+                    throw new JSONException("iconInline 与 icon 摘要或格式不一致");
+                }
+            }
+            if (value.has("darkIconInline") && !value.isNull("darkIconInline")) {
+                inlineDarkIcon = BrandPackDsl.InlineIcon.parse(value.getString("darkIconInline"), "darkIconInline");
+                if (darkIcon != null && (!darkIcon.sha256().equals(inlineDarkIcon.sha256())
+                        || !BrandIcons.extension(darkIcon.path()).equals(inlineDarkIcon.extension()))) {
+                    throw new JSONException("darkIconInline 与 darkIcon 摘要或格式不一致");
+                }
+            }
+            if (value.has("changeNotes") && !value.isNull("changeNotes")) {
+                changeNotes = field(value, "changeNotes", "[^\\p{C}]{0,160}");
+            }
+        } else {
+            if (value.has("minPhoneVersionCode") && !value.isNull("minPhoneVersionCode")) {
+                minPhoneVersionCode = value.getInt("minPhoneVersionCode");
+                if (minPhoneVersionCode < 1) throw new JSONException("无效的最低手机版本");
+                if (minPhoneVersionCode > BuildConfig.VERSION_CODE) throw new JSONException("请先升级口袋车控");
+            }
+            if (value.has("officialVersionName") && !value.isNull("officialVersionName")) {
+                officialVersionName = field(value, "officialVersionName", "[0-9A-Za-z][0-9A-Za-z._-]{0,23}");
+            }
+            String prefix = id.toLowerCase(Locale.ROOT) + "/v" + version + "/";
+            if (value.has("iconInline") && !value.isNull("iconInline")) {
+                inlineIcon = BrandPackDsl.InlineIcon.parse(value.getString("iconInline"), "iconInline");
+            }
+            if (value.has("darkIconInline") && !value.isNull("darkIconInline")) {
+                inlineDarkIcon = BrandPackDsl.InlineIcon.parse(value.getString("darkIconInline"), "darkIconInline");
+            }
+            if (value.has("icon") && !value.isNull("icon")) {
+                icon = BrandIcon.parse(value.getJSONObject("icon"), prefix);
+                if (inlineIcon != null && (!icon.sha256().equals(inlineIcon.sha256())
+                        || !BrandIcons.extension(icon.path()).equals(inlineIcon.extension()))) {
+                    throw new JSONException("iconInline 与 icon 摘要或格式不一致");
+                }
+            } else if (inlineIcon != null) {
+                icon = inlineIcon.toSyntheticBrandIcon(id, version, false);
+            }
+            if (value.has("darkIcon") && !value.isNull("darkIcon")) {
+                darkIcon = BrandIcon.parse(value.getJSONObject("darkIcon"), prefix);
+                if (inlineDarkIcon != null && (!darkIcon.sha256().equals(inlineDarkIcon.sha256())
+                        || !BrandIcons.extension(darkIcon.path()).equals(inlineDarkIcon.extension()))) {
+                    throw new JSONException("darkIconInline 与 darkIcon 摘要或格式不一致");
+                }
+            } else if (inlineDarkIcon != null) {
+                darkIcon = inlineDarkIcon.toSyntheticBrandIcon(id, version, true);
+            }
+            if (icon != null && darkIcon != null && darkIcon.path().equals(icon.path())) {
+                throw new JSONException("深色图标路径重复");
             }
             if (value.has("changeNotes") && !value.isNull("changeNotes")) {
                 changeNotes = field(value, "changeNotes", "[^\\p{C}]{0,160}");
@@ -386,11 +498,17 @@ record BrandPack(String id, String name, int version, String packageName, String
                 || !deputyFuel.isEmpty() || !fuelBars.isEmpty())) {
             throw new JSONException("两轮电动车适配包不支持燃油字段");
         }
-        if (electric.isEmpty() && battery.isEmpty() && fuel.isEmpty() && fuelPercentField.isEmpty() && total.isEmpty()
+        BrandPackDsl.Spec dslSpec = BrandPackDsl.parseSpec(
+                value, schema, inlineIcon, inlineDarkIcon, fields, preControls,
+                vehicleType == VehicleType.TWO_WHEEL, pureFuelTwoWheel, dualPowertrain);
+        if (!dslSpec.telemetryPolicy().allowsMissingEnergyDeclaration()
+                && dslSpec.conditionalFields().isEmpty()
+                && electric.isEmpty() && battery.isEmpty() && fuel.isEmpty() && fuelPercentField.isEmpty() && total.isEmpty()
                 && electricBars.isEmpty() && fuelBars.isEmpty()) {
             throw new JSONException("缺少续航或能耗字段");
         }
-        List<String> charges = resourceOrList(fields, "charge", optionalEnergyMeta);
+        boolean allowMissingMeta = optionalEnergyMeta || dslSpec.telemetryPolicy().allowsMissingEnergyDeclaration() || schema >= 3;
+        List<String> charges = resourceOrList(fields, "charge", allowMissingMeta);
         String timePolicy = fields.has("timePolicy")
                 ? field(fields, "timePolicy", "[a-z_]+")
                 : TIME_POLICY_WIDGET;
@@ -398,7 +516,8 @@ record BrandPack(String id, String name, int version, String packageName, String
             throw new JSONException("无效的时间策略");
         }
         boolean hostObservedTime = TIME_POLICY_HOST_OBSERVED.equals(timePolicy);
-        List<String> times = resourceOrList(fields, "time", hostObservedTime);
+        boolean allowMissingTime = hostObservedTime || dslSpec.telemetryPolicy().allowsMissingEnergyDeclaration();
+        List<String> times = resourceOrList(fields, "time", allowMissingTime);
         String time = times.isEmpty() ? "" : times.get(0);
         boolean contentDescriptionFallback = false;
         if (fields.has("contentDescriptionFallback")) {
@@ -423,16 +542,20 @@ record BrandPack(String id, String name, int version, String packageName, String
             }
             periodicRedrawNoise = periodicRedrawNoise || flag;
         }
+        boolean optionalLoginAndMotion = schema >= 3 || dslSpec.telemetryPolicy().allowsMissingEnergyDeclaration();
+        String loginField = optionalLoginAndMotion ? optionalField(fields, "login") : resource(fields, "login");
+        String motionField = optionalLoginAndMotion ? optionalField(fields, "motion") : resource(fields, "motion");
+        BrandPackDsl.registerBrandSpec(id, dslSpec);
         return new BrandPack(id, field(value, "name", "[^\\p{C}]{1,24}"), version, packageName,
                 field(value, "provider", "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+"),
                 value.getLong("officialVersion"), field(value, "certificate", "[a-f0-9]{64}"), resource(value, "layout"),
-                vehicleName, vehicleImages, resource(fields, "login"), noCar, noCars, total, totalUnit, totalLabel,
+                vehicleName, vehicleImages, loginField, noCar, noCars, total, totalUnit, totalLabel,
                 electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields,
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
-                resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
+                motionField, time, times, hostObservedTime, owner, controls, ownerButtons,
                 minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest,
-                vehicleType, contentDescriptionFallback, periodicRedrawNoise, fuelTotal, dualPowertrain);
+                vehicleType, contentDescriptionFallback, periodicRedrawNoise, fuelTotal, dualPowertrain, dslSpec);
     }
 
     private static void validateTwoWheelActionRestrictions(
@@ -664,6 +787,18 @@ record BrandPack(String id, String name, int version, String packageName, String
     }
 
     private NormalizedStamp normalizeTimestamp(String label, long now, ZoneId zone, boolean clock24) {
+        return normalizeTimestamp(label, now, zone, clock24, true);
+    }
+
+    private NormalizedStamp normalizeTimestamp(String label, long now, ZoneId zone, boolean clock24,
+                                               boolean allowEmbeddedExtraction) {
+        if (allowEmbeddedExtraction && dsl().timeExtractPattern() != null && label != null && !label.trim().isEmpty()) {
+            String customExtracted = BrandPackDsl.extractTimestampSubstring(label, dsl().timeExtractPattern());
+            if (!customExtracted.isEmpty() && !customExtracted.equals(label.trim())) {
+                NormalizedStamp customResult = normalizeTimestamp(customExtracted, now, zone, clock24, false);
+                if (customResult != null) return customResult;
+            }
+        }
         String stamp = extractNormalizedStampCandidate(label);
         int seconds = 0;
         var justNow = JUST_NOW.matcher(stamp);
@@ -757,10 +892,26 @@ record BrandPack(String id, String name, int version, String packageName, String
                     stamp = parsedDate.isBefore(currentDate)
                             ? (parsedDate + " 23:59")
                             : (parsedDate + " 00:00");
-                } else if (contentDescriptionFallback) {
-                    String embedded = extractEmbeddedTimestampClause(label);
-                    if (!embedded.isEmpty() && !embedded.equals(label.trim())) {
-                        return normalizeTimestamp(embedded, now, zone, clock24);
+                } else if (allowEmbeddedExtraction) {
+                    String datedProbe = DATED_SECONDS.matcher(stamp).replaceFirst("$1");
+                    boolean alreadyDated = WidgetReadings.parseTimestamp(
+                            datedProbe, now, zone, WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) != 0L;
+                    if (!alreadyDated) {
+                        if (contentDescriptionFallback) {
+                            String embedded = extractEmbeddedTimestampClause(label);
+                            if (!embedded.isEmpty() && !embedded.equals(label.trim())) {
+                                return normalizeTimestamp(embedded, now, zone, clock24, false);
+                            }
+                        }
+                        if (schema() >= 3 || dsl().timeExtractPattern() != null) {
+                            String embedded = extractEmbeddedTimestampClause(label);
+                            if (embedded.isEmpty()) {
+                                embedded = BrandPackDsl.extractTimestampSubstring(label, dsl().timeExtractPattern());
+                            }
+                            if (!embedded.isEmpty() && !embedded.equals(label.trim())) {
+                                return normalizeTimestamp(embedded, now, zone, clock24, false);
+                            }
+                        }
                     }
                 }
             }
@@ -791,11 +942,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         boolean deepalMedium = "car_app_widget_medium".equals(layout);
         boolean zhijiNormal = "vehicle_widget_normal".equals(layout);
         boolean validOwner = isValidOwner(vehicle, text, visible);
-        if (!validOwner || visible.test(login) || (tradCar && visible.test("layout_no_car"))
+        if (!validOwner || (!login.isEmpty() && visible.test(login)) || (tradCar && visible.test("layout_no_car"))
                 || noCars.stream().anyMatch(visible) || UNAVAILABLE.matcher(status).find()) {
             return VehicleStatus.EMPTY;
         }
-        boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible)
+        boolean declarativeControlOnly = isDeclarativeControlOnlyPanel(visible);
+        if (dsl().telemetryPolicy() == BrandPackDsl.TelemetryPolicy.CONTROL_ONLY && !declarativeControlOnly) {
+            return VehicleStatus.EMPTY;
+        }
+        boolean svwIngeekControlOnly = declarativeControlOnly
+                || isSvwIngeekControlOnlyPanel(text, visible)
                 || isVwAnhuiControlOnlyPanel(visible)
                 || isTrumpchiControlOnlyPanel(text, visible)
                 || isQuickControlControlOnlyPanel(text, visible);
@@ -806,9 +962,12 @@ record BrandPack(String id, String name, int version, String packageName, String
             distance = "";
         }
         String label = firstText(text, times);
+        boolean optionalControlsTimeFallback =
+                dsl().telemetryPolicy() == BrandPackDsl.TelemetryPolicy.OPTIONAL_WHEN_CONTROLS_READY
+                        && verifiedControlButtons;
         boolean usedHostTime = false;
         NormalizedStamp normalized;
-        if (label.trim().isEmpty() && (hostObservedTime || svwIngeekControlOnly)) {
+        if (label.trim().isEmpty() && (hostObservedTime || svwIngeekControlOnly || optionalControlsTimeFallback)) {
             if (now <= 0L) return VehicleStatus.EMPTY;
             var local = Instant.ofEpochMilli(now).atZone(zone);
             String hostStamp = local.toLocalDate() + " " + local.getHour() + ":"
@@ -818,8 +977,11 @@ record BrandPack(String id, String name, int version, String packageName, String
             usedHostTime = true;
         } else {
             normalized = normalizeTimestamp(label, now, zone, clock24);
-            if (contentDescriptionFallback) {
+            if (contentDescriptionFallback || schema() >= 3 || dsl().timeExtractPattern() != null) {
                 String embeddedClause = extractEmbeddedTimestampClause(label);
+                if (embeddedClause.isEmpty() && (schema() >= 3 || dsl().timeExtractPattern() != null)) {
+                    embeddedClause = BrandPackDsl.extractTimestampSubstring(label, dsl().timeExtractPattern());
+                }
                 if (!embeddedClause.isEmpty() && !embeddedClause.equals(label.trim())) {
                     label = embeddedClause;
                 }
@@ -1040,6 +1202,65 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && hasNegativeNumberToken(rawFuel)) {
             totalDistance = electricDistance;
         }
+        if (!dsl().conditionalFields().isEmpty()) {
+            for (int i = 0; i < dsl().conditionalFields().size(); i++) {
+                BrandPackDsl.ConditionalFieldRule rule = dsl().conditionalFields().get(i);
+                if (!rule.matchesCondition(text, visible)) continue;
+                String rawSrc = rule.source().isEmpty() ? "" : text.apply(rule.source());
+                if (rule.target().isPercentTarget()) {
+                    Integer pct = null;
+                    if (!rawSrc.trim().isEmpty()) {
+                        WidgetReadings.Distance d = !rule.unitField().isEmpty()
+                                ? new WidgetReadings.Distance(rawSrc, text.apply(rule.unitField()))
+                                : units(rawSrc, "%");
+                        pct = d.percent();
+                        if (pct == null) pct = WidgetReadings.extractEmbeddedPercent(rawSrc);
+                    }
+                    if (pct == null && !rule.progressBars().isEmpty()) {
+                        Integer bar = progressPercent.apply(rule.progressBars());
+                        if (bar != null && (!isDashPlaceholder(rawSrc) || !isPlaceholderProgressBarValue(bar))) {
+                            pct = bar;
+                        }
+                    }
+                    if (pct != null) {
+                        if (rule.target() == BrandPackDsl.ConditionalFieldRule.Target.BATTERY) {
+                            electricPercent = pct;
+                        } else if (rule.target() == BrandPackDsl.ConditionalFieldRule.Target.FUEL_PERCENT) {
+                            fuelPercent = pct;
+                        }
+                        if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.BATTERY) {
+                            electricPercent = null;
+                        } else if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.FUEL_PERCENT) {
+                            fuelPercent = null;
+                        }
+                    }
+                } else {
+                    WidgetReadings.Distance routed = !rule.unitField().isEmpty()
+                            ? new WidgetReadings.Distance(rawSrc, text.apply(rule.unitField()))
+                            : units(rawSrc, "km");
+                    if (routed.kilometers() != null) {
+                        if (rule.target() == BrandPackDsl.ConditionalFieldRule.Target.TOTAL) {
+                            totalDistance = routed;
+                        } else if (rule.target() == BrandPackDsl.ConditionalFieldRule.Target.ELECTRIC) {
+                            electricDistance = routed;
+                        } else if (rule.target() == BrandPackDsl.ConditionalFieldRule.Target.FUEL) {
+                            fuelDistance = routed;
+                        }
+                        if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.TOTAL) {
+                            totalDistance = units("", "");
+                        } else if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.ELECTRIC) {
+                            electricDistance = units("", "");
+                        } else if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.FUEL) {
+                            fuelDistance = units("", "");
+                        } else if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.BATTERY) {
+                            electricPercent = null;
+                        } else if (rule.clearTarget() == BrandPackDsl.ConditionalFieldRule.Target.FUEL_PERCENT) {
+                            fuelPercent = null;
+                        }
+                    }
+                }
+            }
+        }
         if (isTwoWheel() && !isPureFuelTwoWheel() && !dualPowertrain) {
             fuelDistance = units("", "");
             fuelPercent = null;
@@ -1057,11 +1278,12 @@ record BrandPack(String id, String name, int version, String packageName, String
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
             if (updated > now) updated = now;
             String ingeekDetail = detail.isEmpty()
-                    ? ("VWANHUI".equals(id) ? "大众安徽车控"
+                    ? (!dsl().defaultStatusLabel().isEmpty() ? dsl().defaultStatusLabel()
+                            : ("VWANHUI".equals(id) ? "大众安徽车控"
                             : ("TRUMPCHI".equals(id) ? "广汽传祺车控"
-                            : ("quickcontrol_app_middle_widget".equals(layout)
+                            : (("quickcontrol_app_middle_widget".equals(layout) || declarativeControlOnly)
                                     ? ((name == null || name.isEmpty() ? "数字钥匙" : name) + "车控")
-                                    : "数字钥匙车控")))
+                                    : "数字钥匙车控"))))
                     : detail;
             return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
         }
@@ -1077,7 +1299,8 @@ record BrandPack(String id, String name, int version, String packageName, String
             long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
             if (updated > now) updated = now;
-            return new VehicleStatus(null, null, null, null, null, detail, updated, label);
+            String neutralDetail = !detail.isEmpty() ? detail : dsl().defaultStatusLabel();
+            return new VehicleStatus(null, null, null, null, null, neutralDetail, updated, label);
         }
         var reading = WidgetReadings.parse(totalDistance,
                 new WidgetReadings.Energy(electricDistance, electricPercent),
@@ -1146,6 +1369,18 @@ record BrandPack(String id, String name, int version, String packageName, String
                 || visible.test("ll_function_4");
     }
 
+    private boolean isDeclarativeControlOnlyPanel(Predicate<String> visible) {
+        if (dsl().telemetryPolicy() != BrandPackDsl.TelemetryPolicy.CONTROL_ONLY) return false;
+        if (controls != null && controls.loading().stream().anyMatch(visible)) return false;
+        for (int i = 0; i < dsl().controlOnlyBlockedWhenVisible().size(); i++) {
+            if (visible.test(dsl().controlOnlyBlockedWhenVisible().get(i))) return false;
+        }
+        for (int i = 0; i < dsl().controlOnlyReadyWhenVisible().size(); i++) {
+            if (!visible.test(dsl().controlOnlyReadyWhenVisible().get(i))) return false;
+        }
+        return true;
+    }
+
     private boolean isSvwIngeekControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
         if (!"SVW".equals(id)) return false;
         if (controls != null && controls.loading().stream().anyMatch(visible)) return false;
@@ -1181,7 +1416,9 @@ record BrandPack(String id, String name, int version, String packageName, String
             Predicate<String> visible) {
         if (!verifiedControlButtons) return false;
         if (controls == null && ownerButtons == null) return false;
-        if (isTwoWheel() && !isPureFuelTwoWheel() && !dualPowertrain) return false;
+        boolean declarativeOptional =
+                dsl().telemetryPolicy() == BrandPackDsl.TelemetryPolicy.OPTIONAL_WHEN_CONTROLS_READY;
+        if (!declarativeOptional && isTwoWheel() && !isPureFuelTwoWheel() && !dualPowertrain) return false;
         if (isModelUnavailableStatus(status)) return false;
         if (owner != null && (!visible.test(owner.panel()) || visible.test(owner.loading()))) {
             return false;
@@ -1191,7 +1428,7 @@ record BrandPack(String id, String name, int version, String packageName, String
             return false;
         }
         if (usedHostTime) {
-            return supportsFuelOrMultiPowertrainTelemetry();
+            return declarativeOptional || supportsFuelOrMultiPowertrainTelemetry();
         }
         String trimmedTime = rawTimeLabel == null ? "" : rawTimeLabel.trim();
         if (trimmedTime.isEmpty()
@@ -1228,12 +1465,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         if (owner != null && !visible.test(owner.panel())) return "owner_panel_hidden";
         if (owner != null && visible.test(owner.loading())) return "widget_loading";
-        if (!visible.test(login) && isModelUnavailableStatus(status)) {
+        if ((login.isEmpty() || !visible.test(login)) && isModelUnavailableStatus(status)) {
             return "model_unavailable";
         }
-        if (visible.test(login) || (tradCar && visible.test("layout_no_car"))
+        if ((!login.isEmpty() && visible.test(login)) || (tradCar && visible.test("layout_no_car"))
                 || noCars.stream().anyMatch(visible)) {
             return "login_or_nocar_overlay";
+        }
+        if (dsl().telemetryPolicy() == BrandPackDsl.TelemetryPolicy.CONTROL_ONLY
+                && !isDeclarativeControlOnlyPanel(visible)) {
+            return "control_only_panel_not_ready";
         }
         if (owner == null && controls != null && !visible.test(controls.vehicleContainer())
                 && (vehicleName.isEmpty() || vehicle == null || vehicle.trim().isEmpty())) {
@@ -1244,7 +1485,8 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         if (!status.isEmpty() && UNAVAILABLE.matcher(status).find()) return "status_unavailable";
         String label = firstText(text, times);
-        if (!hostObservedTime || !label.trim().isEmpty()) {
+        boolean skipMissingTimeCheck = times.isEmpty() && dsl().telemetryPolicy().allowsMissingEnergyDeclaration();
+        if (!skipMissingTimeCheck && (!hostObservedTime || !label.trim().isEmpty())) {
             if (label.trim().isEmpty()) return "time_empty";
             NormalizedStamp normalized = normalizeTimestamp(label, now, zone, clock24);
             if (normalized == null) return "time_unparsed";

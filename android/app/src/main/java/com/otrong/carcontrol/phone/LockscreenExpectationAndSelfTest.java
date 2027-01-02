@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -21,19 +22,22 @@ import com.otrong.carcontrol.appearance.ThemeDialogs;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * MVP Batch 2: Brand x Action 3-tier lockscreen expectation labels, dual-subject
- * (Pocket Car Control + Official OEM App) ROM permission diagnostics, one-tap lockscreen Quick
- * Tile onboarding, and a 15-second zero-control lockscreen relay self-test sandbox (Dry-Run).
+ * MVP Batch 2 + Shizuku Virtual-Display Unification: Brand x Action lockscreen expectation labels
+ * dynamically reflecting Shizuku temporary-display readiness, dual-subject (Pocket Car Control +
+ * Official OEM App) ROM permission diagnostics with in-place {@link ShizukuPermissionHealer}
+ * one-tap repair, one-tap lockscreen Quick Tile onboarding, Shizuku temporary-display live check,
+ * and a 15-second zero-control lockscreen relay fallback self-test sandbox (Dry-Run).
  *
- * <p>Safety Redline: Dry-Run mode is physically isolated from {@link GalaxyWidgets} and
- * {@link ActionRouter} control dispatch—it can NEVER click any widget button or transmit any
- * vehicle command.
+ * <p>Safety Redline: Dry-Run and temporary-display check modes are physically isolated from
+ * {@link GalaxyWidgets} and {@link ActionRouter} control dispatch—they can NEVER click any widget
+ * button or transmit any vehicle command.
  */
 final class LockscreenExpectationAndSelfTest {
     static final String EXTRA_DRY_RUN = "com.otrong.carcontrol.phone.EXTRA_DRY_RUN";
@@ -65,6 +69,13 @@ final class LockscreenExpectationAndSelfTest {
         GRANTED,
         DENIED,
         UNKNOWN_NEED_DRY_RUN
+    }
+
+    /** Controls whether tapping a subject health card stays in-place after Shizuku heal or falls back to system Settings. */
+    enum HealFlowDecision {
+        STAY_HEALED_IN_PLACE,
+        STAY_COLOROS_FIREWALL_BLOCKED,
+        FALLBACK_OPEN_SYSTEM_SETTINGS
     }
 
     enum DryRunPhase {
@@ -271,6 +282,40 @@ final class LockscreenExpectationAndSelfTest {
                 || lower.contains("chujingyi");
     }
 
+    static boolean isPocketSubjectHealthy(DualSubjectHealth health) {
+        return health != null
+                && health.overlayGranted()
+                && health.pocketBatteryExempt()
+                && health.xiaomiBgStartState() != ProbeTriState.DENIED
+                && health.xiaomiLockscreenShowState() != ProbeTriState.DENIED
+                && !health.colorOsHideRecentsConflict();
+    }
+
+    static boolean isOfficialSubjectHealthy(DualSubjectHealth health) {
+        return health != null && !health.officialBatteryRestricted();
+    }
+
+    static String resolveSubjectActionLabel(boolean healthy, boolean shizukuReady, boolean isHost) {
+        if (healthy) return "核对 ›";
+        if (shizukuReady) return "一键修复 ›";
+        return isHost ? "去开启 ›" : "去配置 ›";
+    }
+
+    static HealFlowDecision evaluatePostHealFlow(boolean healthyBefore,
+                                                 boolean healthyAfter,
+                                                 ShizukuPermissionHealer.HealOutcome outcome) {
+        if (healthyBefore || outcome == null || !outcome.attempted()) {
+            return HealFlowDecision.FALLBACK_OPEN_SYSTEM_SETTINGS;
+        }
+        if (healthyAfter) {
+            return HealFlowDecision.STAY_HEALED_IN_PLACE;
+        }
+        if (outcome.colorOsFirewallBlocked()) {
+            return HealFlowDecision.STAY_COLOROS_FIREWALL_BLOCKED;
+        }
+        return HealFlowDecision.FALLBACK_OPEN_SYSTEM_SETTINGS;
+    }
+
     static BehaviorTier resolveActionTier(BrandConfig brand, CarAction action, ControlDirection direction) {
         return resolveActionTier(brand, action, direction, isHarmonyNextContainer());
     }
@@ -354,6 +399,23 @@ final class LockscreenExpectationAndSelfTest {
         return "查看各动作锁屏直控预期与 15 秒息屏唤醒自测";
     }
 
+    static String compactEntrySummary(BrandConfig brand,
+                                      boolean shizukuJumpEnabled,
+                                      ShizukuJump.PrereqSnapshot shizuku) {
+        if (isHarmonyNextContainer()) {
+            return "当前容器环境暂不支持桌面小组件宿主";
+        }
+        if (brand != null
+                && !"TAILG".equals(brand.id)
+                && ForegroundLaunchPolicy.brandRequiresForegroundJump(brand)
+                && shizukuJumpEnabled
+                && shizuku != null
+                && shizuku.isReady()) {
+            return "Shizuku 临时屏息屏直控已生效 · 一键核验或修复双端后台权限";
+        }
+        return compactEntrySummary(brand);
+    }
+
     static String decorateConfirmationActionLabel(BrandConfig brand,
                                                   CarAction action,
                                                   BrandAdapter.Target target,
@@ -406,6 +468,15 @@ final class LockscreenExpectationAndSelfTest {
     static String buildBrandActionMatrixSummary(BrandConfig brand,
                                                 Map<CarAction, BrandAdapter.Control> resolved,
                                                 boolean harmonyNextContainer) {
+        return buildBrandActionMatrixSummary(brand, resolved, harmonyNextContainer, false, null, true);
+    }
+
+    static String buildBrandActionMatrixSummary(BrandConfig brand,
+                                                Map<CarAction, BrandAdapter.Control> resolved,
+                                                boolean harmonyNextContainer,
+                                                boolean shizukuJumpEnabled,
+                                                ShizukuJump.PrereqSnapshot shizuku,
+                                                boolean foregroundFallbackEnabled) {
         if (harmonyNextContainer) {
             return "当前环境：" + BehaviorTier.HARMONY_NEXT_CONTAINER.description;
         }
@@ -416,21 +487,52 @@ final class LockscreenExpectationAndSelfTest {
         if ("TAILG".equals(brand.id)) {
             return "锁屏预期（" + brand.name + "）：全部车控动作均会拉起台铃智能透明确认弹窗（约 5 秒自动销毁），需解锁后在主屏手动点击确认，不支持 Shizuku 虚拟屏后台静默执行。";
         }
+        boolean shizukuReady = shizuku != null && shizuku.isReady();
+        boolean shizukuVirtualActive = shizukuJumpEnabled && shizukuReady;
         if (brand.controls != null && brand.controls.foregroundLaunch()) {
+            if (shizukuVirtualActive) {
+                return "锁屏预期（" + brand.name + "）：已启用「Shizuku 临时屏息屏直控」，穿戴、语音与无感钥匙在锁屏下均走后台虚拟屏静默执行，无需亮屏解锁（后备箱/发动机等高风险动作默认保留解锁确认保护；"
+                        + (foregroundFallbackEnabled
+                                ? "Shizuku 掉线时自动按 60s/30s/20s 退回解锁接力兜底"
+                                : "已关闭主屏跳转兜底，仅走后台虚拟屏执行")
+                        + "）。";
+            }
+            if (shizukuJumpEnabled) {
+                String stLabel = shizuku == null ? "未就绪" : shizuku.state().shortLabel();
+                if (foregroundFallbackEnabled) {
+                    return "锁屏预期（" + brand.name + "）：已开启 Shizuku 增强，但当前 Shizuku " + stLabel
+                            + "（恢复服务与授权后即刻启用息屏虚拟屏直控）；当前暂退回「需解锁接力」（60s/30s/20s 队列兜底）。";
+                }
+                return "锁屏预期（" + brand.name + "）：当前设为「仅 Shizuku 临时屏直控」，但 Shizuku " + stLabel
+                        + "（恢复服务与授权后即刻生效，或开启「允许跳转官方 App 执行」启用解锁接力兜底）。";
+            }
+            if (shizukuReady) {
+                return "锁屏预期（" + brand.name + "）：当前为「需解锁接力」（检测到本机 Shizuku 已就绪，开启「Shizuku 增强模式」即可升级为息屏虚拟屏免解锁直控）。";
+            }
             return "锁屏预期（" + brand.name + "）：全部车控动作均为「需解锁接力」。手机端推荐添加系统锁屏快捷磁贴；穿戴/语音锁屏触发时将按风险分级（60s/30s/20s）挂入队列，解锁后单次续跑。";
         }
         if (brand.controls != null && brand.controls.hasActionLevelForegroundRules()) {
             List<String> relay = new ArrayList<>();
             List<String> silent = new ArrayList<>();
+            List<String> officialConfirm = new ArrayList<>();
             Set<CarAction> actions = (resolved != null && !resolved.isEmpty())
                     ? resolved.keySet() : brand.controls.actionLabels().keySet();
             for (CarAction action : actions) {
                 String label = actionDisplayLabel(action, brand.isTwoWheel());
                 BehaviorTier tier = resolveActionTier(brand, action, null, false);
                 if (tier == BehaviorTier.SILENT_BACKGROUND) silent.add(label);
+                else if (tier == BehaviorTier.OFFICIAL_APP_CONFIRM) officialConfirm.add(label);
                 else relay.add(label);
             }
-            return "锁屏预期（按动作）：需解锁接力 [" + String.join("、", relay) + "]；锁屏直控 ["
+            if (shizukuVirtualActive && !relay.isEmpty()) {
+                return "锁屏预期（按动作）：已启用 Shizuku 临时屏息屏直控 [" + String.join("、", relay) + "]；原生锁屏直控 ["
+                        + (silent.isEmpty() ? "无" : String.join("、", silent)) + "]"
+                        + (officialConfirm.isEmpty() ? "" : ("；需官方二次确认 [" + String.join("、", officialConfirm) + "]"))
+                        + "。";
+            }
+            List<String> nonSilent = new ArrayList<>(relay);
+            nonSilent.addAll(officialConfirm);
+            return "锁屏预期（按动作）：需解锁接力 [" + String.join("、", nonSilent) + "]；锁屏直控 ["
                     + (silent.isEmpty() ? "无" : String.join("、", silent)) + "]。";
         }
         return "锁屏预期（" + brand.name + "）：全部已适配动作均支持「锁屏直控」（无需亮屏解锁，仅需保持"
@@ -513,6 +615,50 @@ final class LockscreenExpectationAndSelfTest {
         }
     }
 
+    private static String pocketShortSummary(DualSubjectHealth health) {
+        if (isPocketSubjectHealthy(health)) {
+            return "口袋车控：悬浮窗与省电无限制已就绪";
+        }
+        return "口袋车控：" + (!health.overlayGranted() ? "未开悬浮窗"
+                : !health.pocketBatteryExempt() ? "省电受限"
+                : health.colorOsHideRecentsConflict() ? "已开隐藏最近任务（建议关闭）"
+                : "后台弹出或锁屏显示未允许");
+    }
+
+    private static String officialShortSummary(String safeOfficialName, DualSubjectHealth health) {
+        return isOfficialSubjectHealthy(health)
+                ? (safeOfficialName + "：电池未受限，请保持允许自启动")
+                : (safeOfficialName + "：省电策略受限，锁屏易发包失败");
+    }
+
+    private static void openPocketPermissionFallback(Activity activity, VendorKeepAlive.RomFamily rom) {
+        if (!ForegroundLaunchPolicy.canDrawOverlays(activity)) {
+            ForegroundLaunchPolicy.openOverlayPermissionSettings(activity,
+                    msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+        } else if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
+            VendorKeepAlive.openXiaomiPermissionsEditor(activity,
+                    msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+        } else {
+            VendorKeepAlive.openVendorAutoStart(activity, rom,
+                    msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+        }
+    }
+
+    private static void openOfficialPermissionFallback(Activity activity,
+                                                       VendorKeepAlive.RomFamily rom,
+                                                       String packageName,
+                                                       String safeOfficialName) {
+        if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
+            VendorKeepAlive.openXiaomiPermissionsEditorForPackage(activity, packageName, safeOfficialName,
+                    msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+        } else {
+            VendorKeepAlive.openPackageApplicationDetails(activity, packageName, safeOfficialName,
+                    msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
+            Toast.makeText(activity, "请在应用信息中将省电策略设为「无限制」并允许自启动/关联启动",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     static void showSelfTestAndGuideDialog(Activity activity,
                                            GarageApp app,
                                            ThemeDialogs dialogs,
@@ -520,81 +666,43 @@ final class LockscreenExpectationAndSelfTest {
                                            Runnable openQuickTilesPicker) {
         if (activity == null || app == null || dialogs == null || ui == null) return;
         BrandConfig brand = app.brand;
-        boolean hideRecents = app.hideFromRecents();
-        DualSubjectHealth health = diagnoseDualSubjects(activity, brand, hideRecents);
+        Map<CarAction, BrandAdapter.Control> resolved =
+                app.widgets == null ? Collections.<CarAction, BrandAdapter.Control>emptyMap() : app.widgets.resolve();
+        DualSubjectHealth initialHealth = diagnoseDualSubjects(activity, brand, app.hideFromRecents());
 
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout root = ui.column();
         root.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(12));
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
 
-        Map<CarAction, BrandAdapter.Control> resolved = app.widgets == null ? Map.of() : app.widgets.resolve();
-        ui.add(root, ui.text(buildBrandActionMatrixSummary(brand, resolved, health.harmonyNextContainer()),
-                12, PhoneUiKit.MUTED, false), 0);
+        TextView summaryView = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(root, summaryView, 0);
 
-        ui.add(root, ui.text("双端权限体检 · " + VendorKeepAlive.vendorDisplayName(health.rom()),
+        PhoneUiKit.HealthStatusBanner shizukuPromoteBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO, "", "", null);
+        ui.add(root, shizukuPromoteBanner.root, 6);
+
+        ui.add(root, ui.text("双端权限体检 · " + VendorKeepAlive.vendorDisplayName(initialHealth.rom()),
                 14, PhoneUiKit.INK, true), 10);
 
-        boolean pocketHealthy = health.overlayGranted()
-                && health.pocketBatteryExempt()
-                && health.xiaomiBgStartState() != ProbeTriState.DENIED
-                && health.xiaomiLockscreenShowState() != ProbeTriState.DENIED
-                && !health.colorOsHideRecentsConflict();
-        String pocketShort = pocketHealthy
-                ? "口袋车控：悬浮窗与省电无限制已就绪"
-                : ("口袋车控：" + (!health.overlayGranted() ? "未开悬浮窗"
-                        : !health.pocketBatteryExempt() ? "省电受限"
-                        : health.colorOsHideRecentsConflict() ? "已开隐藏最近任务（建议关闭）"
-                        : "后台弹出或锁屏显示未允许"));
         PhoneUiKit.HealthStatusBanner pocketBanner = ui.healthStatusBanner(
-                pocketHealthy ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
-                pocketShort,
-                pocketHealthy ? "核对 ›" : "去开启 ›",
-                () -> {
-                    if (!ForegroundLaunchPolicy.canDrawOverlays(activity)) {
-                        ForegroundLaunchPolicy.openOverlayPermissionSettings(activity,
-                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    } else if (health.rom() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
-                        VendorKeepAlive.openXiaomiPermissionsEditor(activity,
-                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    } else {
-                        VendorKeepAlive.openVendorAutoStart(activity, health.rom(),
-                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    }
-                });
+                PhoneUiKit.StatusTone.INFO, "", "", null);
         ui.add(root, pocketBanner.root, 6);
 
         String safeOfficialName = (brand == null || brand.appName.isBlank()) ? "官方车控 App" : brand.appName;
         boolean hasOfficialPkg = brand != null && !brand.packageName.isBlank();
-        boolean officialHealthy = !health.officialBatteryRestricted();
-        String officialShort = officialHealthy
-                ? (safeOfficialName + "：电池未受限，请保持允许自启动")
-                : (safeOfficialName + "：省电策略受限，锁屏易发包失败");
-        Runnable openOfficialPerm = !hasOfficialPkg ? null : () -> {
-            if (health.rom() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
-                VendorKeepAlive.openXiaomiPermissionsEditorForPackage(activity, brand.packageName, safeOfficialName,
-                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-            } else {
-                VendorKeepAlive.openPackageApplicationDetails(activity, brand.packageName, safeOfficialName,
-                        msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                Toast.makeText(activity, "请在应用信息中将省电策略设为「无限制」并允许自启动/关联启动",
-                        Toast.LENGTH_LONG).show();
-            }
-        };
         PhoneUiKit.HealthStatusBanner officialBanner = ui.healthStatusBanner(
-                officialHealthy ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
-                officialShort,
-                hasOfficialPkg ? (officialHealthy ? "核对 ›" : "去配置 ›") : "",
-                openOfficialPerm);
+                PhoneUiKit.StatusTone.INFO, "", "", null);
         ui.add(root, officialBanner.root, 6);
 
-        ui.add(root, ui.collapsibleDetailRow(
+        LinearLayout detailRow = ui.collapsibleDetailRow(
                 "查看完整体检明细与手动路径 ▾",
                 "收起完整体检明细 ▴",
-                "• 口袋车控：" + health.pocketSummaryLine()
-                        + "\n• " + safeOfficialName + "：" + health.officialAppSummaryLine()), 4);
+                "• 口袋车控：" + initialHealth.pocketSummaryLine()
+                        + "\n• " + safeOfficialName + "：" + initialHealth.officialAppSummaryLine());
+        ui.add(root, detailRow, 4);
 
-        if (openQuickTilesPicker != null && !health.harmonyNextContainer()) {
+        if (openQuickTilesPicker != null && !initialHealth.harmonyNextContainer()) {
             PhoneUiKit.HealthStatusBanner tileBanner = ui.healthStatusBanner(
                     PhoneUiKit.StatusTone.INFO,
                     "锁屏下拉「控制中心磁贴」自带系统豁免，免悬浮窗直控",
@@ -608,17 +716,186 @@ final class LockscreenExpectationAndSelfTest {
             ui.add(root, tileBanner.root, 10);
         }
 
-        if (!health.harmonyNextContainer()) {
-            ui.add(root, ui.text("15 秒锁屏唤醒演练（零车控指令）", 14, PhoneUiKit.INK, true), 12);
-            TextView dryRunStatus = ui.text(
+        final TextView[] drillHeadingRef = new TextView[1];
+        final TextView[] dryRunStatusRef = new TextView[1];
+        final Button[] shizukuVirtualTestBtnRef = new Button[1];
+        final Button[] startDryRunBtnRef = new Button[1];
+        if (!initialHealth.harmonyNextContainer()) {
+            drillHeadingRef[0] = ui.text("15 秒锁屏唤醒演练（零车控指令）", 14, PhoneUiKit.INK, true);
+            ui.add(root, drillHeadingRef[0], 12);
+
+            dryRunStatusRef[0] = ui.text(
                     "点击开始后 8 秒内按电源键锁屏，实测息屏能否自动亮屏唤醒（物理隔离小组件，不发任何车控）。",
                     12, PhoneUiKit.MUTED, false);
-            ui.add(root, dryRunStatus, 3);
+            ui.add(root, dryRunStatusRef[0], 3);
 
-            Button startDryRunBtn = ui.button("开始 15 秒锁屏接力自测", () ->
-                    startLiveDryRun(activity, dialogs, health.rom(), dryRunStatus));
-            ui.add(root, startDryRunBtn, 6);
+            shizukuVirtualTestBtnRef[0] = ui.button("实测 Shizuku 临时虚拟屏（免锁屏零控车）", () -> {
+                if (app.actions == null) return;
+                if (dryRunStatusRef[0] != null) {
+                    dryRunStatusRef[0].setText("正在后台创建临时虚拟屏自检（不亮主屏、不发任何车控）...");
+                }
+                app.actions.jump.check(msg -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    if (dryRunStatusRef[0] != null) {
+                        dryRunStatusRef[0].setText(msg);
+                    }
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
+                });
+            });
+            ui.add(root, shizukuVirtualTestBtnRef[0], 6);
+
+            startDryRunBtnRef[0] = ui.button("开始 15 秒锁屏接力自测", () ->
+                    startLiveDryRun(activity, dialogs, initialHealth.rom(), dryRunStatusRef[0]));
+            ui.add(root, startDryRunBtnRef[0], 6);
         }
+
+        final Runnable[] refreshUiRef = new Runnable[1];
+        refreshUiRef[0] = () -> {
+            DualSubjectHealth health = diagnoseDualSubjects(activity, brand, app.hideFromRecents());
+            boolean jumpEnabled = app.actions != null && app.actions.jump.enabled();
+            ShizukuJump.PrereqSnapshot shizukuSnap = app.actions == null ? null : app.actions.jump.prereqSnapshot();
+            boolean fgFallbackEnabled = app.actions == null || app.actions.confirmations.foregroundLaunchEnabled();
+            boolean shizukuReady = shizukuSnap != null && shizukuSnap.isReady();
+            boolean brandRequiresJump = brand != null
+                    && !"TAILG".equals(brand.id)
+                    && ForegroundLaunchPolicy.brandRequiresForegroundJump(brand);
+            boolean shizukuVirtualActive = brandRequiresJump && jumpEnabled && shizukuReady;
+
+            summaryView.setText(buildBrandActionMatrixSummary(
+                    brand, resolved, health.harmonyNextContainer(), jumpEnabled, shizukuSnap, fgFallbackEnabled));
+
+            if (!health.harmonyNextContainer() && brandRequiresJump && shizukuReady && !jumpEnabled) {
+                shizukuPromoteBanner.update(
+                        PhoneUiKit.StatusTone.INFO,
+                        "检测到 Shizuku 已就绪，开启增强模式即可息屏虚拟屏直控",
+                        "一键开启 ›",
+                        () -> {
+                            if (app.actions != null) {
+                                app.actions.jump.enable(true);
+                                app.changed();
+                                Toast.makeText(activity,
+                                        "已开启 Shizuku 增强模式，锁屏息屏将优先走后台虚拟屏无感直控",
+                                        Toast.LENGTH_LONG).show();
+                                if (refreshUiRef[0] != null) refreshUiRef[0].run();
+                            }
+                        });
+                shizukuPromoteBanner.root.setVisibility(View.VISIBLE);
+            } else {
+                shizukuPromoteBanner.root.setVisibility(View.GONE);
+            }
+
+            boolean pocketHealthy = isPocketSubjectHealthy(health);
+            boolean healerLive = ShizukuPermissionHealer.isShizukuReady();
+            pocketBanner.update(
+                    pocketHealthy ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
+                    pocketShortSummary(health),
+                    resolveSubjectActionLabel(pocketHealthy, healerLive, true),
+                    () -> {
+                        boolean healthyBefore = isPocketSubjectHealthy(
+                                diagnoseDualSubjects(activity, brand, app.hideFromRecents()));
+                        if (!healthyBefore && ShizukuPermissionHealer.isShizukuReady()) {
+                            ShizukuPermissionHealer.HealOutcome outcome =
+                                    ShizukuPermissionHealer.healSubjectPermissions(
+                                            activity,
+                                            activity.getPackageName(),
+                                            "口袋车控",
+                                            true,
+                                            JumpPermissionInspector.currentRomProfile());
+                            DualSubjectHealth postHealth =
+                                    diagnoseDualSubjects(activity, brand, app.hideFromRecents());
+                            if (refreshUiRef[0] != null) refreshUiRef[0].run();
+                            HealFlowDecision flow = evaluatePostHealFlow(
+                                    false, isPocketSubjectHealthy(postHealth), outcome);
+                            if (flow == HealFlowDecision.STAY_HEALED_IN_PLACE) {
+                                Toast.makeText(activity,
+                                        "已通过 Shizuku 原地修复「口袋车控」后台与弹窗权限",
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            if (flow == HealFlowDecision.STAY_COLOROS_FIREWALL_BLOCKED) {
+                                Toast.makeText(activity,
+                                        ShizukuPermissionHealer.COLOROS_ADB_FIREWALL_GUIDANCE,
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            if (outcome.repairedAnything()) {
+                                Toast.makeText(activity,
+                                        "已通过 Shizuku 修复系统后台权限；剩余项请在设置页确认",
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        }
+                        openPocketPermissionFallback(activity, health.rom());
+                    });
+
+            boolean officialHealthy = isOfficialSubjectHealthy(health);
+            Runnable officialAction = !hasOfficialPkg ? null : () -> {
+                boolean healthyBefore = isOfficialSubjectHealthy(
+                        diagnoseDualSubjects(activity, brand, app.hideFromRecents()));
+                if (!healthyBefore && ShizukuPermissionHealer.isShizukuReady()) {
+                    ShizukuPermissionHealer.HealOutcome outcome =
+                            ShizukuPermissionHealer.healSubjectPermissions(
+                                    activity,
+                                    brand.packageName,
+                                    safeOfficialName,
+                                    false,
+                                    JumpPermissionInspector.currentRomProfile());
+                    DualSubjectHealth postHealth =
+                            diagnoseDualSubjects(activity, brand, app.hideFromRecents());
+                    if (refreshUiRef[0] != null) refreshUiRef[0].run();
+                    HealFlowDecision flow = evaluatePostHealFlow(
+                            false, isOfficialSubjectHealthy(postHealth), outcome);
+                    if (flow == HealFlowDecision.STAY_HEALED_IN_PLACE) {
+                        Toast.makeText(activity,
+                                "已通过 Shizuku 原地修复「" + safeOfficialName + "」省电与后台权限",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (flow == HealFlowDecision.STAY_COLOROS_FIREWALL_BLOCKED) {
+                        Toast.makeText(activity,
+                                ShizukuPermissionHealer.COLOROS_ADB_FIREWALL_GUIDANCE,
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (outcome.repairedAnything()) {
+                        Toast.makeText(activity,
+                                "已通过 Shizuku 修复 AppOps 后台权限；厂商私有省电档位仍受限，请在设置页设为「无限制」",
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
+                openOfficialPermissionFallback(activity, health.rom(), brand.packageName, safeOfficialName);
+            };
+            officialBanner.update(
+                    officialHealthy ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.WARNING,
+                    officialShortSummary(safeOfficialName, health),
+                    hasOfficialPkg ? resolveSubjectActionLabel(officialHealthy, healerLive, false) : "",
+                    officialAction);
+
+            if (detailRow.getChildCount() > 1 && detailRow.getChildAt(1) instanceof TextView detailView) {
+                detailView.setText("• 口袋车控：" + health.pocketSummaryLine()
+                        + "\n• " + safeOfficialName + "：" + health.officialAppSummaryLine());
+            }
+
+            if (drillHeadingRef[0] != null && startDryRunBtnRef[0] != null && shizukuVirtualTestBtnRef[0] != null) {
+                if (shizukuVirtualActive) {
+                    drillHeadingRef[0].setText("虚拟屏无感直控与锁屏兜底自测（零车控指令）");
+                    if (activeDryRun == null || activeDryRun.phase() == DryRunPhase.IDLE) {
+                        dryRunStatusRef[0].setText(
+                                "日常控车已由 Shizuku 后台虚拟屏静默执行（无需亮屏解锁）；可点下方一键实测临时虚拟屏，或测试 Shizuku 掉线时的 15 秒主屏唤醒兜底。");
+                    }
+                    shizukuVirtualTestBtnRef[0].setVisibility(View.VISIBLE);
+                    startDryRunBtnRef[0].setText("15 秒主屏唤醒兜底演练（测无 Shizuku 兜底）");
+                } else {
+                    drillHeadingRef[0].setText("15 秒锁屏唤醒演练（零车控指令）");
+                    if (activeDryRun == null || activeDryRun.phase() == DryRunPhase.IDLE) {
+                        dryRunStatusRef[0].setText(
+                                "点击开始后 8 秒内按电源键锁屏，实测息屏能否自动亮屏唤醒（物理隔离小组件，不发任何车控）。");
+                    }
+                    shizukuVirtualTestBtnRef[0].setVisibility(View.GONE);
+                    startDryRunBtnRef[0].setText("开始 15 秒锁屏接力自测");
+                }
+            }
+        };
+        refreshUiRef[0].run();
 
         AlertDialog sheet = dialogs.builder()
                 .setTitle("锁屏预期、双检与接力自测")
@@ -654,18 +931,8 @@ final class LockscreenExpectationAndSelfTest {
                     .setMessage(outcome.detail)
                     .setNegativeButton("关闭", null);
             if (outcome == DryRunOutcome.BLOCKED_BY_ROM_BG_START) {
-                resultDialog.setPositiveButton("去开启后台弹出/锁屏显示", (d, w) -> {
-                    if (!ForegroundLaunchPolicy.canDrawOverlays(activity)) {
-                        ForegroundLaunchPolicy.openOverlayPermissionSettings(activity,
-                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    } else if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS) {
-                        VendorKeepAlive.openXiaomiPermissionsEditor(activity,
-                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    } else {
-                        VendorKeepAlive.openVendorAutoStart(activity, rom,
-                                msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-                    }
-                });
+                resultDialog.setPositiveButton("去开启后台弹出/锁屏显示", (d, w) ->
+                        openPocketPermissionFallback(activity, rom));
             }
             try {
                 resultDialog.show();

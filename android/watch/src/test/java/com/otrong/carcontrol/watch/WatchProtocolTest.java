@@ -567,4 +567,77 @@ public final class WatchProtocolTest {
         assertEquals(0xff683bbc,
                 VehicleMotionColor.of(WatchProtocol.compactChargingMotion("正在充电 · 预计剩余 1 小时 25 分钟充满"), true));
     }
+
+    @Test public void stalledSlotLoadingTriggersOneShotAutoRefreshAndConvergesWithoutBypassingBlocks() throws Exception {
+        java.util.List<String> galaxyMapped = java.util.Arrays.asList("lock", "find", "climate", "window_vent");
+        java.util.Map<String, Long> loadingSince = new java.util.LinkedHashMap<String, Long>();
+        java.util.Set<String> autoRefreshed = new java.util.HashSet<String>();
+        JSONObject rawLoading = new JSONObject().put("window_vent", "loading");
+
+        // 1. While controlPending or phoneConfirmation is active, loading timer keeps refreshing and never expires
+        JSONObject whilePending = WatchProtocol.normalizeStalledLoadingStates(
+                rawLoading, null, galaxyMapped, true, loadingSince, 1_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        assertEquals("loading", whilePending.optString("window_vent"));
+        assertFalse(WatchProtocol.shouldAutoRefreshStalledLoading(
+                rawLoading, galaxyMapped, true, loadingSince, autoRefreshed, 20_000L,
+                WatchProtocol.AUTO_REFRESH_STALLED_LOADING_MS));
+
+        JSONObject stillPendingAt20s = WatchProtocol.normalizeStalledLoadingStates(
+                rawLoading, null, galaxyMapped, true, loadingSince, 20_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        assertEquals("loading", stillPendingAt20s.optString("window_vent"));
+
+        // 2. Once controlPending turns false (t = 21_000ms), post-observation countdown starts from 20_000ms
+        JSONObject at25s = WatchProtocol.normalizeStalledLoadingStates(
+                rawLoading, null, galaxyMapped, false, loadingSince, 25_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        assertEquals("loading", at25s.optString("window_vent"));
+        assertFalse(WatchProtocol.shouldAutoRefreshStalledLoading(
+                rawLoading, galaxyMapped, false, loadingSince, autoRefreshed, 25_000L,
+                WatchProtocol.AUTO_REFRESH_STALLED_LOADING_MS));
+
+        // At +6.5s (t = 26_500ms): triggers ONE automatic refresh probe, and does not repeat on next poll
+        assertTrue(WatchProtocol.shouldAutoRefreshStalledLoading(
+                rawLoading, galaxyMapped, false, loadingSince, autoRefreshed, 26_500L,
+                WatchProtocol.AUTO_REFRESH_STALLED_LOADING_MS));
+        assertFalse("One-shot auto-refresh must not loop on subsequent status polls",
+                WatchProtocol.shouldAutoRefreshStalledLoading(
+                        rawLoading, galaxyMapped, false, loadingSince, autoRefreshed, 28_500L,
+                        WatchProtocol.AUTO_REFRESH_STALLED_LOADING_MS));
+
+        // 3. At +15s (t = 35_000ms): converges "loading" -> "unknown" ("状态未知"), exits "加载中", and STILL blocks control
+        JSONObject converged = WatchProtocol.normalizeStalledLoadingStates(
+                rawLoading, null, galaxyMapped, false, loadingSince, 35_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        assertEquals("unknown", converged.optString("window_vent"));
+        assertEquals("状态未知", WatchProtocol.controlHint(converged, "window_vent"));
+        assertTrue("Converged unknown slot must remain blocked from blind execution",
+                WatchProtocol.blocksControl(null, converged, "window_vent"));
+
+        // 4. Verified Lynk slot converges "loading" -> "state_unknown" while preserving its short label
+        java.util.List<String> lynkMapped = java.util.Arrays.asList("lynk_window");
+        java.util.Map<String, Long> lynkSince = new java.util.LinkedHashMap<String, Long>();
+        JSONObject lynkLabels = new JSONObject().put("lynk_window", "关窗");
+        JSONObject lynkRaw = new JSONObject().put("lynk_window", "loading");
+        WatchProtocol.normalizeStalledLoadingStates(
+                lynkRaw, lynkLabels, lynkMapped, false, lynkSince, 1_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        JSONObject lynkConverged = WatchProtocol.normalizeStalledLoadingStates(
+                lynkRaw, lynkLabels, lynkMapped, false, lynkSince, 16_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        assertEquals("state_unknown", lynkConverged.optString("lynk_window"));
+        assertEquals("状态未知", WatchProtocol.controlHint(lynkConverged, "lynk_window"));
+        assertEquals("关窗", WatchProtocol.lynkControlLabel(lynkLabels, lynkConverged, "lynk_window"));
+
+        // 5. Once official card pushes settled frame (rawStates empty), tracking resets so a future command starts fresh
+        WatchProtocol.normalizeStalledLoadingStates(
+                new JSONObject(), null, galaxyMapped, false, loadingSince, 40_000L,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        assertTrue(loadingSince.isEmpty());
+        assertFalse(WatchProtocol.shouldAutoRefreshStalledLoading(
+                new JSONObject(), galaxyMapped, false, loadingSince, autoRefreshed, 40_000L,
+                WatchProtocol.AUTO_REFRESH_STALLED_LOADING_MS));
+        assertTrue(autoRefreshed.isEmpty());
+    }
 }

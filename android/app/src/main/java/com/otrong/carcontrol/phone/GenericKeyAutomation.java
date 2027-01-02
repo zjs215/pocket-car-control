@@ -53,7 +53,7 @@ final class GenericKeyAutomation {
     }
 
     static final long UNVERIFIED_CANDIDATE_TTL_MS = 15_000L;
-    private static final long UNVERIFIED_OBSERVER_THROTTLE_MS = 2_000L;
+    static final long UNVERIFIED_OBSERVER_THROTTLE_MS = 2_000L;
 
     record ReviewedWidget(int id, String signature) {}
 
@@ -114,11 +114,13 @@ final class GenericKeyAutomation {
     }
 
     boolean supportedForCurrentBrand() {
-        return !app.needsBrandSelection() && GenericKeyEligibility.supportsBrand(app.brand, true);
+        return !app.needsBrandSelection()
+                && GenericKeyEligibility.supportsBrand(app.brand, true, app.learnedForegroundSnapshot());
     }
 
     boolean requiresShizukuRelay() {
-        return !app.needsBrandSelection() && GenericKeyEligibility.requiresShizukuRelay(app.brand);
+        return !app.needsBrandSelection()
+                && GenericKeyEligibility.requiresShizukuRelay(app.brand, app.learnedForegroundSnapshot());
     }
 
     boolean isShizukuRelayLiveReady() {
@@ -131,15 +133,16 @@ final class GenericKeyAutomation {
     }
 
     boolean blockedByForegroundLaunch() {
+        LearnedExecutionStore.BrandSnapshot learned = app.learnedForegroundSnapshot();
         if (app.actions == null) {
-            return GenericKeyEligibility.blockedByForegroundLaunch(app.brand, false);
+            return GenericKeyEligibility.blockedByForegroundLaunch(app.brand, false, learned);
         }
         boolean fgEnabled = app.actions.confirmations.foregroundLaunchEnabled();
         boolean jumpEnabled = app.actions.jump.enabled();
-        ShizukuJump.PrereqSnapshot snap = GenericKeyEligibility.requiresShizukuRelay(app.brand)
+        ShizukuJump.PrereqSnapshot snap = GenericKeyEligibility.requiresShizukuRelay(app.brand, learned)
                 ? app.actions.jump.prereqSnapshot() : null;
         return GenericKeyEligibility.blockedByForegroundLaunch(
-                app.brand, fgEnabled, jumpEnabled, snap, profileConfigured());
+                app.brand, fgEnabled, jumpEnabled, snap, profileConfigured(), learned);
     }
 
     String shizukuRuntimeStandbyHint() {
@@ -148,7 +151,8 @@ final class GenericKeyAutomation {
                 app.brand,
                 app.actions.confirmations.foregroundLaunchEnabled(),
                 app.actions.jump.enabled(),
-                app.actions.jump.prereqSnapshot());
+                app.actions.jump.prereqSnapshot(),
+                app.learnedForegroundSnapshot());
     }
 
     String foregroundBlockGuidance() {
@@ -442,13 +446,17 @@ final class GenericKeyAutomation {
         if (genericGeelyAutoRule && result != null) {
             maybeWakeOfficialGeelyApp(activeRun, result, true, nowElapsedMs);
         }
-        boolean switchedDevice = prev == null || !normAddr.equalsIgnoreCase(prev.address());
-        if (monitorObserver != null && (switchedDevice
-                || lastUnverifiedObserverNotifyAtMs < 0L
-                || nowElapsedMs - lastUnverifiedObserverNotifyAtMs >= UNVERIFIED_OBSERVER_THROTTLE_MS)) {
+        if (monitorObserver != null
+                && shouldNotifyUnverifiedCandidateObserver(lastUnverifiedObserverNotifyAtMs, nowElapsedMs)) {
             lastUnverifiedObserverNotifyAtMs = nowElapsedMs;
             monitorObserver.run();
         }
+    }
+
+    static boolean shouldNotifyUnverifiedCandidateObserver(long lastNotifyAtElapsedMs, long nowElapsedMs) {
+        return lastNotifyAtElapsedMs < 0L
+                || nowElapsedMs < lastNotifyAtElapsedMs
+                || (nowElapsedMs - lastNotifyAtElapsedMs) >= UNVERIFIED_OBSERVER_THROTTLE_MS;
     }
 
     void onUnverifiedGenericAutoDiscovery(Run activeRun, ScanResult result, String seenAddress, String resolvedName, long nowElapsedMs) {
@@ -885,7 +893,7 @@ final class GenericKeyAutomation {
         scanState = scan;
         status = message;
         signal = reading;
-        if (app.phoneVisible()) app.changed();
+        app.keyTelemetryChanged();
     }
 
     void finished(Run selected, String message) {

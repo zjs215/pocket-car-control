@@ -209,12 +209,17 @@ public final class XiaomiRearEnhancementTest {
                 XiaomiRearEnhancementPolicy.ConfirmMode.SINGLE_TAP,
                 BrandConfig.GALAXY, CarAction.UNLOCK, ControlDirection.UNLOCK));
 
-        // Jump high-risk resolution: upgrades CONFIRM_AFTER_UNLOCK to AUTO_ON_UNLOCK ONLY when rear origin + allowWhileLocked + explicit 2-tap + Shizuku ready
+        // Jump high-risk resolution: upgrades CONFIRM_AFTER_UNLOCK to AUTO_ON_UNLOCK when rear origin + allowWhileLocked + explicit rear verification (with or without Shizuku)
         assertEquals(
                 LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK,
                 XiaomiRearEnhancementPolicy.resolveEffectiveJumpHighRiskMode(
                         LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK,
                         true, true, true, true));
+        assertEquals(
+                LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK,
+                XiaomiRearEnhancementPolicy.resolveEffectiveJumpHighRiskMode(
+                        LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK,
+                        true, true, true, false));
         // Never overrides explicit UNLOCKED_ONLY safety lock
         assertEquals(
                 LockedActionQueue.HighRiskMode.UNLOCKED_ONLY,

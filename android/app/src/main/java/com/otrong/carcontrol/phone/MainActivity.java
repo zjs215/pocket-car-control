@@ -190,6 +190,7 @@ public final class MainActivity extends Activity {
     private Button switchSiblingBrand;
     private Button setupPermissionHelp;
     private BrandConfig pendingSiblingSwitchTarget;
+    private boolean pendingDisabledOfficialPackage;
     private Button configureWidget;
     private Button rebindWidget;
     private Button liveControl;
@@ -836,7 +837,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         themeClock.start();
-        app.setScreen(true, this::updateScreen);
+        app.setScreen(true, this::updateScreen, this::onKeyTelemetryUpdated);
         updateScreen();
         handleConfirmationIntent(getIntent());
     }
@@ -968,8 +969,17 @@ public final class MainActivity extends Activity {
         bluetoothKeySection.setVisitingFromNotification(false);
         themeClock.stop();
         voiceSection.onStop();
-        app.setScreen(false, null);
+        app.setScreen(false, null, null);
         super.onStop();
+    }
+
+    private void onKeyTelemetryUpdated() {
+        if (isFinishing() || isDestroyed()) return;
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
+        refreshTopHeaderKeepAliveCapsule();
+        if (settingsOpen) {
+            settingsController.updateSettingsSummary();
+        }
     }
 
     @Override protected void onDestroy() {
@@ -2727,6 +2737,7 @@ public final class MainActivity extends Activity {
         if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         controlPanel.setVisibility(card == null || app.brand.readOnly() ? View.GONE : View.VISIBLE);
+        pendingDisabledOfficialPackage = false;
         if (card == null) {
             voiceSection.updateMiHomeCopyPage(null, Map.of());
             phoneConfirmation.setVisibility(View.GONE);
@@ -2743,6 +2754,10 @@ public final class MainActivity extends Activity {
                 }
                 boolean currentPkgVisible = GalaxyWidgets.isOfficialPackageVisible(
                         getPackageManager(), app.brand.packageName);
+                boolean currentPkgDisabled = currentPkgVisible
+                        && extStatus != BrandPack.OfficialStatus.UNRECOGNIZED
+                        && VendorKeepAlive.isPackageDisabled(getPackageManager(), app.brand.packageName);
+                pendingDisabledOfficialPackage = currentPkgDisabled;
                 BrandConfig sibling = WidgetConfigurationPolicy.siblingGeelyFamilyBrand(app.brand);
                 boolean siblingVisible = sibling != null
                         && (GalaxyWidgets.isOfficialPackageVisible(getPackageManager(), sibling.packageName)
@@ -2750,12 +2765,13 @@ public final class MainActivity extends Activity {
                 VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
                 WidgetConfigurationPolicy.MissingProviderGuidance guidance =
                         WidgetConfigurationPolicy.resolveMissingProviderGuidance(
-                                app.brand, extStatus, currentPkgVisible, siblingVisible, rom);
+                                app.brand, extStatus, currentPkgVisible, currentPkgDisabled, siblingVisible, rom);
                 missingProviderHint = guidance.statusHint();
                 siblingSwitchTarget = guidance.switchTarget();
                 siblingSwitchLabel = guidance.switchButtonLabel();
                 if (setupPermissionHelp != null) {
-                    setupPermissionHelp.setText(WidgetConfigurationPolicy.missingProviderActionLabel(rom));
+                    setupPermissionHelp.setText(WidgetConfigurationPolicy.missingProviderActionLabel(
+                            rom, currentPkgDisabled, app.brand.appName));
                 }
             }
             pendingSiblingSwitchTarget = siblingSwitchTarget;
@@ -2999,8 +3015,12 @@ public final class MainActivity extends Activity {
                 .anyMatch(entry -> entry.getValue().target() != null
                         && app.actions.confirmations.confirmationSettings(
                                 entry.getKey(), entry.getValue().target()).wearable());
+        LearnedExecutionStore.BrandSnapshot learnedFg = app.learnedForegroundSnapshot();
         boolean unnecessaryFgLaunch = app.brand.controls != null
                 && !app.brand.controls.foregroundLaunch()
+                && !app.brand.controls.hasActionLevelForegroundRules()
+                && !learnedFg.requiresAnyForegroundJump()
+                && !learnedFg.suspectQueuedBroadcast()
                 && app.actions.confirmations.foregroundLaunchEnabled();
         String baseArmedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
         String armedHint = duplicateLockIconsDropped
@@ -3167,6 +3187,22 @@ public final class MainActivity extends Activity {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
 
         List<ConfirmationDraft> drafts = new ArrayList<>();
+        AlertDialog[] confirmationSheetRef = new AlertDialog[1];
+        boolean showDisarmedBanner = ControlPolicy.shouldShowDisarmedConfirmationBanner(
+                app.isArmed(), app.brand.readOnly());
+        if (showDisarmedBanner) {
+            PhoneUiKit.HealthStatusBanner disarmedAuthBanner = ui.healthStatusBanner(
+                    PhoneUiKit.StatusTone.WARNING,
+                    ControlPolicy.DISARMED_CONFIRMATION_BANNER_TEXT,
+                    ControlPolicy.DISARMED_CONFIRMATION_BANNER_ACTION,
+                    () -> {
+                        if (confirmationSheetRef[0] != null && confirmationSheetRef[0].isShowing()) {
+                            confirmationSheetRef[0].dismiss();
+                        }
+                        requestControlAuthorization();
+                    });
+            add(fields, disarmedAuthBanner.root, 0);
+        }
 
         LinearLayout topIntroRow = row();
         TextView topIntroText = text(ControlPolicy.compactConfirmationTopHint(), 12, MUTED, false);
@@ -3181,7 +3217,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams infoBadgeLp = new LinearLayout.LayoutParams(-2, -2);
         infoBadgeLp.setMarginStart(dp(6));
         topIntroRow.addView(topInfoBadge, infoBadgeLp);
-        add(fields, topIntroRow, 0);
+        add(fields, topIntroRow, showDisarmedBanner ? 8 : 0);
 
         PhoneUiKit.HealthStatusBanner matrixRelayBanner = ui.healthStatusBanner(
                 PhoneUiKit.StatusTone.INFO, "", "", null);
@@ -3254,17 +3290,23 @@ public final class MainActivity extends Activity {
         Switch foregroundLaunch = null;
         Runnable[] syncOverlayRef = new Runnable[1];
         if (app.brand.controls != null) {
-            boolean brandDeclaresFg = app.brand.controls.foregroundLaunch();
-            boolean hasFineFg = app.brand.controls.hasActionLevelForegroundRules();
+            LearnedExecutionStore.BrandSnapshot learnedSheetFg = app.learnedForegroundSnapshot();
+            boolean staticBrandFg = app.brand.controls.foregroundLaunch();
+            boolean autoLearnedFg = learnedSheetFg.requiresAnyForegroundJump();
+            boolean suspectQueuedFg = learnedSheetFg.suspectQueuedBroadcast();
+            boolean effectiveGlobalFg = staticBrandFg || learnedSheetFg.requiresGlobalForeground();
+            boolean hasFineFg = app.brand.controls.hasActionLevelForegroundRules()
+                    || learnedSheetFg.hasActionSpecificLearnedRules();
             boolean initialFgChecked = app.actions.confirmations.foregroundLaunchEnabled();
             PhoneUiKit.CompactSwitchRow launchSwitchRow = ui.compactSwitchRow(
                     "允许跳转官方 App 执行",
                     ForegroundLaunchPolicy.compactSettingsSubtitle(
-                            brandDeclaresFg, initialFgChecked, app.brand.appName),
+                            staticBrandFg, autoLearnedFg, suspectQueuedFg, initialFgChecked, app.brand.appName),
                     initialFgChecked,
                     () -> dialogs.builder()
                             .setTitle("允许跳转官方 App 执行")
-                            .setMessage(ForegroundLaunchPolicy.settingsHint(brandDeclaresFg, app.brand.appName))
+                            .setMessage(ForegroundLaunchPolicy.settingsHint(
+                                    staticBrandFg || autoLearnedFg, app.brand.appName))
                             .setPositiveButton("知道了", null)
                             .show());
             foregroundLaunch = launchSwitchRow.toggle;
@@ -3275,21 +3317,21 @@ public final class MainActivity extends Activity {
             add(fields, overlayBanner.root, 4);
 
             Switch launchToggleRef = foregroundLaunch;
-            boolean brandRequiresJump = brandDeclaresFg || hasFineFg;
+            boolean brandRequiresJump = effectiveGlobalFg || hasFineFg || suspectQueuedFg;
             Runnable syncOverlayRow = () -> {
                 boolean fgChecked = launchToggleRef.isChecked();
                 launchSwitchRow.setSubtitle(ForegroundLaunchPolicy.compactSettingsSubtitle(
-                        brandDeclaresFg, fgChecked, app.brand.appName));
+                        staticBrandFg, autoLearnedFg, suspectQueuedFg, fgChecked, app.brand.appName));
 
                 String relayCopy = harmonyNext
                         ? LockscreenExpectationAndSelfTest.BehaviorTier.HARMONY_NEXT_CONTAINER.description
                         : ForegroundLaunchPolicy.compactMatrixRelayBanner(
-                                brandDeclaresFg, hasFineFg, fgChecked, app.brand.appName);
+                                effectiveGlobalFg, hasFineFg || suspectQueuedFg, fgChecked, app.brand.appName);
                 if (relayCopy.isEmpty()) {
                     matrixRelayBanner.root.setVisibility(View.GONE);
                 } else {
-                    PhoneUiKit.StatusTone relayTone = (brandDeclaresFg && !fgChecked)
-                            || (!brandDeclaresFg && !hasFineFg && fgChecked)
+                    PhoneUiKit.StatusTone relayTone = (effectiveGlobalFg && !fgChecked)
+                            || (!effectiveGlobalFg && !hasFineFg && !suspectQueuedFg && fgChecked)
                             ? PhoneUiKit.StatusTone.WARNING
                             : PhoneUiKit.StatusTone.INFO;
                     matrixRelayBanner.update(relayTone, relayCopy, "", null);
@@ -3304,6 +3346,14 @@ public final class MainActivity extends Activity {
                         ForegroundLaunchPolicy.compactOverlayActionLabel(grantedNow),
                         () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
                 overlayBanner.root.setVisibility(relevant ? View.VISIBLE : View.GONE);
+                ForegroundLaunchPolicy.applyShizukuRelaySheetState(
+                        brandRequiresJump,
+                        fgChecked,
+                        harmonyNext,
+                        app.brand.appName,
+                        app.actions.jump.prereqSnapshot(),
+                        launchSwitchRow,
+                        matrixRelayBanner);
             };
             syncOverlayRef[0] = syncOverlayRow;
             syncOverlayRow.run();
@@ -3319,6 +3369,18 @@ public final class MainActivity extends Activity {
 
         Switch finalForegroundLaunch = foregroundLaunch;
         TextView[] shizukuRowSummaryRef = new TextView[1];
+        TextView[] lockscreenRowSummaryRef = new TextView[1];
+        Runnable refreshConfirmationSubRows = () -> {
+            if (shizukuRowSummaryRef[0] != null) {
+                shizukuRowSummaryRef[0].setText(TripSettings.currentSummary(app));
+            }
+            if (lockscreenRowSummaryRef[0] != null) {
+                lockscreenRowSummaryRef[0].setText(LockscreenExpectationAndSelfTest.compactEntrySummary(
+                        app.brand, app.actions.jump.enabled(), app.actions.jump.prereqSnapshot()));
+            }
+            if (syncOverlayRef[0] != null) syncOverlayRef[0].run();
+            updateScreen();
+        };
         shizukuRowSummaryRef[0] = ui.addSettingsRow(
                 fields,
                 TripSettings.DIALOG_TITLE,
@@ -3332,19 +3394,14 @@ public final class MainActivity extends Activity {
                                 finalForegroundLaunch.setChecked(true);
                             }
                         },
-                        () -> {
-                            if (shizukuRowSummaryRef[0] != null) {
-                                shizukuRowSummaryRef[0].setText(TripSettings.currentSummary(app));
-                            }
-                            if (syncOverlayRef[0] != null) syncOverlayRef[0].run();
-                            updateScreen();
-                        }));
+                        refreshConfirmationSubRows));
 
         if (app.brand.controls != null) {
-            ui.addSettingsRow(
+            lockscreenRowSummaryRef[0] = ui.addSettingsRow(
                     fields,
                     "锁屏预期与 15 秒接力自测",
-                    LockscreenExpectationAndSelfTest.compactEntrySummary(app.brand),
+                    LockscreenExpectationAndSelfTest.compactEntrySummary(
+                            app.brand, app.actions.jump.enabled(), app.actions.jump.prereqSnapshot()),
                     () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
                             this, app, dialogs, ui,
                             quickTilesSection == null ? null : quickTilesSection::openQuickTilesPicker));
@@ -3352,7 +3409,7 @@ public final class MainActivity extends Activity {
 
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
-        dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
+        confirmationSheetRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
                         drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
     }
@@ -3415,11 +3472,16 @@ public final class MainActivity extends Activity {
             app.trip.prefs.edit().putBoolean(app.trip.key(TripPolicy.Feature.QUIET.name()), false).apply();
             app.trip.reload();
         }
-        if (saved && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
-                app.brand,
-                app.actions.jump.enabled(),
-                foregroundLaunch != null && foregroundLaunch.isChecked())) {
+        boolean warnedMissingForegroundLaunch = saved
+                && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
+                        app.brand,
+                        app.actions.jump.enabled(),
+                        foregroundLaunch != null && foregroundLaunch.isChecked(),
+                        app.learnedForegroundSnapshot());
+        if (warnedMissingForegroundLaunch) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
+        } else if (saved && ControlPolicy.shouldShowDisarmedConfirmationBanner(app.isArmed(), app.brand.readOnly())) {
+            toast(ControlPolicy.DISARMED_CONFIRMATION_SAVED_HINT);
         }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
             List<String> notes = new ArrayList<>();
@@ -3972,12 +4034,25 @@ public final class MainActivity extends Activity {
     }
 
     private void requestControlAuthorization() {
-        if (displayedAuthorization != null) {
+        if (app.brand.readOnly() || app.isArmed()) return;
+        ControlAuthorizationPrompt.Target liveTarget = app.authorizationTarget();
+        if (liveTarget.card() == null) {
+            toast("请先绑定" + app.brand.name + "官方车控小组件");
+            return;
+        }
+        if (ControlPolicy.needsDisplayedAuthorizationSync(displayedAuthorization, liveTarget)) {
+            updateScreen();
+            liveTarget = app.authorizationTarget();
+        }
+        if (displayedAuthorization != null && displayedAuthorization.equals(liveTarget)) {
             showAuthorizationPrompt(ControlAuthorizationPrompt.enableOnly(displayedAuthorization));
         }
     }
 
     private void showAuthorizationPrompt(ControlAuthorizationPrompt prompt) {
+        if (authorizationDialog != null && !authorizationDialog.isShowing()) {
+            authorizationDialog = null;
+        }
         if (!resumed || isFinishing() || isDestroyed() || authorizationDialog != null
                 || !prompt.applicableTo(app.authorizationTarget())) return;
         AlertDialog.Builder builder = dialogs.builder().setNegativeButton("取消", null);
@@ -3999,19 +4074,40 @@ public final class MainActivity extends Activity {
                             + "请谨慎设置米家触发口令；如搭配穿戴设备使用，请开启锁屏密码，离车或非本人佩戴时及时关闭车控授权。")
                     .setPositiveButton("已知晓并允许", (dialog, which) -> confirmAuthorization(dialog, prompt));
         }
-        authorizationDialog = builder.show();
-        authorizationDialog.setOnDismissListener(dialog -> {
+        AlertDialog shown = builder.show();
+        authorizationDialog = shown;
+        shown.setOnDismissListener(dialog -> {
             if (dialog == authorizationDialog) authorizationDialog = null;
         });
+        Button positiveButton = shown.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (positiveButton != null) {
+            positiveButton.setOnClickListener(v -> {
+                confirmAuthorization(shown, prompt);
+                if (shown.isShowing()) {
+                    shown.dismiss();
+                }
+            });
+        }
     }
 
     private void confirmAuthorization(android.content.DialogInterface dialog, ControlAuthorizationPrompt prompt) {
         if (dialog != authorizationDialog || authorizationDialog == null || !authorizationDialog.isShowing()) return;
-        if (!resumed || isFinishing() || isDestroyed() || !prompt.applicableTo(app.authorizationTarget())) return;
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        if (!prompt.applicableTo(app.authorizationTarget())) {
+            updateScreen();
+            if (prompt.action() == ControlAuthorizationPrompt.Action.ENABLE && !app.isArmed()) {
+                toast(ControlPolicy.STALE_AUTHORIZATION_RETRY_TOAST);
+            }
+            return;
+        }
         if (prompt.action() == ControlAuthorizationPrompt.Action.DISABLE) {
             app.disarm(ControlPolicy.MANUAL_DISARM_REASON);
         } else {
             app.arm();
+            if (!app.isArmed()) {
+                toast(ControlPolicy.resolveArmBlockedToast(
+                        app.brand == null ? "" : app.brand.name, app.lastResult()));
+            }
         }
     }
 
@@ -4043,6 +4139,11 @@ public final class MainActivity extends Activity {
     }
 
     private void openSetupPermissionOrHarmonyGuide() {
+        if (pendingDisabledOfficialPackage && app.brand != null && !app.brand.packageName.isEmpty()) {
+            VendorKeepAlive.openPackageApplicationDetails(
+                    this, app.brand.packageName, app.brand.appName, this::toast);
+            return;
+        }
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         if (rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI) {
             dialogs.builder()

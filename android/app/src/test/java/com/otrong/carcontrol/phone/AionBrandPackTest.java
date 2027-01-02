@@ -35,13 +35,31 @@ public final class AionBrandPackTest {
     }
 
     @Test
-    public void signedAionBrandPackVerifiesAndConfiguresCollectionSlots() throws Exception {
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("aion-v1.brandpack"));
+    public void signedAionBrandPackVerifiesForegroundLaunchLegacyV1AndConfiguresCollectionSlots() throws Exception {
+        Path dir = brandPacksDir();
+        byte[] iconBytes = Files.readAllBytes(dir.resolve("assets/aion/v2/icon.webp"));
+        assertTrue(iconBytes.length > 0 && iconBytes.length <= BrandIcons.MAX_BYTES);
+        assertEquals(256, BrandIcons.header(iconBytes).width());
+        assertEquals(256, BrandIcons.header(iconBytes).height());
+
+        byte[] previewBytes = Files.readAllBytes(dir.resolve("assets/aion/v2/preview.webp"));
+        assertTrue(previewBytes.length > 12 && previewBytes.length <= 128 * 1024);
+        assertEquals("RIFF", new String(previewBytes, 0, 4, StandardCharsets.US_ASCII));
+        assertEquals("WEBP", new String(previewBytes, 8, 4, StandardCharsets.US_ASCII));
+
+        byte[] rawJson = Files.readAllBytes(dir.resolve("aion.json"));
+        byte[] signed = Files.readAllBytes(dir.resolve("aion-v2.brandpack"));
+        JSONObject envelopeV2 = new JSONObject(new String(signed, StandardCharsets.UTF_8));
+        assertEquals("50d365f3cdc03364", envelopeV2.getString("kid"));
+
         BrandPack pack = BrandPackStore.verified(signed);
+        assertTrue(pack.hasVerifiedPayload());
+        assertEquals(BrandPack.parse(new JSONObject(new String(rawJson, StandardCharsets.UTF_8)), pack.payloadSha256()), pack);
 
         assertEquals("AION", pack.id());
         assertEquals("广汽埃安", pack.name());
-        assertEquals(1, pack.version());
+        assertEquals(2, pack.version());
+        assertEquals("aion/v2/icon.webp", pack.icon().path());
         assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("3.9.26", pack.officialVersionName());
         assertEquals("com.gacne.www", pack.packageName());
@@ -54,11 +72,20 @@ public final class AionBrandPackTest {
         assertTrue(pack.matchesLayout("middle_app_empty_widget"));
         assertTrue(pack.matchesLayout("normal_app_empty_widget"));
         assertFalse(pack.matchesLayout("small_app_widget"));
+        assertTrue(pack.controls().foregroundLaunch());
+        assertFalse(ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(pack.controls().foregroundLaunch()));
+
+        // Legacy v1 remains readable for downgrade/history verification
+        BrandPack v1 = BrandPackStore.verified(Files.readAllBytes(dir.resolve("aion-v1.brandpack")));
+        assertTrue(v1.hasVerifiedPayload());
+        assertEquals(1, v1.version());
+        assertFalse(v1.controls().foregroundLaunch());
+        assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v1, pack));
 
         BrandConfig config = new BrandConfig(pack);
         assertEquals(BrandConfig.AION_NAMESPACE, config.namespace);
         assertTrue(config.hasCollectionSlots());
-        assertEquals(List.of(
+        assertEquals(java.util.Arrays.asList(
                 "gv_feature_0", "gv_feature_1", "gv_feature_2", "gv_feature_3",
                 "gv_feature_4", "gv_feature_5", "gv_feature_6", "gv_feature_7"), config.slots);
 
@@ -71,9 +98,16 @@ public final class AionBrandPackTest {
         assertEquals("iv_img", slot0.icon());
         assertNull(config.slot("fl_btn_bg"));
 
-        // Stateful single-slot lock without foregroundLaunch qualifies for Generic Bluetooth Proximity Key.
-        assertEquals(GenericKeyEligibility.LockMode./** Single stateful CarAction.LOCK slot distinguishing LOCKED (-> UNLOCK) and UNLOCKED (-> LOCK). */
-        STATEFUL_SINGLE, GenericKeyEligibility.lockMode(config));
+        // Foreground-launch pack blocks pure background Generic Proximity Key while enabling Shizuku virtual-display relay
+        assertTrue(ForegroundLaunchPolicy.brandRequiresForegroundJump(config));
+        assertTrue(ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(config));
+        assertEquals(GenericKeyEligibility.LockMode.NONE, GenericKeyEligibility.lockMode(config));
+        assertFalse(GenericKeyEligibility.supportsBrand(config));
+        assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(config, false));
+        assertEquals(GenericKeyEligibility.LockMode.STATEFUL_SINGLE, GenericKeyEligibility.widgetLockMode(config));
+        assertEquals(GenericKeyEligibility.LockMode.STATEFUL_SINGLE, GenericKeyEligibility.lockMode(config, true));
+        assertTrue(GenericKeyEligibility.supportsBrand(config, true));
+        assertTrue(GenericKeyEligibility.requiresShizukuRelay(config));
     }
 
     @Test

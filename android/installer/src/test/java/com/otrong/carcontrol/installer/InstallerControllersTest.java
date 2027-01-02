@@ -332,14 +332,14 @@ public final class InstallerControllersTest {
         Set<WearableProfile> expectedCatB = new HashSet<WearableProfile>(Arrays.asList(
                 WearableProfile.BAND_10_PRO, WearableProfile.WATCH_S3,
                 WearableProfile.WATCH_S4, WearableProfile.WATCH_S5,
-                WearableProfile.WATCH_H1,
                 WearableProfile.REDMI_WATCH_6, WearableProfile.REDMI_WATCH_5));
         assertTrue(WearableCatalog.categoryBModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .containsAll(expectedCatB));
 
         Set<WearableProfile> expectedCatC = new HashSet<WearableProfile>(Arrays.asList(
-                WearableProfile.BAND_8_PRO, WearableProfile.BAND_9_PRO, WearableProfile.STRAIGHT_BAND));
+                WearableProfile.BAND_8_PRO, WearableProfile.WATCH_H1,
+                WearableProfile.BAND_9_PRO, WearableProfile.STRAIGHT_BAND));
         assertTrue(WearableCatalog.categoryCModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .containsAll(expectedCatC));

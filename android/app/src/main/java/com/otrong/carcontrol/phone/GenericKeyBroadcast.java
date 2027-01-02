@@ -23,6 +23,8 @@ import java.util.function.Consumer;
  */
 final class GenericKeyBroadcast {
     private static final long FAST_AFTER_SAMPLE_MS = 20_000L;
+    static final long RUNTIME_IDENTITY_PROBE_TTL_MS = 2_500L;
+    private static final long LIVE_PROFILE_CACHE_TTL_MS = 400L;
     private static final String DIAG_ENGINE = "GENERIC_KEY";
 
     private final Context context;
@@ -53,6 +55,12 @@ final class GenericKeyBroadcast {
     private int consecutiveStaleRestarts;
     private String error = "";
     private GalaxyProximity.ScanState state = GalaxyProximity.ScanState.STOPPED;
+    private GenericKeyProfile cachedCallbackProfile;
+    private long cachedCallbackProfileAtMs = -1L;
+    private GenericKeyProfile cachedIdentityProbeProfile;
+    private long lastIdentityProbeAtMs = -1L;
+    private String cachedUniqueConnectedPeer = "";
+    private List<String> cachedRuntimeBondedMatches = Collections.emptyList();
 
     GenericKeyBroadcast(Context context,
                         GalaxyKeyScanHealthPolicy.StartBudget budget,
@@ -155,6 +163,8 @@ final class GenericKeyBroadcast {
                 boolean screenInteractive,
                 Consumer<CarTransport.Sample> samples) {
         GenericKeyProfile currentProfile = key.profile();
+        cachedCallbackProfile = currentProfile;
+        cachedCallbackProfileAtMs = now;
         if (!currentProfile.isValid()) {
             pause(GalaxyProximity.ScanState.PAUSED);
             error = "请先配置有效的无感钥匙规则";
@@ -253,7 +263,7 @@ final class GenericKeyBroadcast {
                 consecutiveStaleRestarts = 0;
 
                 GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(result, nameCache);
-                GenericKeyProfile liveProfile = key.profile();
+                GenericKeyProfile liveProfile = resolveCallbackProfile(callbackElapsed);
                 if (!liveProfile.matchesAdvertisement(seenAddress, parsed.name())) {
                     key.forwardAuxiliaryAdvertisement(result);
                     return;
@@ -272,10 +282,23 @@ final class GenericKeyBroadcast {
                 if (timestamp > 0L && !scanTimestamps.newTimestamp(seenAddress, timestamp)) return;
 
                 boolean needsRuntimeIdentityCheck = !liveProfile.isKnownKeyAddress(seenAddress);
-                String uniqueConnectedPeer = needsRuntimeIdentityCheck ? key.peekUniqueConnectedMatchingPeer() : "";
-                List<String> runtimeBondedMatches = (needsRuntimeIdentityCheck && uniqueConnectedPeer.isEmpty())
-                        ? GenericKeyProbePolicy.resolveBondedMatchingAddresses(adapter, liveProfile)
-                        : Collections.emptyList();
+                String uniqueConnectedPeer = "";
+                List<String> runtimeBondedMatches = Collections.emptyList();
+                if (needsRuntimeIdentityCheck) {
+                    if (shouldRefreshRuntimeIdentityCache(
+                            lastIdentityProbeAtMs,
+                            callbackElapsed,
+                            sameFilterSignature(cachedIdentityProbeProfile, liveProfile))) {
+                        cachedUniqueConnectedPeer = key.peekUniqueConnectedMatchingPeer();
+                        cachedRuntimeBondedMatches = cachedUniqueConnectedPeer.isEmpty()
+                                ? GenericKeyProbePolicy.resolveBondedMatchingAddresses(adapter, liveProfile)
+                                : Collections.emptyList();
+                        cachedIdentityProbeProfile = liveProfile;
+                        lastIdentityProbeAtMs = callbackElapsed;
+                    }
+                    uniqueConnectedPeer = cachedUniqueConnectedPeer;
+                    runtimeBondedMatches = cachedRuntimeBondedMatches;
+                }
                 GenericKeyProbePolicy.RuntimeAdIdentity adIdentity =
                         GenericKeyProbePolicy.evaluateRuntimeAdvertisementIdentity(
                                 liveProfile, seenAddress, parsed.name(), uniqueConnectedPeer, runtimeBondedMatches);
@@ -389,6 +412,38 @@ final class GenericKeyBroadcast {
         }
     }
 
+    static boolean shouldRefreshRuntimeIdentityCache(
+            long lastProbeAtElapsedMs,
+            long nowElapsedMs,
+            boolean sameProfileSignature) {
+        return !sameProfileSignature
+                || lastProbeAtElapsedMs < 0L
+                || nowElapsedMs < lastProbeAtElapsedMs
+                || (nowElapsedMs - lastProbeAtElapsedMs) >= RUNTIME_IDENTITY_PROBE_TTL_MS;
+    }
+
+    private GenericKeyProfile resolveCallbackProfile(long nowElapsedMs) {
+        if (cachedCallbackProfile != null
+                && cachedCallbackProfileAtMs >= 0L
+                && nowElapsedMs >= cachedCallbackProfileAtMs
+                && (nowElapsedMs - cachedCallbackProfileAtMs) < LIVE_PROFILE_CACHE_TTL_MS) {
+            return cachedCallbackProfile;
+        }
+        GenericKeyProfile fresh = key.profile();
+        cachedCallbackProfile = fresh;
+        cachedCallbackProfileAtMs = nowElapsedMs;
+        return fresh;
+    }
+
+    private void invalidateCallbackCaches() {
+        cachedCallbackProfile = null;
+        cachedCallbackProfileAtMs = -1L;
+        cachedIdentityProbeProfile = null;
+        lastIdentityProbeAtMs = -1L;
+        cachedUniqueConnectedPeer = "";
+        cachedRuntimeBondedMatches = Collections.emptyList();
+    }
+
     private static boolean sameFilterSignature(GenericKeyProfile a, GenericKeyProfile b) {
         if (a == b) return true;
         if (a == null || b == null) return false;
@@ -453,6 +508,7 @@ final class GenericKeyBroadcast {
         activeFilterProfile = null;
         activeBondedFallbackAddresses = Collections.emptyList();
         activeWideFallback = false;
+        invalidateCallbackCaches();
         if (oldScanner != null && old != null) {
             try {
                 oldScanner.stopScan(old);

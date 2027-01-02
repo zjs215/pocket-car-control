@@ -437,6 +437,14 @@ public final class XiaomiRearScreenCockpitTest {
                 "13:14", true, false, true, statefulLockTiles,
                 VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
         assertEquals("730 km · 电58%", XiaomiRearScreenModel.formatRearHeroLine(erevModel, erevEvPctOnly));
+        assertEquals("电110km · 油620km · 已驻车",
+                XiaomiRearScreenModel.formatRearSubtitle(erevModel, erevEvPctOnly, "", ""));
+        assertEquals("电98km · 油70km · 12-29 12:36",
+                XiaomiRearScreenModel.formatRearSubtitle(songProBarsHiddenModel, songProPhev, "", ""));
+        assertEquals("再点一次确认「解锁」",
+                XiaomiRearScreenModel.formatRearSubtitle(erevModel, erevEvPctOnly, "", "解锁"));
+        assertEquals("已转交深蓝汽车，请核对车况",
+                XiaomiRearScreenModel.formatRearSubtitle(erevModel, erevEvPctOnly, "已转交深蓝汽车，请核对车况", ""));
         assertEquals("730 km · 电58%",
                 WearDialStudioModel.formatRearPreviewHeroLine("730", "km", false, 58, 0, true));
 
@@ -463,6 +471,8 @@ public final class XiaomiRearScreenCockpitTest {
                 "13:12", true, false, true, statefulLockTiles,
                 VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
         assertEquals("178 km", XiaomiRearScreenModel.formatRearHeroLine(voyahModel, voyahKmOnly));
+        assertEquals("电170km · 油8km · 已上锁",
+                XiaomiRearScreenModel.formatRearSubtitle(voyahModel, voyahKmOnly, "", ""));
     }
 
 
@@ -916,6 +926,15 @@ public final class XiaomiRearScreenCockpitTest {
                     std.botCyRatio(), expanded.botCyRatio(), 0.0001f);
             assertEquals("Expanded scale must keep top ring center locked to physical lens center",
                     std.topCyRatio(), expanded.topCyRatio(), 0.0001f);
+            assertEquals("Expanded scale must never shift topCx leftward into right camera bezel",
+                    std.topCxRatio(), expanded.topCxRatio(), 0.0001f);
+            assertEquals("Expanded scale must never shift botCx leftward into right camera bezel",
+                    std.botCxRatio(), expanded.botCxRatio(), 0.0001f);
+            assertTrue("Expanded scale on " + dims[0] + "x" + dims[1] + " must expand radius >= 0.241f to clear bezel",
+                    expanded.ringRadiusHeightRatio() >= 0.241f);
+            float expRightEdge = expanded.topCxRatio() + (expanded.ringRadiusHeightRatio() / expanded.displayAspect());
+            assertTrue("Expanded ring right edge must stay inside 33.0% strip without clipping",
+                    expRightEdge < XiaomiRearScreenModel.LENS_RING_STRIP_WIDTH_RATIO);
         }
 
         // Dual safe-inset cutouts where bottom cutout touches bottom screen edge [0, 322, 273, 596]

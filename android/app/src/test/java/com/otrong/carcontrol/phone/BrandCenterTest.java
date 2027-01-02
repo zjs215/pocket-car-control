@@ -38,7 +38,7 @@ public final class BrandCenterTest {
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea", "baojun", "hondaconnect", "tailg", "niu",
                 "bluelink", "kia", "mazda", "jinjian", "onstar", "vwanhui");
-        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 3, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 3, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 3, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 2, 2, 1, 4, 3, 2, 2, 2, 1, 1, 1, 1, 2, 2, 3, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -606,8 +606,11 @@ public final class BrandCenterTest {
                 BrandResourceCenter.deriveFeatures(yipaiV1));
 
         BrandPack aionV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("aion-v1.brandpack")));
-        assertEquals(List.of("车况", "车锁", "空调", "车窗", "透气模式", "后备箱", "天窗", "远程启动", "一键备车", "杀毒净化", "寻车", "语音", "快捷磁贴"),
+        assertEquals(java.util.Arrays.asList("车况", "车锁", "空调", "车窗", "透气模式", "后备箱", "天窗", "远程启动", "一键备车", "杀毒净化", "寻车", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(aionV1));
+        BrandPack aionV2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("aion-v2.brandpack")));
+        assertEquals(java.util.Arrays.asList("车况", ForegroundLaunchPolicy.FEATURE_TAG, "车锁", "空调", "车窗", "透气模式", "后备箱", "天窗", "远程启动", "一键备车", "杀毒净化", "寻车", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(aionV2));
 
         BrandPack trumpchiV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("trumpchi-v1.brandpack")));
         assertEquals(List.of("车况", "解锁", "上锁", "空调", "发动机", "后备箱", "车窗", "寻车", "语音", "快捷磁贴"),
@@ -625,6 +628,13 @@ public final class BrandCenterTest {
         BrandPack svwV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("svw-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "发动机", "寻车", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(svwV1));
+
+        BrandPack fawvwV2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("fawvw-v2.brandpack")));
+        assertEquals(java.util.Arrays.asList("车况", "车锁", "空调", "尾箱", "通风", "寻车", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(fawvwV2));
+        BrandPack fawvwV3 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("fawvw-v3.brandpack")));
+        assertEquals(java.util.Arrays.asList("车况", ForegroundLaunchPolicy.FEATURE_TAG, "车锁", "空调", "尾箱", "通风", "寻车", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(fawvwV3));
 
         BrandPack jiyueV3 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("jiyue-v3.brandpack")));
         assertEquals(java.util.Arrays.asList("车况", "车锁", "尾门", "鸣笛寻车", "充电口盖", "车窗透气", "语音", "快捷磁贴"),

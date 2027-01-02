@@ -293,7 +293,7 @@ final class XiaomiRearScreenModel {
     enum LensRingScale {
         COMPACT("compact", "紧凑", 0.97f),
         STANDARD("standard", "标准", 1.00f),
-        EXPANDED("expanded", "舒展", 1.035f);
+        EXPANDED("expanded", "舒展", 1.065f);
 
         final String id;
         final String label;
@@ -1017,15 +1017,15 @@ final class XiaomiRearScreenModel {
             }
         }
 
-        radiusH = clampFloat(radiusH * safeScale.multiplier, 0.195f, 0.242f);
+        radiusH = clampFloat(radiusH * safeScale.multiplier, 0.195f, 0.2465f);
         float radiusW = radiusH / aspect;
-        float maxSafeRightRatio = LENS_RING_STRIP_WIDTH_RATIO - 0.012f;
-        float minSafeLeftRatio = 0.008f;
+        float maxSafeRightRatio = LENS_RING_STRIP_WIDTH_RATIO - 0.0065f;
+        float minSafeLeftRatio = 0.0065f;
 
         topCx = clampFloat(topCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
         botCx = clampFloat(botCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
-        topCy = clampFloat(topCy, radiusH + 0.008f, 0.492f);
-        botCy = clampFloat(botCy, 0.508f, 1.0f - radiusH - 0.008f);
+        topCy = clampFloat(topCy, radiusH + 0.0065f, 0.492f);
+        botCy = clampFloat(botCy, 0.508f, 1.0f - radiusH - 0.0065f);
 
         return new LensGeometry(topCx, topCy, botCx, botCy, radiusH, aspect);
     }
@@ -2371,6 +2371,14 @@ final class XiaomiRearScreenModel {
             PhoneCockpitCard.Model model,
             String transientFeedback,
             String armedConfirmLabel) {
+        return formatRearSubtitle(model, null, transientFeedback, armedConfirmLabel);
+    }
+
+    static String formatRearSubtitle(
+            PhoneCockpitCard.Model model,
+            VehicleStatus rawStatus,
+            String transientFeedback,
+            String armedConfirmLabel) {
         if (armedConfirmLabel != null && !armedConfirmLabel.isEmpty()) {
             return "再点一次确认「" + armedConfirmLabel + "」";
         }
@@ -2397,6 +2405,19 @@ final class XiaomiRearScreenModel {
             }
         }
         String updated = PhoneCockpitCard.compactCapsuleTimeText(model.updatedText());
+        boolean twoWheel = model.vehicleType() != null && model.vehicleType().isTwoWheel();
+        Integer elecKm = (!twoWheel && rawStatus != null) ? rawStatus.electricKm() : null;
+        Integer fuelKm = (!twoWheel && rawStatus != null) ? rawStatus.fuelKm() : null;
+        if (elecKm != null && fuelKm != null && elecKm >= 0 && fuelKm >= 0) {
+            String dualRange = "电" + elecKm + "km · 油" + fuelKm + "km";
+            if (!motion.isEmpty()) {
+                return dualRange + " · " + motion;
+            }
+            if (!updated.isEmpty() && !"刷新车况".equals(updated)) {
+                return dualRange + " · " + updated;
+            }
+            return dualRange;
+        }
         if (!motion.isEmpty() && !updated.isEmpty() && !"刷新车况".equals(updated)) {
             return motion + " · " + updated;
         }

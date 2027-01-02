@@ -424,7 +424,21 @@ test('Lite entry pages/garage redirects circular watches to /round without leaki
     { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
     { screenWidth: 466, screenHeight: 466 }
   ]) {
-    const entry = startLite({ deviceInfo })
+    let checkedBeforeMacrotask = false
+    const entry = startLite({
+      deviceInfo,
+      beforeSession(page) {
+        // FB-270101-9X8M (Watch H1 E Vela 1.0 SPP_V1): router.replace & onDestroy must NOT fire synchronously inside onInit/onShow/onReady,
+        // and Frame 0 before macrotask redirect must mount only 1 root <stack class="page"> (zero scroll/swiper/lv_arc nodes).
+        assert.equal(page.redirectedToRound, true)
+        assert.equal(page.destroyed, false, 'Page teardown must defer past onInit/onShow/onReady stack')
+        const frame0Nodes = walk([page.template(page)])
+        assert.equal(frame0Nodes.length, 1, 'Circular redirect entry must mount only root <stack class="page">')
+        assert.equal(frame0Nodes[0].classes.includes('page'), true)
+        checkedBeforeMacrotask = true
+      }
+    })
+    assert.equal(checkedBeforeMacrotask, true)
     assert.deepEqual(entry.routed, ['/round'])
     assert.equal(entry.page.redirectedToRound, true)
     assert.equal(entry.page.destroyed, true)

@@ -185,6 +185,14 @@ final class GenericKeyBroadcastParser {
         return hex.toString();
     }
 
+    private static long safeElapsedRealtime() {
+        try {
+            return android.os.SystemClock.elapsedRealtime();
+        } catch (Throwable unitTestEnv) {
+            return 0L;
+        }
+    }
+
     @SuppressLint("MissingPermission")
     static ParsedAd parseScanResult(ScanResult result, StickyNameCache cache) {
         if (result == null) return ParsedAd.EMPTY;
@@ -195,10 +203,19 @@ final class GenericKeyBroadcastParser {
         String systemName = null;
         String address = "";
         BluetoothDevice device = result.getDevice();
+        long nowElapsed = safeElapsedRealtime();
         if (device != null) {
             try {
                 address = GenericKeyProfile.normalizeMac(device.getAddress());
-                systemName = device.getName();
+                boolean needSystemName = cache != null
+                        ? cache.shouldQuerySystemName(address, parsed.name(), recordName, nowElapsed)
+                        : firstNonEmptyName(parsed.name(), recordName).isEmpty();
+                if (needSystemName) {
+                    systemName = device.getName();
+                    if (cache != null) {
+                        cache.recordSystemNameLookup(address, systemName, nowElapsed);
+                    }
+                }
             } catch (SecurityException ignored) {
                 // Permission revocation handled by scan health policy.
             }
@@ -326,20 +343,70 @@ final class GenericKeyBroadcastParser {
         return List.copyOf(filters);
     }
 
-    /** Bounded LRU cache retaining non-empty BLE names per MAC across unnamed primary advertising frames. */
+    /**
+     * Bounded LRU cache retaining non-empty BLE names per MAC across unnamed primary advertising
+     * frames and throttling negative {@link BluetoothDevice#getName()} Binder IPC lookups for
+     * anonymous nearby beacons during foreground wide scans.
+     */
     static final class StickyNameCache {
+        static final long NEGATIVE_SYSTEM_NAME_TTL_MS = 15_000L;
         private static final int MAX_ENTRIES = 128;
+        private static final int MAX_NEGATIVE_ENTRIES = 256;
         private final Map<String, String> byAddress = new LinkedHashMap<>(32, 0.75f, true) {
             @Override protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
                 return size() > MAX_ENTRIES;
             }
         };
+        private final Map<String, Long> emptySystemNameLookupAtMs = new LinkedHashMap<>(64, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                return size() > MAX_NEGATIVE_ENTRIES;
+            }
+        };
+
+        synchronized boolean shouldQuerySystemName(
+                String address,
+                String adName,
+                String recordName,
+                long nowElapsedMs) {
+            if (!firstNonEmptyName(adName, recordName).isEmpty()) {
+                return false;
+            }
+            String normAddr = GenericKeyProfile.normalizeMac(address);
+            if (normAddr.isEmpty()) {
+                return true;
+            }
+            String cached = byAddress.get(normAddr);
+            if (cached != null && !cached.isEmpty()) {
+                return false;
+            }
+            Long lastEmptyAt = emptySystemNameLookupAtMs.get(normAddr);
+            if (lastEmptyAt == null) {
+                return true;
+            }
+            return nowElapsedMs < lastEmptyAt
+                    || (nowElapsedMs - lastEmptyAt) >= NEGATIVE_SYSTEM_NAME_TTL_MS;
+        }
+
+        synchronized void recordSystemNameLookup(String address, String systemName, long nowElapsedMs) {
+            String normAddr = GenericKeyProfile.normalizeMac(address);
+            if (normAddr.isEmpty()) return;
+            String cleaned = cleanDecodedName(systemName);
+            if (!cleaned.isEmpty()) {
+                byAddress.put(normAddr, cleaned);
+                emptySystemNameLookupAtMs.remove(normAddr);
+            } else {
+                emptySystemNameLookupAtMs.put(normAddr, nowElapsedMs);
+            }
+        }
 
         synchronized String resolve(String address, String adName, String recordName, String deviceName) {
             String fresh = firstNonEmptyName(adName, recordName, deviceName);
             String normAddr = GenericKeyProfile.normalizeMac(address);
             if (!fresh.isEmpty()) {
-                if (!normAddr.isEmpty()) byAddress.put(normAddr, fresh);
+                if (!normAddr.isEmpty()) {
+                    byAddress.put(normAddr, fresh);
+                    emptySystemNameLookupAtMs.remove(normAddr);
+                }
                 return fresh;
             }
             if (!normAddr.isEmpty()) {
@@ -356,6 +423,7 @@ final class GenericKeyBroadcastParser {
 
         synchronized void clear() {
             byAddress.clear();
+            emptySystemNameLookupAtMs.clear();
         }
     }
 }

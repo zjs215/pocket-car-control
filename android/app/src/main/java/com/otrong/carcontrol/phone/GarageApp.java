@@ -98,14 +98,21 @@ public final class GarageApp extends Application {
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
     private CrashRecoveryStore crashRecovery;
+    LearnedExecutionStore learnedExecution;
     private volatile OfficialAppUpgradeDetector.UpgradeAlert activeOfficialUpgradeAlert;
     private Boolean lastObservedVehiclePlugged;
     GalaxyWashMode washMode;
     private ModuleSettings modules;
     private Runnable observer;
+    private Runnable keyTelemetryObserver;
     private final Runnable wearReplyUiUpdate = () -> {
         if (observer != null) observer.run();
     };
+    private final Runnable keyTelemetryUiUpdate = this::deliverKeyTelemetryUiUpdate;
+    private static final long STANDBY_SCAN_CACHE_TTL_MS = 3_000L;
+    private List<MultiVehicleKeyStandbyRouter.StandbyCandidate> cachedAuxStandbyCandidates;
+    private Set<String> cachedAuxFleetAudioAddresses;
+    private long cachedAuxStandbyAtElapsedMs = -1L;
     private boolean screenVisible;
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
@@ -154,6 +161,7 @@ public final class GarageApp extends Application {
             return;
         }
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
+        learnedExecution = LearnedExecutionStore.fromSharedPreferences(prefs);
         crashRecovery = new CrashRecoveryStore(this);
         crashRecovery.installGlobalHandler(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT,
                 () -> modules == null ? "" : modules.brand().id);
@@ -302,7 +310,114 @@ public final class GarageApp extends Application {
             String reported = OFFICIAL_STATUS_TIME.format(Instant.ofEpochMilli(push.officialAt()).atZone(ZoneId.systemDefault()));
             appendEvent(new UiEvent(push.receivedAt(), "收到" + brand.name + "官方车况推送", "车况更新时间 " + reported, false));
         });
+        host.setExecutionProbeListener(new GalaxyWidgets.ExecutionProbeListener() {
+            @Override
+            public void onStaticControlSlotsProbed(
+                    Map<CarAction, ForegroundLaunchPolicy.ClickTargetKind> probedSlots,
+                    boolean packageHasOnlyWidgetReceivers) {
+                if (generation != widgetGeneration) return;
+                onWidgetStaticSlotsProbed(probedSlots, packageHasOnlyWidgetReceivers);
+            }
+
+            @Override
+            public void onRuntimeControlClickTargetObserved(
+                    CarAction action,
+                    ForegroundLaunchPolicy.ClickTargetKind clickKind) {
+                if (generation != widgetGeneration) return;
+                onWidgetRuntimeClickTargetObserved(action, clickKind);
+            }
+        });
         return host;
+    }
+
+    long installedOfficialVersionCode() {
+        if (needsBrandSelection() || brand == null || brand.packageName == null || brand.packageName.isEmpty()) {
+            return 0L;
+        }
+        OfficialAppUpgradeDetector.AppVersion installed =
+                OfficialAppUpgradeDetector.queryInstalledVersion(this, brand.packageName);
+        if (installed != null && installed.versionCode() > 0L) {
+            return installed.versionCode();
+        }
+        return brand.pack == null ? 0L : brand.pack.officialVersion();
+    }
+
+    LearnedExecutionStore.BrandSnapshot learnedForegroundSnapshot() {
+        if (learnedExecution == null || needsBrandSelection() || brand == null) {
+            return LearnedExecutionStore.BrandSnapshot.EMPTY;
+        }
+        return learnedExecution.snapshot(brand, installedOfficialVersionCode());
+    }
+
+    private Set<CarAction> currentDeclaredControlActions() {
+        if (brand == null || brand.controls == null) {
+            return java.util.Collections.emptySet();
+        }
+        return brand.controls.actionLabels().keySet();
+    }
+
+    private void onWidgetStaticSlotsProbed(
+            Map<CarAction, ForegroundLaunchPolicy.ClickTargetKind> probedSlots,
+            boolean packageHasOnlyWidgetReceivers) {
+        if (learnedExecution == null || needsBrandSelection() || brand == null || brand.controls == null) {
+            return;
+        }
+        boolean updated = learnedExecution.recordStaticSlotProbe(
+                brand.id,
+                brand.packageName,
+                installedOfficialVersionCode(),
+                brand.controls.executionMode(),
+                currentDeclaredControlActions(),
+                probedSlots,
+                packageHasOnlyWidgetReceivers);
+        if (updated) {
+            if (genericKey != null) {
+                genericKey.recheckMonitoring();
+            }
+            changed();
+        }
+    }
+
+    private void onWidgetRuntimeClickTargetObserved(
+            CarAction action,
+            ForegroundLaunchPolicy.ClickTargetKind clickKind) {
+        if (learnedExecution == null || needsBrandSelection() || brand == null || brand.controls == null) {
+            return;
+        }
+        boolean updated = learnedExecution.recordObservedRuntimeClick(
+                brand.id,
+                brand.packageName,
+                installedOfficialVersionCode(),
+                brand.controls.executionMode(),
+                currentDeclaredControlActions(),
+                action,
+                clickKind);
+        if (updated) {
+            if (genericKey != null) {
+                genericKey.recheckMonitoring();
+            }
+            changed();
+        }
+    }
+
+    boolean recordHealthyBackgroundControlOutcome(CarAction action, boolean zeroFrameTimedOut) {
+        if (learnedExecution == null || needsBrandSelection() || brand == null || brand.controls == null) {
+            return false;
+        }
+        boolean updated = learnedExecution.recordHealthyBackgroundControlOutcome(
+                brand.id,
+                brand.packageName,
+                installedOfficialVersionCode(),
+                brand.controls.executionMode(),
+                action,
+                zeroFrameTimedOut);
+        if (updated) {
+            if (genericKey != null) {
+                genericKey.recheckMonitoring();
+            }
+            changed();
+        }
+        return updated;
     }
 
     private BrandPackStore brandPacks;
@@ -2333,10 +2448,18 @@ public final class GarageApp extends Application {
     }
 
     void setScreen(boolean visible, Runnable observer) {
+        setScreen(visible, observer, null);
+    }
+
+    void setScreen(boolean visible, Runnable observer, Runnable keyTelemetryObserver) {
         boolean opening = visible && !screenVisible;
         if (opening) phoneForegroundRevision++;
         screenVisible = visible;
         this.observer = observer;
+        this.keyTelemetryObserver = visible ? keyTelemetryObserver : null;
+        if (!visible) {
+            main.removeCallbacks(keyTelemetryUiUpdate);
+        }
         if (opening) {
             link.onHostUiForeground();
             link.discoverVela();
@@ -2671,7 +2794,14 @@ public final class GarageApp extends Application {
                 candidates, MultiVehicleKeyStandbyRouter.MAX_TOTAL_STANDBY_FILTERS).isEmpty();
     }
 
+    void invalidateAuxiliaryStandbyScanCache() {
+        cachedAuxStandbyCandidates = null;
+        cachedAuxFleetAudioAddresses = null;
+        cachedAuxStandbyAtElapsedMs = -1L;
+    }
+
     void syncStandbyKeyMonitorService() {
+        invalidateAuxiliaryStandbyScanCache();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
         syncRestartReceiver();
         if (!shouldRunStandbyKeyMonitorService()) {
@@ -2789,15 +2919,29 @@ public final class GarageApp extends Application {
             main.post(() -> onAuxiliaryKeyScanResult(result));
             return false;
         }
-        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = resolveStandbyKeyCandidates();
-        if (candidates.isEmpty()) return false;
+        if (vehicleProfiles.listVehicles().size() < 2) return false;
         long nowElapsed = SystemClock.elapsedRealtime();
+        List<MultiVehicleKeyStandbyRouter.StandbyCandidate> candidates = cachedAuxStandbyCandidates;
+        Set<String> fleetAudio = cachedAuxFleetAudioAddresses;
+        if (candidates == null
+                || fleetAudio == null
+                || cachedAuxStandbyAtElapsedMs < 0L
+                || nowElapsed < cachedAuxStandbyAtElapsedMs
+                || (nowElapsed - cachedAuxStandbyAtElapsedMs) >= STANDBY_SCAN_CACHE_TTL_MS) {
+            candidates = resolveStandbyKeyCandidates();
+            fleetAudio = candidates.isEmpty()
+                    ? Set.of()
+                    : MultiVehicleKeyStandbyRouter.collectAllFleetCarAudioAddresses(
+                            prefs, vehicleProfiles, this::findBrandConfigById);
+            cachedAuxStandbyCandidates = candidates;
+            cachedAuxFleetAudioAddresses = fleetAudio;
+            cachedAuxStandbyAtElapsedMs = nowElapsed;
+        }
+        if (candidates.isEmpty()) return false;
         long nowWall = System.currentTimeMillis();
         MultiVehicleKeyStandbyRouter.ObservedAdFrame frame =
                 multiVehicleKeyStandby.parseScanResult(result, nowElapsed);
         if (frame == null) return false;
-        Set<String> fleetAudio = MultiVehicleKeyStandbyRouter.collectAllFleetCarAudioAddresses(
-                prefs, vehicleProfiles, this::findBrandConfigById);
         MultiVehicleKeyStandbyRouter.RouteDecision decision =
                 multiVehicleKeyStandby.evaluateBleFrame(
                         frame,
@@ -2950,7 +3094,30 @@ public final class GarageApp extends Application {
         main.post(wearReplyUiUpdate);
     }
 
+    /**
+     * Lightweight main-thread UI refresh strictly for high-frequency proximity BLE RSSI / ranging
+     * status updates. Coalesces rapid scan frames when the phone UI is visible and performs zero
+     * background widget tree traversals, QuickTile component syncs, or rear-screen IPC broadcasts
+     * when the Activity is stopped.
+     */
+    private void deliverKeyTelemetryUiUpdate() {
+        if (!screenVisible) return;
+        if (keyTelemetryObserver != null) {
+            keyTelemetryObserver.run();
+        } else if (observer != null) {
+            observer.run();
+        }
+    }
+
+    void keyTelemetryChanged() {
+        if (!screenVisible || (keyTelemetryObserver == null && observer == null)) return;
+        main.removeCallbacks(keyTelemetryUiUpdate);
+        main.post(keyTelemetryUiUpdate);
+    }
+
     void changed() {
+        invalidateAuxiliaryStandbyScanCache();
+        main.removeCallbacks(keyTelemetryUiUpdate);
         if (link != null && !observedLink.equals(link.status())) {
             observedLink = link.status();
             appendEvent("手环通信", observedLink, WearDiagnostics.isWarningStatus(observedLink));

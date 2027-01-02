@@ -479,7 +479,8 @@ final class ActionRouter {
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
         ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, pending.action(), pending.target().direction(), confirmations.foregroundLaunchEnabled());
+                app.brand, pending.action(), pending.target().direction(),
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         boolean brandDeclaresForeground = execDecision.declaredForeground();
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean gateRequired = execDecision.requiresForegroundGate();
@@ -578,7 +579,8 @@ final class ActionRouter {
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
         ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, pending.action(), pending.target().direction(), confirmations.foregroundLaunchEnabled());
+                app.brand, pending.action(), pending.target().direction(),
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         boolean brandDeclaresForeground = execDecision.declaredForeground();
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean gateRequired = execDecision.requiresForegroundGate();
@@ -940,7 +942,7 @@ final class ActionRouter {
                     control.target(), null, control.target().title()));
         } else {
             result = dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, action, control.target(),
-                    lynkVoiceConfirmation(control.target(), toggle), proposal.label()));
+                    inCardVoiceConfirmation(action, control.target(), toggle), proposal.label()));
         }
         Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                 + " result=" + result.state());
@@ -1069,7 +1071,7 @@ final class ActionRouter {
         }
         DispatchResult result = blocked.isEmpty()
                 ? dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, pending.action(), control.target(),
-                        lynkVoiceConfirmation(control.target(), pending.toggle()), pending.title()))
+                        inCardVoiceConfirmation(pending.action(), control.target(), pending.toggle()), pending.title()))
                 : new DispatchResult("blocked", blocked);
         Log.i(TAG, "event=dispatch_result id=" + pending.id() + " type=voice_confirmation action="
                 + pending.action().id + " result=" + result.state());
@@ -1176,7 +1178,8 @@ final class ActionRouter {
 
     private boolean isUnnecessaryForegroundLaunch(CarAction action, ControlDirection direction) {
         return ForegroundLaunchPolicy.resolveExecution(
-                app.brand, action, direction, confirmations.foregroundLaunchEnabled())
+                app.brand, action, direction,
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot())
                 .unnecessaryUserForegroundOverride();
     }
 
@@ -1184,7 +1187,8 @@ final class ActionRouter {
         app.trip.prepareWear();
         if (!jump.enabled()) return;
         ForegroundLaunchPolicy.ExecutionDecision decision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, action, direction, confirmations.foregroundLaunchEnabled());
+                app.brand, action, direction,
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         if (decision.deferUntilUnlocked()) {
             jump.prewarmForUpcomingExecute();
         }
@@ -1231,7 +1235,8 @@ final class ActionRouter {
         }
         String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 app.brand, request.action(), request.direction(), false,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot());
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true,
+                jump.prereqSnapshot(), app.learnedForegroundSnapshot());
         if (!earlyFgBlock.isEmpty()) {
             app.reply(session, request, "blocked", earlyFgBlock);
             return;
@@ -1490,10 +1495,11 @@ final class ActionRouter {
     private long lastRearObservedElapsedMs;
 
     void prewarmProximityJumpIfNeeded() {
-        if (app.brand == null || !jump.enabled() || !confirmations.foregroundLaunchEnabled()) {
+        if (app.brand == null || !jump.enabled()) {
             return;
         }
-        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand)) {
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(
+                app.brand, app.learnedForegroundSnapshot())) {
             jump.prewarmForProximityApproach();
         }
     }
@@ -1602,7 +1608,7 @@ final class ActionRouter {
         }
         DispatchResult sent = dispatchControl(new AuthorizedTarget(
                 LegacyEntry.PHONE_WIDGET, null, action, current.target(),
-                lynkConfirmation(current.target()), null));
+                inCardConfirmation(action, current.target()), null));
         result.accept(sent.state(), sent.note());
     }
 
@@ -1621,7 +1627,8 @@ final class ActionRouter {
         ControlDirection selDir = selected.target() == null ? null : selected.target().direction();
         String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 brand, action, selDir, selected.target() != null,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), false, jump.prereqSnapshot());
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), false,
+                jump.prereqSnapshot(), app.learnedForegroundSnapshot());
         if (!earlyFgBlock.isEmpty()) {
             result.accept("blocked", earlyFgBlock);
             return;
@@ -1730,7 +1737,8 @@ final class ActionRouter {
         }
         String fgBlocked = ForegroundLaunchPolicy.prepareBlockedHint(
                 app.brand, request.action(), target.direction(), true,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot());
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true,
+                jump.prereqSnapshot(), app.learnedForegroundSnapshot());
         if (!fgBlocked.isEmpty()) {
             app.reply(session, request, "blocked", fgBlocked);
             return;
@@ -1806,7 +1814,7 @@ final class ActionRouter {
             dispatchReply(session, request, "blocked", "确认已失效或按钮已变化，请重新选择");
             return;
         }
-        LynkConfirmation expected = lynkConfirmation(target);
+        LynkConfirmation expected = inCardConfirmation(executing, target);
         var authorized = new AuthorizedTarget(LegacyEntry.WEAR, session, executing, target, expected, null);
         if (app.brand.controls != null) {
             dispatchLi(authorized, request.token(), () -> app.hasService() && app.link.isCurrent(session),
@@ -1902,7 +1910,7 @@ final class ActionRouter {
         nextTileAt = now + 2000L;
         BrandAdapter.Target target = control.target();
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_TILE, null, dispatchAction,
-                target, lynkConfirmation(target), null));
+                target, inCardConfirmation(dispatchAction, target), null));
     }
 
     void confirmLiTile(BrandConfig brand, CarAction action, QuickSettingsTilePolicy.Request request,
@@ -1994,7 +2002,7 @@ final class ActionRouter {
             return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
         }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
-                CarAction.LOCK, target, null, null));
+                CarAction.LOCK, target, LynkConfirmation.forLockDirection(direction), null));
     }
 
     DispatchResult executeLynkQuickNoticeControl(LynkKeyAutomation.Run run, ControlDirection direction) {
@@ -2770,7 +2778,7 @@ final class ActionRouter {
                     + "」 · 锁态「" + target.lockState() + "」", false);
         }
         LegacyLynkConfirmation.Attempt attempt = null;
-        if (app.brand == BrandConfig.LYNKCO) {
+        if (shouldPrepareInCardConfirmation(app.brand, authorized.entry(), authorized.expected())) {
             BooleanSupplier confirmationReady = switch (authorized.entry()) {
                 case MI_HOME -> app::miHomeReady;
                 case PHONE_WIDGET -> app::isArmed;
@@ -2791,7 +2799,8 @@ final class ActionRouter {
             default -> null;
         };
         ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, action, target.direction(), confirmations.foregroundLaunchEnabled());
+                app.brand, action, target.direction(),
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         boolean brandDeclaresForeground = execDecision.declaredForeground();
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean unnecessaryForegroundLaunch = execDecision.unnecessaryUserForegroundOverride();
@@ -2807,8 +2816,14 @@ final class ActionRouter {
                     authorized, jumpDispatch, function, exclusive,
                     perActionOfficialConfirm, unnecessaryForegroundLaunch);
         }
+        boolean shizukuOnlyVirtualRelay = brandDeclaresForeground
+                && !foregroundLaunch
+                && !perActionOfficialConfirm
+                && !ForegroundLaunchPolicy.requiresTailgOfficialConfirm(app.brand.id, action)
+                && jump.enabled()
+                && jump.readiness() == null;
         boolean foregroundWakeAttempt = false;
-        if (execDecision.requiresForegroundGate()) {
+        if (execDecision.requiresForegroundGate() && !shizukuOnlyVirtualRelay) {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
                     foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {
@@ -2826,15 +2841,16 @@ final class ActionRouter {
         Dispatch dispatch = new Dispatch(target.cardId(), target.revision(), System.currentTimeMillis(), action,
                 target.slot(), target.key(), attempt, voice,
                 phoneLock, target.direction(), authorized.entry(),
-                foregroundLaunch || perActionOfficialConfirm, foregroundWakeAttempt,
+                foregroundLaunch || shizukuOnlyVirtualRelay || perActionOfficialConfirm, foregroundWakeAttempt,
                 preReading.motion(), app.activeVehicleId(), preReading.updatedAt());
-        boolean deferUntilUnlocked = execDecision.deferUntilUnlocked();
-        boolean quiet = TripPolicy.quiet(app.trip.enabled(TripPolicy.Feature.QUIET),
+        boolean deferUntilUnlocked = execDecision.deferUntilUnlocked() || shizukuOnlyVirtualRelay;
+        boolean forceQuietVirtualOnly = shizukuOnlyVirtualRelay && !jump.lockedOff();
+        boolean quiet = forceQuietVirtualOnly || TripPolicy.quiet(app.trip.enabled(TripPolicy.Feature.QUIET),
                 authorized.entry() == LegacyEntry.WEAR || authorized.entry() == LegacyEntry.MI_HOME,
                 app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked(),
                 deferUntilUnlocked, perActionOfficialConfirm,
-                jump.enabled() && confirmations.foregroundLaunchEnabled());
-        if (quiet || ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
+                jump.enabled());
+        if (quiet || shizukuOnlyVirtualRelay || ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
                 deferUntilUnlocked, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
             boolean twoWheel = app.brand.isTwoWheel();
             LockedActionQueue.RiskTier riskTier =
@@ -2842,7 +2858,6 @@ final class ActionRouter {
             String displayActionLabel = resolvedLockscreenActionLabel(action, target);
             LockedActionQueue.HighRiskMode userHighRiskMode = confirmations.highRiskLockscreenMode();
             boolean shizukuRearReady = jump.enabled()
-                    && confirmations.foregroundLaunchEnabled()
                     && jump.lockedOff()
                     && jump.readiness() == null;
             LockedActionQueue.HighRiskMode highRiskMode =
@@ -2872,13 +2887,16 @@ final class ActionRouter {
                     unnecessaryForegroundLaunch,
                     new QueuedObserveMeta(authorized.entry(), voice, phoneLock, function, exclusive));
             boolean trying = beginJump(slot, authorized, dispatch, launchIntent, quiet);
-            if (quiet && !trying) {
+            if ((quiet || shizukuOnlyVirtualRelay) && !trying) {
                 if (slot != null) {
                     lockedQueue.cancelIfMatches(slot.id());
                     clearQueuedObserveMeta(slot.id());
                     unregisterLockedQueueReceiverAndDismissNotice();
                 }
-                return new DispatchResult("blocked", "无打扰临时屏不可用或需要本人确认，未点按");
+                String blockReason = shizukuOnlyVirtualRelay && riskTier == LockedActionQueue.RiskTier.L3_HIGH_PHYSICAL
+                        ? ("高风险动作「" + displayActionLabel + "」默认需解锁确认（当前已关闭主屏跳转兜底，请亮屏操作或开启「允许跳转官方 App 执行」）")
+                        : "无打扰临时屏不可用或需要本人确认，未点按";
+                return new DispatchResult("blocked", blockReason);
             }
             if (!trying) {
                 showLockedFallback(slot, launchIntent, rearOriginForFallback);
@@ -3010,8 +3028,9 @@ final class ActionRouter {
                 ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
                 : app.widgets.lastClickTargetKind();
         if (!app.brand.requiresSecondTap(action, target == null ? null : target.direction())) {
+            boolean effectiveLaunchOnTargetDisplay = foregroundLaunch || relay != null;
             if (ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
-                    foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE, clickKind)) {
+                    effectiveLaunchOnTargetDisplay, clicked, relay == null && authorized.entry() == LegacyEntry.QUICK_TILE, clickKind)) {
                 supplement(relay, app.brand.packageName, externalCarApp(), action);
             }
             observeControl(dispatch, function, exclusive, true, relay);
@@ -3021,6 +3040,12 @@ final class ActionRouter {
             confirmations.clearWearable();
             confirmations.clearMiHome();
         }
+        boolean firstClickAutoLearnedActivity = !foregroundLaunch
+                && !perActionOfficialConfirm
+                && relay == null
+                && clickKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY
+                && app.brand.controls != null
+                && app.brand.controls.executionMode() == ForegroundLaunchPolicy.ExecutionMode.AUTO;
         String note = (perActionOfficialConfirm && clickKind != ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN)
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
                 : foregroundLaunch
@@ -3030,6 +3055,10 @@ final class ActionRouter {
                                 externalCarApp(), foregroundWakeAttempt, unnecessaryForegroundLaunch))
                 : perActionOfficialConfirm
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
+                : firstClickAutoLearnedActivity
+                ? (authorized.entry() == LegacyEntry.PHONE_WIDGET && app.phoneVisible()
+                        ? ForegroundLaunchPolicy.dispatchedNote(externalCarApp(), false, false)
+                        : ForegroundLaunchPolicy.autoLearnedForegroundBlockedNote(externalCarApp()))
                 : switch (authorized.entry()) {
                     case PROXIMITY, LYNK_PROXIMITY -> proximityDispatchedNote(false);
                     case GENERIC_PROXIMITY -> proximityDispatchedNote(
@@ -3123,8 +3152,8 @@ final class ActionRouter {
             String appName) {
         String actionWord = direction == ControlDirection.LOCK ? "离开自动上锁" : "靠近自动解锁";
         String cleanApp = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
-        if (!foregroundSwitchEnabled || !shizukuJumpEnabled) {
-            return "未开启「允许跳转官方 App 执行」或「Shizuku 增强模式」，本次未执行" + actionWord;
+        if (!shizukuJumpEnabled) {
+            return "未开启「Shizuku 增强模式」，本次未执行" + actionWord;
         }
         if (shizuku == null) {
             return "Shizuku 状态未就绪，本次未通过临时屏执行「" + cleanApp + "」" + actionWord;
@@ -3331,7 +3360,7 @@ final class ActionRouter {
 
             ControlDirection lockDir = originalDispatch.phoneLockDirection();
             boolean relayOk = jump.owns(relay) && relay.canLaunch()
-                    && jump.enabled() && confirmations.foregroundLaunchEnabled()
+                    && jump.enabled()
                     && jump.readiness() == null;
             boolean stillAuth = app.brand != null
                     && expectedPkg.equals(app.brand.packageName)
@@ -3476,7 +3505,6 @@ final class ActionRouter {
                     && sourceReady(authorized) && app.widgets != null
                     && app.widgets.boundForJump(authorized.target().cardId())
                     && (authorized.confirmationSource() == null || authorized.confirmationSource().getAsBoolean())
-                    && confirmations.foregroundLaunchEnabled()
                     && (confirmations.highRiskLockscreenMode() == slot.highRiskMode()
                             || (slot.highRiskMode() == LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK
                                     && confirmations.highRiskLockscreenMode() != LockedActionQueue.HighRiskMode.UNLOCKED_ONLY))
@@ -3520,6 +3548,10 @@ final class ActionRouter {
             if (preparingJump != this) return;
             if (quiet) {
                 discard("无打扰执行已中止，未点按 · " + reason);
+                return;
+            }
+            if (!confirmations.foregroundLaunchEnabled()) {
+                discard("临时屏未完成且已关闭主屏跳转兜底，未发送 · " + reason);
                 return;
             }
             if (lockedQueue.peek(SystemClock.elapsedRealtime()) != slot || !stillAuthorized()) {
@@ -3584,7 +3616,8 @@ final class ActionRouter {
                         dispatch.targetDirection(), dispatch.entry(), true, false, before.motion(),
                         dispatch.vehicleId(), before.updatedAt());
                 ForegroundLaunchPolicy.ExecutionDecision policy = ForegroundLaunchPolicy.resolveExecution(
-                        app.brand, slot.action(), slot.expectedDirection(), confirmations.foregroundLaunchEnabled());
+                        app.brand, slot.action(), slot.expectedDirection(),
+                        confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
                 DispatchResult sent = clickAuthorized(authorized, actual, meta.function(), meta.exclusive(),
                         policy.effectiveForegroundLaunch(), policy.officialAppConfirm(),
                         slot.canDisableInAuthSettings(), relay);
@@ -3634,7 +3667,7 @@ final class ActionRouter {
 
     private boolean beginJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget target,
                               Dispatch dispatch, Intent launch, boolean quiet) {
-        if (!jump.enabled() || !confirmations.foregroundLaunchEnabled()
+        if (!jump.enabled()
                 || !LockedActionQueue.jumpEligible(slot) || !(quiet ? jump.quietReady() : jump.lockedOff())) return false;
         // Automatic proximity policies and their existing timing stay untouched.
         if (target.entry() == LegacyEntry.PROXIMITY || target.entry() == LegacyEntry.LYNK_PROXIMITY
@@ -3701,7 +3734,7 @@ final class ActionRouter {
                     || original.card() == null || app.widgets == null || !app.widgets.boundForJump(original.card().id)
                     || !app.evaluateActiveAntiCrossover().allowRemoteControl()
                     || !packageName.equals(app.brand.packageName)
-                    || jump.readiness() != null || !confirmations.foregroundLaunchEnabled()) return;
+                    || jump.readiness() != null || !jump.enabled()) return;
             try {
                 Intent launch = app.getPackageManager().getLaunchIntentForPackage(packageName);
                 if (launch == null || launch.getComponent() == null
@@ -4019,6 +4052,12 @@ final class ActionRouter {
             return false;
         }
 
+        LegacyEntry resumedEntry = meta == null ? LegacyEntry.WEAR : meta.entry();
+        LynkConfirmation resumedExpected = inCardConfirmation(slot.action(), currentTarget);
+        LegacyLynkConfirmation.Attempt resumedAttempt =
+                shouldPrepareInCardConfirmation(app.brand, resumedEntry, resumedExpected)
+                        ? legacyLynk.prepare(currentTarget, resumedExpected, app::isArmed)
+                        : null;
         VehicleStatus preResumeReading = app.widgets.read();
         Dispatch resumedDispatch = new Dispatch(
                 currentTarget.cardId(),
@@ -4027,11 +4066,11 @@ final class ActionRouter {
                 slot.action(),
                 currentTarget.slot(),
                 currentTarget.key(),
-                null,
+                resumedAttempt,
                 meta == null ? null : meta.voice(),
                 meta == null ? null : meta.phoneLockDirection(),
                 currentTarget.direction(),
-                meta == null ? LegacyEntry.WEAR : meta.entry(),
+                resumedEntry,
                 true,
                 true,
                 preResumeReading.motion(),
@@ -4747,16 +4786,87 @@ final class ActionRouter {
                 ? LYNK_PROXIMITY_WAIT_MS : CONTROL_WAIT_MS;
     }
 
+    static boolean supportsAutoInCardConfirmation(BrandConfig brand) {
+        return brand == BrandConfig.LYNKCO
+                || brand == BrandConfig.GALAXY
+                || brand == BrandConfig.GEELY;
+    }
+
+    static boolean shouldPrepareInCardConfirmation(
+            BrandConfig brand,
+            LegacyEntry entry,
+            LynkConfirmation expected) {
+        if (!supportsAutoInCardConfirmation(brand)) return false;
+        if (entry == LegacyEntry.PROXIMITY
+                || entry == LegacyEntry.PHONE_KEY
+                || entry == LegacyEntry.GENERIC_PROXIMITY) {
+            return false;
+        }
+        return brand == BrandConfig.LYNKCO || expected != null;
+    }
+
+    static boolean shouldKeepObservationAfterAutoConfirm(LegacyEntry entry) {
+        return entry == LegacyEntry.LYNK_PROXIMITY
+                || entry == LegacyEntry.QUICK_ISLAND
+                || entry == LegacyEntry.PHONE_WIDGET;
+    }
+
+    static long postAutoConfirmWaitMs(LegacyEntry entry) {
+        return entry == LegacyEntry.LYNK_PROXIMITY || entry == LegacyEntry.QUICK_ISLAND
+                ? LYNK_PROXIMITY_WAIT_MS
+                : CONTROL_WAIT_MS;
+    }
+
     private LynkConfirmation lynkConfirmation(BrandAdapter.Target target) {
         if (app.brand != BrandConfig.LYNKCO || !app.widgets.hasValidReading(target.cardId())) return null;
         return lynkConfirmationForTarget(target);
     }
 
-    private LynkConfirmation lynkVoiceConfirmation(BrandAdapter.Target target, LynkConfirmation requestedToggle) {
-        if (app.brand != BrandConfig.LYNKCO || target == null || !app.widgets.hasValidReading(target.cardId())) {
-            return null;
+    private LynkConfirmation inCardConfirmation(CarAction action, BrandAdapter.Target target) {
+        boolean validReading = target != null && app.widgets != null && app.widgets.hasValidReading(target.cardId());
+        return inCardConfirmationForBrand(app.brand, validReading, action, target);
+    }
+
+    static LynkConfirmation inCardConfirmationForBrand(
+            BrandConfig brand,
+            boolean hasValidReading,
+            CarAction action,
+            BrandAdapter.Target target) {
+        if (brand == null || target == null) return null;
+        if (brand == BrandConfig.LYNKCO) {
+            return hasValidReading ? lynkConfirmationForTarget(target) : null;
         }
-        return expectedLynkVoiceConfirmation(target, requestedToggle);
+        if (brand == BrandConfig.GALAXY || brand == BrandConfig.GEELY) {
+            return LynkConfirmation.forCarAction(action, target.direction());
+        }
+        return null;
+    }
+
+    private LynkConfirmation inCardVoiceConfirmation(
+            CarAction action,
+            BrandAdapter.Target target,
+            LynkConfirmation requestedToggle) {
+        boolean validReading = target != null && app.widgets != null && app.widgets.hasValidReading(target.cardId());
+        return inCardVoiceConfirmationForBrand(app.brand, validReading, action, target, requestedToggle);
+    }
+
+    static LynkConfirmation inCardVoiceConfirmationForBrand(
+            BrandConfig brand,
+            boolean hasValidReading,
+            CarAction action,
+            BrandAdapter.Target target,
+            LynkConfirmation requestedToggle) {
+        if (brand == null || target == null) return null;
+        if (brand == BrandConfig.LYNKCO) {
+            return hasValidReading ? expectedLynkVoiceConfirmation(target, requestedToggle) : null;
+        }
+        if (brand == BrandConfig.GALAXY || brand == BrandConfig.GEELY) {
+            if (requestedToggle != null && requestedToggle.requiredDirection() != null) {
+                return requestedToggle;
+            }
+            return LynkConfirmation.forCarAction(action, target.direction());
+        }
+        return null;
     }
 
     static LynkConfirmation expectedLynkVoiceConfirmation(BrandAdapter.Target target, LynkConfirmation requestedToggle) {
@@ -4823,22 +4933,51 @@ final class ActionRouter {
         if (!inFlight.remove(pending.function, pending)) return;
         publishRelayBusy();
         main.removeCallbacks(pending.timeout);
-        if (!confirming
-                && pending.observedOfficialFailure.isEmpty()
-                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
-                && app != null
-                && app.widgets != null) {
+        String autoConfirmFallback = null;
+        if (confirming
+                && !pending.confirmationSubmitted
+                && !pending.sharedConfirmation
+                && pending.clicked
+                && supportsAutoInCardConfirmation(app.brand)
+                && finished.lynkAttempt() != null) {
+            autoConfirmFallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
+            if (autoConfirmFallback.isEmpty()) {
+                VoiceObservation autoVoice = finished.voice();
+                pending.receipt.finish(ControlReceipts.Stage.SUBMITTED);
+                handledConfirmation = finished.cardId();
+                publishRelayBusy();
+                if (shouldKeepObservationAfterAutoConfirm(finished.entry())) {
+                    pending.confirmationSubmitted = true;
+                    inFlight.add(pending.function, pending, pending.exclusive);
+                    publishRelayBusy();
+                    main.postDelayed(pending.timeout, postAutoConfirmWaitMs(finished.entry()));
+                }
+                updateConfirmationNotice();
+                String note = "已提交" + app.brand.name + "官方确认，等待车况回传";
+                if (autoVoice == null) app.setResult(note);
+                else app.reportMiHomeControl(autoVoice.title(), ControlStage.DISPATCHED, note);
+                return;
+            }
+        }
+        boolean postTargetOrCardStillLoading = false;
+        if (!confirming && app != null && app.widgets != null) {
             Map<CarAction, BrandAdapter.Control> latestControls;
             try {
                 latestControls = app.activeBrand().resolve();
             } catch (RuntimeException unavailable) {
                 latestControls = Map.of();
             }
-            VehicleStatus latestReading = app.widgets.read();
-            WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
-                    pending, latestControls, latestReading, app.activeVehicleId());
-            if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
-                pending.applyUnifiedVerdict(finalVerdict);
+            BrandAdapter.Control latestTargetCtrl = latestControls.get(finished.action());
+            postTargetOrCardStillLoading = app.widgets.isLoadingPrimaryCard()
+                    || (latestTargetCtrl != null && "loading".equals(latestTargetCtrl.slotState()));
+            if (pending.observedOfficialFailure.isEmpty()
+                    && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                VehicleStatus latestReading = app.widgets.read();
+                WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
+                        pending, latestControls, latestReading, app.activeVehicleId());
+                if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                    pending.applyUnifiedVerdict(finalVerdict);
+                }
             }
         }
         boolean effectiveWidgetUpdated = widgetUpdated
@@ -4904,10 +5043,19 @@ final class ActionRouter {
                 && pending.observedOfficialFailure.isEmpty() && !timedOut) {
             app.keyJourneys.confirmed(finished.vehicleId(), finished.phoneLockDirection(), finished.dispatchedWall());
         }
+        if (pending.clicked && !finished.foregroundLaunch() && !confirming && app.widgets != null) {
+            long observedPostRev = app.widgets.primaryRevision();
+            if (observedPostRev > finished.widgetRevision()) {
+                app.recordHealthyBackgroundControlOutcome(finished.action(), false);
+            }
+        }
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
             if (pending.confirmationSubmitted) {
-                app.setResult("领克自动车锁 · 官方确认已提交，锁态待核对");
+                String prefix = finished.entry() == LegacyEntry.LYNK_PROXIMITY
+                        ? "领克自动车锁"
+                        : app.brand.name;
+                app.setResult(prefix + " · 官方确认已提交，状态待核对");
                 return;
             }
             if (pending.sharedConfirmation) {
@@ -4915,26 +5063,8 @@ final class ActionRouter {
                 app.changed();
                 return;
             }
-            if (pending.clicked && app.brand == BrandConfig.LYNKCO && finished.lynkAttempt() != null) {
-                String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
-                if (fallback.isEmpty()) {
-                    pending.receipt.finish(ControlReceipts.Stage.SUBMITTED);
-                    handledConfirmation = finished.cardId();
-                    publishRelayBusy();
-                    if (finished.entry() == LegacyEntry.LYNK_PROXIMITY
-                            || finished.entry() == LegacyEntry.QUICK_ISLAND) {
-                        pending.confirmationSubmitted = true;
-                        inFlight.add(pending.function, pending, pending.exclusive);
-                        publishRelayBusy();
-                        main.postDelayed(pending.timeout, LYNK_PROXIMITY_WAIT_MS);
-                    }
-                    updateConfirmationNotice();
-                    String note = "已提交领克官方确认，等待车况回传";
-                    if (voice == null) app.setResult(note);
-                    else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
-                    return;
-                }
-                app.appendEvent("领克仍需手机确认", fallback, true);
+            if (autoConfirmFallback != null) {
+                app.appendEvent(app.brand.name + "仍需手机确认", autoConfirmFallback, true);
             }
             String note = ControlPause.PHONE_CONFIRM.messageForBrand(app.brand);
             pending.receipt.finish(ControlReceipts.Stage.CONFIRM);
@@ -5031,6 +5161,18 @@ final class ActionRouter {
                             ? WidgetReadBackJudge.PENDING_CONFIRM_PROMPT
                             : "已转交，结果待核对");
             app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, voicePendingNote);
+            if (shouldTriggerPostTimeoutLoadingRefresh(
+                    timedOut,
+                    pending.clicked,
+                    false,
+                    finished.foregroundLaunch(),
+                    finished.entry(),
+                    pending.observedOfficialFailure,
+                    pending.unifiedVerdict,
+                    postTargetOrCardStillLoading,
+                    hasPendingWidgetObservation())) {
+                schedulePostTimeoutLoadingRefresh(pending);
+            }
         } else if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
             if (!lynkObservationCurrent(pending)) return;
             if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
@@ -5118,22 +5260,46 @@ final class ActionRouter {
                 String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "无感钥匙";
                 app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
+                boolean needsFollowUpRefresh = shouldTriggerPostTimeoutLoadingRefresh(
+                        timedOut,
+                        pending.clicked,
+                        false,
+                        finished.foregroundLaunch(),
+                        finished.entry(),
+                        pending.observedOfficialFailure,
+                        pending.unifiedVerdict,
+                        postTargetOrCardStillLoading,
+                        hasPendingWidgetObservation());
                 if (timedOut) {
                     String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                     if (!weakWifi.isEmpty()) {
                         app.setResult(weakWifi);
+                        if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                         return;
                     }
                 }
                 app.changed();
+                if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
             }
         } else {
+            boolean needsFollowUpRefresh = shouldTriggerPostTimeoutLoadingRefresh(
+                    timedOut,
+                    pending.clicked,
+                    false,
+                    finished.foregroundLaunch(),
+                    finished.entry(),
+                    pending.observedOfficialFailure,
+                    pending.unifiedVerdict,
+                    postTargetOrCardStillLoading,
+                    hasPendingWidgetObservation());
             if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
                 app.setResult(WidgetReadBackJudge.CONTENT_REFRESHED_NOTE);
+                if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                 return;
             }
             if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
                 app.setResult(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT);
+                if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                 return;
             }
             if (effectiveTimedOut && app.widgets != null) {
@@ -5150,11 +5316,20 @@ final class ActionRouter {
                     app.widgets.markPrimaryNoFrameDormant(finished.widgetRevision());
                     OfficialWidgetWakePolicy.PackageRuntimeState pkgState =
                             app.widgets.inspectOfficialPackageState();
+                    if (!finished.foregroundLaunch()
+                            && pkgState != null
+                            && pkgState.installed()
+                            && !pkgState.forceStopped()) {
+                        app.recordHealthyBackgroundControlOutcome(finished.action(), true);
+                    }
                     boolean autoWoken = maybeWakeAndRefreshOnlyAfterControlNoFrameTimeout(finished);
                     String title = OfficialWidgetWakePolicy.formatControlNoFrameTimeoutTitle(
                             externalCarApp(), pkgState);
                     String hint = OfficialWidgetWakePolicy.formatControlNoFrameTimeoutHint(
                             externalCarApp(), pkgState, autoWoken);
+                    if (!finished.foregroundLaunch() && app.learnedForegroundSnapshot().suspectQueuedBroadcast()) {
+                        hint = hint + "；" + ForegroundLaunchPolicy.suspectQueuedBroadcastTimeoutHint(externalCarApp());
+                    }
                     if (voice == null) {
                         app.setFailureResult(title, hint);
                     } else {
@@ -5168,11 +5343,121 @@ final class ActionRouter {
                 String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                 if (!weakWifi.isEmpty()) {
                     app.setResult(weakWifi);
+                    if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                     return;
                 }
             }
             app.changed();
+            if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
         }
+    }
+
+    static boolean shouldTriggerPostTimeoutLoadingRefresh(
+            boolean timedOut,
+            boolean clicked,
+            boolean confirming,
+            boolean foregroundLaunch,
+            LegacyEntry entry,
+            String observedOfficialFailure,
+            WidgetReadBackJudge.Verdict unifiedVerdict,
+            boolean cardOrTargetSlotStillLoading,
+            boolean hasOtherPendingObservation) {
+        if (!timedOut || !clicked || confirming || foregroundLaunch) return false;
+        if (entry == LegacyEntry.LYNK_PROXIMITY || entry == LegacyEntry.GENERIC_PROXIMITY) {
+            return false;
+        }
+        if (observedOfficialFailure != null && !observedOfficialFailure.isEmpty()) return false;
+        if (unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                || unifiedVerdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE
+                || unifiedVerdict == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+            return false;
+        }
+        return cardOrTargetSlotStillLoading && !hasOtherPendingObservation;
+    }
+
+    private void schedulePostTimeoutLoadingRefresh(PendingControl pending) {
+        if (app == null || app.widgets == null || pending == null) return;
+        final Dispatch finished = pending.dispatch;
+        final long refreshStartedElapsed = SystemClock.elapsedRealtime();
+        refresh((state, note) -> {
+            if (app.widgets == null
+                    || !LockedActionQueue.vehicleMatches(finished.vehicleId(), app.activeVehicleId())
+                    || app.widgets.primary() == null
+                    || app.widgets.primary().id != finished.cardId()
+                    || app.widgets.hasOfficialConfirmation(finished.cardId())
+                    || hasPendingWidgetObservation()) {
+                return;
+            }
+            Map<CarAction, BrandAdapter.Control> refreshedControls;
+            try {
+                refreshedControls = app.activeBrand().resolve();
+            } catch (RuntimeException unavailable) {
+                refreshedControls = Map.of();
+            }
+            VehicleStatus refreshedReading = app.widgets.read();
+            WidgetReadBackJudge.Verdict postVerdict = evaluateLiveFlightReadBack(
+                    pending, refreshedControls, refreshedReading, app.activeVehicleId());
+            if (postVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                pending.applyUnifiedVerdict(postVerdict);
+                pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.VERIFIED);
+                if (finished.entry() == LegacyEntry.PHONE_WIDGET) {
+                    notifyRearObservationIfTracked(
+                            finished.action(),
+                            finished.vehicleId(),
+                            XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED,
+                            "",
+                            true);
+                }
+                app.setResult(WidgetReadBackJudge.CONTENT_REFRESHED_NOTE);
+                return;
+            }
+            if (postVerdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE) {
+                String failText = WidgetReadBackJudge.extractNewOfficialFailure(
+                        finished.initialDetail(), refreshedReading.motion());
+                if (!failText.isEmpty()) {
+                    pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.FAILURE);
+                    String appName = externalCarApp();
+                    boolean restricted = VendorKeepAlive.isInstalledPackageBatteryRestricted(
+                            app, app.brand.packageName);
+                    boolean screenLockedOrOff = !app.widgets.isScreenInteractive()
+                            || app.widgets.isKeyguardLocked();
+                    String hint = officialControlFailureHint(appName, restricted, screenLockedOrOff, false);
+                    app.setFailureResult(app.brand.name + "小组件返回「" + failText + "」", hint);
+                    return;
+                }
+            }
+            if (postVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                pending.applyUnifiedVerdict(postVerdict);
+                pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.REFRESHED);
+            }
+            BrandAdapter.Control refreshedCtrl = refreshedControls.get(finished.action());
+            boolean stillSlotLoading = refreshedCtrl != null && "loading".equals(refreshedCtrl.slotState());
+            if (!stillSlotLoading) {
+                app.changed();
+                return;
+            }
+            long refreshElapsed = SystemClock.elapsedRealtime() - refreshStartedElapsed;
+            if ("cached".equals(state) && refreshElapsed < 1_000L) {
+                long remainingGraceMs = Math.max(1_000L,
+                        GalaxyWidgets.STALLED_SLOT_LOADING_TIMEOUT_MS - CONTROL_WAIT_MS - refreshElapsed);
+                main.postDelayed(() -> {
+                    if (app.widgets == null
+                            || !LockedActionQueue.vehicleMatches(finished.vehicleId(), app.activeVehicleId())
+                            || app.widgets.primary() == null
+                            || app.widgets.primary().id != finished.cardId()
+                            || hasPendingWidgetObservation()) {
+                        return;
+                    }
+                    if (app.widgets.expireStalledSlotLoadingIfStillLoading(finished.cardId(), finished.slot())) {
+                        app.changed();
+                    }
+                }, remainingGraceMs);
+                return;
+            }
+            if (app.widgets.expireStalledSlotLoadingIfStillLoading(finished.cardId(), finished.slot())) {
+                app.changed();
+            }
+        });
     }
 
     private boolean lynkObservationCurrent(PendingControl pending) {
@@ -5501,14 +5786,19 @@ final class ActionRouter {
 
     private ControlPause manualControlPause(CarAction action, BrandAdapter.Control control) {
         BrandAdapter.Target target = control == null ? null : control.target();
-        boolean exclusive = target != null && target.brand() == BrandConfig.Brand.LYNKCO
-                && lynkRequiresExclusive(target, lynkConfirmation(target));
+        boolean exclusive = target != null
+                && lynkRequiresExclusive(target, inCardConfirmation(action, target));
         return controlPause(ControlDispatches.function(action, control), exclusive);
     }
 
-    private static boolean lynkRequiresExclusive(BrandAdapter.Target target, LynkConfirmation expected) {
-        // Preserve the single originating click for the established Lynk confirmation flow.
-        return target.brand() == BrandConfig.Brand.LYNKCO && (expected != null || target.lynkCategory().isEmpty());
+    static boolean lynkRequiresExclusive(BrandAdapter.Target target, LynkConfirmation expected) {
+        // Preserve a single originating click whenever card-level official confirmation auto-submit is armed.
+        if (target == null) return false;
+        if (target.brand() == BrandConfig.Brand.LYNKCO) {
+            return expected != null || target.lynkCategory().isEmpty();
+        }
+        return (target.brand() == BrandConfig.Brand.GALAXY || target.brand() == BrandConfig.Brand.GEELY)
+                && expected != null;
     }
 
     private ControlPause controlPause(String function, boolean exclusive) {
@@ -5888,17 +6178,22 @@ final class ActionRouter {
             return;
         }
 
+        LynkConfirmation refreshedExpected = inCardConfirmation(authorized.action(), freshTarget);
         AuthorizedTarget refreshedAuth = new AuthorizedTarget(
                 authorized.entry(),
                 authorized.session(),
                 authorized.action(),
                 freshTarget,
-                lynkConfirmation(freshTarget),
+                refreshedExpected,
                 authorized.voiceTitle(),
                 authorized.proximityDirection(),
                 authorized.confirmationSource(),
                 authorized.allowStaleLock(),
                 authorized.allowDisconnectLock());
+        LegacyLynkConfirmation.Attempt refreshedAttempt =
+                shouldPrepareInCardConfirmation(app.brand, authorized.entry(), refreshedExpected)
+                        ? legacyLynk.prepare(freshTarget, refreshedExpected, () -> sourceReady(refreshedAuth))
+                        : originalDispatch.lynkAttempt();
         VehicleStatus postWakeReading = app.widgets.read();
         Dispatch refreshedDispatch = new Dispatch(
                 freshTarget.cardId(),
@@ -5907,7 +6202,7 @@ final class ActionRouter {
                 authorized.action(),
                 freshTarget.slot(),
                 freshTarget.key(),
-                originalDispatch.lynkAttempt(),
+                refreshedAttempt,
                 voice,
                 originalDispatch.phoneLockDirection(),
                 freshTarget.direction(),

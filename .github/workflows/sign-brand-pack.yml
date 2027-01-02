@@ -75,7 +75,7 @@ jobs:
                   '{kid:$kid,payload:$payload,signature:$signature}' > "$out"
             cp "$path" /tmp/signed-out/
             cp "$out" /tmp/signed-out/
-            echo "signed $out (minPhoneVersionCode=$(jq -r '.minPhoneVersionCode' "$path"))"
+            echo "signed $out (schema=$(jq -r '.schema' "$path"), minPhoneVersionCode=$(jq -r '.minPhoneVersionCode // "none"' "$path"))"
           done
       - name: Upload signed brand packs artifact (artifact mode)
         if: ${{ inputs.mode == 'artifact' }}

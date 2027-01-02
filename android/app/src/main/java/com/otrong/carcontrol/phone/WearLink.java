@@ -972,6 +972,11 @@ final class WearLink {
             xiaomi.setPreferBluetoothWatch(discovery != null && discovery.prefersWatch());
             xiaomi.setPendingAutoLaunchGate(
                     () -> WearVersionTracker.consumeAutoLaunchPendingVela(WearVersionTracker.prefsStore(prefs)));
+            xiaomi.setPendingAutoLaunchEntrySupplier(
+                    () -> XiaomiLink.resolveAutoLaunchEntryPath(
+                            isVelaLiteActive(),
+                            xiaomi.connectedDevices(),
+                            wearVersionSnapshot().pendingDeviceLabel()));
             xiaomi.setEmptyNodesDiagnosisSupplier(() -> WearConnectionDiagnostics.collectAndEvaluate(
                     context,
                     deviceMode(),

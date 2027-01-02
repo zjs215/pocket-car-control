@@ -1619,9 +1619,9 @@ final class BrandCenterUi {
                 action = () -> activity.toast("已安装旧版包缺少图标摘要，请等待并更新新版适配包");
             }
             case NEWER_INSTALLED -> {
-                label = "已装 v" + (installed == null ? entry.version() : installed.pack.version());
-                enabled = false;
-                action = null;
+                label = "恢复在线 v" + entry.version();
+                enabled = !busy;
+                action = () -> startCatalogRestoreDownload(entry, installed);
             }
             case DOWNLOADING -> {
                 label = "下载中…";
@@ -1971,6 +1971,43 @@ final class BrandCenterUi {
         });
     }
 
+    private void startCatalogRestoreDownload(BrandCatalog.Entry entry, BrandConfig installed) {
+        if (entry == null) return;
+        hideKeyboard();
+        BrandResourceCenter.StartResult started = tracker.startTask(
+                BrandResourceCenter.TaskKind.DOWNLOAD_PACK, entry.id(), entry.version());
+        if (started.status() == BrandResourceCenter.StartStatus.DUPLICATE) return;
+        if (started.status() == BrandResourceCenter.StartStatus.BUSY) {
+            activity.toast("正在下载另一品牌适配包，请稍候或先取消");
+            return;
+        }
+        BrandResourceCenter.TaskHandle task = started.task();
+        BrandPack installedPack = installed == null ? app.installedBrandPack(entry.id().toUpperCase(Locale.ROOT)) : installed.pack;
+        render();
+        URL url = catalogUrl();
+        executor.execute(() -> {
+            try {
+                BrandResourceCenter.OnlinePrepared restored = BrandResourceCenter.downloadForCatalogRestore(
+                        activity, url, entry, installedPack, task::isCancelled);
+                activity.runOnUiThread(() -> {
+                    if (!canDeliverToUi() || !tracker.finishIfCurrent(task)) return;
+                    if (pageOpen) render();
+                    showImportConfirm(new Candidate(entry, restored.prepared(), restored.iconBytes(), false, "官网恢复"));
+                });
+            } catch (InterruptedIOException cancelled) {
+                activity.runOnUiThread(() -> {
+                    if (tracker.finishIfCurrent(task) && pageOpen) render();
+                });
+            } catch (Exception failure) {
+                activity.runOnUiThread(() -> {
+                    if (!canDeliverToUi() || !tracker.finishIfCurrent(task)) return;
+                    if (pageOpen) render();
+                    showOnlineDownloadFallbackDialog(entry, failure);
+                });
+            }
+        });
+    }
+
     private void showOnlineDownloadFallbackDialog(BrandCatalog.Entry entry, Throwable failure) {
         String reason = BrandCatalog.describeNetworkFailure(failure);
         if (!canDeliverToUi() || entry == null) {
@@ -2086,7 +2123,12 @@ final class BrandCenterUi {
         boolean brandSelected = !app.needsBrandSelection();
         String currentBrandId = brandSelected && app.brand != null ? app.brand.id : "";
         return BrandResourceCenter.classifyOperation(
-                targetPack, candidate.iconRepairOnly(), installedPack, brandSelected, currentBrandId);
+                targetPack,
+                candidate.iconRepairOnly(),
+                candidate.prepared().allowCatalogRestore(),
+                installedPack,
+                brandSelected,
+                currentBrandId);
     }
 
     private void showImportConfirm(Candidate candidate) {
@@ -2195,7 +2237,9 @@ final class BrandCenterUi {
         add(titles, name, 0);
 
         String versionLabel = (operation == BrandResourceCenter.ImportOperation.UPDATE_CURRENT_BRAND
-                || operation == BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND) && installedPack != null
+                || operation == BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND
+                || operation == BrandResourceCenter.ImportOperation.RESTORE_CATALOG_CURRENT
+                || operation == BrandResourceCenter.ImportOperation.RESTORE_CATALOG_OTHER) && installedPack != null
                 ? "适配包 v" + installedPack.version() + " → v" + pack.version()
                 : operation == BrandResourceCenter.ImportOperation.REPAIR_ICON
                         ? "适配包 v" + pack.version() + " · 图标修复"
@@ -2328,7 +2372,8 @@ final class BrandCenterUi {
         }
 
         boolean wasFirstSelection = app.needsBrandSelection();
-        boolean updatesCurrent = livePlan.operation() == BrandResourceCenter.ImportOperation.UPDATE_CURRENT_BRAND;
+        boolean updatesCurrent = livePlan.operation() == BrandResourceCenter.ImportOperation.UPDATE_CURRENT_BRAND
+                || livePlan.operation() == BrandResourceCenter.ImportOperation.RESTORE_CATALOG_CURRENT;
         try {
             BrandPack installed = app.commitBrandPack(candidate.prepared(), candidate.iconBytes());
             if (updatesCurrent) {
@@ -2339,8 +2384,9 @@ final class BrandCenterUi {
             }
             if (pageOpen) render();
             if (quietInAppCommit) {
-                String actionVerb = livePlan.operation() == BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND
-                        ? "已更新至 v" + installed.version()
+                String actionVerb = (livePlan.operation() == BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND
+                        || livePlan.operation() == BrandResourceCenter.ImportOperation.RESTORE_CATALOG_OTHER)
+                        ? "已切换至 v" + installed.version()
                         : "v" + installed.version() + " 已下载";
                 activity.toast(installed.name() + "适配包" + actionVerb);
                 return;
@@ -2356,7 +2402,8 @@ final class BrandCenterUi {
 
     private void showImported(BrandPack pack, BrandConfig config, String source,
                               boolean wasFirstSelection, BrandResourceCenter.ImportOperation operation) {
-        boolean updatedOther = operation == BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND;
+        boolean updatedOther = operation == BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND
+                || operation == BrandResourceCenter.ImportOperation.RESTORE_CATALOG_OTHER;
         String title = updatedOther ? "适配包已更新" : "适配包已保存";
         String summary = updatedOther
                 ? pack.name() + " 适配包已更新至 v" + pack.version() + "。"
@@ -2405,8 +2452,9 @@ final class BrandCenterUi {
     }
 
     private Drawable iconDrawable(BrandPack pack, byte[] iconBytes) {
-        if (iconBytes != null) {
-            Bitmap bitmap = BitmapFactory.decodeByteArray(iconBytes, 0, iconBytes.length);
+        byte[] effectiveBytes = iconBytes != null ? iconBytes : (pack != null ? pack.inlineIconBytes() : null);
+        if (effectiveBytes != null) {
+            Bitmap bitmap = BitmapFactory.decodeByteArray(effectiveBytes, 0, effectiveBytes.length);
             if (bitmap != null) return new BitmapDrawable(activity.getResources(), bitmap);
         }
         if (pack != null) {

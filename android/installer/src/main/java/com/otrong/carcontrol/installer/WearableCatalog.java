@@ -214,8 +214,7 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.catalog_watch_s4_full, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.catalog_watch_s5_full, R.string.catalog_badge_full_bt_unverified),
                 new ModelChoice(WearableProfile.WATCH_S3, R.string.catalog_watch_s3, R.string.catalog_badge_full_bt),
-                new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.catalog_badge_full_bt_unlimited),
-                new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.catalog_badge_full_v1_note)
+                new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.catalog_badge_full_bt_unlimited)
         );
     }
 
@@ -223,6 +222,7 @@ final class WearableCatalog {
     static List<ModelChoice> categoryCModels() {
         return Arrays.asList(
                 new ModelChoice(WearableProfile.BAND_8_PRO, R.string.band_8_pro, R.string.catalog_badge_lite_v1),
+                new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.catalog_badge_lite_v1),
                 new ModelChoice(WearableProfile.BAND_9_PRO, R.string.band_9_pro, R.string.catalog_badge_lite_bt),
                 new ModelChoice(WearableProfile.STRAIGHT_BAND, R.string.catalog_straight_band_short, R.string.catalog_badge_lite_bt)
         );
@@ -250,7 +250,7 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.catalog_watch_s4_full, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.catalog_watch_s5_full, R.string.catalog_badge_full_bt_unverified),
                 new ModelChoice(WearableProfile.WATCH_S3, R.string.catalog_watch_s3, R.string.catalog_badge_full_bt),
-                new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.catalog_badge_full_v1_note),
+                new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.catalog_badge_lite_v1),
                 new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.catalog_badge_full_bt)
         );
     }
@@ -267,7 +267,7 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.WATCH_S3, R.string.watch_s3, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.watch_s4, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.watch_s5, R.string.choose_full_help),
-                new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.choose_full_help),
+                new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.choose_lite_help),
                 new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.choose_oppo_watch_help),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.manual_watch, R.string.choose_watch_help),

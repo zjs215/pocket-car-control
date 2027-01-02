@@ -4628,3 +4628,54 @@ test('FB-261231-PWQ6: Vela Standard compacts long charging status across round, 
   assert.ok(capMotionNode, 'motion-capsule-long must render on capsule band')
   assert.equal(capMotionNode.text, expectedCompact)
 })
+
+test('FB-270102-X32Z: Vela converges stalled slot loading after 15s without bypassing control block or spinning forever', () => {
+  const link = start({ now: 1767322000000 })
+  link.hello({ brand: 'GALAXY', brandName: '吉利银河', features: ['confirm', 'cancel', 'refresh'] })
+  const stuckReply = {
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    mapped: ['lock', 'find', 'climate', 'window_vent'],
+    available: ['lock', 'find', 'climate', 'window_vent'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    controlStates: { window_vent: 'loading' },
+    blocked: { window_vent: '加载中' },
+    controlPending: false,
+    phoneConfirmation: false,
+    vehicle: { totalKm: 420, electricPercent: 82, motion: '已插枪', updatedAt: 1767321960000, updatedLabel: '10:46' }
+  }
+  link.reply(stuckReply)
+
+  const readVent = () => link.page.displayRows
+    .flatMap(row => [row.first, row.second, row.third])
+    .find(tile => tile && tile.id === 'window_vent')
+
+  let vent = readVent()
+  assert.equal(vent.isLoading, true)
+  assert.equal(vent.displayLabel, '加载中')
+  assert.equal(vent.isAvailable, false)
+
+  // Across 9 fast polls (9 * 1500ms = 13.5s < 15s), functionPending fast-polls at 1.5s
+  for (let i = 0; i < 9; i++) {
+    link.advance(1500)
+    assert.equal(link.page.pending.type, 'status')
+    link.reply(stuckReply)
+  }
+  assert.equal(readVent().isLoading, true)
+
+  // At 10th poll (10 * 1500ms = 15.0s >= STALLED_LOADING_MS), stalled loading converges to 'unknown'
+  link.advance(1500)
+  assert.equal(link.page.pending.type, 'status')
+  link.reply(stuckReply)
+
+  vent = readVent()
+  assert.equal(vent.isLoading, false)
+  assert.notEqual(vent.displayLabel, '加载中')
+  assert.equal(vent.displayHint, '状态未知')
+  assert.equal(vent.isAvailable, false, 'converged stalled slot must stay blocked from blind execution')
+
+  // Fast 1500ms functionPending poll stops and backs off to normal STATUS_INTERVAL_MS
+  assert.equal(link.page.pending, null)
+  link.advance(2000)
+  assert.equal(link.page.pending, null)
+})

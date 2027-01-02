@@ -26,7 +26,7 @@
 - [iCAR v1](icar-v1.brandpack)
 - [东风奕派 v1](yipai-v1.brandpack)
 - [极狐 v2](arcfox-v2.brandpack)
-- [广汽埃安 v1](aion-v1.brandpack)
+- [广汽埃安 v2](aion-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [广汽传祺 v2](trumpchi-v2.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
 - [极越汽车 v4](jiyue-v4.brandpack)
@@ -39,9 +39,9 @@
 - [启辰 v1](venucia-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [哪吒汽车 v1](neta-v1.brandpack)
 - [奇瑞QQ v1](cheryqq-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [赛力斯蓝电 v1](landian-v1.brandpack)
+- [赛力斯蓝电 v2](landian-v2.brandpack)
 - [丰云行 v2](fengyunxing-v2.brandpack)
-- [一汽大众 v2](fawvw-v2.brandpack)
+- [一汽大众 v3](fawvw-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [北京越野 v1](baic-v1.brandpack)
 - [东风风行 v1](forthing-v1.brandpack)
 - [奔腾 v2](bestune-v2.brandpack)
@@ -252,11 +252,13 @@
 
 四槽 `icon_buttons`（`action_lock` / `action_air` / `action_window` / `action_find`）结合槽位文本标签（`tv_action_lock` / `tv_action_air` / `tv_action_window` / `tv_action_find`）与 `ic_widgets_*` 图标精确识别车锁、空调、车窗与寻车开关方向；点击任一车控后由 `confirmOverlay` 状态机等待卡内确认遮罩（`layout_confirm_overlay`）可见、核对确认标题（`tv_confirm_title`）与待执行动作关键字一致后自动补点 `action_confirm_submit`（超时或取消时自动点击 `action_confirm_cancel` 复位遮罩）。接入米家语音（`ARCFOX_EXTERNAL`：测试、切换车锁、上锁、解锁、空调、开启空调、关闭空调、切换车窗、开窗、关窗、寻车）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `380af38c43652169f3be47391324537c76c69437ee74184cb3b3c7881b0bbd95`；因 APK 经百度加固，登录态下各车型的按钮开关文案变体及确认后后台广播表现仍请车主在安全环境下实车确认。
 
-## 广汽埃安 v1
+## 广汽埃安 v2（`aion-v2.brandpack`）
 
-官方 App 3.9.26（236，`com.gacne.www`），支持官方 4×2 车控小组件 `com.gacne.www.main.widget.MiddleAppWidget`（布局 `middle_app_widget`，同时兼容带车型大图 `iv_car` 的 4×4 布局 `normal_app_widget`）；不要绑定无车控按钮的 2×2 `SmallAppWidget`。建议在系统多任务锁定「**广汽埃安**」App 后台运行以保持 `action_button_refresh` 与 `action_item_click_*` 后台广播静默响应。
+> **使用条件标记（`foregroundLaunch: true`）**：广汽埃安官方 `MiddleAppWidget` / `NormalAppWidget` 的 `GridView` 虽通过 `PendingIntent.getBroadcast`（`action_item_click_*`）派发点击（因此快照探针记录 `redirectedToOfficialApp: false`，且 APK 经腾讯乐固加固遮蔽），但多台真机实测与诊断黑匣子（`2XXQ` / `4E62` / `VYYN` / `W6FM` / `5WWE`+`9UPS`）证实：在未连接原厂银基蓝牙钥匙走远程网络控车或官方进程后台休眠时，埃安收到广播后会拉起官方 App 前台并弹出二次确认（「确定 / 立即执行」）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予双端后台弹出界面/悬浮窗权限；在**手机解锁状态下配合座舱、穿戴、语音或系统快捷磁贴**即可顺畅衔接前台执行（Android 14+ 开启 Shizuku 增强后支持虚拟屏接力，纯后台无感靠近钥匙默认禁用，建议使用广汽埃安 App 内置原厂蓝牙钥匙）。
 
-支持纯电续航（`tv_mileage` + `tv_mileage_unit`）、电量百分比（`tv_show_progress`）与电量进度条（`p_bar_charge`）、分钟精度更新时间兼刷新胶囊（`tv_refresh`）以及功能配置入口（`iv_edit_capability`）回读，并在切换至未登录/未绑车空态布局（`middle_app_empty_widget` / `vgContainer` / `tv_start_hyper`「开启埃安便捷生活」）或 `--` 占位时自动拦截。右侧车控区采用 `GridView`（`gv_feature` + `ActionButtonListService` 集合子项 `fl_btn_bg` / `iv_img`），由手机端引擎按集合索引展开槽位并通过 `AdapterView.performItemClick` 触发 `PendingIntentTemplate` 广播，识别十项车控：车锁（`ic_lock_open` / `ic_lock_close`）、空调、车窗、透气模式、后备箱、天窗、远程启动（启动/下电）、一键备车、杀毒净化与寻车（含闪灯/鸣笛），排除电池管理、查看车况、遥控泊车与一键救援等前台页面入口；接入米家语音（`AION_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d`。
+官方 App 3.9.26（236，`com.gacne.www`），支持官方 4×2 车控小组件 `com.gacne.www.main.widget.MiddleAppWidget`（布局 `middle_app_widget`，同时兼容带车型大图 `iv_car` 的 4×4 布局 `normal_app_widget`）；不要绑定无车控按钮的 2×2 `SmallAppWidget`。
+
+支持纯电续航（`tv_mileage` + `tv_mileage_unit`）、电量百分比（`tv_show_progress`）与电量进度条（`p_bar_charge`）、分钟精度更新时间兼刷新胶囊（`tv_refresh`）以及功能配置入口（`iv_edit_capability`）回读，并在切换至未登录/未绑车空态布局（`middle_app_empty_widget` / `vgContainer` / `tv_start_hyper`「开启埃安便捷生活」）或 `--` 占位时自动拦截。右侧车控区采用 `GridView`（`gv_feature` + `ActionButtonListService` 集合子项 `fl_btn_bg` / `iv_img`），由手机端引擎按集合索引展开槽位并通过 `AdapterView.performItemClick` 触发 `PendingIntentTemplate` 广播及 `+180ms` 前台接力拉起，识别十项车控：车锁（`ic_lock_open` / `ic_lock_close`）、空调、车窗、透气模式、后备箱、天窗、远程启动（启动/下电）、一键备车、杀毒净化与寻车（含闪灯/鸣笛），排除电池管理、查看车况、遥控泊车与一键救援等纯页面入口；接入米家语音（`AION_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d`。
 
 ## 广汽传祺 v2
 
@@ -320,11 +322,12 @@
 
 官方 App 1.0.13（1111261113，`com.chery.app.qq`，签名证书 SHA-256 `22e5ab74e3da9a92688585140936bae3509f820e4eb5c44259f3d2fef901a664`），采用奇瑞 LDK 桌面小组件方案（4×2 `WidgetProviderM` / 布局 `widget_layout_m`，兼容 4×4 `widget_layout_l`；2×2 `widget_layout_s` 无控车按钮请勿绑定）。v1 标记 `foregroundLaunch: true`（需跳官方 App · 手机解锁态配合语音/快捷磁贴可用），支持总续航、油电百分比与进度条、充电状态、告警、车型图及更新时间同步，以及车锁、空调、后备箱/尾门、前备箱、车窗与寻车六项车控；`ctl_lock_off` 为闭锁图标（点击解锁）、`ctl_lock_on` 为开锁图标（点击上锁）。APK 经梆梆加固（`libDexHelper.so`），真车控车点击是否直接触发前台跳转及图标实测哈希待车主在安全条件下验证。
 
-## 赛力斯蓝电 v1（`landian-v1.brandpack`）
+## 赛力斯蓝电 v2（`landian-v2.brandpack`）
 
 - 对应官方 APK：`赛力斯蓝电` `1.5.1`（`versionCode=66`，`intl.seres.app.blue_e`），证书 SHA-256：`3bf42f1c21fd3be2689f8cf130347062353792e94abb5225513dd2c6a4c6c118`。
 - 目标组件：`cn.seres.blue_e.vehicle.module.vehicle_widget.VehicleMediumWidgetProvider`（`vehicle_widget_medium` / `vehicle_widget_large`）。
 - 试装适配：APK 使用梆梆加固，静态无法解包确认 `PendingIntent` 行为，默认未标记 `foregroundLaunch`，待真机实测确认；支持空调、车锁、车窗、闪灯与闪灯鸣笛五项车控。
+- v2 车锁方向修正（FB-270101-UN88/UD2B）：官方图标按车辆当前状态命名，闭合挂锁 `lock_close` 表示已上锁（点击解锁，映射 `unlock`），开口挂锁 `lock_open` 表示已解锁（点击上锁，映射 `lock`）；v1 两者写反致锁态显示与官方相反、无感靠近/离开被反向锁态拦截，v2 已反转修正。
 
 ## 丰云行 v2（`fengyunxing-v2.brandpack`）
 
@@ -332,11 +335,13 @@
 - 目标组件：`com.yongyou.widget.LaunchWidget4x2`（`layout_widget4x2_internet_car_on`，兼容 `launch_widget_4x2` / `launch_widget_4x4` / `layout_widget4x4_internet_car_on`）。
 - 真机快照实证：确认激活图标层为 `clickImage1..4T`（`clickImage1..4G` 隐藏），后台直控不拉起官方 App（`foregroundLaunch=false`）；v2 补齐云端动态位图（上锁、解锁、开空调、关空调）`digest16` 指纹识别，并移除 `lockLabels` 中泛化「车锁」以保留单键开闭锁图标方向判断。
 
-## 一汽大众 v2（`fawvw-v2.brandpack`）
+## 一汽大众 v3（`fawvw-v3.brandpack`）
+
+> **使用条件标记（`foregroundLaunch: true`）**：一汽大众官方 `CarWidget2x4Provider` 仅注册 `APPWIDGET_UPDATE` 刷新广播，无后台控车 BroadcastReceiver，点击车控按钮需拉起一汽大众 App 前台执行控车与安全校验（真机点击快照 `N3FJ` / `ZXJS` 及车主实测反馈确认 `redirectedToOfficialApp: true`；此前 `5ZBZ` 会话无控车点击记录才默认留 `false`）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合座舱、穿戴、语音或系统快捷磁贴**即可顺畅控车（Android 14+ 开启 Shizuku 增强后支持虚拟屏接力，纯后台无感靠近钥匙默认禁用）。
 
 - 对应官方 APK：`一汽大众` `4.29.1`（`versionCode=20261210`，`com.timanetworks.android.faw.vw.aftermarket.release`），证书 SHA-256：`34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf`。
-- 目标组件：`com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider`，覆盖 `mdk_meb/mqb/phev/pko_widget_2x4` 与 `mos_cea_meb/mqb/phev_widget_2x4` 多套布局。
-- 真机快照实证（v2）：确认 MOS CEA 单键「车锁」状态图标 `cea_ic_widget_locked`（闭锁图标）表示车辆当前已闭锁、点击执行解锁（`unlock`），`cea_ic_widget_unlock`（开锁图标）表示车辆当前未闭锁、点击执行上锁（`lock`），同时保留 MDK 分体双锁键 `ic_mdk_widget_unlock`（开锁）+ `ic_mdk_widget_locked`（上锁）；清理 `openLabels` 中性名词对空调/尾箱/通风在途开关图标的遮蔽，并补齐寻车鸣笛/喇叭与闪灯双槽共存标签识别（后台广播直控 `foregroundLaunch=false`）。
+- 目标组件：`com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider`，覆盖 `mdk_meb/mqb/phev/pko_widget_2x4` 与 `mos_cea_meb/mqb/phev_widget_2x4` 多套布局（旧代际 MOS 3.x `mos_love_car_*_widget_2x4` 官方原卡本身无远控按钮）。
+- 槽位与状态映射（沿用 v2 实证）：确认 MOS CEA 单键「车锁」状态图标 `cea_ic_widget_locked`（闭锁图标）表示车辆当前已闭锁、点击执行解锁（`unlock`），`cea_ic_widget_unlock`（开锁图标）表示车辆当前未闭锁、点击执行上锁（`lock`），同时保留 MDK 分体双锁键 `ic_mdk_widget_unlock`（开锁）+ `ic_mdk_widget_locked`（上锁）；清理 `openLabels` 中性名词对空调/尾箱/通风在途开关图标的遮蔽，并补齐寻车鸣笛/喇叭与闪灯双槽共存标签识别。
 
 ## 北京越野 v1（`baic-v1.brandpack`）
 

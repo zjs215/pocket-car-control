@@ -13,6 +13,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 
+import java.time.LocalDate;
+
 /**
  * Bidirectional IPC bridge between Xiaomi HyperOS {@code com.xiaomi.subscreencenter} MAML card
  * ({@link XiaomiRearEnhancementPolicy.CarrierMode#SYSTEM_APP_CARD}) and Pocket Car Control.
@@ -51,6 +53,7 @@ public final class XiaomiRearContentProvider extends ContentProvider {
             "aod_title",
             "hero",
             "subtitle",
+            "aod_subtitle",
             "subtitle_color",
             "multi_switch",
             "armed",
@@ -63,7 +66,12 @@ public final class XiaomiRearContentProvider extends ContentProvider {
             "slot0_state",
             "slot1_state",
             "slot2_state",
-            "slot3_state"
+            "slot3_state",
+            "env_mode",
+            "env_date",
+            "env_weather",
+            "env_weather_cat",
+            "env_weather_color"
     };
 
     static final String[] VISUALS_COLUMNS = new String[]{
@@ -97,6 +105,7 @@ public final class XiaomiRearContentProvider extends ContentProvider {
             String aodTitle,
             String hero,
             String subtitle,
+            String aodSubtitle,
             String subtitleColorHex,
             boolean multiSwitchable,
             boolean armed,
@@ -104,6 +113,11 @@ public final class XiaomiRearContentProvider extends ContentProvider {
             boolean showButtonBackground,
             int[] slotVisible,
             int[] slotStateCode,
+            int envModeCode,
+            String envDateLine,
+            String envWeatherLine,
+            int envWeatherCategoryCode,
+            String envWeatherColorHex,
             byte[] bgPng,
             byte[] ringsPng,
             byte[] aodRingsPng,
@@ -111,11 +125,14 @@ public final class XiaomiRearContentProvider extends ContentProvider {
             byte[][] slotIconPngs) {
 
         static MamlSnapshot emptyFallback() {
+            String fallbackDate = XiaomiRearEnvironmentModel.formatDateWeekdayLine(
+                    LocalDate.now(), false, "");
             return new MamlSnapshot(
                     "口袋车控",
                     "口袋车控",
                     "--",
                     "点击打开口袋车控绑定座驾",
+                    fallbackDate,
                     "#B8FFFFFF",
                     false,
                     false,
@@ -123,6 +140,11 @@ public final class XiaomiRearContentProvider extends ContentProvider {
                     true,
                     new int[]{0, 0, 0, 0},
                     new int[]{3, 3, 3, 3},
+                    XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER.wireCode,
+                    fallbackDate,
+                    "",
+                    0,
+                    "#F2FFFFFF",
                     null,
                     null,
                     null,
@@ -241,13 +263,19 @@ public final class XiaomiRearContentProvider extends ContentProvider {
                 s.aodTitle() == null ? "" : s.aodTitle(),
                 s.hero() == null ? "--" : s.hero(),
                 s.subtitle() == null ? "" : s.subtitle(),
+                s.aodSubtitle() == null ? "" : s.aodSubtitle(),
                 s.subtitleColorHex() == null ? "#B8FFFFFF" : s.subtitleColorHex(),
                 s.multiSwitchable() ? 1 : 0,
                 s.armed() ? 1 : 0,
                 s.busy() ? 1 : 0,
                 s.showButtonBackground() ? 1 : 0,
                 vis[0], vis[1], vis[2], vis[3],
-                st[0], st[1], st[2], st[3]
+                st[0], st[1], st[2], st[3],
+                s.envModeCode(),
+                s.envDateLine() == null ? "" : s.envDateLine(),
+                s.envWeatherLine() == null ? "" : s.envWeatherLine(),
+                s.envWeatherCategoryCode(),
+                s.envWeatherColorHex() == null ? "#F2FFFFFF" : s.envWeatherColorHex()
         });
         return cursor;
     }

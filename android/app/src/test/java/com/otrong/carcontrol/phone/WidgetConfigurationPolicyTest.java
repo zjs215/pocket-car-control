@@ -443,6 +443,92 @@ public final class WidgetConfigurationPolicyTest {
                 uiKitSrc.contains("squircle(fill, 0, 999)"));
     }
 
+    @Test public void detectsDisabledOrFrozenOfficialPackageAndWiresOneTapEnableAction() throws Exception {
+        BrandPack gwmPack = new BrandPack(
+                "GWM", "长城汽车", 3, "com.gwm.fusion", "com.gwm.widgets.MiddleAppWidgetProvider",
+                2250L, "3f22fc746f95bb0e3f22fc746f95bb0e3f22fc746f95bb0e3f22fc746f95bb0e",
+                "widget_layout_layout_middle", "tv_car", Collections.<String>emptyList(),
+                "tv_login", "", Collections.<String>emptyList(), "", "", "",
+                "tv_km", Collections.singletonList("tv_km"), "", Collections.<String>emptyList(), Collections.<String>emptyList(),
+                "", Collections.<String>emptyList(), "", Collections.<String>emptyList(),
+                "", Collections.<String>emptyList(), "", Collections.<String>emptyList(),
+                "", "tv_time", Collections.singletonList("tv_time"), false,
+                null, null, null, 200, "2.2.5", null, null, "",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        BrandConfig gwmBrand = new BrandConfig(gwmPack);
+
+        // 1. Trusted external brand disabled/frozen on Xiaomi HyperOS (FB-270101-T4MP / 3H77)
+        WidgetConfigurationPolicy.MissingProviderGuidance disabledGwm =
+                WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                        gwmBrand,
+                        BrandPack.OfficialStatus.MATCHED,
+                        true,
+                        true,
+                        false,
+                        VendorKeepAlive.RomFamily.XIAOMI_HYPEROS);
+        assertNull(disabledGwm.switchTarget());
+        assertEquals("", disabledGwm.switchButtonLabel());
+        assertTrue(disabledGwm.statusHint().contains("已被系统停用或冻结"));
+        assertTrue(disabledGwm.statusHint().contains("去启用长城汽车 App"));
+        assertEquals("去启用长城汽车 App",
+                WidgetConfigurationPolicy.missingProviderActionLabel(
+                        VendorKeepAlive.RomFamily.XIAOMI_HYPEROS, true, "长城汽车"));
+        assertEquals("去启用吉利银河 App",
+                WidgetConfigurationPolicy.missingProviderActionLabel(
+                        VendorKeepAlive.RomFamily.HUAWEI_EMUI, true, "吉利银河"));
+
+        // 2. Built-in Geely/Galaxy brand disabled while sibling is installed preserves both enable & switch guidance
+        WidgetConfigurationPolicy.MissingProviderGuidance disabledGalaxyWithGeely =
+                WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                        BrandConfig.GALAXY,
+                        null,
+                        true,
+                        true,
+                        true,
+                        VendorKeepAlive.RomFamily.XIAOMI_HYPEROS);
+        assertSame(BrandConfig.GEELY, disabledGalaxyWithGeely.switchTarget());
+        assertEquals("切换至「吉利汽车」品牌", disabledGalaxyWithGeely.switchButtonLabel());
+        assertTrue(disabledGalaxyWithGeely.statusHint().contains("吉利银河 App 当前已被系统停用或冻结"));
+        assertTrue(disabledGalaxyWithGeely.statusHint().contains("去启用吉利银河 App"));
+
+        // 3. Unrecognized signature still takes precedence even if package is disabled
+        WidgetConfigurationPolicy.MissingProviderGuidance disabledUnrecognized =
+                WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                        gwmBrand,
+                        BrandPack.OfficialStatus.UNRECOGNIZED,
+                        true,
+                        true,
+                        false,
+                        VendorKeepAlive.RomFamily.XIAOMI_HYPEROS);
+        assertEquals("检测到签名不符的应用，请安装官方正版长城汽车 App。", disabledUnrecognized.statusHint());
+
+        // 4. Diagnostic probe section explicitly flags disabled/frozen official app (启用: false)
+        FeedbackDiagnosticProbes.HostKeepAliveHealth host =
+                new FeedbackDiagnosticProbes.HostKeepAliveHealth(
+                        "小米澎湃 OS", "XIAOMI_HYPEROS", true, 5, false,
+                        true, false, true, true, true, true, false,
+                        Collections.<FeedbackDiagnosticProbes.HistoricalExitEntry>emptyList());
+        FeedbackDiagnosticProbes.TargetOfficialAppHealth disabledTarget =
+                new FeedbackDiagnosticProbes.TargetOfficialAppHealth(
+                        "com.gwm.fusion", "长城汽车", true, "2.2.5", 2250L, true, false, false);
+        String diagSection = FeedbackDiagnosticProbes.formatKeepAliveSection(host, disabledTarget);
+        assertTrue(diagSection.contains("启用: false"));
+        assertTrue(diagSection.contains("[!] 处于系统停用/冻结态"));
+
+        // 5. Static source guard verifying MainActivity & VendorKeepAlive wire one-tap jump to official package
+        Path mainPath = resolvePhoneMainSource("MainActivity.java");
+        String mainSrc = new String(Files.readAllBytes(mainPath), StandardCharsets.UTF_8);
+        assertTrue("Expected VendorKeepAlive.isPackageDisabled probe in MainActivity",
+                mainSrc.contains("VendorKeepAlive.isPackageDisabled(getPackageManager(), app.brand.packageName)"));
+        assertTrue("Expected one-tap openPackageApplicationDetails for disabled official app",
+                mainSrc.contains("VendorKeepAlive.openPackageApplicationDetails("));
+
+        Path keepAlivePath = resolvePhoneMainSource("VendorKeepAlive.java");
+        String keepAliveSrc = new String(Files.readAllBytes(keepAlivePath), StandardCharsets.UTF_8);
+        assertTrue("Expected isPackageDisabled checking !info.enabled in VendorKeepAlive",
+                keepAliveSrc.contains("static boolean isPackageDisabled(PackageManager pm, String targetPackage)"));
+    }
+
     private static Path resolvePhoneMainSource(String fileName) {
         String[] prefixes = new String[]{
                 "src/main/java/com/otrong/carcontrol/phone/",

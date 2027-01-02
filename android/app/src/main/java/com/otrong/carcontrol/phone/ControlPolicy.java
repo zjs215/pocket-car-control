@@ -336,4 +336,33 @@ final class ControlPolicy {
         String trimmed = reason == null ? "" : reason.trim();
         return "车控、语音直控与无感钥匙监测已暂停" + (trimmed.isEmpty() ? "" : " · " + trimmed);
     }
+
+    static final String DISARMED_CONFIRMATION_BANNER_TEXT = "当前车控未开启 · 保存下方规则不会开启控车";
+    static final String DISARMED_CONFIRMATION_BANNER_ACTION = "立即开启";
+    static final String DISARMED_CONFIRMATION_SAVED_HINT = "确认规则已保存 · 车控尚未开启，请点击「允许车控」开启";
+    static final String STALE_AUTHORIZATION_RETRY_TOAST = "小组件状态已更新，请再次点击确认开启";
+
+    static boolean shouldShowDisarmedConfirmationBanner(boolean armed, boolean readOnly) {
+        return !armed && !readOnly;
+    }
+
+    static boolean needsDisplayedAuthorizationSync(
+            ControlAuthorizationPrompt.Target displayed,
+            ControlAuthorizationPrompt.Target live) {
+        return live != null
+                && live.card() != null
+                && live.brand() != null
+                && !live.brand().readOnly()
+                && !live.armed()
+                && !live.equals(displayed);
+    }
+
+    static String resolveArmBlockedToast(String brandName, String lastResult) {
+        String trimmed = lastResult == null ? "" : lastResult.trim();
+        if (!trimmed.isEmpty()) {
+            return trimmed;
+        }
+        String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "官方" : brandName.trim();
+        return "请先核对" + safeBrand + "卡片按钮和车况";
+    }
 }

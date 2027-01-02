@@ -236,18 +236,30 @@ final class WidgetConfigurationPolicy {
     }
 
     static String unsupportedLegacyCardReason(String brandId, String layout) {
+        BrandPackDsl.UnsupportedLayoutRule dslRule = BrandPackDsl.matchUnsupportedLayout(brandId, layout);
+        if (dslRule != null) {
+            return "unsupported_layout:" + layout;
+        }
         return isLegacyRangeOnlyFawvwLayout(brandId, layout)
                 ? "legacy_range_only:" + layout
                 : "";
     }
 
     static String unsupportedLegacyCardStatus(String brandId, String layout) {
+        BrandPackDsl.UnsupportedLayoutRule dslRule = BrandPackDsl.matchUnsupportedLayout(brandId, layout);
+        if (dslRule != null) {
+            return dslRule.status();
+        }
         return isLegacyRangeOnlyFawvwLayout(brandId, layout)
                 ? "当前车辆仅支持旧版续航卡（不含车控按钮）"
                 : "";
     }
 
     static String unsupportedLegacyCardHint(String brandId, String layout, String appName) {
+        BrandPackDsl.UnsupportedLayoutRule dslRule = BrandPackDsl.matchUnsupportedLayout(brandId, layout);
+        if (dslRule != null) {
+            return dslRule.hint();
+        }
         if (!isLegacyRangeOnlyFawvwLayout(brandId, layout)) return "";
         return "一汽大众当前返回旧代际卡片 " + layout + "（仅含续航与健康报告，无远程控车按钮）。"
                 + "请升级或在" + appName + " App 切换新版 MOS CEA / MDK 桌面组件后再试";
@@ -330,6 +342,22 @@ final class WidgetConfigurationPolicy {
             boolean currentPackageVisible,
             boolean siblingAppOrWidgetVisible,
             VendorKeepAlive.RomFamily rom) {
+        return resolveMissingProviderGuidance(
+                brand,
+                externalOfficialStatus,
+                currentPackageVisible,
+                false,
+                siblingAppOrWidgetVisible,
+                rom);
+    }
+
+    static MissingProviderGuidance resolveMissingProviderGuidance(
+            BrandConfig brand,
+            BrandPack.OfficialStatus externalOfficialStatus,
+            boolean currentPackageVisible,
+            boolean currentPackageDisabled,
+            boolean siblingAppOrWidgetVisible,
+            VendorKeepAlive.RomFamily rom) {
         String appName = (brand == null || brand.appName == null || brand.appName.isEmpty())
                 ? "官方" : brand.appName;
         boolean huawei = rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI;
@@ -339,6 +367,22 @@ final class WidgetConfigurationPolicy {
                     "检测到签名不符的应用，请安装官方正版" + appName + " App。", null, "");
         }
         BrandConfig sibling = siblingGeelyFamilyBrand(brand);
+        if (currentPackageDisabled) {
+            String enableAction = missingProviderActionLabel(rom, true, appName);
+            if (sibling != null && siblingAppOrWidgetVisible) {
+                return new MissingProviderGuidance(
+                        "检测到本机已安装的" + appName + " App 当前已被系统停用或冻结（桌面图标隐藏且无法加载桌面小组件），请点击下方「"
+                                + enableAction + "」在系统应用信息页点击「启用」恢复；若您的车辆实际使用「"
+                                + sibling.appName + "」App 控车，也可直接切换品牌。",
+                        sibling,
+                        "切换至「" + sibling.name + "」品牌");
+            }
+            return new MissingProviderGuidance(
+                    "检测到本机已安装的" + appName + " App 当前已被系统停用或冻结（桌面图标隐藏且无法加载桌面小组件）。请点击下方「"
+                            + enableAction + "」，在系统应用信息页点击底部「启用」（或移出系统应用冻结/隐藏列表）后返回添加。",
+                    null,
+                    "");
+        }
         if (sibling != null && siblingAppOrWidgetVisible) {
             String switchLabel = "切换至「" + sibling.name + "」品牌";
             if (!currentPackageVisible) {
@@ -391,6 +435,17 @@ final class WidgetConfigurationPolicy {
     }
 
     static String missingProviderActionLabel(VendorKeepAlive.RomFamily rom) {
+        return missingProviderActionLabel(rom, false, "");
+    }
+
+    static String missingProviderActionLabel(
+            VendorKeepAlive.RomFamily rom,
+            boolean currentPackageDisabled,
+            String appName) {
+        if (currentPackageDisabled) {
+            String safeApp = (appName == null || appName.trim().isEmpty()) ? "官方" : appName.trim();
+            return "去启用" + safeApp + " App";
+        }
         return rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI
                 ? "鸿蒙权限与小组件兼容说明"
                 : "打开应用权限设置";

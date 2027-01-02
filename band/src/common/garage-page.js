@@ -323,6 +323,8 @@ function readLynkControlLabels(brand, labels, mapped, states) {
   return result
 }
 
+const STALLED_LOADING_MS = 15000
+
 function readControlStates(states, mapped, confirming = false) {
   const result = {}
   if (!states) return result
@@ -332,6 +334,27 @@ function readControlStates(states, mapped, confirming = false) {
         || (state === 'state_unknown' && action.indexOf('lynk_') === 0)) result[action] = state
   }
   return result
+}
+
+function convergeStalledLoading(states, mapped, activePending, labels, sinceMap, now) {
+  if (!sinceMap) return states
+  for (const k of Object.keys(sinceMap)) {
+    if (mapped.indexOf(k) < 0 || states[k] !== 'loading') delete sinceMap[k]
+  }
+  let out = null
+  for (const action of mapped) {
+    if (states[action] !== 'loading') continue
+    if (activePending) {
+      sinceMap[action] = now
+      continue
+    }
+    const t0 = typeof sinceMap[action] === 'number' ? sinceMap[action] : (sinceMap[action] = now)
+    if (now >= t0 && now - t0 >= STALLED_LOADING_MS) {
+      if (!out) out = Object.assign({}, states)
+      out[action] = (action.indexOf('lynk_') === 0 && labels && labels[action]) ? 'state_unknown' : 'unknown'
+    }
+  }
+  return out || states
 }
 
 function controlHint(action, state) {
@@ -453,6 +476,7 @@ export function createGaragePage(options = {}) {
     watchPage: 0,
     homeLayoutReady: LITE,
     startupBandDisplayReady: false,
+    redirectedToRound: false,
     circleTwoPageLoaded: false,
     carImageChecked: false,
     vehicleReady: false,
@@ -857,6 +881,7 @@ export function createGaragePage(options = {}) {
     this.tapActions = []
     this.lynkControlLabels = {}
     this.controlStates = {}
+    this.loadingSince = {}
     this.dial = null
     this.rowsKey = ''
     this.confirmAction = ''
@@ -979,8 +1004,9 @@ export function createGaragePage(options = {}) {
     this.downloadedThemes = []
     this.phoneThemeReceived = false
     this.redirectedToRound = false
+    this.redirectTimer = null
     this.detectLayout()
-    if (this.destroyed) return
+    if (this.destroyed || this.redirectedToRound) return
     this.loadTriggerModeSetting()
     this.updateRangeBreakdown()
     this.loadThemes()
@@ -1196,17 +1222,33 @@ export function createGaragePage(options = {}) {
         this.deviceScreenWidth = screenWidth
       }
       if (REDIRECT_TO_ROUND && profile === 'circle') {
-        let redirected = false
-        try {
-          redirected = REDIRECT_TO_ROUND() !== false
-        } catch (_) {
-          redirected = false
-        }
-        if (redirected) {
-          this.redirectedToRound = true
-          this.onDestroy()
-          return
-        }
+        this.redirectedToRound = true
+        clearTimeout(this.layoutReadyTimer)
+        this.layoutReadyTimer = null
+        clearTimeout(this.startupDisplayTimer)
+        this.startupDisplayTimer = null
+        this.stopSession()
+        clearTimeout(this.redirectTimer)
+        this.redirectTimer = setTimeout(() => {
+          this.redirectTimer = null
+          if (this.destroyed) return
+          let redirected = false
+          try {
+            redirected = REDIRECT_TO_ROUND() !== false
+          } catch (_) {
+            redirected = false
+          }
+          if (redirected) {
+            this.onDestroy()
+            return
+          }
+          this.redirectedToRound = false
+          this.layoutResolved = true
+          this.applyLayoutProfile(profile, watchHomeSize, shortRect)
+          this.updateHomeLayoutReady()
+          if (this.ready && this.visible) this.startSession()
+        }, 0)
+        return
       }
       this.layoutResolved = true
       this.applyLayoutProfile(profile, watchHomeSize, shortRect)
@@ -1317,13 +1359,13 @@ export function createGaragePage(options = {}) {
   },
 
   onReady() {
-    if (this.destroyed) return
+    if (this.destroyed || this.redirectedToRound) return
     this.ready = true
     this.startSession()
   },
 
   onShow() {
-    if (this.destroyed) return
+    if (this.destroyed || this.redirectedToRound) return
     if (this.shouldAutoExitOnShow()) {
       this.exitToWatchface()
       return
@@ -2389,6 +2431,8 @@ export function createGaragePage(options = {}) {
 
   onDestroy() {
     this.destroyed = true
+    clearTimeout(this.redirectTimer)
+    this.redirectTimer = null
     this.clearAutoExit()
     clearTimeout(this.focusTimer)
     this.focusTimer = null
@@ -3245,6 +3289,7 @@ export function createGaragePage(options = {}) {
     }
     const action = this.confirmAction
     const token = this.confirmToken
+    this.loadingSince = {}
     this.clearConfirmation()
     if (!skipPulse) this.vibrateShort()
     this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送「' + command + '」…')
@@ -3443,6 +3488,7 @@ export function createGaragePage(options = {}) {
     this.tapActions = []
     this.lynkControlLabels = {}
     this.controlStates = {}
+    this.loadingSince = {}
     this.dial = null
     this.dialRingCfg = null
     this.cachedSquareBand = null
@@ -3765,8 +3811,12 @@ export function createGaragePage(options = {}) {
     const partialUpdate = this.controlPending && !firstReply && mapped.length < this.mapped.length
       && mapped.every(action => this.mapped.indexOf(action) >= 0)
     if (!partialUpdate) this.mapped = mapped
-    this.controlStates = readControlStates(reply.controlStates, this.mapped, this.brand === 'LYNKCO' && this.phoneConfirmation)
-    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped, this.controlStates)
+    if (firstReply) this.loadingSince = {}
+    const rawStates = readControlStates(reply.controlStates, this.mapped, this.brand === 'LYNKCO' && this.phoneConfirmation)
+    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped, rawStates)
+    this.controlStates = convergeStalledLoading(
+      rawStates, this.mapped, this.controlPending || this.phoneConfirmation,
+      this.lynkControlLabels, this.loadingSince || (this.loadingSince = {}), Date.now())
     const reportedDirections = reply.controlDirections
     this.switchStateCheck = reply.switchStateCheck !== false
     this.controlDirectionsSupported = !!reportedDirections && typeof reportedDirections === 'object'
@@ -4316,6 +4366,7 @@ export function createGaragePage(options = {}) {
     this.lockUnlocked = false
     this.blockedControls = {}
     this.controlStates = {}
+    this.loadingSince = {}
     this.statusOnly = true
     this.switchStateCheck = true
     this.controlDirectionsSupported = false
