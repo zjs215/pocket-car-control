@@ -70,6 +70,7 @@ final class MainActivityRequestCodes {
     // --- Auxiliary permission request codes hosted on MainActivity ---
     static final int SMART_ALERTS_PERMISSION_REQUEST = 4104;
     static final int CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST = 4105;
+    static final int REAR_WEATHER_LOCATION_PERMISSION_REQUEST = 4106;
     static final int TRIP_WIFI_LOCATION_PERMISSION_REQUEST = 7623;
 
     private MainActivityRequestCodes() {}
@@ -112,6 +113,8 @@ final class MainActivityRequestCodes {
         codes.put("SmartVehicleAlerts.PERMISSION_REQUEST_CODE", SmartVehicleAlerts.PERMISSION_REQUEST_CODE);
         codes.put("VehicleGarageController.CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST",
                 VehicleGarageController.CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST);
+        codes.put("XiaomiRearStagePageView.REAR_WEATHER_LOCATION_PERMISSION_REQUEST",
+                XiaomiRearStagePageView.REAR_WEATHER_LOCATION_PERMISSION_REQUEST);
         codes.put("TripSettings.WIFI_LOCATION_PERMISSION_REQUEST",
                 TripSettings.WIFI_LOCATION_PERMISSION_REQUEST);
         return Collections.unmodifiableMap(codes);

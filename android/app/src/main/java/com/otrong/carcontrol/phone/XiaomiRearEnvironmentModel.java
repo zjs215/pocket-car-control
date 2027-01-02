@@ -2,25 +2,31 @@ package com.otrong.carcontrol.phone;
 
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Pure JVM policy, preference model, Xiaomi weather cursor sanitizer, Open-Meteo WMO code mapper,
- * lunar month/day formatter, 45-minute cache TTL evaluator, and vehicle-weather micro-advisory
- * engine for Xiaomi 17 Pro / 18 Pro rear-screen date, weekday, and weather display.
+ * Pure JVM policy, preference model, Xiaomi weather cursor &amp; Shizuku {@code content query}
+ * sanitizer, Open-Meteo &amp; MET Norway forecast parsers, lunar month/day formatter, 4-second
+ * non-crushing top segmented carousel engine, clock-capsule linkage formatter, and single-line
+ * MIUIX weather health diagnostics for Xiaomi 17 Pro / 18 Pro rear-screen cards.
  *
  * <p>Kept free of Android runtime {@code Context}/{@code Cursor}/{@code LocationManager} bindings
- * so all formatting, caching, and weather-advisory rules can be deterministically verified in pure
- * Java 8 JUnit tests without Robolectric.
+ * so all formatting, carousel rotation, caching, and weather-advisory rules can be
+ * deterministically verified in pure Java 8 JUnit tests without Robolectric.
  */
 final class XiaomiRearEnvironmentModel {
 
@@ -29,8 +35,20 @@ final class XiaomiRearEnvironmentModel {
     static final String KEY_CACHED_WEATHER_JSON = "rear.env.cachedWeatherJson";
 
     static final String MIUI_WEATHER_PACKAGE = "com.miui.weather2";
+    static final String MIUI_WEATHER_TABLE_URI = "content://weather/weather";
     static final String MIUI_WEATHER_CONTENT_URI = "content://weather/actualWeatherData/1";
-    static final String OPEN_METEO_FORECAST_ENDPOINT = "https://api.open-meteo.com/v1/forecast";
+    static final String MIUI_WEATHER_USE_PERMISSION = "miui.permission.USE_WEATHER_PROVIDER";
+    static final String MIUI_WEATHER_READ_PERMISSION = "com.miui.weather2.permission.READ_WEATHER";
+
+    static final String MET_NO_FORECAST_ENDPOINT =
+            "https://api.met.no/weatherapi/locationforecast/2.0/compact";
+    static final String OPEN_METEO_FORECAST_ENDPOINT =
+            "https://api.open-meteo.com/v1/forecast";
+
+    /** 4-second gentle dwell period per frame in the top segmented status/calendar/weather carousel. */
+    static final long CAROUSEL_ROTATION_INTERVAL_MS = 4_000L;
+    /** 4-second auto-dismiss duration for the top floating environment detail strip when clock is tapped. */
+    static final long FLOATING_DETAIL_DURATION_MS = 4_000L;
 
     /** 45-minute freshness TTL for weather snapshots before passive refresh. */
     static final long WEATHER_CACHE_TTL_MS = 45L * 60L * 1000L;
@@ -46,6 +64,20 @@ final class XiaomiRearEnvironmentModel {
     private static final Pattern FIRST_SIGNED_FLOAT_PATTERN =
             Pattern.compile("([+-]?\\d+(?:\\.\\d+)?)");
 
+    /**
+     * Matches optional {@code YYYY[-/.]} plus {@code M[-/.]D} immediately preceding whitespace and
+     * {@code HH:mm} so redundant same-day dates (e.g. {@code 已上锁 · 01/02 13:43}) compact cleanly to
+     * {@code 已上锁 · 13:43} while preserving cross-day timestamps (e.g. {@code 已上锁 · 01/01 22:15}).
+     */
+    private static final Pattern INLINE_DATE_BEFORE_CLOCK_PATTERN =
+            Pattern.compile("(?:(\\d{4})[-/.])?(\\d{1,2})[-/.](\\d{1,2})\\s+(\\d{1,2}:\\d{2})");
+
+    private static final Pattern SHIZUKU_ROW_PREFIX_PATTERN =
+            Pattern.compile("^Row:\\s*\\d+\\s+");
+
+    private static final Pattern SHIZUKU_KV_SPLIT_PATTERN =
+            Pattern.compile(",\\s+(?=[A-Za-z0-9_]+=)");
+
     private static final String[] LUNAR_MONTH_NAMES = {
             "正月", "二月", "三月", "四月", "五月", "六月",
             "七月", "八月", "九月", "十月", "冬月", "腊月"
@@ -60,18 +92,19 @@ final class XiaomiRearEnvironmentModel {
     private XiaomiRearEnvironmentModel() {}
 
     /**
-     * Progressive 3-tier rear-screen calendar &amp; weather display mode:
+     * Progressive 3-tier rear-screen calendar &amp; weather display mode (integrated into top status
+     * carousel + top-right clock capsule so the full-size vehicle showcase is never shrunk):
      * <ul>
-     *   <li>{@link #OFF}: Hides the lower-left environment capsule completely;</li>
-     *   <li>{@link #DATE_WEEKDAY}: Shows date, day-of-week, and optional lunar date;</li>
-     *   <li>{@link #DATE_WEATHER}: Shows date/weekday (+ optional lunar) and real-time weather
-     *       with zero runtime location permission prompts.</li>
+     *   <li>{@link #OFF}: Shows vehicle status &amp; clock only;</li>
+     *   <li>{@link #DATE_WEEKDAY}: Rotates date, weekday, and optional lunar date in top status row;</li>
+     *   <li>{@link #DATE_WEATHER}: Rotates date/weekday (+ optional lunar) &amp; real-time weather in
+     *       top status row and links temperature glyph into top-right clock capsule.</li>
      * </ul>
      */
     enum RearEnvInfoMode {
-        OFF("off", 0, "关闭", "隐藏日期星期与天气，保持精简车况布局"),
-        DATE_WEEKDAY("date_weekday", 1, "日期星期", "左下角显示日期、星期与可选农历"),
-        DATE_WEATHER("date_weather", 2, "日期+天气", "左下角显示日期星期与实时天气（优先同步小米天气，零定位弹窗）");
+        OFF("off", 0, "关闭", "隐藏日期星期与天气，仅显示车况状态与时间"),
+        DATE_WEEKDAY("date_weekday", 1, "日期星期", "顶部状态行轮换日期星期与可选农历（车图不缩小）"),
+        DATE_WEATHER("date_weather", 2, "日期+天气", "顶部轮换日期与实时天气，右上角时钟胶囊联动点按展开");
 
         final String id;
         final int wireCode;
@@ -149,6 +182,49 @@ final class XiaomiRearEnvironmentModel {
         }
     }
 
+    enum CarouselFrameKind {
+        VEHICLE_STATUS,
+        CALENDAR_DATE,
+        LIVE_WEATHER
+    }
+
+    record CarouselFrame(
+            CarouselFrameKind kind,
+            String prefixText,
+            String bodyText,
+            String plainFullText,
+            WeatherVisualCategory weatherCategory,
+            int bodyColorArgb) {
+
+        CarouselFrame {
+            kind = kind == null ? CarouselFrameKind.VEHICLE_STATUS : kind;
+            prefixText = prefixText == null ? "" : prefixText;
+            bodyText = bodyText == null ? "" : bodyText;
+            plainFullText = plainFullText == null ? "" : plainFullText;
+            weatherCategory = weatherCategory == null ? WeatherVisualCategory.NONE : weatherCategory;
+        }
+    }
+
+    enum WeatherHealthState {
+        HIDDEN,
+        READY,
+        NEEDS_LOCATION_PERMISSION,
+        WAITING_SYNC
+    }
+
+    record WeatherHealthDiagnosis(
+            WeatherHealthState state,
+            String summaryText,
+            String actionLabel) {
+
+        static final WeatherHealthDiagnosis HIDDEN =
+                new WeatherHealthDiagnosis(WeatherHealthState.HIDDEN, "", "");
+
+        boolean isVisible() {
+            return state != null && state != WeatherHealthState.HIDDEN;
+        }
+    }
+
     record EnvironmentOptions(
             RearEnvInfoMode mode,
             boolean showLunar) {
@@ -195,6 +271,13 @@ final class XiaomiRearEnvironmentModel {
 
         String formatTemperatureShort() {
             return temperatureC + "°";
+        }
+
+        String humanSourceLabel() {
+            if ("miui".equalsIgnoreCase(sourceTag) || "miui_shizuku".equalsIgnoreCase(sourceTag)) {
+                return "小米天气";
+            }
+            return "实时天气";
         }
 
         JSONObject toJson() throws JSONException {
@@ -245,6 +328,8 @@ final class XiaomiRearEnvironmentModel {
             String dateLine,
             String weatherLine,
             String remoteViewsWeatherLine,
+            String compactTempText,
+            String cityName,
             WeatherVisualCategory weatherCategory,
             int weatherTextColorArgb,
             String weatherAccentHex,
@@ -257,19 +342,49 @@ final class XiaomiRearEnvironmentModel {
                 "",
                 "",
                 "",
+                "",
+                "",
                 WeatherVisualCategory.NONE,
                 0xE6FFFFFF,
                 "#CCFFFFFF",
                 "",
                 "");
 
+        EnvironmentDisplaySpec {
+            mode = mode == null ? RearEnvInfoMode.OFF : mode;
+            dateLine = dateLine == null ? "" : dateLine;
+            weatherLine = weatherLine == null ? "" : weatherLine;
+            remoteViewsWeatherLine = remoteViewsWeatherLine == null ? "" : remoteViewsWeatherLine;
+            compactTempText = compactTempText == null ? "" : compactTempText;
+            cityName = cityName == null ? "" : cityName;
+            weatherCategory = weatherCategory == null ? WeatherVisualCategory.NONE : weatherCategory;
+            weatherAccentHex = weatherAccentHex == null ? "#CCFFFFFF" : weatherAccentHex;
+            aodCompactPrefix = aodCompactPrefix == null ? "" : aodCompactPrefix;
+            advisoryTag = advisoryTag == null ? "" : advisoryTag;
+        }
+
         boolean hasWeatherLine() {
-            return visible && weatherLine != null && !weatherLine.isEmpty();
+            return visible && !weatherLine.isEmpty();
+        }
+
+        /**
+         * Complete 1-line summary rendered inside the top 4-second floating detail strip when the
+         * user taps the top-right clock capsule.
+         */
+        String floatingDetailBannerLine() {
+            if (!visible || dateLine.isEmpty()) return "";
+            if (!hasWeatherLine()) return dateLine;
+            String cleanCity = sanitizeShortCityLabel(cityName);
+            if (!cleanCity.isEmpty() && advisoryTag.isEmpty()) {
+                return dateLine + "  ·  " + cleanCity + " " + weatherLine;
+            }
+            return dateLine + "  ·  " + weatherLine;
         }
 
         String signature() {
             if (!visible) return "off";
-            return mode.id + "|" + dateLine + "|" + weatherLine + "|" + weatherCategory.wireCode + "|" + advisoryTag;
+            return mode.id + "|" + dateLine + "|" + weatherLine + "|" + compactTempText
+                    + "|" + cityName + "|" + weatherCategory.wireCode + "|" + advisoryTag;
         }
     }
 
@@ -334,8 +449,8 @@ final class XiaomiRearEnvironmentModel {
     }
 
     /**
-     * Formats the primary date + weekday (+ optional lunar) line so it stays crisp and untruncated
-     * inside the lower-left cockpit zone across 904x572 (17 Pro) and 976x596 (17/18 Pro Max).
+     * Formats the primary date + weekday (+ optional lunar) text for the top status carousel and
+     * floating detail strip.
      */
     static String formatDateWeekdayLine(LocalDate date, boolean showLunar, String lunarMonthDay) {
         if (date == null) return "";
@@ -350,13 +465,280 @@ final class XiaomiRearEnvironmentModel {
     }
 
     /**
-     * Parses a raw row from Xiaomi's {@code content://weather/actualWeatherData/1} provider.
+     * Strips redundant same-day date prefix from vehicle telemetry timestamps on the rear screen
+     * (e.g. {@code "已上锁 · 01/02 13:43"} on {@code 2027-01-02} becomes {@code "已上锁 · 13:43"}), while
+     * preserving cross-day dates (e.g. {@code "已上锁 · 01/01 23:10"}) so stale status is never
+     * mistaken for today's reading.
+     */
+    static String compactSameDayTimestampForRear(String subtitle, LocalDate today) {
+        if (subtitle == null || subtitle.isEmpty() || today == null) {
+            return subtitle == null ? "" : subtitle;
+        }
+        Matcher matcher = INLINE_DATE_BEFORE_CLOCK_PATTERN.matcher(subtitle);
+        StringBuffer sb = null;
+        while (matcher.find()) {
+            String yearStr = matcher.group(1);
+            String monthStr = matcher.group(2);
+            String dayStr = matcher.group(3);
+            String clockPart = matcher.group(4);
+            boolean matchesToday = false;
+            try {
+                int month = Integer.parseInt(monthStr);
+                int day = Integer.parseInt(dayStr);
+                int year = (yearStr == null || yearStr.isEmpty()) ? today.getYear() : Integer.parseInt(yearStr);
+                matchesToday = (year == today.getYear()
+                        && month == today.getMonthValue()
+                        && day == today.getDayOfMonth());
+            } catch (NumberFormatException ignored) {
+            }
+            if (matchesToday) {
+                if (sb == null) {
+                    sb = new StringBuffer(subtitle.length());
+                }
+                matcher.appendReplacement(sb, Matcher.quoteReplacement(clockPart));
+            }
+        }
+        if (sb == null) {
+            return subtitle;
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    /**
+     * Extracts a concise vehicle state anchor (such as {@code "已上锁"}, {@code "未上锁"}, {@code "驻车中"})
+     * from a telemetry subtitle so calendar and weather carousel frames keep the lock/motion state
+     * anchored on the left without losing safety context.
+     */
+    static String extractStateAnchorPrefix(String compactedSubtitle) {
+        if (compactedSubtitle == null) return "";
+        String trimmed = compactedSubtitle.trim();
+        if (trimmed.isEmpty()) return "";
+        String[] parts = trimmed.split("\\s*·\\s*");
+        if (parts.length == 0) return "";
+        String first = parts[0].trim();
+        if (isConciseVehicleStateToken(first)) {
+            return first;
+        }
+        if (parts.length >= 2) {
+            String last = parts[parts.length - 1].trim();
+            if (isConciseVehicleStateToken(last)) {
+                return last;
+            }
+        }
+        return "";
+    }
+
+    private static boolean isConciseVehicleStateToken(String token) {
+        if (token == null || token.isEmpty() || token.length() > 6) {
+            return false;
+        }
+        if ("车况就绪".equals(token)
+                || "刷新车况".equals(token)
+                || "已缓存".equals(token)
+                || "等待车况同步".equals(token)) {
+            return false;
+        }
+        String lower = token.toLowerCase(Locale.US);
+        if (lower.contains("km") || lower.contains("%")) {
+            return false;
+        }
+        for (int i = 0; i < token.length(); i++) {
+            char ch = token.charAt(i);
+            if (ch == ':' || ch == '/' || (ch >= '0' && ch <= '9')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Determines whether the top status row must pause carousel rotation and lock onto the active
+     * control/confirmation/security message.
+     */
+    static boolean isCarouselLockedToStatus(
+            PhoneCockpitCard.Model cockpitModel,
+            boolean hasPendingConfirm,
+            String transientFeedback,
+            boolean pickerActive,
+            boolean faceModalVisible) {
+        if (hasPendingConfirm || pickerActive || faceModalVisible) {
+            return true;
+        }
+        if (transientFeedback != null && !transientFeedback.trim().isEmpty()) {
+            return true;
+        }
+        if (cockpitModel == null) {
+            return true;
+        }
+        if (cockpitModel.antiCrossoverBanner() != null
+                && !cockpitModel.antiCrossoverBanner().trim().isEmpty()) {
+            return true;
+        }
+        return !cockpitModel.readOnly() && !cockpitModel.armed();
+    }
+
+    /**
+     * Builds the ordered top Row 3 carousel frames:
+     * <ol>
+     *   <li>{@link CarouselFrameKind#VEHICLE_STATUS}: Same-day compacted vehicle status &amp; time;</li>
+     *   <li>{@link CarouselFrameKind#CALENDAR_DATE}: Anchored vehicle state + date/weekday (+ lunar);</li>
+     *   <li>{@link CarouselFrameKind#LIVE_WEATHER}: Anchored vehicle state + vector weather glyph &amp;
+     *       temperature (+ vehicle micro-advisory when triggered).</li>
+     * </ol>
+     */
+    static List<CarouselFrame> buildTopCarouselFrames(
+            String baseVehicleSubtitle,
+            EnvironmentDisplaySpec envSpec,
+            LocalDate today,
+            boolean lockedToStatus,
+            int defaultSubtitleColorArgb) {
+        String rawSub = baseVehicleSubtitle == null ? "" : baseVehicleSubtitle.trim();
+        if (lockedToStatus) {
+            return Collections.singletonList(new CarouselFrame(
+                    CarouselFrameKind.VEHICLE_STATUS,
+                    "",
+                    rawSub,
+                    rawSub,
+                    WeatherVisualCategory.NONE,
+                    defaultSubtitleColorArgb));
+        }
+
+        String compactedSub = compactSameDayTimestampForRear(rawSub, today);
+        CarouselFrame statusFrame = new CarouselFrame(
+                CarouselFrameKind.VEHICLE_STATUS,
+                "",
+                compactedSub,
+                compactedSub,
+                WeatherVisualCategory.NONE,
+                defaultSubtitleColorArgb);
+
+        if (envSpec == null || !envSpec.visible() || envSpec.dateLine().isEmpty()) {
+            return Collections.singletonList(statusFrame);
+        }
+
+        String anchor = extractStateAnchorPrefix(compactedSub);
+        String prefix = anchor.isEmpty() ? "" : (anchor + " · ");
+
+        List<CarouselFrame> frames = new ArrayList<CarouselFrame>(3);
+        frames.add(statusFrame);
+
+        String dateFull = prefix + envSpec.dateLine();
+        frames.add(new CarouselFrame(
+                CarouselFrameKind.CALENDAR_DATE,
+                prefix,
+                envSpec.dateLine(),
+                dateFull,
+                WeatherVisualCategory.NONE,
+                0xE6FFFFFF));
+
+        if (envSpec.hasWeatherLine()) {
+            String rvWeatherPart = envSpec.remoteViewsWeatherLine().isEmpty()
+                    ? envSpec.weatherLine()
+                    : envSpec.remoteViewsWeatherLine();
+            frames.add(new CarouselFrame(
+                    CarouselFrameKind.LIVE_WEATHER,
+                    prefix,
+                    envSpec.weatherLine(),
+                    prefix + rvWeatherPart,
+                    envSpec.weatherCategory(),
+                    envSpec.weatherTextColorArgb()));
+        }
+        return Collections.unmodifiableList(frames);
+    }
+
+    static CarouselFrame selectCarouselFrame(
+            List<CarouselFrame> frames,
+            long clockMs,
+            int manualStepOffset) {
+        if (frames == null || frames.isEmpty()) {
+            return new CarouselFrame(
+                    CarouselFrameKind.VEHICLE_STATUS,
+                    "",
+                    "",
+                    "",
+                    WeatherVisualCategory.NONE,
+                    0xB8FFFFFF);
+        }
+        int count = frames.size();
+        if (count == 1) {
+            return frames.get(0);
+        }
+        long autoBuckets = Math.max(0L, clockMs) / CAROUSEL_ROTATION_INTERVAL_MS;
+        long rawIndex = autoBuckets + manualStepOffset;
+        int idx = (int) (((rawIndex % count) + count) % count);
+        return frames.get(idx);
+    }
+
+    /**
+     * Evaluates the single-line MIUIX progressive weather sync health status shown under the
+     * {@code [关闭 | 日期星期 | 日期+天气]} segmented tab bar when {@link RearEnvInfoMode#DATE_WEATHER} is
+     * selected (automatically hidden via {@code View.GONE} in {@code OFF} and {@code DATE_WEEKDAY}).
+     */
+    static WeatherHealthDiagnosis diagnoseWeatherSync(
+            RearEnvInfoMode mode,
+            WeatherSnapshot snapshot,
+            long nowEpochMs,
+            boolean hasLocationPermission,
+            boolean shizukuReady) {
+        if (mode != RearEnvInfoMode.DATE_WEATHER) {
+            return WeatherHealthDiagnosis.HIDDEN;
+        }
+        if (snapshot != null && snapshot.isDisplayableAt(nowEpochMs)) {
+            String city = sanitizeShortCityLabel(snapshot.cityName());
+            String weatherDesc = (city.isEmpty() ? "" : (city + " "))
+                    + snapshot.conditionLabel() + " " + snapshot.formatTemperatureShort();
+            return new WeatherHealthDiagnosis(
+                    WeatherHealthState.READY,
+                    "已同步" + snapshot.humanSourceLabel() + " · " + weatherDesc,
+                    "刷新");
+        }
+        if (!hasLocationPermission && !shizukuReady) {
+            return new WeatherHealthDiagnosis(
+                    WeatherHealthState.NEEDS_LOCATION_PERMISSION,
+                    "未读到系统天气 · 授权粗略定位可启用云端天气兜底",
+                    "去授权");
+        }
+        return new WeatherHealthDiagnosis(
+                WeatherHealthState.WAITING_SYNC,
+                shizukuReady
+                        ? "暂未读到小米天气缓存 · 请确认系统天气已添加城市"
+                        : "暂未读到实时天气 · 请确认网络畅通后点击重试",
+                "重试");
+    }
+
+    private static String sanitizeShortCityLabel(String rawCity) {
+        if (rawCity == null) return "";
+        String clean = rawCity.trim();
+        if (clean.isEmpty() || "null".equalsIgnoreCase(clean) || "--".equals(clean)) {
+            return "";
+        }
+        if (clean.length() > 6) {
+            clean = clean.substring(0, 6);
+        }
+        return clean;
+    }
+
+    /**
+     * Parses a raw row from Xiaomi's {@code content://weather/weather} or
+     * {@code content://weather/actualWeatherData/1} provider.
      */
     static WeatherSnapshot parseMiuiWeatherRow(
             String rawDescription,
             String rawTemperature,
             int rawWeatherType,
             String rawCityName,
+            long nowEpochMs) {
+        return parseMiuiWeatherRowWithSource(
+                rawDescription, rawTemperature, rawWeatherType, rawCityName, "miui", nowEpochMs);
+    }
+
+    static WeatherSnapshot parseMiuiWeatherRowWithSource(
+            String rawDescription,
+            String rawTemperature,
+            int rawWeatherType,
+            String rawCityName,
+            String sourceTag,
             long nowEpochMs) {
         Integer tempC = parseTemperatureCelsius(rawTemperature);
         if (tempC == null || tempC < -70 || tempC > 65) {
@@ -370,14 +752,160 @@ final class XiaomiRearEnvironmentModel {
         if (category == WeatherVisualCategory.NONE) {
             return null;
         }
+        String cleanCity = rawCityName == null ? "" : rawCityName.trim();
+        if ("null".equalsIgnoreCase(cleanCity)) {
+            cleanCity = "";
+        }
         return new WeatherSnapshot(
                 normalizedDesc,
                 tempC,
                 category,
                 rawWeatherType,
-                rawCityName == null ? "" : rawCityName.trim(),
-                "miui",
+                cleanCity,
+                (sourceTag == null || sourceTag.isEmpty()) ? "miui" : sourceTag,
                 nowEpochMs);
+    }
+
+    /**
+     * Parses stdout from Shizuku {@code content query --uri content://weather/...} lines such as
+     * {@code Row: 0 city_name=杭州, description=晴, temperature=16℃, weather_type=0}.
+     */
+    static WeatherSnapshot parseShizukuContentQueryOutput(String rawStdout, long nowEpochMs) {
+        if (rawStdout == null || rawStdout.trim().isEmpty()) {
+            return null;
+        }
+        String[] lines = rawStdout.split("\\r?\\n");
+        for (String rawLine : lines) {
+            if (rawLine == null) continue;
+            String line = rawLine.trim();
+            if (!line.startsWith("Row:")) continue;
+            String body = SHIZUKU_ROW_PREFIX_PATTERN.matcher(line).replaceFirst("");
+            String[] pairs = SHIZUKU_KV_SPLIT_PATTERN.split(body);
+            Map<String, String> fields = new LinkedHashMap<String, String>();
+            for (String pair : pairs) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                String key = pair.substring(0, eq).trim().toLowerCase(Locale.US);
+                String val = pair.substring(eq + 1).trim();
+                if ("null".equalsIgnoreCase(val)) {
+                    val = "";
+                }
+                fields.put(key, val);
+            }
+            String desc = firstNonEmptyField(fields, "description", "weather_desc", "weather");
+            String temp = firstNonEmptyField(fields, "temperature", "temp", "current_temp", "temperature_range");
+            String city = firstNonEmptyField(fields, "city_name", "city", "location");
+            int weatherType = -1;
+            String typeRaw = firstNonEmptyField(fields, "weather_type", "weathertype", "type");
+            if (!typeRaw.isEmpty()) {
+                try {
+                    weatherType = Integer.parseInt(typeRaw);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            WeatherSnapshot parsed = parseMiuiWeatherRowWithSource(
+                    desc, temp, weatherType, city, "miui_shizuku", nowEpochMs);
+            if (parsed != null && parsed.isValid()) {
+                return parsed;
+            }
+        }
+        return null;
+    }
+
+    private static String firstNonEmptyField(Map<String, String> map, String... keys) {
+        if (map == null || keys == null) return "";
+        for (String k : keys) {
+            String v = map.get(k);
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Parses MET Norway Locationforecast 2.0 {@code /compact?lat=...&lon=...} JSON response
+     * (Fastly global CDN, zero API key, reliable domestic reachability).
+     */
+    static WeatherSnapshot parseMetNoCompactJson(String rawJson, long nowEpochMs) {
+        if (rawJson == null || rawJson.trim().isEmpty()) return null;
+        try {
+            JSONObject root = new JSONObject(rawJson);
+            JSONObject props = root.optJSONObject("properties");
+            if (props == null) return null;
+            JSONArray timeseries = props.optJSONArray("timeseries");
+            if (timeseries == null || timeseries.length() == 0) return null;
+            JSONObject firstEntry = timeseries.optJSONObject(0);
+            if (firstEntry == null) return null;
+            JSONObject data = firstEntry.optJSONObject("data");
+            if (data == null) return null;
+            JSONObject instant = data.optJSONObject("instant");
+            JSONObject details = instant == null ? null : instant.optJSONObject("details");
+            if (details == null || !details.has("air_temperature")) return null;
+
+            double tempVal = details.getDouble("air_temperature");
+            if (Double.isNaN(tempVal) || Double.isInfinite(tempVal)) return null;
+            int tempC = (int) Math.round(tempVal);
+            if (tempC < -70 || tempC > 65) return null;
+
+            String symbolCode = extractMetNoSymbolCode(data, "next_1_hours");
+            if (symbolCode.isEmpty()) {
+                symbolCode = extractMetNoSymbolCode(data, "next_6_hours");
+            }
+            if (symbolCode.isEmpty()) {
+                symbolCode = extractMetNoSymbolCode(data, "next_12_hours");
+            }
+            int miuiType = mapMetNoSymbolToMiuiWeatherType(symbolCode);
+            String label = labelForMiuiWeatherType(miuiType);
+            if (label.isEmpty()) {
+                label = "多云";
+                miuiType = 1;
+            }
+            WeatherVisualCategory category = classifyCategory(miuiType, label);
+            return new WeatherSnapshot(
+                    label,
+                    tempC,
+                    category,
+                    miuiType,
+                    "",
+                    "met_no",
+                    nowEpochMs);
+        } catch (JSONException ignored) {
+            return null;
+        }
+    }
+
+    private static String extractMetNoSymbolCode(JSONObject data, String bucketKey) {
+        JSONObject bucket = data.optJSONObject(bucketKey);
+        if (bucket == null) return "";
+        JSONObject summary = bucket.optJSONObject("summary");
+        if (summary == null) return "";
+        return summary.optString("symbol_code", "").trim();
+    }
+
+    static int mapMetNoSymbolToMiuiWeatherType(String rawSymbolCode) {
+        if (rawSymbolCode == null || rawSymbolCode.trim().isEmpty()) {
+            return -1;
+        }
+        String code = rawSymbolCode.trim().toLowerCase(Locale.US);
+        int underscore = code.indexOf('_');
+        if (underscore > 0) {
+            code = code.substring(0, underscore);
+        }
+        if (code.startsWith("clearsky")) return 0; // 晴
+        if (code.startsWith("fair") || code.startsWith("partlycloudy")) return 1; // 多云
+        if ("cloudy".equals(code)) return 2; // 阴
+        if ("fog".equals(code)) return 3; // 雾
+        if (code.contains("sleet")) return 12; // 雨夹雪
+        if (code.contains("heavysnow")) return 15; // 大雪
+        if (code.contains("lightsnow")) return 17; // 小雪
+        if (code.contains("snow")) return 16; // 中雪
+        if (code.contains("thunder")) return 7; // 雷阵雨
+        if (code.contains("heavyrain")) return 9; // 大雨
+        if (code.contains("lightrain")) return 11; // 小雨
+        if (code.contains("rainshowers")) return 8; // 阵雨
+        if (code.contains("rain")) return 10; // 中雨
+        return -1;
     }
 
     /**
@@ -637,6 +1165,8 @@ final class XiaomiRearEnvironmentModel {
                     dateLine,
                     "",
                     "",
+                    "",
+                    "",
                     WeatherVisualCategory.NONE,
                     0xE6FFFFFF,
                     "#CCFFFFFF",
@@ -646,7 +1176,8 @@ final class XiaomiRearEnvironmentModel {
 
         boolean windowsOpen = hasOpenWindowOrSunroof(cockpitModel);
         String advisory = resolveVehicleWeatherAdvisory(weather, windowsOpen);
-        String baseWeather = weather.conditionLabel() + " " + weather.formatTemperatureShort();
+        String compactTemp = weather.formatTemperatureShort();
+        String baseWeather = weather.conditionLabel() + " " + compactTemp;
         String fullWeatherLine = advisory.isEmpty() ? baseWeather : (baseWeather + " · " + advisory);
         String symbol = weather.category().textSymbol;
         String rvWeatherLine = symbol.isEmpty() ? fullWeatherLine : (symbol + " " + fullWeatherLine);
@@ -668,6 +1199,8 @@ final class XiaomiRearEnvironmentModel {
                 dateLine,
                 fullWeatherLine,
                 rvWeatherLine,
+                compactTemp,
+                weather.cityName(),
                 weather.category(),
                 textColor,
                 accentHex,
@@ -702,6 +1235,7 @@ final class XiaomiRearEnvironmentModel {
         if (a == null || b == null) return false;
         return a.temperatureC() == b.temperatureC()
                 && a.category() == b.category()
-                && Objects.equals(a.conditionLabel(), b.conditionLabel());
+                && Objects.equals(a.conditionLabel(), b.conditionLabel())
+                && Objects.equals(a.cityName(), b.cityName());
     }
 }

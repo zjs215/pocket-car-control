@@ -57,6 +57,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -697,7 +698,7 @@ final class WearDialStudioDialog {
         }
         ui.add(rearScreenCard, rearBgRow, 6);
 
-        ui.add(rearScreenCard, ui.text("背屏日期与天气（左下角 · 零定位弹窗）", 12, PhoneUiKit.MUTED, false), 8);
+        ui.add(rearScreenCard, ui.text("背屏日期与天气（顶部轮换 · 不压车图）", 12, PhoneUiKit.MUTED, false), 8);
         LinearLayout rearEnvModeRow = ui.row();
         XiaomiRearEnvironmentModel.RearEnvInfoMode[] rearEnvModes =
                 XiaomiRearEnvironmentModel.RearEnvInfoMode.values();
@@ -3624,23 +3625,25 @@ final class WearDialStudioDialog {
             float btnH = Math.min(34f * d, decoH * 0.228f);
             float btnTop = safeBottom - btnH;
 
-            // Top-right simulated Xiaomi system clock pill (matching real 904x572 HyperOS vertical position)
-            float clockW = 36f * d;
+            XiaomiRearCardController previewEnvCtrl = app.xiaomiRearCard();
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec previewEnvSpec = previewEnvCtrl == null
+                    ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN
+                    : previewEnvCtrl.previewEnvironmentDisplaySpec(
+                            draftRearEnvMode, draftRearShowLunar, previewEnvCtrl.compileCurrentCockpitModel());
+
+            // Top-right simulated Xiaomi system clock pill (+ linked mini weather glyph & temperature)
+            float studioSafeW = Math.max(56f * d, safeRight - safeLeft);
+            boolean studioInlineClockWx = XiaomiRearEnvironmentRenderer.shouldShowInlineWeatherInClockPill(
+                    previewEnvSpec, studioSafeW, resolvePreviewDisplayTitle(), resolveHonestRearPreviewHeroLine(reading), d);
+            float clockW = XiaomiRearEnvironmentRenderer.recommendClockPillWidth(
+                    previewEnvSpec, studioSafeW, resolvePreviewDisplayTitle(), resolveHonestRearPreviewHeroLine(reading), 36f * d, d);
             float clockH = 14.5f * d;
             float clockTop = safeTop + (draftShowTitle ? 7f * d : 1.5f * d);
             rearSubRect.set(safeRight - clockW, clockTop, safeRight, clockTop + clockH);
-            paint.setColor(0x36FFFFFF);
-            canvas.drawRoundRect(rearSubRect, clockH * 0.5f, clockH * 0.5f, paint);
-            textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            textPaint.setTextSize(8.8f * d);
-            textPaint.setColor(0xD9FFFFFF);
-            textPaint.setTextAlign(Paint.Align.CENTER);
             String nowText = LocalTime.now().format(REAR_CLOCK_FMT);
-            canvas.drawText(
-                    nowText,
-                    rearSubRect.centerX(),
-                    rearSubRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
-                    textPaint);
+            XiaomiRearEnvironmentRenderer.drawLinkedClockPill(
+                    canvas, paint, textPaint, rearSubRect, nowText, previewEnvSpec,
+                    studioInlineClockWx, clockW, 0x36FFFFFF, d);
 
             rearPreviewSwipeToggleRect.setEmpty();
             boolean swipeUpModeActive = draftRearCarrierMode.usesDirectRearOverlay()
@@ -3725,16 +3728,9 @@ final class WearDialStudioDialog {
                         textPaint);
             }
 
-            XiaomiRearCardController previewEnvCtrl = app.xiaomiRearCard();
-            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec previewEnvSpec = previewEnvCtrl == null
-                    ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN
-                    : previewEnvCtrl.previewEnvironmentDisplaySpec(
-                            draftRearEnvMode, draftRearShowLunar, previewEnvCtrl.compileCurrentCockpitModel());
-
-            // Enlarged right-anchored vehicle showcase (or "+ 车图" hotspot when car image OFF)
+            // Full-size 72% right-anchored vehicle showcase (never shrunk by lower-left box)
             float stageTop = safeTop + (draftShowTitle ? 36f * d : 25f * d);
             float stageBottom = btnTop - 3f * d;
-            float carLeftEdge = -1f;
             if (showCar && carBmp != null) {
                 float maxCarW = (safeRight - safeLeft)
                         * XiaomiRearEnvironmentRenderer.recommendedMaxCarWidthRatio(previewEnvSpec);
@@ -3742,15 +3738,13 @@ final class WearDialStudioDialog {
                 float fit = Math.min(maxCarW / carBmp.getWidth(), maxCarH / carBmp.getHeight());
                 float cw = carBmp.getWidth() * fit;
                 float ch = carBmp.getHeight() * fit;
-                carLeftEdge = safeRight - cw;
-                rect.set(carLeftEdge, stageBottom - ch, safeRight, stageBottom);
+                rect.set(safeRight - cw, stageBottom - ch, safeRight, stageBottom);
                 bitmapPaint.setAlpha(255);
                 canvas.drawBitmap(carBmp, null, rect, bitmapPaint);
                 registerHotspot(safeRight - maxCarW, stageTop, safeRight, stageBottom,
                         WearDialStudioModel.HotspotTarget.CAR_IMAGE);
             } else if (!showCar) {
-                carLeftEdge = safeRight - 42f * d;
-                rect.set(carLeftEdge, stageBottom - 16f * d, safeRight, stageBottom - 2f * d);
+                rect.set(safeRight - 42f * d, stageBottom - 16f * d, safeRight, stageBottom - 2f * d);
                 paint.setColor(0x24FFFFFF);
                 canvas.drawRoundRect(rect, 7f * d, 7f * d, paint);
                 textPaint.setColor(0xB8FFFFFF);
@@ -3760,14 +3754,6 @@ final class WearDialStudioDialog {
                 canvas.drawText("+ 车图", rect.centerX(), rect.centerY() + 2.4f * d, textPaint);
                 registerHotspot(rect.left - 4f * d, rect.top - 4f * d, rect.right + 4f * d, rect.bottom + 4f * d,
                         WearDialStudioModel.HotspotTarget.CAR_IMAGE);
-            }
-            if (previewEnvSpec != null && previewEnvSpec.visible()) {
-                float envAvailW = carLeftEdge > safeLeft
-                        ? Math.max(48f * d, carLeftEdge - safeLeft - 4.0f * d)
-                        : Math.max(58f * d, (safeRight - safeLeft) * 0.65f);
-                XiaomiRearEnvironmentRenderer.drawEnvironmentBadge(
-                        canvas, paint, textPaint, rect, previewEnvSpec,
-                        safeLeft, stageBottom, envAvailW, d);
             }
 
             // Top telemetry stack + inline circular refresh chip next to status timestamp
@@ -3810,8 +3796,20 @@ final class WearDialStudioDialog {
             String rearSubtitle = draftMinimalMeta ? tapModePart : (motionPart + " · " + tapModePart);
             float refR = 8.0f * d;
             float subMaxW = Math.max(44f * d, fullAvailW - refR * 2f - 7f * d);
-            float subW = drawRearAutoSizedText(canvas, rearSubtitle, safeLeft, subBaseY,
-                    subMaxW, 9.5f * d, 8.0f * d, false, 0xB8FFFFFF);
+            List<XiaomiRearEnvironmentModel.CarouselFrame> studioFrames =
+                    XiaomiRearEnvironmentModel.buildTopCarouselFrames(
+                            rearSubtitle, previewEnvSpec, LocalDate.now(), false, 0xB8FFFFFF);
+            // In studio draft preview, immediately showcase the selected date/weather frame when enabled
+            int studioShowcaseIdx = !previewEnvSpec.visible()
+                    ? 0
+                    : (previewEnvSpec.hasWeatherLine() && !draftRearShowLunar ? 2 : 1);
+            XiaomiRearEnvironmentModel.CarouselFrame studioFrame =
+                    studioShowcaseIdx < studioFrames.size()
+                            ? studioFrames.get(studioShowcaseIdx)
+                            : studioFrames.get(0);
+            float subW = XiaomiRearEnvironmentRenderer.drawCarouselSubtitleLine(
+                    canvas, paint, textPaint, studioFrame, safeLeft, subBaseY,
+                    subMaxW, 9.5f * d, 8.0f * d, false, 0xB8FFFFFF, d);
 
             float refCx = Math.min(safeRight - refR, safeLeft + subW + 5f * d + refR);
             float refCy = subBaseY - 3.1f * d;

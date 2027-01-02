@@ -8,121 +8,339 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 
 /**
- * Shared MIUIX frosted-glass environment capsule &amp; vector weather glyph renderer used across
+ * Shared MIUIX top segmented carousel renderer, weather-linked clock capsule painter, 4-second
+ * floating environment detail strip, and vector weather glyph renderer used identically across
  * Shizuku {@link XiaomiRearOverlayController.RearDirectOverlayView}, phone home
  * {@link XiaomiRearStagePageView}, and {@link WearDialStudioDialog} rear-screen live preview.
  */
 final class XiaomiRearEnvironmentRenderer {
 
-    private static final Typeface BOLD_TYPEFACE = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
+    static final float FULL_STAGE_CAR_WIDTH_RATIO = 0.72f;
+    private static Typeface cachedBoldTypeface;
+
+    private static Typeface boldTypeface() {
+        if (cachedBoldTypeface == null) {
+            cachedBoldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
+        }
+        return cachedBoldTypeface;
+    }
 
     private XiaomiRearEnvironmentRenderer() {}
 
     /**
-     * Maximum fraction of {@code fullSafeWidth} reserved for the right-anchored vehicle showcase
-     * when the lower-left environment capsule is visible, guaranteeing zero visual collision.
+     * Full-size vehicle showcase ratio ({@code 72%}) preserved unconditionally now that calendar
+     * and weather rotate inside the top status row and top-right clock capsule without any
+     * lower-left box encroaching on the car stage.
      */
     static float recommendedMaxCarWidthRatio(XiaomiRearEnvironmentModel.EnvironmentDisplaySpec spec) {
-        return (spec != null && spec.visible()) ? 0.59f : 0.72f;
+        return FULL_STAGE_CAR_WIDTH_RATIO;
     }
 
-    static void drawEnvironmentBadge(
+    /**
+     * Computes the width of the top-right clock capsule (expanding smoothly to fit inline mini
+     * weather glyph + temperature when live weather is active and the header has comfortable room).
+     */
+    static float recommendClockPillWidth(
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
+            float fullSafeWidth,
+            String title,
+            String heroLine,
+            float baseClockWidth,
+            float u) {
+        if (!shouldShowInlineWeatherInClockPill(envSpec, fullSafeWidth, title, heroLine, u)) {
+            return baseClockWidth;
+        }
+        String temp = envSpec.compactTempText();
+        float extraChars = Math.max(2, temp.length());
+        return baseClockWidth + (11.5f + extraChars * 4.4f) * u;
+    }
+
+    static boolean shouldShowInlineWeatherInClockPill(
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
+            float fullSafeWidth,
+            String title,
+            String heroLine,
+            float u) {
+        if (envSpec == null
+                || !envSpec.hasWeatherLine()
+                || envSpec.compactTempText().isEmpty()
+                || u <= 0f) {
+            return false;
+        }
+        if (fullSafeWidth < 195f * u) {
+            return false;
+        }
+        int titleLen = title == null ? 0 : title.trim().length();
+        int heroLen = heroLine == null ? 0 : heroLine.trim().length();
+        return titleLen <= 15 && heroLen <= 16;
+    }
+
+    /**
+     * Draws the top-right clock capsule ({@code 15:48} or linked {@code 15:48  ☀ 12°}) inside
+     * {@code pillRect}.
+     */
+    static void drawLinkedClockPill(
             Canvas canvas,
             Paint paint,
             Paint textPaint,
-            RectF scratchRect,
+            RectF pillRect,
+            String clockText,
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
+            boolean showInlineWeather,
+            float pillFillArgbWidth,
+            int pillBgArgb,
+            float u) {
+        if (canvas == null || paint == null || textPaint == null || pillRect == null || pillRect.isEmpty()) {
+            return;
+        }
+        String safeClock = (clockText == null || clockText.isEmpty()) ? "--:--" : clockText;
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(pillBgArgb);
+        float radius = pillRect.height() * 0.5f;
+        canvas.drawRoundRect(pillRect, radius, radius, paint);
+
+        Paint.Align savedAlign = textPaint.getTextAlign();
+        try {
+            if (!showInlineWeather
+                    || envSpec == null
+                    || envSpec.compactTempText().isEmpty()) {
+                textPaint.setTypeface(boldTypeface());
+                float fontPx = resolveFittedTextSize(
+                        textPaint, safeClock, pillRect.width() - 5f * u, 9.2f * u, 7.4f * u, true);
+                textPaint.setTextSize(fontPx);
+                textPaint.setColor(0xD9FFFFFF);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                float baseY = pillRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
+                canvas.drawText(safeClock, pillRect.centerX(), baseY, textPaint);
+                return;
+            }
+
+            String tempText = envSpec.compactTempText();
+            XiaomiRearEnvironmentModel.WeatherVisualCategory cat = envSpec.weatherCategory();
+            boolean hasGlyph = cat != null && cat != XiaomiRearEnvironmentModel.WeatherVisualCategory.NONE;
+
+            float padH = 5.0f * u;
+            float availInnerW = Math.max(24f * u, pillRect.width() - padH * 2f);
+            float glyphSpan = hasGlyph ? (9.2f * u) : (3.5f * u);
+            float gapBeforeWeather = 3.6f * u;
+
+            float fontPx = 8.7f * u;
+            textPaint.setTypeface(boldTypeface());
+            textPaint.setTextSize(fontPx);
+            while (fontPx > 7.0f * u
+                    && (textPaint.measureText(safeClock) + gapBeforeWeather + glyphSpan + textPaint.measureText(tempText))
+                            > availInnerW) {
+                fontPx -= 0.35f;
+                textPaint.setTextSize(fontPx);
+            }
+
+            float clockW = textPaint.measureText(safeClock);
+            float tempW = textPaint.measureText(tempText);
+            float totalW = clockW + gapBeforeWeather + glyphSpan + tempW;
+            float startX = pillRect.centerX() - totalW * 0.5f;
+            float baseY = pillRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
+
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xE0FFFFFF);
+            canvas.drawText(safeClock, startX, baseY, textPaint);
+
+            float wxStartX = startX + clockW + gapBeforeWeather;
+            if (hasGlyph) {
+                drawWeatherGlyph(
+                        canvas,
+                        paint,
+                        cat,
+                        wxStartX + 3.8f * u,
+                        pillRect.centerY(),
+                        u * 0.78f,
+                        cat.accentArgb);
+            }
+            textPaint.setTypeface(boldTypeface());
+            textPaint.setTextSize(fontPx);
+            textPaint.setColor(envSpec.advisoryTag().isEmpty() ? 0xF2FFFFFF : envSpec.weatherTextColorArgb());
+            canvas.drawText(tempText, wxStartX + glyphSpan, baseY, textPaint);
+        } finally {
+            textPaint.setTextAlign(savedAlign);
+        }
+    }
+
+    /**
+     * Renders the active Row 3 segmented carousel frame (vehicle status, date/weekday/lunar, or
+     * inline vector weather icon + temperature/advisory) and returns the exact drawn width so the
+     * trailing circular refresh button hugs the text cleanly.
+     */
+    static float drawCarouselSubtitleLine(
+            Canvas canvas,
+            Paint paint,
+            Paint textPaint,
+            XiaomiRearEnvironmentModel.CarouselFrame frame,
+            float x,
+            float baselineY,
+            float maxWidth,
+            float maxSizePx,
+            float minSizePx,
+            boolean forceBold,
+            int fallbackColorArgb,
+            float u) {
+        if (canvas == null || paint == null || textPaint == null || frame == null || maxWidth <= 8f) {
+            return 0f;
+        }
+        Paint.Align savedAlign = textPaint.getTextAlign();
+        try {
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            boolean isWeather = frame.kind() == XiaomiRearEnvironmentModel.CarouselFrameKind.LIVE_WEATHER;
+            XiaomiRearEnvironmentModel.WeatherVisualCategory cat = frame.weatherCategory();
+            boolean hasGlyph = isWeather
+                    && cat != null
+                    && cat != XiaomiRearEnvironmentModel.WeatherVisualCategory.NONE;
+
+            if (!hasGlyph) {
+                String full = frame.plainFullText();
+                if (full.isEmpty()) return 0f;
+                boolean bold = forceBold;
+                float fitted = resolveFittedTextSize(textPaint, full, maxWidth, maxSizePx, minSizePx, bold);
+                textPaint.setTypeface(bold ? boldTypeface() : Typeface.DEFAULT);
+                textPaint.setTextSize(fitted);
+                String drawn = ellipsizeWithPaint(full, textPaint, maxWidth);
+                if (frame.kind() == XiaomiRearEnvironmentModel.CarouselFrameKind.CALENDAR_DATE
+                        && !frame.prefixText().isEmpty()
+                        && drawn.startsWith(frame.prefixText())) {
+                    textPaint.setColor(fallbackColorArgb);
+                    canvas.drawText(frame.prefixText(), x, baselineY, textPaint);
+                    float prefixW = textPaint.measureText(frame.prefixText());
+                    String tail = drawn.substring(frame.prefixText().length());
+                    textPaint.setColor(frame.bodyColorArgb());
+                    canvas.drawText(tail, x + prefixW, baselineY, textPaint);
+                    return prefixW + textPaint.measureText(tail);
+                }
+                int color = frame.kind() == XiaomiRearEnvironmentModel.CarouselFrameKind.VEHICLE_STATUS
+                        ? fallbackColorArgb
+                        : frame.bodyColorArgb();
+                textPaint.setColor(color);
+                canvas.drawText(drawn, x, baselineY, textPaint);
+                return textPaint.measureText(drawn);
+            }
+
+            // LIVE_WEATHER frame with crisp vector weather glyph between state prefix and weather body
+            String prefix = frame.prefixText();
+            String body = frame.bodyText();
+            float glyphSpan = 11.4f * u;
+            String measureSample = prefix + "晴" + body;
+            float fitted = resolveFittedTextSize(textPaint, measureSample, maxWidth, maxSizePx, minSizePx, false);
+
+            textPaint.setTypeface(Typeface.DEFAULT);
+            textPaint.setTextSize(fitted);
+            float curX = x;
+            if (!prefix.isEmpty()) {
+                String drawnPrefix = ellipsizeWithPaint(prefix, textPaint, maxWidth * 0.55f);
+                textPaint.setColor(fallbackColorArgb);
+                canvas.drawText(drawnPrefix, curX, baselineY, textPaint);
+                curX += textPaint.measureText(drawnPrefix);
+            }
+
+            float remainForIconAndBody = maxWidth - (curX - x);
+            if (remainForIconAndBody > glyphSpan + 10f) {
+                float textCenterY = baselineY + (textPaint.ascent() + textPaint.descent()) * 0.5f;
+                drawWeatherGlyph(
+                        canvas,
+                        paint,
+                        cat,
+                        curX + 4.4f * u,
+                        textCenterY,
+                        u * 0.90f,
+                        cat.accentArgb);
+                curX += glyphSpan;
+            }
+
+            float remainBodyW = Math.max(0f, maxWidth - (curX - x));
+            if (remainBodyW > 4f && !body.isEmpty()) {
+                textPaint.setTypeface(boldTypeface());
+                textPaint.setTextSize(fitted);
+                String drawnBody = ellipsizeWithPaint(body, textPaint, remainBodyW);
+                textPaint.setColor(frame.bodyColorArgb());
+                canvas.drawText(drawnBody, curX, baselineY, textPaint);
+                curX += textPaint.measureText(drawnBody);
+            }
+            return Math.max(0f, curX - x);
+        } finally {
+            textPaint.setTextAlign(savedAlign);
+        }
+    }
+
+    /**
+     * Draws the sleek 4-second top floating environment detail strip opened on demand when the user
+     * taps the top-right clock capsule (zero permanent space occupied, zero car image shrinkage).
+     */
+    static void drawFloatingEnvDetailBanner(
+            Canvas canvas,
+            Paint paint,
+            Paint textPaint,
+            RectF outHitRect,
             XiaomiRearEnvironmentModel.EnvironmentDisplaySpec spec,
             float safeLeft,
-            float stageBottom,
+            float topY,
             float maxAvailWidth,
             float u) {
-        if (canvas == null || paint == null || textPaint == null || spec == null
-                || !spec.visible() || spec.dateLine().isEmpty() || maxAvailWidth <= 24f * u) {
+        if (outHitRect != null) {
+            outHitRect.setEmpty();
+        }
+        if (canvas == null || paint == null || textPaint == null || spec == null || !spec.visible()) {
+            return;
+        }
+        String detail = spec.floatingDetailBannerLine();
+        if (detail.isEmpty() || maxAvailWidth <= 40f * u) {
             return;
         }
         Paint.Align savedAlign = textPaint.getTextAlign();
         try {
-            boolean twoLine = spec.hasWeatherLine();
-            float padH = 6.8f * u;
-            float iconSpan = (twoLine && spec.weatherCategory() != XiaomiRearEnvironmentModel.WeatherVisualCategory.NONE)
-                    ? (12.2f * u)
-                    : 0f;
-            float innerMaxW = Math.max(20f * u, maxAvailWidth - padH * 2f);
+            boolean hasGlyph = spec.hasWeatherLine()
+                    && spec.weatherCategory() != XiaomiRearEnvironmentModel.WeatherVisualCategory.NONE;
+            float padH = 8.0f * u;
+            float glyphSpan = hasGlyph ? (12.0f * u) : 0f;
+            float maxTextW = Math.max(24f * u, maxAvailWidth - padH * 2f - glyphSpan);
 
-            float dateMaxPx = 8.9f * u;
-            float dateMinPx = 7.0f * u;
-            float dateSizePx = resolveFittedTextSize(textPaint, spec.dateLine(), innerMaxW, dateMaxPx, dateMinPx, !twoLine);
-            textPaint.setTypeface(twoLine ? Typeface.DEFAULT : BOLD_TYPEFACE);
-            textPaint.setTextSize(dateSizePx);
-            String dateDrawn = ellipsizeWithPaint(spec.dateLine(), textPaint, innerMaxW);
-            float dateMeasuredW = textPaint.measureText(dateDrawn);
+            float fontPx = resolveFittedTextSize(textPaint, detail, maxTextW, 9.2f * u, 7.2f * u, true);
+            textPaint.setTypeface(boldTypeface());
+            textPaint.setTextSize(fontPx);
+            String drawn = ellipsizeWithPaint(detail, textPaint, maxTextW);
+            float textW = textPaint.measureText(drawn);
 
-            String weatherDrawn = "";
-            float weatherSizePx = 9.4f * u;
-            float weatherRowW = 0f;
-            if (twoLine) {
-                float weatherTextMaxW = Math.max(16f * u, innerMaxW - iconSpan);
-                weatherSizePx = resolveFittedTextSize(
-                        textPaint, spec.weatherLine(), weatherTextMaxW, 9.4f * u, 7.3f * u, true);
-                textPaint.setTypeface(BOLD_TYPEFACE);
-                textPaint.setTextSize(weatherSizePx);
-                weatherDrawn = ellipsizeWithPaint(spec.weatherLine(), textPaint, weatherTextMaxW);
-                weatherRowW = iconSpan + textPaint.measureText(weatherDrawn);
-            }
-
-            float contentW = Math.max(dateMeasuredW, weatherRowW);
-            float pillW = Math.max(46f * u, Math.min(maxAvailWidth, contentW + padH * 2f));
-            float pillH = twoLine ? (34.0f * u) : (19.5f * u);
-            float pillRadius = twoLine ? (10.0f * u) : (9.5f * u);
-            float pillTop = stageBottom - pillH;
-
-            RectF pill = scratchRect != null ? scratchRect : new RectF();
-            pill.set(safeLeft, pillTop, safeLeft + pillW, stageBottom);
+            float pillW = Math.min(maxAvailWidth, padH * 2f + glyphSpan + textW);
+            float pillH = 20.5f * u;
+            RectF pill = outHitRect != null ? outHitRect : new RectF();
+            pill.set(safeLeft, topY, safeLeft + pillW, topY + pillH);
 
             paint.setShader(new LinearGradient(
                     0f, pill.top, 0f, pill.bottom,
-                    0x2CFFFFFF, 0x1BFFFFFF, Shader.TileMode.CLAMP));
+                    0xDC162234, 0xCC0E1726, Shader.TileMode.CLAMP));
             paint.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(pill, pillRadius, pillRadius, paint);
+            canvas.drawRoundRect(pill, pillH * 0.5f, pillH * 0.5f, paint);
             paint.setShader(null);
 
-            float textX = pill.left + padH;
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            if (!twoLine) {
-                textPaint.setTypeface(BOLD_TYPEFACE);
-                textPaint.setTextSize(dateSizePx);
-                textPaint.setColor(0xE6FFFFFF);
-                float baseY = pill.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
-                canvas.drawText(dateDrawn, textX, baseY, textPaint);
-                return;
-            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, 0.75f * u));
+            paint.setColor(0x38FFFFFF);
+            canvas.drawRoundRect(pill, pillH * 0.5f, pillH * 0.5f, paint);
 
-            textPaint.setTypeface(Typeface.DEFAULT);
-            textPaint.setTextSize(dateSizePx);
-            textPaint.setColor(0xD4FFFFFF);
-            float topCenterY = pill.top + pillH * 0.31f;
-            float topBaseY = topCenterY - (textPaint.descent() + textPaint.ascent()) * 0.5f;
-            canvas.drawText(dateDrawn, textX, topBaseY, textPaint);
-
-            float botCenterY = pill.top + pillH * 0.72f;
-            float weatherTextX = textX;
-            if (iconSpan > 0f) {
+            float curX = pill.left + padH;
+            if (hasGlyph) {
                 drawWeatherGlyph(
                         canvas,
                         paint,
                         spec.weatherCategory(),
-                        textX + 4.6f * u,
-                        botCenterY,
-                        u,
+                        curX + 4.4f * u,
+                        pill.centerY(),
+                        u * 0.92f,
                         spec.weatherCategory().accentArgb);
-                weatherTextX = textX + iconSpan;
+                curX += glyphSpan;
             }
-
-            textPaint.setTypeface(BOLD_TYPEFACE);
-            textPaint.setTextSize(weatherSizePx);
-            textPaint.setColor(spec.weatherTextColorArgb());
-            float botBaseY = botCenterY - (textPaint.descent() + textPaint.ascent()) * 0.5f;
-            canvas.drawText(weatherDrawn, weatherTextX, botBaseY, textPaint);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setTypeface(boldTypeface());
+            textPaint.setTextSize(fontPx);
+            textPaint.setColor(spec.advisoryTag().isEmpty() ? 0xF5FFFFFF : spec.weatherTextColorArgb());
+            float baseY = pill.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
+            canvas.drawText(drawn, curX, baseY, textPaint);
         } finally {
             textPaint.setTextAlign(savedAlign);
         }
@@ -147,17 +365,17 @@ final class XiaomiRearEnvironmentRenderer {
             float minPx,
             boolean bold) {
         if (text == null || text.isEmpty() || maxWidth <= 0f) return maxPx;
-        textPaint.setTypeface(bold ? BOLD_TYPEFACE : Typeface.DEFAULT);
+        textPaint.setTypeface(bold ? boldTypeface() : Typeface.DEFAULT);
         float size = maxPx;
         textPaint.setTextSize(size);
         while (size > minPx && textPaint.measureText(text) > maxWidth) {
-            size -= 0.45f;
+            size -= 0.40f;
             textPaint.setTextSize(Math.max(minPx, size));
         }
         return Math.max(minPx, size);
     }
 
-    private static void drawWeatherGlyph(
+    static void drawWeatherGlyph(
             Canvas canvas,
             Paint paint,
             XiaomiRearEnvironmentModel.WeatherVisualCategory category,
@@ -185,9 +403,7 @@ final class XiaomiRearEnvironmentRenderer {
                     canvas.drawLine(cx + cos * r0, cy + sin * r0, cx + cos * r1, cy + sin * r1, paint);
                 }
             }
-            case CLOUDY -> {
-                drawCloudBody(canvas, paint, cx, cy + 0.4f * u, u, argb);
-            }
+            case CLOUDY -> drawCloudBody(canvas, paint, cx, cy + 0.4f * u, u, argb);
             case RAIN -> {
                 drawCloudBody(canvas, paint, cx, cy - 1.0f * u, u * 0.88f, argb);
                 paint.setStyle(Paint.Style.STROKE);

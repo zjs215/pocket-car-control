@@ -45,6 +45,7 @@ import android.view.WindowManager;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
@@ -111,7 +112,8 @@ final class XiaomiRearOverlayController {
             XiaomiRearScreenModel.LensRingsSpec ringsSpec,
             List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
             XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
-            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec) {}
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
+            boolean carouselLocked) {}
 
     private final Context appContext;
     private final IntConsumer onSlotTapped;
@@ -122,6 +124,7 @@ final class XiaomiRearOverlayController {
     private final Consumer<String> onSelectVehicle;
     private final Runnable onFaceCancelTapped;
     private final Runnable onFaceRetryTapped;
+    private final Runnable onWeatherProbeRequested;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService shellExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -238,6 +241,21 @@ final class XiaomiRearOverlayController {
             Consumer<String> onSelectVehicle,
             Runnable onFaceCancelTapped,
             Runnable onFaceRetryTapped) {
+        this(appContext, onSlotTapped, onRefreshTapped, onFallbackRequired, onUnexpectedHostDetached,
+                onSwitchHeaderTapped, onSelectVehicle, onFaceCancelTapped, onFaceRetryTapped, null);
+    }
+
+    XiaomiRearOverlayController(
+            Context appContext,
+            IntConsumer onSlotTapped,
+            Runnable onRefreshTapped,
+            Runnable onFallbackRequired,
+            Runnable onUnexpectedHostDetached,
+            Runnable onSwitchHeaderTapped,
+            Consumer<String> onSelectVehicle,
+            Runnable onFaceCancelTapped,
+            Runnable onFaceRetryTapped,
+            Runnable onWeatherProbeRequested) {
         this.appContext = appContext.getApplicationContext();
         this.onSlotTapped = onSlotTapped == null ? idx -> {} : onSlotTapped;
         this.onRefreshTapped = onRefreshTapped == null ? () -> {} : onRefreshTapped;
@@ -247,6 +265,7 @@ final class XiaomiRearOverlayController {
         this.onSelectVehicle = onSelectVehicle == null ? id -> {} : onSelectVehicle;
         this.onFaceCancelTapped = onFaceCancelTapped == null ? () -> {} : onFaceCancelTapped;
         this.onFaceRetryTapped = onFaceRetryTapped == null ? () -> {} : onFaceRetryTapped;
+        this.onWeatherProbeRequested = onWeatherProbeRequested == null ? () -> {} : onWeatherProbeRequested;
     }
 
     static boolean canDrawRearOverlay(Context context) {
@@ -577,7 +596,8 @@ final class XiaomiRearOverlayController {
                 this::cancelPendingAutoCollapse,
                 this::armPickerAutoCloseTimer,
                 onFaceCancelTapped,
-                onFaceRetryTapped);
+                onFaceRetryTapped,
+                onWeatherProbeRequested);
         FramePayload snap = latestFrame;
         if (snap != null) {
             view.bindFrame(
@@ -585,7 +605,7 @@ final class XiaomiRearOverlayController {
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
                     snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
-                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), initialCollapsed);
+                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), snap.carouselLocked(), initialCollapsed);
         } else {
             view.setCollapsed(initialCollapsed);
         }
@@ -630,7 +650,7 @@ final class XiaomiRearOverlayController {
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
                     snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
-                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), view.isCollapsed());
+                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), snap.carouselLocked(), view.isCollapsed());
         }
     }
 
@@ -983,6 +1003,54 @@ final class XiaomiRearOverlayController {
             List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
             XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
             XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec) {
+        syncOverlay(
+                rearDisplayId,
+                rearInteractive,
+                deviceLocked,
+                wakePresentation,
+                title,
+                heroLine,
+                subtitleLine,
+                subtitleColor,
+                carThumb,
+                bgStyle,
+                accentColor,
+                slots,
+                renderedSlotIcons,
+                modelArmed,
+                showButtonBackground,
+                pendingConfirm,
+                lensGeo,
+                ringsSpec,
+                switchableVehicles,
+                faceUi,
+                envSpec,
+                pendingConfirm != null || !modelArmed);
+    }
+
+    void syncOverlay(
+            int rearDisplayId,
+            boolean rearInteractive,
+            boolean deviceLocked,
+            XiaomiRearEnhancementPolicy.WakePresentation wakePresentation,
+            String title,
+            String heroLine,
+            String subtitleLine,
+            int subtitleColor,
+            Bitmap carThumb,
+            XiaomiRearScreenModel.BackgroundStyle bgStyle,
+            int accentColor,
+            List<PhoneCockpitCard.TileModel> slots,
+            List<Bitmap> renderedSlotIcons,
+            boolean modelArmed,
+            boolean showButtonBackground,
+            CarAction pendingConfirm,
+            XiaomiRearScreenModel.LensGeometry lensGeo,
+            XiaomiRearScreenModel.LensRingsSpec ringsSpec,
+            List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
+            XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
+            boolean carouselLocked) {
         List<XiaomiRearScreenModel.RearSwitchableVehicle> safeVehicles =
                 switchableVehicles == null ? Collections.emptyList() : switchableVehicles;
         XiaomiRearFaceAuthCoordinator.FaceUiSnapshot safeFace =
@@ -1015,7 +1083,7 @@ final class XiaomiRearOverlayController {
         latestFrame = new FramePayload(
                 title, heroLine, subtitleLine, subtitleColor, carThumb,
                 bgStyle, accentColor, slots, renderedSlotIcons, modelArmed,
-                showButtonBackground, pendingConfirm, lensGeo, ringsSpec, safeVehicles, safeFace, safeEnv);
+                showButtonBackground, pendingConfirm, lensGeo, ringsSpec, safeVehicles, safeFace, safeEnv, carouselLocked);
 
         if (isHostActivityAlive()
                 && attachedDisplayId == rearDisplay.getDisplayId()
@@ -1048,6 +1116,7 @@ final class XiaomiRearOverlayController {
                     safeVehicles,
                     safeFace,
                     safeEnv,
+                    carouselLocked,
                     attachedView.isCollapsed());
             return;
         }
@@ -1068,6 +1137,7 @@ final class XiaomiRearOverlayController {
                     safeVehicles,
                     safeFace,
                     safeEnv,
+                    carouselLocked,
                     collapsedToCapsule);
             return;
         }
@@ -1182,14 +1252,15 @@ final class XiaomiRearOverlayController {
                     this::cancelPendingAutoCollapse,
                     this::armPickerAutoCloseTimer,
                     onFaceCancelTapped,
-                    onFaceRetryTapped);
+                    onFaceRetryTapped,
+                    onWeatherProbeRequested);
             FramePayload snap = latestFrame;
             view.bindFrame(
                     snap.title(), snap.heroLine(), snap.subtitleLine(), snap.subtitleColor(),
                     snap.carThumb(), snap.bgStyle(), snap.accentColor(), snap.slots(),
                     snap.renderedSlotIcons(), snap.modelArmed(), snap.showButtonBackground(),
                     snap.pendingConfirm(), snap.lensGeo(), snap.ringsSpec(),
-                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), collapsedToCapsule);
+                    snap.switchableVehicles(), snap.faceUi(), snap.envSpec(), snap.carouselLocked(), collapsedToCapsule);
             WindowManager.LayoutParams lp = buildLayoutParams(collapsedToCapsule, physW, physH);
             wm.addView(view, lp);
             mainHandler.removeCallbacks(launchWatchdogRunnable);
@@ -1404,7 +1475,8 @@ final class XiaomiRearOverlayController {
         private final RectF rootRect = new RectF();
         private final RectF ringOvalRect = new RectF();
         private final RectF carDstRect = new RectF();
-        private final RectF envPillRect = new RectF();
+        private final RectF subtitleCycleHitRect = new RectF();
+        private final RectF floatingEnvHitRect = new RectF();
         private final RectF iconDstRect = new RectF();
         private final RectF clockPillRect = new RectF();
         private final RectF collapseHitRect = new RectF();
@@ -1431,6 +1503,7 @@ final class XiaomiRearOverlayController {
         private final Runnable onPickerDrawerTouched;
         private final Runnable onFaceCancelTapped;
         private final Runnable onFaceRetryTapped;
+        private final Runnable onWeatherProbeRequested;
 
         private String title = "";
         private String heroLine = "--";
@@ -1446,6 +1519,30 @@ final class XiaomiRearOverlayController {
                 XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE;
         private XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec =
                 XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN;
+        private boolean carouselLocked;
+        private int manualCarouselOffset;
+        private long carouselClockBaseElapsedMs = SystemClock.elapsedRealtime();
+        private boolean floatingEnvDetailOpen;
+        private boolean carouselTickerScheduled;
+        private final Runnable carouselTickRunnable = new Runnable() {
+            @Override public void run() {
+                carouselTickerScheduled = false;
+                if (shouldRunCarouselTicker()) {
+                    invalidate();
+                    scheduleCarouselTickerIfNeeded();
+                }
+            }
+        };
+        private final Runnable floatingEnvDismissRunnable = new Runnable() {
+            @Override public void run() {
+                if (floatingEnvDetailOpen) {
+                    floatingEnvDetailOpen = false;
+                    if (!displaySleeping) {
+                        invalidate();
+                    }
+                }
+            }
+        };
         private boolean modelArmed;
         private boolean showButtonBackground = true;
         private CarAction pendingConfirm;
@@ -1482,7 +1579,8 @@ final class XiaomiRearOverlayController {
                 Runnable onUserTouchInteraction,
                 Runnable onPickerDrawerTouched,
                 Runnable onFaceCancelTapped,
-                Runnable onFaceRetryTapped) {
+                Runnable onFaceRetryTapped,
+                Runnable onWeatherProbeRequested) {
             super(context);
             this.onSlotTapped = onSlotTapped;
             this.onRefreshTapped = onRefreshTapped;
@@ -1493,6 +1591,7 @@ final class XiaomiRearOverlayController {
             this.onPickerDrawerTouched = onPickerDrawerTouched == null ? () -> {} : onPickerDrawerTouched;
             this.onFaceCancelTapped = onFaceCancelTapped == null ? () -> {} : onFaceCancelTapped;
             this.onFaceRetryTapped = onFaceRetryTapped == null ? () -> {} : onFaceRetryTapped;
+            this.onWeatherProbeRequested = onWeatherProbeRequested == null ? () -> {} : onWeatherProbeRequested;
             ViewConfiguration vc = ViewConfiguration.get(context);
             this.touchSlopPx = vc == null ? 16f : Math.max(8f, vc.getScaledTouchSlop());
             Drawable icon = context.getDrawable(R.drawable.ic_rear_refresh);
@@ -1530,10 +1629,78 @@ final class XiaomiRearOverlayController {
             }
         }
 
+        private boolean shouldRunCarouselTicker() {
+            return isAttachedToWindow()
+                    && getWindowVisibility() == View.VISIBLE
+                    && !displaySleeping
+                    && !collapsed
+                    && !vehiclePickerOpen
+                    && !isFaceModalVisible()
+                    && !carouselLocked
+                    && envSpec != null
+                    && envSpec.visible();
+        }
+
+        private void scheduleCarouselTickerIfNeeded() {
+            if (!shouldRunCarouselTicker()) {
+                cancelCarouselTimers();
+                return;
+            }
+            if (!carouselTickerScheduled) {
+                carouselTickerScheduled = true;
+                postDelayed(carouselTickRunnable, XiaomiRearEnvironmentModel.CAROUSEL_ROTATION_INTERVAL_MS);
+            }
+        }
+
+        private void cancelCarouselTimers() {
+            removeCallbacks(carouselTickRunnable);
+            carouselTickerScheduled = false;
+        }
+
+        private void dismissFloatingEnvDetail() {
+            removeCallbacks(floatingEnvDismissRunnable);
+            if (floatingEnvDetailOpen) {
+                floatingEnvDetailOpen = false;
+                if (!displaySleeping) {
+                    invalidate();
+                }
+            }
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            carouselClockBaseElapsedMs = SystemClock.elapsedRealtime();
+            scheduleCarouselTickerIfNeeded();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            cancelCarouselTimers();
+            removeCallbacks(floatingEnvDismissRunnable);
+            floatingEnvDetailOpen = false;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility == View.VISIBLE) {
+                scheduleCarouselTickerIfNeeded();
+            } else {
+                cancelCarouselTimers();
+                dismissFloatingEnvDetail();
+            }
+        }
+
         void setCollapsed(boolean collapsed) {
             this.collapsed = collapsed;
             if (collapsed) {
                 this.vehiclePickerOpen = false;
+                dismissFloatingEnvDetail();
+                cancelCarouselTimers();
+            } else {
+                scheduleCarouselTickerIfNeeded();
             }
             updateSystemGestureExclusions(getWidth(), getHeight());
             if (!displaySleeping) {
@@ -1543,6 +1710,13 @@ final class XiaomiRearOverlayController {
 
         void setDisplaySleeping(boolean sleeping) {
             this.displaySleeping = sleeping;
+            if (sleeping) {
+                cancelCarouselTimers();
+                dismissFloatingEnvDetail();
+            } else {
+                carouselClockBaseElapsedMs = SystemClock.elapsedRealtime();
+                scheduleCarouselTickerIfNeeded();
+            }
             updateSystemGestureExclusions(getWidth(), getHeight());
         }
 
@@ -1590,6 +1764,7 @@ final class XiaomiRearOverlayController {
                 List<XiaomiRearScreenModel.RearSwitchableVehicle> switchableVehicles,
                 XiaomiRearFaceAuthCoordinator.FaceUiSnapshot faceUi,
                 XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
+                boolean carouselLocked,
                 boolean collapsed) {
             this.title = title == null ? "" : title;
             this.heroLine = heroLine == null ? "--" : heroLine;
@@ -1603,6 +1778,10 @@ final class XiaomiRearOverlayController {
             this.switchableVehicles = switchableVehicles == null ? Collections.emptyList() : switchableVehicles;
             this.faceUi = faceUi == null ? XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE : faceUi;
             this.envSpec = envSpec == null ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN : envSpec;
+            this.carouselLocked = carouselLocked;
+            if (!this.envSpec.visible()) {
+                dismissFloatingEnvDetail();
+            }
             if (this.switchableVehicles.size() < 3 || collapsed || this.faceUi.isVisible()) {
                 this.vehiclePickerOpen = false;
             }
@@ -1617,6 +1796,7 @@ final class XiaomiRearOverlayController {
             this.ringsSpec = ringsSpec == null ? XiaomiRearScreenModel.LensRingsSpec.OFF : ringsSpec;
             this.collapsed = collapsed;
             updateSystemGestureExclusions(getWidth(), getHeight());
+            scheduleCarouselTickerIfNeeded();
             if (!displaySleeping) {
                 invalidate();
             }
@@ -1739,12 +1919,37 @@ final class XiaomiRearOverlayController {
                         onSetCollapsed.accept(true);
                         return true;
                     }
+                    if (floatingEnvDetailOpen && !floatingEnvHitRect.isEmpty() && floatingEnvHitRect.contains(x, y)) {
+                        dismissFloatingEnvDetail();
+                        return true;
+                    }
+                    if (envSpec != null && envSpec.visible()
+                            && !clockPillRect.isEmpty() && clockPillRect.contains(x, y)) {
+                        onWeatherProbeRequested.run();
+                        if (floatingEnvDetailOpen) {
+                            dismissFloatingEnvDetail();
+                        } else {
+                            floatingEnvDetailOpen = true;
+                            removeCallbacks(floatingEnvDismissRunnable);
+                            postDelayed(floatingEnvDismissRunnable, XiaomiRearEnvironmentModel.FLOATING_DETAIL_DURATION_MS);
+                            invalidate();
+                        }
+                        return true;
+                    }
                     if (!titleSwitchHitRect.isEmpty() && titleSwitchHitRect.contains(x, y)) {
                         onSwitchHeaderTapped.run();
                         return true;
                     }
                     if (!refreshHitRect.isEmpty() && refreshHitRect.contains(x, y)) {
                         onRefreshTapped.run();
+                        return true;
+                    }
+                    if (!subtitleCycleHitRect.isEmpty() && subtitleCycleHitRect.contains(x, y)) {
+                        manualCarouselOffset++;
+                        carouselClockBaseElapsedMs = SystemClock.elapsedRealtime();
+                        cancelCarouselTimers();
+                        scheduleCarouselTickerIfNeeded();
+                        invalidate();
                         return true;
                     }
                     for (int i = 0; i < slotHitRects.length; i++) {
@@ -1841,9 +2046,13 @@ final class XiaomiRearOverlayController {
             float safeTop = 8.5f * u;
             float safeBottom = h - 9.0f * u;
 
+            float fullSafeW = Math.max(100f * u, safeRight - safeLeft);
             float collapseW = 34f * u;
             float pillH = 17.5f * u;
-            float clockW = 38f * u;
+            boolean inlineClockWx = XiaomiRearEnvironmentRenderer.shouldShowInlineWeatherInClockPill(
+                    envSpec, fullSafeW, title, heroLine, u);
+            float clockW = XiaomiRearEnvironmentRenderer.recommendClockPillWidth(
+                    envSpec, fullSafeW, title, heroLine, 38f * u, u);
             collapseHitRect.set(safeRight - collapseW, safeTop, safeRight, safeTop + pillH + 6f * u);
             RectF collapseDraw = new RectF(safeRight - collapseW, safeTop + 1f * u, safeRight, safeTop + 1f * u + pillH);
             paint.setStyle(Paint.Style.FILL);
@@ -1854,14 +2063,12 @@ final class XiaomiRearOverlayController {
 
             clockPillRect.set(collapseDraw.left - 4.5f * u - clockW, collapseDraw.top,
                     collapseDraw.left - 4.5f * u, collapseDraw.bottom);
-            paint.setColor(0x22FFFFFF);
-            canvas.drawRoundRect(clockPillRect, pillH * 0.5f, pillH * 0.5f, paint);
             String nowClock = LocalTime.now().format(REAR_CLOCK_FMT);
-            drawCenteredText(canvas, nowClock, clockPillRect.centerX(), clockPillRect.centerY(),
-                    clockW - 4f * u, 9.2f * u, 7.8f * u, 0xD9FFFFFF);
+            XiaomiRearEnvironmentRenderer.drawLinkedClockPill(
+                    canvas, paint, textPaint, clockPillRect, nowClock, envSpec,
+                    inlineClockWx, clockW, floatingEnvDetailOpen ? 0x36FFFFFF : 0x22FFFFFF, u);
 
             float headerSafeW = Math.max(80f * u, clockPillRect.left - safeLeft - 5f * u);
-            float fullSafeW = Math.max(100f * u, safeRight - safeLeft);
             float btnH = 42f * u;
             float btnTop = safeBottom - btnH;
 
@@ -1877,14 +2084,6 @@ final class XiaomiRearOverlayController {
                 carDstRect.set(safeRight - cw, stageBottom - ch, safeRight, stageBottom);
                 bmpPaint.setAlpha(255);
                 canvas.drawBitmap(carThumb, null, carDstRect, bmpPaint);
-            }
-            if (envSpec != null && envSpec.visible()) {
-                float envAvailW = !carDstRect.isEmpty()
-                        ? Math.max(52f * u, carDstRect.left - safeLeft - 5.0f * u)
-                        : Math.max(64f * u, fullSafeW * 0.65f);
-                XiaomiRearEnvironmentRenderer.drawEnvironmentBadge(
-                        canvas, paint, textPaint, envPillRect, envSpec,
-                        safeLeft, stageBottom, envAvailW, u);
             }
 
             titleSwitchHitRect.setEmpty();
@@ -1926,13 +2125,27 @@ final class XiaomiRearOverlayController {
 
             float refR = 9.5f * u;
             float subAvailW = Math.max(60f * u, fullSafeW - refR * 2f - 8f * u);
-            float subW = drawLeftFittedText(canvas, subtitleLine, safeLeft, subBaseY,
-                    subAvailW, 10.4f * u, 8.6f * u, pendingConfirm != null, subtitleColor);
+            List<XiaomiRearEnvironmentModel.CarouselFrame> carouselFrames =
+                    XiaomiRearEnvironmentModel.buildTopCarouselFrames(
+                            subtitleLine, envSpec, LocalDate.now(), carouselLocked, subtitleColor);
+            long elapsedDeltaMs = Math.max(0L, SystemClock.elapsedRealtime() - carouselClockBaseElapsedMs);
+            XiaomiRearEnvironmentModel.CarouselFrame activeFrame =
+                    XiaomiRearEnvironmentModel.selectCarouselFrame(
+                            carouselFrames, elapsedDeltaMs, manualCarouselOffset);
+            float subW = XiaomiRearEnvironmentRenderer.drawCarouselSubtitleLine(
+                    canvas, paint, textPaint, activeFrame, safeLeft, subBaseY,
+                    subAvailW, 10.4f * u, 8.6f * u, pendingConfirm != null, subtitleColor, u);
 
             float refCx = Math.min(safeRight - refR, safeLeft + subW + 5.5f * u + refR);
             float refCy = subBaseY - 3.6f * u;
             refreshHitRect.set(refCx - refR - 5f * u, refCy - refR - 5f * u,
                     refCx + refR + 5f * u, refCy + refR + 5f * u);
+            subtitleCycleHitRect.setEmpty();
+            if (carouselFrames.size() > 1) {
+                float cycleRight = Math.max(safeLeft + 32f * u, refreshHitRect.left - 1f * u);
+                subtitleCycleHitRect.set(safeLeft - 3f * u, subBaseY - 14f * u, cycleRight, subBaseY + 6f * u);
+                scheduleCarouselTickerIfNeeded();
+            }
             if (showButtonBackground) {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0x26FFFFFF);
@@ -1944,6 +2157,13 @@ final class XiaomiRearOverlayController {
                 int icy = Math.round(refCy);
                 refreshDrawable.setBounds(icx - half, icy - half, icx + half, icy + half);
                 refreshDrawable.draw(canvas);
+            }
+
+            floatingEnvHitRect.setEmpty();
+            if (floatingEnvDetailOpen && envSpec != null && envSpec.visible()) {
+                XiaomiRearEnvironmentRenderer.drawFloatingEnvDetailBanner(
+                        canvas, paint, textPaint, floatingEnvHitRect, envSpec,
+                        safeLeft, subBaseY + 6.5f * u, fullSafeW, u);
             }
 
             for (RectF r : slotHitRects) r.setEmpty();

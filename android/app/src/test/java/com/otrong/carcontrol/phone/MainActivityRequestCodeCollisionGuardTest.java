@@ -109,7 +109,7 @@ public final class MainActivityRequestCodeCollisionGuardTest {
     @Test
     public void allPermissionRequestCodesArePairwiseUniqueAndBlueOsCallbackIsReachable() throws Exception {
         Map<String, Integer> permRegistrations = MainActivityRequestCodes.permissionRequestRegistrations();
-        assertEquals(8, permRegistrations.size());
+        assertEquals(9, permRegistrations.size());
 
         Map<Integer, String> seenPermCodes = new LinkedHashMap<Integer, String>();
         for (Map.Entry<String, Integer> entry : permRegistrations.entrySet()) {
@@ -132,6 +132,7 @@ public final class MainActivityRequestCodeCollisionGuardTest {
         assertEquals(78, reflectStaticIntField(MainActivity.class, "BLUEOS_BLUETOOTH_REQUEST"));
         assertEquals(4104, reflectStaticIntField(SmartVehicleAlerts.class, "PERMISSION_REQUEST_CODE"));
         assertEquals(4105, reflectStaticIntField(VehicleGarageController.class, "CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST"));
+        assertEquals(4106, reflectStaticIntField(XiaomiRearStagePageView.class, "REAR_WEATHER_LOCATION_PERMISSION_REQUEST"));
         assertEquals(7623, reflectStaticIntField(TripSettings.class, "WIFI_LOCATION_PERMISSION_REQUEST"));
 
         // Explicit regression check: 71..79 combined range has zero overlap across both tables
@@ -417,6 +418,7 @@ public final class MainActivityRequestCodeCollisionGuardTest {
                 "LOCATION_REQUEST",
                 "PERMISSION_REQUEST_CODE",
                 "CAR_AUDIO_BLUETOOTH_PERMISSION_REQUEST",
+                "REAR_WEATHER_LOCATION_PERMISSION_REQUEST",
                 "WIFI_LOCATION_PERMISSION_REQUEST"));
 
         Pattern startForResultPattern = Pattern.compile(

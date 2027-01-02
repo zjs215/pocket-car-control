@@ -1,6 +1,9 @@
 package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
+import android.Manifest;
+import android.os.SystemClock;
+import java.time.LocalDate;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -48,6 +51,9 @@ import java.util.function.Consumer;
  */
 final class XiaomiRearStagePageView extends LinearLayout {
 
+    static final int REAR_WEATHER_LOCATION_PERMISSION_REQUEST =
+            MainActivityRequestCodes.REAR_WEATHER_LOCATION_PERMISSION_REQUEST;
+
     private static final DateTimeFormatter CLOCK_FMT = DateTimeFormatter.ofPattern("H:mm");
 
     private final PhoneUiKit ui;
@@ -82,6 +88,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final Button bgStyleButton;
     private final Button lensRingButton;
     private final PhoneUiKit.SegmentedTabBar envInfoTabBar;
+    private final PhoneUiKit.HealthStatusBanner envWeatherHealthBanner;
     private final LinearLayout envLunarRow;
     private final Switch envLunarSwitch;
     private final List<Button> slotButtons = new ArrayList<>(XiaomiRearScreenModel.MAX_QUICK_SLOTS);
@@ -503,8 +510,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
         visualRowLp.topMargin = ui.dp(7);
         addView(visualPillsRow, visualRowLp);
 
-        // 5B. Date / Weekday / Lunar / Live Weather Progressive Controls
-        TextView envHeaderTv = ui.text("背屏日期与天气（左下角 · 零定位弹窗）", 12, PhoneUiKit.INK, true);
+        // 5B. Date / Weekday / Lunar / Live Weather Progressive Controls (Top Carousel + Clock Capsule Linkage)
+        TextView envHeaderTv = ui.text("背屏日期与天气（顶部轮换 · 不压车图）", 12, PhoneUiKit.INK, true);
         envHeaderTv.setTextSize(12.2f);
         LayoutParams envHeaderLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         envHeaderLp.topMargin = ui.dp(8);
@@ -532,6 +539,16 @@ final class XiaomiRearStagePageView extends LinearLayout {
         LayoutParams envBarLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         envBarLp.topMargin = ui.dp(5);
         addView(envInfoTabBar.root, envBarLp);
+
+        envWeatherHealthBanner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.INFO,
+                "实时天气同步中…",
+                "刷新",
+                this::handleWeatherHealthBannerAction);
+        LayoutParams envWxBannerLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        envWxBannerLp.topMargin = ui.dp(5);
+        envWeatherHealthBanner.root.setVisibility(View.GONE);
+        addView(envWeatherHealthBanner.root, envWxBannerLp);
 
         envLunarRow = ui.row();
         envLunarRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -852,6 +869,27 @@ final class XiaomiRearStagePageView extends LinearLayout {
         }
         envLunarRow.setVisibility(envOpts.mode().isEnabled() ? View.VISIBLE : View.GONE);
 
+        XiaomiRearEnvironmentModel.WeatherHealthDiagnosis wxDiag =
+                ctrl.currentWeatherHealthDiagnosis(envOpts.mode());
+        if (wxDiag != null && wxDiag.isVisible()) {
+            PhoneUiKit.StatusTone tone;
+            if (wxDiag.state() == XiaomiRearEnvironmentModel.WeatherHealthState.READY) {
+                tone = PhoneUiKit.StatusTone.READY;
+            } else if (wxDiag.state() == XiaomiRearEnvironmentModel.WeatherHealthState.NEEDS_LOCATION_PERMISSION) {
+                tone = PhoneUiKit.StatusTone.WARNING;
+            } else {
+                tone = PhoneUiKit.StatusTone.INFO;
+            }
+            envWeatherHealthBanner.update(
+                    tone,
+                    wxDiag.summaryText(),
+                    wxDiag.actionLabel(),
+                    this::handleWeatherHealthBannerAction);
+            envWeatherHealthBanner.root.setVisibility(View.VISIBLE);
+        } else {
+            envWeatherHealthBanner.root.setVisibility(View.GONE);
+        }
+
         int switchableCount = ctrl.switchableVehicleCount();
         boolean multiSwitchable = switchableCount >= 2;
         List<PhoneCockpitCard.TileModel> resolvedSlots = XiaomiRearScreenModel.resolveDisplaySlotOptions(
@@ -965,6 +1003,27 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 ctrl.currentEnvironmentDisplaySpec(cockpitModel));
     }
 
+    private void handleWeatherHealthBannerAction() {
+        if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
+        XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+        XiaomiRearEnvironmentModel.EnvironmentOptions envOpts = ctrl.currentEnvironmentOptions();
+        XiaomiRearEnvironmentModel.WeatherHealthDiagnosis diag =
+                ctrl.currentWeatherHealthDiagnosis(envOpts.mode());
+        if (diag != null
+                && diag.state() == XiaomiRearEnvironmentModel.WeatherHealthState.NEEDS_LOCATION_PERMISSION) {
+            Context ctx = getContext();
+            if (ctx instanceof Activity activity) {
+                activity.requestPermissions(
+                        new String[]{Manifest.permission.ACCESS_COARSE_LOCATION},
+                        REAR_WEATHER_LOCATION_PERMISSION_REQUEST);
+                return;
+            }
+        }
+        ctrl.triggerWeatherRefreshNow();
+        this.toast.accept("正在刷新实时天气…");
+        postDelayed(this.onConfigMutated, 900L);
+    }
+
     private void promptPreviewVehicleSwitch() {
         if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
         XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
@@ -1052,7 +1111,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private final RectF outerRect = new RectF();
         private final RectF clockPillRect = new RectF();
         private final RectF carDstRect = new RectF();
-        private final RectF envPillRect = new RectF();
+        private final RectF subtitleCycleHitRect = new RectF();
+        private final RectF floatingEnvHitRect = new RectF();
         private final RectF iconDstRect = new RectF();
         private final RectF ringOvalRect = new RectF();
         private final RectF lensCutoutHitRect = new RectF();
@@ -1084,6 +1144,31 @@ final class XiaomiRearStagePageView extends LinearLayout {
         private XiaomiRearScreenModel.LensRingsSpec ringsSpec = XiaomiRearScreenModel.LensRingsSpec.OFF;
         private XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec =
                 XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN;
+        private int manualCarouselOffset;
+        private long carouselBaseElapsedMs = SystemClock.elapsedRealtime();
+        private boolean floatingEnvOpen;
+        private boolean previewTickerArmed;
+        private final Runnable previewCarouselTickRunnable = new Runnable() {
+            @Override public void run() {
+                previewTickerArmed = false;
+                if (isAttachedToWindow()
+                        && getWindowVisibility() == View.VISIBLE
+                        && getVisibility() == View.VISIBLE
+                        && envSpec != null
+                        && envSpec.visible()) {
+                    invalidate();
+                    armPreviewTickerIfNeeded();
+                }
+            }
+        };
+        private final Runnable previewFloatingDismissRunnable = new Runnable() {
+            @Override public void run() {
+                if (floatingEnvOpen) {
+                    floatingEnvOpen = false;
+                    invalidate();
+                }
+            }
+        };
 
         private XiaomiRearScreenModel.BackgroundStyle cachedBackdropStyle;
         private int cachedBackdropSeed;
@@ -1145,7 +1230,57 @@ final class XiaomiRearStagePageView extends LinearLayout {
                     : lensGeo;
             this.ringsSpec = ringsSpec == null ? XiaomiRearScreenModel.LensRingsSpec.OFF : ringsSpec;
             this.envSpec = envSpec == null ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN : envSpec;
+            if (!this.envSpec.visible()) {
+                this.floatingEnvOpen = false;
+                removeCallbacks(previewFloatingDismissRunnable);
+            }
+            armPreviewTickerIfNeeded();
             invalidate();
+        }
+
+        private void armPreviewTickerIfNeeded() {
+            if (!isAttachedToWindow()
+                    || getWindowVisibility() != View.VISIBLE
+                    || getVisibility() != View.VISIBLE
+                    || envSpec == null
+                    || !envSpec.visible()) {
+                removeCallbacks(previewCarouselTickRunnable);
+                previewTickerArmed = false;
+                return;
+            }
+            if (!previewTickerArmed) {
+                previewTickerArmed = true;
+                postDelayed(previewCarouselTickRunnable, XiaomiRearEnvironmentModel.CAROUSEL_ROTATION_INTERVAL_MS);
+            }
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            carouselBaseElapsedMs = SystemClock.elapsedRealtime();
+            armPreviewTickerIfNeeded();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            removeCallbacks(previewCarouselTickRunnable);
+            removeCallbacks(previewFloatingDismissRunnable);
+            previewTickerArmed = false;
+            floatingEnvOpen = false;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility == View.VISIBLE) {
+                armPreviewTickerIfNeeded();
+            } else {
+                removeCallbacks(previewCarouselTickRunnable);
+                removeCallbacks(previewFloatingDismissRunnable);
+                previewTickerArmed = false;
+                floatingEnvOpen = false;
+            }
         }
 
         @Override
@@ -1163,6 +1298,24 @@ final class XiaomiRearStagePageView extends LinearLayout {
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 float x = event.getX();
                 float y = event.getY();
+                if (floatingEnvOpen && !floatingEnvHitRect.isEmpty() && floatingEnvHitRect.contains(x, y)) {
+                    performClick();
+                    floatingEnvOpen = false;
+                    removeCallbacks(previewFloatingDismissRunnable);
+                    invalidate();
+                    return true;
+                }
+                if (envSpec != null && envSpec.visible()
+                        && !clockPillRect.isEmpty() && clockPillRect.contains(x, y)) {
+                    performClick();
+                    floatingEnvOpen = !floatingEnvOpen;
+                    removeCallbacks(previewFloatingDismissRunnable);
+                    if (floatingEnvOpen) {
+                        postDelayed(previewFloatingDismissRunnable, XiaomiRearEnvironmentModel.FLOATING_DETAIL_DURATION_MS);
+                    }
+                    invalidate();
+                    return true;
+                }
                 if (multiVehicleSwitchable && !titleSwitchHitRect.isEmpty() && titleSwitchHitRect.contains(x, y)) {
                     performClick();
                     onTitleTapped.run();
@@ -1171,6 +1324,16 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 if (!refreshHitRect.isEmpty() && refreshHitRect.contains(x, y)) {
                     performClick();
                     onRefreshTapped.run();
+                    return true;
+                }
+                if (!subtitleCycleHitRect.isEmpty() && subtitleCycleHitRect.contains(x, y)) {
+                    performClick();
+                    manualCarouselOffset++;
+                    carouselBaseElapsedMs = SystemClock.elapsedRealtime();
+                    removeCallbacks(previewCarouselTickRunnable);
+                    previewTickerArmed = false;
+                    armPreviewTickerIfNeeded();
+                    invalidate();
                     return true;
                 }
                 for (int i = 0; i < slotHitRects.length; i++) {
@@ -1279,28 +1442,23 @@ final class XiaomiRearStagePageView extends LinearLayout {
             float btnH = Math.min(37f * d, h * 0.228f);
             float btnTop = safeBottom - btnH;
 
-            float clockW = 38f * d;
+            float previewSafeW = Math.max(60f * d, safeRight - safeLeft);
+            boolean inlineClockWx = XiaomiRearEnvironmentRenderer.shouldShowInlineWeatherInClockPill(
+                    envSpec, previewSafeW, title, hero, d);
+            float clockW = XiaomiRearEnvironmentRenderer.recommendClockPillWidth(
+                    envSpec, previewSafeW, title, hero, 38f * d, d);
             float clockH = 15.5f * d;
             float clockTop = safeTop + (hasTitle() ? 7.5f * d : 1.5f * d);
             clockPillRect.set(safeRight - clockW, clockTop, safeRight, clockTop + clockH);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x36FFFFFF);
-            canvas.drawRoundRect(clockPillRect, clockH * 0.5f, clockH * 0.5f, paint);
-            textPaint.setTypeface(BOLD_TYPEFACE);
-            textPaint.setTextSize(9.2f * d);
-            textPaint.setColor(0xD9FFFFFF);
             LocalTime now = LocalTime.now();
             int minute = now.toSecondOfDay() / 60;
             if (minute != clockMinute) {
                 clockText = now.format(CLOCK_FMT);
                 clockMinute = minute;
             }
-            float cwText = textPaint.measureText(clockText);
-            canvas.drawText(
-                    clockText,
-                    clockPillRect.centerX() - cwText * 0.5f,
-                    clockPillRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f,
-                    textPaint);
+            XiaomiRearEnvironmentRenderer.drawLinkedClockPill(
+                    canvas, paint, textPaint, clockPillRect, clockText, envSpec,
+                    inlineClockWx, clockW, floatingEnvOpen ? 0x46FFFFFF : 0x36FFFFFF, d);
 
             boolean hasTitle = hasTitle();
 
@@ -1317,14 +1475,6 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 carDstRect.set(safeRight - cw, stageBottom - ch, safeRight, stageBottom);
                 bmpPaint.setAlpha(255);
                 canvas.drawBitmap(carBitmap, null, carDstRect, bmpPaint);
-            }
-            if (envSpec != null && envSpec.visible()) {
-                float envAvailW = !carDstRect.isEmpty()
-                        ? Math.max(50f * d, carDstRect.left - safeLeft - 4.5f * d)
-                        : Math.max(60f * d, (safeRight - safeLeft) * 0.65f);
-                XiaomiRearEnvironmentRenderer.drawEnvironmentBadge(
-                        canvas, paint, textPaint, envPillRect, envSpec,
-                        safeLeft, stageBottom, envAvailW, d);
             }
 
             float clockSafeW = Math.max(40f * d, clockPillRect.left - safeLeft - 6f * d);
@@ -1373,13 +1523,28 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
             float refreshR = 8.8f * d;
             float subMaxW = Math.max(48f * d, fullAvailW - refreshR * 2f - 8f * d);
-            float subDrawnW = drawAutoSizedText(
-                    canvas, subtitle, safeLeft, subBaselineY, subMaxW, 10f * d, 8.5f * d, false, 0xB8FFFFFF);
+            boolean previewCarouselLocked = !modelArmed;
+            List<XiaomiRearEnvironmentModel.CarouselFrame> previewFrames =
+                    XiaomiRearEnvironmentModel.buildTopCarouselFrames(
+                            subtitle, envSpec, LocalDate.now(), previewCarouselLocked, 0xB8FFFFFF);
+            long previewElapsed = Math.max(0L, SystemClock.elapsedRealtime() - carouselBaseElapsedMs);
+            XiaomiRearEnvironmentModel.CarouselFrame activePreviewFrame =
+                    XiaomiRearEnvironmentModel.selectCarouselFrame(
+                            previewFrames, previewElapsed, manualCarouselOffset);
+            float subDrawnW = XiaomiRearEnvironmentRenderer.drawCarouselSubtitleLine(
+                    canvas, paint, textPaint, activePreviewFrame, safeLeft, subBaselineY,
+                    subMaxW, 10f * d, 8.5f * d, false, 0xB8FFFFFF, d);
 
             float refCx = Math.min(safeRight - refreshR, safeLeft + subDrawnW + 5.5f * d + refreshR);
             float refCy = subBaselineY - 3.4f * d;
             refreshHitRect.set(refCx - refreshR - 4f * d, refCy - refreshR - 4f * d,
                     refCx + refreshR + 4f * d, refCy + refreshR + 4f * d);
+            subtitleCycleHitRect.setEmpty();
+            if (previewFrames.size() > 1) {
+                float cycleRight = Math.max(safeLeft + 28f * d, refreshHitRect.left - 1f * d);
+                subtitleCycleHitRect.set(safeLeft - 2f * d, subBaselineY - 13f * d, cycleRight, subBaselineY + 5f * d);
+                armPreviewTickerIfNeeded();
+            }
             if (showButtonBackground) {
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
@@ -1393,6 +1558,13 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 int cy = Math.round(refCy);
                 refreshIcon.setBounds(cx - half, cy - half, cx + half, cy + half);
                 refreshIcon.draw(canvas);
+            }
+
+            floatingEnvHitRect.setEmpty();
+            if (floatingEnvOpen && envSpec != null && envSpec.visible()) {
+                XiaomiRearEnvironmentRenderer.drawFloatingEnvDetailBanner(
+                        canvas, paint, textPaint, floatingEnvHitRect, envSpec,
+                        safeLeft, subBaselineY + 6.0f * d, fullAvailW, d);
             }
 
             for (RectF r : slotHitRects) r.setEmpty();

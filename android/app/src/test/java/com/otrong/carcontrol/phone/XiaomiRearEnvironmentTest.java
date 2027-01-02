@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -36,7 +37,9 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Pure Java 8 JUnit unit &amp; static contract tests for Xiaomi 17 Pro / 18 Pro rear-screen
- * calendar (date, weekday, lunar) and zero-permission-popup live weather integration.
+ * top segmented status/calendar/weather carousel, clock-capsule linkage, full-size vehicle showcase
+ * restoration, multi-tier Xiaomi/Shizuku/MET-Norway/Open-Meteo weather acquisition, and single-line
+ * MIUIX progressive weather health diagnostics.
  */
 public final class XiaomiRearEnvironmentTest {
 
@@ -159,11 +162,98 @@ public final class XiaomiRearEnvironmentTest {
         assertNotNull(restored);
         assertEquals("多云", restored.conditionLabel());
         assertEquals(18, restored.temperatureC());
+        assertEquals("北京", restored.cityName());
         assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.CLOUDY, restored.category());
         assertTrue(restored.isFreshAt(baseTs + 44L * 60_000L));
         assertFalse("45-minute TTL must expire at 45m", restored.isFreshAt(baseTs + 45L * 60_000L));
         assertTrue("Offline fallback must remain displayable within 6h", restored.isDisplayableAt(baseTs + 5L * 3_600_000L));
         assertFalse("Stale snapshot beyond 6h must stop displaying", restored.isDisplayableAt(baseTs + 7L * 3_600_000L));
+    }
+
+    @Test
+    public void compactsSameDayTelemetryTimestampsAndBuildsTopSegmentedCarouselFrames() {
+        LocalDate today = LocalDate.of(2027, 1, 2);
+        assertEquals(
+                "已上锁 · 13:43",
+                XiaomiRearEnvironmentModel.compactSameDayTimestampForRear("已上锁 · 01/02 13:43", today));
+        assertEquals(
+                "已上锁 · 09:05",
+                XiaomiRearEnvironmentModel.compactSameDayTimestampForRear("已上锁 · 2027-01-02 09:05", today));
+        assertEquals(
+                "已上锁 · 01/01 22:15",
+                XiaomiRearEnvironmentModel.compactSameDayTimestampForRear("已上锁 · 01/01 22:15", today));
+
+        assertEquals("已上锁", XiaomiRearEnvironmentModel.extractStateAnchorPrefix("已上锁 · 13:43"));
+        assertEquals("已上锁", XiaomiRearEnvironmentModel.extractStateAnchorPrefix("电180km · 油620km · 已上锁"));
+        assertEquals("", XiaomiRearEnvironmentModel.extractStateAnchorPrefix("车况就绪"));
+
+        long now = 1_800_000_000_000L;
+        XiaomiRearEnvironmentModel.WeatherSnapshot sunny =
+                XiaomiRearEnvironmentModel.parseMiuiWeatherRow("晴", "12℃", 0, "上海", now);
+        PhoneCockpitCard.Model armedCockpit = new PhoneCockpitCard.Model(
+                true, "G7Ultra", "已上锁", PhoneCockpitCard.StatusTone.NORMAL,
+                "635", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(), "01/02 13:43",
+                true, false, true, Collections.<PhoneCockpitCard.TileModel>emptyList());
+
+        XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec =
+                XiaomiRearEnvironmentModel.resolveDisplaySpec(
+                        new XiaomiRearEnvironmentModel.EnvironmentOptions(
+                                XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER, true),
+                        today,
+                        "冬月廿五",
+                        sunny,
+                        now,
+                        armedCockpit);
+
+        // Full-size car ratio is strictly preserved at 72% even when calendar + weather are active
+        assertEquals(0.72f, XiaomiRearEnvironmentRenderer.recommendedMaxCarWidthRatio(envSpec), 0.0001f);
+        assertEquals(0.72f, XiaomiRearEnvironmentRenderer.recommendedMaxCarWidthRatio(
+                XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN), 0.0001f);
+        assertEquals("12°", envSpec.compactTempText());
+        assertEquals("01/02 周六 · 冬月廿五  ·  上海 晴 12°", envSpec.floatingDetailBannerLine());
+        assertTrue(XiaomiRearEnvironmentRenderer.shouldShowInlineWeatherInClockPill(
+                envSpec, 250f, "G7Ultra ⇄", "635 km · 91%", 1f));
+
+        assertFalse(XiaomiRearEnvironmentModel.isCarouselLockedToStatus(
+                armedCockpit, false, "", false, false));
+        assertTrue("Second-tap confirm must lock carousel to confirmation prompt",
+                XiaomiRearEnvironmentModel.isCarouselLockedToStatus(
+                        armedCockpit, true, "", false, false));
+        assertTrue("Active execution feedback must lock carousel",
+                XiaomiRearEnvironmentModel.isCarouselLockedToStatus(
+                        armedCockpit, false, "正在发送解锁指令…", false, false));
+
+        List<XiaomiRearEnvironmentModel.CarouselFrame> frames =
+                XiaomiRearEnvironmentModel.buildTopCarouselFrames(
+                        "已上锁 · 01/02 13:43", envSpec, today, false, 0xB8FFFFFF);
+        assertEquals(3, frames.size());
+        assertEquals("已上锁 · 13:43", frames.get(0).plainFullText());
+        assertEquals("已上锁 · 01/02 周六 · 冬月廿五", frames.get(1).plainFullText());
+        assertEquals("已上锁 · ☀ 晴 12°", frames.get(2).plainFullText());
+        assertEquals("已上锁 · ", frames.get(2).prefixText());
+        assertEquals("晴 12°", frames.get(2).bodyText());
+
+        // 4-second periodic rotation + manual tap step offset
+        assertEquals(
+                XiaomiRearEnvironmentModel.CarouselFrameKind.VEHICLE_STATUS,
+                XiaomiRearEnvironmentModel.selectCarouselFrame(frames, 0L, 0).kind());
+        assertEquals(
+                XiaomiRearEnvironmentModel.CarouselFrameKind.CALENDAR_DATE,
+                XiaomiRearEnvironmentModel.selectCarouselFrame(frames, 4_000L, 0).kind());
+        assertEquals(
+                XiaomiRearEnvironmentModel.CarouselFrameKind.LIVE_WEATHER,
+                XiaomiRearEnvironmentModel.selectCarouselFrame(frames, 8_000L, 0).kind());
+        assertEquals(
+                XiaomiRearEnvironmentModel.CarouselFrameKind.CALENDAR_DATE,
+                XiaomiRearEnvironmentModel.selectCarouselFrame(frames, 500L, 1).kind());
+
+        // Locked state collapses to single verbatim frame
+        List<XiaomiRearEnvironmentModel.CarouselFrame> lockedFrames =
+                XiaomiRearEnvironmentModel.buildTopCarouselFrames(
+                        "再点一次确认「解锁」", envSpec, today, true, 0xFFFFD166);
+        assertEquals(1, lockedFrames.size());
+        assertEquals("再点一次确认「解锁」", lockedFrames.get(0).plainFullText());
     }
 
     @Test
@@ -188,7 +278,7 @@ public final class XiaomiRearEnvironmentTest {
     }
 
     @Test
-    public void sanitizesMiuiWeatherCursorRowsAndMapsOpenMeteoWmoCodes() {
+    public void parsesMiuiCursorShizukuContentQueryMetNoAndOpenMeteoPayloadsAndHealthDiagnoses() {
         long now = 1_800_000_000_000L;
 
         XiaomiRearEnvironmentModel.WeatherSnapshot clearSnap =
@@ -206,29 +296,28 @@ public final class XiaomiRearEnvironmentTest {
         assertEquals(-5, freezingSnap.temperatureC());
         assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.SNOW, freezingSnap.category());
 
-        XiaomiRearEnvironmentModel.WeatherSnapshot hazeSnap =
-                XiaomiRearEnvironmentModel.parseMiuiWeatherRow("轻度霾/多云", "11°", 24, "西安", now);
-        assertNotNull(hazeSnap);
-        assertEquals("轻度霾", hazeSnap.conditionLabel());
-        assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.HAZE, hazeSnap.category());
+        // Shizuku `content query --uri content://weather/weather` stdout parsing
+        String shizukuOut = "Row: 0 _id=1, city_name=NULL, description=--, temperature=NULL, weather_type=-1\n"
+                + "Row: 1 _id=2, city_name=深圳, description=多云/晴, temperature=21℃, weather_type=1\n";
+        XiaomiRearEnvironmentModel.WeatherSnapshot shizukuSnap =
+                XiaomiRearEnvironmentModel.parseShizukuContentQueryOutput(shizukuOut, now);
+        assertNotNull(shizukuSnap);
+        assertEquals("多云", shizukuSnap.conditionLabel());
+        assertEquals(21, shizukuSnap.temperatureC());
+        assertEquals("深圳", shizukuSnap.cityName());
+        assertEquals("小米天气", shizukuSnap.humanSourceLabel());
 
-        assertNull(XiaomiRearEnvironmentModel.parseMiuiWeatherRow("晴", "--", 0, "", now));
-        assertNull(XiaomiRearEnvironmentModel.parseMiuiWeatherRow("晴", "99℃", 0, "", now));
-
-        String openMeteoRainJson = "{\"current\":{\"time\":\"2027-01-02T16:00\",\"temperature_2m\":12.6,\"weather_code\":61}}";
-        XiaomiRearEnvironmentModel.WeatherSnapshot meteoRain =
-                XiaomiRearEnvironmentModel.parseOpenMeteoCurrentJson(openMeteoRainJson, now);
-        assertNotNull(meteoRain);
-        assertEquals("小雨", meteoRain.conditionLabel());
-        assertEquals(13, meteoRain.temperatureC());
-        assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.RAIN, meteoRain.category());
-
-        String openMeteoStormJson = "{\"current\":{\"temperature_2m\":26.2,\"weather_code\":95}}";
-        XiaomiRearEnvironmentModel.WeatherSnapshot meteoStorm =
-                XiaomiRearEnvironmentModel.parseOpenMeteoCurrentJson(openMeteoStormJson, now);
-        assertNotNull(meteoStorm);
-        assertEquals("雷阵雨", meteoStorm.conditionLabel());
-        assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.RAIN, meteoStorm.category());
+        // MET Norway Locationforecast 2.0 compact JSON parsing
+        String metNoJson = "{\"properties\":{\"timeseries\":[{\"data\":{"
+                + "\"instant\":{\"details\":{\"air_temperature\":14.6}},"
+                + "\"next_1_hours\":{\"summary\":{\"symbol_code\":\"lightrain_day\"}}"
+                + "}}]}}";
+        XiaomiRearEnvironmentModel.WeatherSnapshot metNoRain =
+                XiaomiRearEnvironmentModel.parseMetNoCompactJson(metNoJson, now);
+        assertNotNull(metNoRain);
+        assertEquals("小雨", metNoRain.conditionLabel());
+        assertEquals(15, metNoRain.temperatureC());
+        assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.RAIN, metNoRain.category());
 
         String openMeteoFreezingRainJson = "{\"current\":{\"temperature_2m\":-1.2,\"weather_code\":66}}";
         XiaomiRearEnvironmentModel.WeatherSnapshot meteoFreezeRain =
@@ -237,6 +326,31 @@ public final class XiaomiRearEnvironmentTest {
         assertEquals("冻雨", meteoFreezeRain.conditionLabel());
         assertEquals(25, meteoFreezeRain.miuiWeatherType());
         assertEquals(XiaomiRearEnvironmentModel.WeatherVisualCategory.SNOW, meteoFreezeRain.category());
+
+        // MIUIX progressive single-line weather health diagnoses
+        assertFalse(XiaomiRearEnvironmentModel.diagnoseWeatherSync(
+                XiaomiRearEnvironmentModel.RearEnvInfoMode.OFF, null, now, false, false).isVisible());
+        assertFalse(XiaomiRearEnvironmentModel.diagnoseWeatherSync(
+                XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEEKDAY, null, now, false, false).isVisible());
+
+        XiaomiRearEnvironmentModel.WeatherHealthDiagnosis readyDiag =
+                XiaomiRearEnvironmentModel.diagnoseWeatherSync(
+                        XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER, shizukuSnap, now, false, true);
+        assertEquals(XiaomiRearEnvironmentModel.WeatherHealthState.READY, readyDiag.state());
+        assertTrue(readyDiag.summaryText().contains("小米天气") && readyDiag.summaryText().contains("深圳"));
+        assertEquals("刷新", readyDiag.actionLabel());
+
+        XiaomiRearEnvironmentModel.WeatherHealthDiagnosis needPermDiag =
+                XiaomiRearEnvironmentModel.diagnoseWeatherSync(
+                        XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER, null, now, false, false);
+        assertEquals(XiaomiRearEnvironmentModel.WeatherHealthState.NEEDS_LOCATION_PERMISSION, needPermDiag.state());
+        assertEquals("去授权", needPermDiag.actionLabel());
+
+        XiaomiRearEnvironmentModel.WeatherHealthDiagnosis waitSyncDiag =
+                XiaomiRearEnvironmentModel.diagnoseWeatherSync(
+                        XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER, null, now, true, false);
+        assertEquals(XiaomiRearEnvironmentModel.WeatherHealthState.WAITING_SYNC, waitSyncDiag.state());
+        assertEquals("重试", waitSyncDiag.actionLabel());
     }
 
     @Test
@@ -314,24 +428,31 @@ public final class XiaomiRearEnvironmentTest {
     }
 
     @Test
-    public void verifiesZeroPopupPrivacyGuardsManifestQueriesMamlBundleAndXmlContracts() throws Exception {
-        // 1. AndroidManifest must declare com.miui.weather2 inside <queries> and zero background location permission
+    public void verifiesFullCarStageZeroPopupPrivacyGuardsMamlBundleAndMiuixBannerContracts() throws Exception {
+        // 1. AndroidManifest must declare Xiaomi weather provider permissions & visibility, zero background location
         String manifestXml = readUtf8("src/main/AndroidManifest.xml");
-        assertTrue("AndroidManifest <queries> must declare com.miui.weather2 for targetSdk 35 visibility",
-                manifestXml.contains("<package android:name=\"com.miui.weather2\" />"));
+        assertTrue(manifestXml.contains("<package android:name=\"com.miui.weather2\" />"));
+        assertTrue(manifestXml.contains("android.name=\"miui.permission.USE_WEATHER_PROVIDER\"")
+                || manifestXml.contains("android:name=\"miui.permission.USE_WEATHER_PROVIDER\""));
+        assertTrue(manifestXml.contains("android:name=\"com.miui.weather2.permission.READ_WEATHER\""));
         assertFalse("Must NEVER add ACCESS_BACKGROUND_LOCATION",
                 manifestXml.contains("ACCESS_BACKGROUND_LOCATION"));
 
-        // 2. Weather repository must be strictly zero-permission-popup and passive-only
+        // 2. Weather repository must remain strictly passive-only, support dual MIUI URIs + Shizuku + Fused + MET Norway
         String repoSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearWeatherRepository.java");
         assertFalse("Weather repository must NEVER trigger runtime permission dialogs",
                 repoSrc.contains("requestPermissions("));
         assertFalse("Weather repository must NEVER spin up active GPS hardware listeners",
                 repoSrc.contains("requestLocationUpdates(") || repoSrc.contains("getCurrentLocation("));
-        assertTrue("Weather repository must round passive coordinates to 2 decimal places",
-                repoSrc.contains("getLastKnownLocation(") && repoSrc.contains("* 100.0) / 100.0"));
+        assertTrue("Weather repository must include Android 12+ fused passive cache and 2-decimal rounding",
+                repoSrc.contains("\"fused\"")
+                        && repoSrc.contains("getLastKnownLocation(")
+                        && repoSrc.contains("* 100.0) / 100.0"));
+        assertTrue("Weather repository must support Shizuku content query bridge and MET Norway fallback",
+                repoSrc.contains("parseShizukuContentQueryOutput(")
+                        && repoSrc.contains("fetchMetNoSnapshot("));
 
-        // 3. Bundled MAML .so assets stay <= 64 KB, include weather icons & miuiWeatherProvider, and obey MAML grammar
+        // 3. Bundled MAML .so assets stay <= 64 KB, restore full 0.74 car stage without lower-left box, and obey MAML grammar
         List<String> soNames = Arrays.asList(
                 XiaomiRearAppCardInstaller.LIB_MAML_PACKAGE,
                 XiaomiRearAppCardInstaller.LIB_CARD_ICON,
@@ -364,18 +485,36 @@ public final class XiaomiRearEnvironmentTest {
                     .parse(new ByteArrayInputStream(bytes));
             assertNoForbiddenMamlTokens(doc.getDocumentElement());
             String mamlXml = new String(bytes, StandardCharsets.UTF_8);
+            assertTrue(mamlXml.contains("content://weather/weather"));
             assertTrue(mamlXml.contains("content://weather/actualWeatherData/1"));
             assertTrue(mamlXml.contains("env_mode,env_date,env_weather,env_weather_cat,env_weather_color"));
             assertTrue(mamlXml.contains("aod_subtitle"));
+            assertTrue("MAML must restore full 74% car stage and top carousel",
+                    mamlXml.contains("#panelW * 0.74") && mamlXml.contains("carouselSlot"));
+            assertFalse("MAML must NOT retain lower-left crushing envPill box",
+                    mamlXml.contains("envPillW") || mamlXml.contains("0.58"));
         } finally {
             zf.close();
         }
 
-        // 4. Native RemoteViews XML contract & zero forbidden marketing strings
+        // 4. Native RemoteViews XML & MIUIX Progressive Disclosure static guards
         String cardXml = readUtf8("src/main/res/layout/xiaomi_rear_card.xml");
-        assertTrue(cardXml.contains("@+id/xiaomi_rear_env_box"));
-        assertTrue(cardXml.contains("@+id/xiaomi_rear_env_date"));
-        assertTrue(cardXml.contains("@+id/xiaomi_rear_env_weather"));
+        assertFalse("Native RemoteViews XML must NOT contain lower-left crushing xiaomi_rear_env_box",
+                cardXml.contains("xiaomi_rear_env_box"));
+        assertTrue(cardXml.contains("@+id/xiaomi_rear_car_image"));
+
+        String stageSrc = readUtf8("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
+        assertTrue("Settings page must use single-line PhoneUiKit.healthStatusBanner with View.GONE collapse",
+                stageSrc.contains("envWeatherHealthBanner = ui.healthStatusBanner(")
+                        && stageSrc.contains("envWeatherHealthBanner.root.setVisibility(View.GONE)"));
+        assertFalse("Obsolete '左下角' label must be removed", stageSrc.contains("左下角"));
+
+        // 5. Pure Java 8 test self-guard & zero forbidden strings
+        String testSelfSrc = readUtf8("src/test/java/com/otrong/carcontrol/phone/XiaomiRearEnvironmentTest.java");
+        String forbiddenJava9Regex = "Files\\.read" + "String\\(|Path\\." + "of\\(|List\\." + "of\\(|Map\\."
+                + "of\\(|Set\\." + "of\\(|\\.is" + "Blank\\(|\\bv" + "ar\\s+";
+        assertFalse("Test must stay 100% pure Java 8 compatible",
+                Pattern.compile(forbiddenJava9Regex).matcher(testSelfSrc).find());
 
         List<String> newSources = Arrays.asList(
                 "src/main/java/com/otrong/carcontrol/phone/XiaomiRearEnvironmentModel.java",

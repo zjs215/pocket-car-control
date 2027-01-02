@@ -4000,6 +4000,13 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == XiaomiRearStagePageView.REAR_WEATHER_LOCATION_PERMISSION_REQUEST) {
+            if (app.xiaomiRearCard() != null) {
+                app.xiaomiRearCard().triggerWeatherRefreshNow();
+            }
+            updateScreen();
+            return;
+        }
         routePermissionResult(
                 request,
                 () -> bluetoothKeySection.onLocationPermissionResult(),
