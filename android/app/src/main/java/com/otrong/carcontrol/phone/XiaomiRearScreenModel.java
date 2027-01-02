@@ -193,6 +193,19 @@ final class XiaomiRearScreenModel {
     static final float DEFAULT_REAR_DISPLAY_ASPECT = 904f / 572f;
     static final float MERGED_LEFT_CUTOUT_CX_RATIO = 0.514f;
 
+    /** Calibrated Xiaomi 18 Pro (912x596) & 18 Pro Max (976x596) flush under-glass dual-camera geometry. */
+    static final float XIAOMI_18_PRO_LENS_CX_HEIGHT_RATIO = 0.2726f;
+    static final float XIAOMI_18_PRO_MAX_LENS_CX_HEIGHT_RATIO = 0.2680f;
+    static final float XIAOMI_18_SERIES_TOP_LENS_CY_RATIO = 0.2601f;
+    static final float XIAOMI_18_SERIES_BOT_LENS_CY_RATIO = 0.7538f;
+    static final float XIAOMI_18_SERIES_LENS_RING_RADIUS_H_RATIO = 0.1960f;
+
+    static final String KEY_LENS_PROFILE_OVERRIDE = "rear.card.lensProfileOverride";
+    static final String KEY_LENS_FINE_DX_STEPS = "rear.card.lensFineDxSteps";
+    static final String KEY_LENS_FINE_DY_STEPS = "rear.card.lensFineDySteps";
+    static final String KEY_LENS_FINE_DR_STEPS = "rear.card.lensFineDrSteps";
+    static final String KEY_LENS_FINE_SPAN_STEPS = "rear.card.lensFineSpanSteps";
+
     /** Logical rear display proportions on Xiaomi 17/18 Pro Max (976x596 @ 450dpi = 347x212dp, left 105dp cutout). */
     static final float REAR_TOTAL_WIDTH_DP = 347f;
     static final float REAR_TOTAL_HEIGHT_DP = 212f;
@@ -346,6 +359,178 @@ final class XiaomiRearScreenModel {
                 }
             }
             return CENTER;
+        }
+    }
+
+    /**
+     * Generation- &amp; form-factor-specific physical rear-display and dual-camera optical profiles
+     * across Xiaomi 17 Pro / 17 Pro Max (raised external metallic lens bezels) and Xiaomi 18 Pro /
+     * 18 Pro Max (flush under-glass embedded lenses with ~14% smaller cutout diameter).
+     */
+    enum RearDeviceLensProfile {
+        XIAOMI_17_PRO(
+                "17_pro",
+                "小米 17 Pro",
+                DEFAULT_REAR_WIDTH_PX,
+                DEFAULT_REAR_HEIGHT_PX,
+                DEFAULT_LENS_CX_HEIGHT_RATIO,
+                DEFAULT_TOP_LENS_CY_RATIO,
+                DEFAULT_BOT_LENS_CY_RATIO,
+                DEFAULT_LENS_RING_RADIUS_H_RATIO,
+                false),
+        XIAOMI_17_PRO_MAX(
+                "17_pro_max",
+                "小米 17 Pro Max",
+                WIDE_REAR_WIDTH_PX,
+                WIDE_REAR_HEIGHT_PX,
+                WIDE_REAR_LENS_CX_HEIGHT_RATIO,
+                DEFAULT_TOP_LENS_CY_RATIO,
+                DEFAULT_BOT_LENS_CY_RATIO,
+                DEFAULT_LENS_RING_RADIUS_H_RATIO,
+                false),
+        XIAOMI_18_PRO(
+                "18_pro",
+                "小米 18 Pro",
+                XIAOMI_18_PRO_WIDTH_PX,
+                XIAOMI_18_PRO_HEIGHT_PX,
+                XIAOMI_18_PRO_LENS_CX_HEIGHT_RATIO,
+                XIAOMI_18_SERIES_TOP_LENS_CY_RATIO,
+                XIAOMI_18_SERIES_BOT_LENS_CY_RATIO,
+                XIAOMI_18_SERIES_LENS_RING_RADIUS_H_RATIO,
+                true),
+        XIAOMI_18_PRO_MAX(
+                "18_pro_max",
+                "小米 18 Pro Max",
+                WIDE_REAR_WIDTH_PX,
+                WIDE_REAR_HEIGHT_PX,
+                XIAOMI_18_PRO_MAX_LENS_CX_HEIGHT_RATIO,
+                XIAOMI_18_SERIES_TOP_LENS_CY_RATIO,
+                XIAOMI_18_SERIES_BOT_LENS_CY_RATIO,
+                XIAOMI_18_SERIES_LENS_RING_RADIUS_H_RATIO,
+                true);
+
+        final String id;
+        final String displayName;
+        final int nativeWidthPx;
+        final int nativeHeightPx;
+        final float defaultCxHeightRatio;
+        final float defaultTopCyRatio;
+        final float defaultBotCyRatio;
+        final float defaultRingRadiusHRatio;
+        final boolean flushUnderGlassLens;
+
+        RearDeviceLensProfile(
+                String id,
+                String displayName,
+                int nativeWidthPx,
+                int nativeHeightPx,
+                float defaultCxHeightRatio,
+                float defaultTopCyRatio,
+                float defaultBotCyRatio,
+                float defaultRingRadiusHRatio,
+                boolean flushUnderGlassLens) {
+            this.id = id;
+            this.displayName = displayName;
+            this.nativeWidthPx = nativeWidthPx;
+            this.nativeHeightPx = nativeHeightPx;
+            this.defaultCxHeightRatio = defaultCxHeightRatio;
+            this.defaultTopCyRatio = defaultTopCyRatio;
+            this.defaultBotCyRatio = defaultBotCyRatio;
+            this.defaultRingRadiusHRatio = defaultRingRadiusHRatio;
+            this.flushUnderGlassLens = flushUnderGlassLens;
+        }
+    }
+
+    enum LensProfileOverride {
+        AUTO("auto", "自动识别", null),
+        XIAOMI_17_PRO("17_pro", "17 Pro", RearDeviceLensProfile.XIAOMI_17_PRO),
+        XIAOMI_17_PRO_MAX("17_pro_max", "17 Pro Max", RearDeviceLensProfile.XIAOMI_17_PRO_MAX),
+        XIAOMI_18_PRO("18_pro", "18 Pro", RearDeviceLensProfile.XIAOMI_18_PRO),
+        XIAOMI_18_PRO_MAX("18_pro_max", "18 Pro Max", RearDeviceLensProfile.XIAOMI_18_PRO_MAX);
+
+        final String id;
+        final String label;
+        final RearDeviceLensProfile forcedProfile;
+
+        LensProfileOverride(String id, String label, RearDeviceLensProfile forcedProfile) {
+            this.id = id;
+            this.label = label;
+            this.forcedProfile = forcedProfile;
+        }
+
+        static LensProfileOverride fromId(String raw) {
+            if (raw != null) {
+                for (LensProfileOverride o : values()) {
+                    if (o.id.equalsIgnoreCase(raw.trim())) {
+                        return o;
+                    }
+                }
+            }
+            return AUTO;
+        }
+
+        RearDeviceLensProfile resolveEffective(RearDeviceLensProfile detected) {
+            if (forcedProfile != null) {
+                return forcedProfile;
+            }
+            return detected != null ? detected : RearDeviceLensProfile.XIAOMI_17_PRO;
+        }
+    }
+
+    /**
+     * User micro-calibration steps (~1.5-2.0 native px per step) layered cleanly atop the
+     * detected {@link RearDeviceLensProfile} to accommodate unit tolerances or stick-on lens films.
+     */
+    record LensFineTune(int dxSteps, int dySteps, int drSteps, int spanSteps) {
+        static final int MIN_STEPS = -15;
+        static final int MAX_STEPS = 15;
+        static final float STEP_DX_W_RATIO = 0.0020f;
+        static final float STEP_DY_H_RATIO = 0.0025f;
+        static final float STEP_DR_H_RATIO = 0.0025f;
+        static final float STEP_SPAN_H_RATIO = 0.0025f;
+        static final LensFineTune ZERO = new LensFineTune(0, 0, 0, 0);
+
+        LensFineTune {
+            dxSteps = Math.max(MIN_STEPS, Math.min(MAX_STEPS, dxSteps));
+            dySteps = Math.max(MIN_STEPS, Math.min(MAX_STEPS, dySteps));
+            drSteps = Math.max(MIN_STEPS, Math.min(MAX_STEPS, drSteps));
+            spanSteps = Math.max(MIN_STEPS, Math.min(MAX_STEPS, spanSteps));
+        }
+
+        boolean isZero() {
+            return dxSteps == 0 && dySteps == 0 && drSteps == 0 && spanSteps == 0;
+        }
+
+        float dxDeltaRatio() {
+            return dxSteps * STEP_DX_W_RATIO;
+        }
+
+        float dyDeltaRatio() {
+            return dySteps * STEP_DY_H_RATIO;
+        }
+
+        float drDeltaRatio() {
+            return drSteps * STEP_DR_H_RATIO;
+        }
+
+        float spanHalfDeltaRatio() {
+            return spanSteps * STEP_SPAN_H_RATIO;
+        }
+
+        LensFineTune withDxSteps(int nextDx) {
+            return new LensFineTune(nextDx, dySteps, drSteps, spanSteps);
+        }
+
+        LensFineTune withDySteps(int nextDy) {
+            return new LensFineTune(dxSteps, nextDy, drSteps, spanSteps);
+        }
+
+        LensFineTune withDrSteps(int nextDr) {
+            return new LensFineTune(dxSteps, dySteps, nextDr, spanSteps);
+        }
+
+        LensFineTune withSpanSteps(int nextSpan) {
+            return new LensFineTune(dxSteps, dySteps, drSteps, nextSpan);
         }
     }
 
@@ -990,26 +1175,170 @@ final class XiaomiRearScreenModel {
      * bounding boxes (represented as {@code int[]{left, top, right, bottom}} in landscape display
      * pixel coordinates) with automatic fallback to calibrated Xiaomi 17/18 Pro hardware ratios.
      */
+    static LensProfileOverride loadLensProfileOverride(SharedPreferences prefs) {
+        if (prefs == null) return LensProfileOverride.AUTO;
+        return LensProfileOverride.fromId(prefs.getString(KEY_LENS_PROFILE_OVERRIDE, LensProfileOverride.AUTO.id));
+    }
+
+    static void saveLensProfileOverride(SharedPreferences prefs, LensProfileOverride override) {
+        if (prefs != null) {
+            LensProfileOverride safe = override == null ? LensProfileOverride.AUTO : override;
+            prefs.edit().putString(KEY_LENS_PROFILE_OVERRIDE, safe.id).apply();
+        }
+    }
+
+    static LensFineTune loadLensFineTune(SharedPreferences prefs) {
+        if (prefs == null) return LensFineTune.ZERO;
+        return new LensFineTune(
+                prefs.getInt(KEY_LENS_FINE_DX_STEPS, 0),
+                prefs.getInt(KEY_LENS_FINE_DY_STEPS, 0),
+                prefs.getInt(KEY_LENS_FINE_DR_STEPS, 0),
+                prefs.getInt(KEY_LENS_FINE_SPAN_STEPS, 0));
+    }
+
+    static void saveLensFineTune(SharedPreferences prefs, LensFineTune fineTune) {
+        if (prefs == null) return;
+        LensFineTune safe = fineTune == null ? LensFineTune.ZERO : fineTune;
+        prefs.edit()
+                .putInt(KEY_LENS_FINE_DX_STEPS, safe.dxSteps())
+                .putInt(KEY_LENS_FINE_DY_STEPS, safe.dySteps())
+                .putInt(KEY_LENS_FINE_DR_STEPS, safe.drSteps())
+                .putInt(KEY_LENS_FINE_SPAN_STEPS, safe.spanSteps())
+                .apply();
+    }
+
+    /**
+     * Identifies the exact rear-screen phone generation and size tier (Xiaomi 17 Pro, 17 Pro Max,
+     * 18 Pro, or 18 Pro Max) from hardware codename, {@code Build.MODEL}, marketing name, and/or
+     * physical secondary display pixel dimensions.
+     */
+    static RearDeviceLensProfile detectRearDeviceLensProfile(
+            String model,
+            String marketName,
+            String deviceCodename,
+            int rawDisplayW,
+            int rawDisplayH) {
+        int dispMax = Math.max(rawDisplayW, rawDisplayH);
+        int dispMin = Math.min(rawDisplayW, rawDisplayH);
+        boolean validDims = rawDisplayW > 0 && rawDisplayH > 0 && dispMax <= 1440 && dispMin <= 900;
+
+        String normDevice = deviceCodename == null ? "" : deviceCodename.trim().toLowerCase(Locale.ROOT);
+        switch (normDevice) {
+            case "pandora":
+                return RearDeviceLensProfile.XIAOMI_17_PRO;
+            case "popsicle":
+                return RearDeviceLensProfile.XIAOMI_17_PRO_MAX;
+            case "madrid":
+                return RearDeviceLensProfile.XIAOMI_18_PRO;
+            case "hongkong":
+                return RearDeviceLensProfile.XIAOMI_18_PRO_MAX;
+            default:
+                break;
+        }
+
+        String normModel = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+        switch (normModel) {
+            case "25098pn5ac":
+            case "25098pn5ag":
+                return RearDeviceLensProfile.XIAOMI_17_PRO;
+            case "2509fpn0bc":
+            case "2509fpn0bg":
+                return RearDeviceLensProfile.XIAOMI_17_PRO_MAX;
+            case "2609bpn61c":
+            case "2609bpn61g":
+            case "2609bpn61i":
+            case "m154ff":
+            case "m1544f":
+                return RearDeviceLensProfile.XIAOMI_18_PRO;
+            case "2611fpnfac":
+            case "2611fpnfag":
+            case "2611fpnfar":
+            case "m610bb":
+                return RearDeviceLensProfile.XIAOMI_18_PRO_MAX;
+            default:
+                break;
+        }
+
+        if (!isFoldOrFlipFormFactor(model, marketName)) {
+            String combined = ((marketName == null ? "" : marketName) + " " + normModel)
+                    .toLowerCase(Locale.ROOT);
+            if (combined.contains("18 pro max") || combined.contains("18promax")) {
+                return RearDeviceLensProfile.XIAOMI_18_PRO_MAX;
+            }
+            if (combined.contains("18 pro") || combined.contains("18pro")) {
+                return (validDims && dispMax >= 960)
+                        ? RearDeviceLensProfile.XIAOMI_18_PRO_MAX
+                        : RearDeviceLensProfile.XIAOMI_18_PRO;
+            }
+            if (combined.contains("17 pro max") || combined.contains("17promax")) {
+                return RearDeviceLensProfile.XIAOMI_17_PRO_MAX;
+            }
+            if (combined.contains("17 pro") || combined.contains("17pro")) {
+                return (validDims && dispMax >= 960)
+                        ? RearDeviceLensProfile.XIAOMI_17_PRO_MAX
+                        : RearDeviceLensProfile.XIAOMI_17_PRO;
+            }
+        }
+
+        if (validDims) {
+            float aspect = dispMax / (float) dispMin;
+            if ((dispMax == XIAOMI_18_PRO_WIDTH_PX && dispMin == XIAOMI_18_PRO_HEIGHT_PX)
+                    || aspect < 1.555f) {
+                return RearDeviceLensProfile.XIAOMI_18_PRO;
+            }
+            if (aspect >= 1.61f) {
+                return RearDeviceLensProfile.XIAOMI_17_PRO_MAX;
+            }
+        }
+        return RearDeviceLensProfile.XIAOMI_17_PRO;
+    }
+
     static LensGeometry resolveLensGeometryFromCutoutRects(
             int rawDisplayW,
             int rawDisplayH,
             List<int[]> cutoutRects,
             LensRingScale scale,
             LensRingOffset offset) {
-        int w = rawDisplayW > 0 && rawDisplayH > 0 ? Math.max(rawDisplayW, rawDisplayH) : 904;
-        int h = rawDisplayW > 0 && rawDisplayH > 0 ? Math.min(rawDisplayW, rawDisplayH) : 572;
+        RearDeviceLensProfile inferredProfile =
+                detectRearDeviceLensProfile("", "", "", rawDisplayW, rawDisplayH);
+        return resolveLensGeometryFromCutoutRects(
+                rawDisplayW,
+                rawDisplayH,
+                cutoutRects,
+                scale,
+                offset,
+                inferredProfile,
+                LensFineTune.ZERO);
+    }
+
+    static LensGeometry resolveLensGeometryFromCutoutRects(
+            int rawDisplayW,
+            int rawDisplayH,
+            List<int[]> cutoutRects,
+            LensRingScale scale,
+            LensRingOffset offset,
+            RearDeviceLensProfile deviceProfile,
+            LensFineTune fineTune) {
+        RearDeviceLensProfile safeProfile = deviceProfile == null
+                ? detectRearDeviceLensProfile("", "", "", rawDisplayW, rawDisplayH)
+                : deviceProfile;
+        LensFineTune safeFine = fineTune == null ? LensFineTune.ZERO : fineTune;
+        boolean validRaw = rawDisplayW > 0
+                && rawDisplayH > 0
+                && Math.max(rawDisplayW, rawDisplayH) <= 1440
+                && Math.min(rawDisplayW, rawDisplayH) <= 900;
+        int w = validRaw ? Math.max(rawDisplayW, rawDisplayH) : safeProfile.nativeWidthPx;
+        int h = validRaw ? Math.min(rawDisplayW, rawDisplayH) : safeProfile.nativeHeightPx;
         float aspect = w / (float) h;
         LensRingScale safeScale = scale == null ? LensRingScale.STANDARD : scale;
         LensRingOffset safeOffset = offset == null ? LensRingOffset.CENTER : offset;
 
-        float defaultCxHeightRatio = aspect >= 1.61f
-                ? WIDE_REAR_LENS_CX_HEIGHT_RATIO
-                : DEFAULT_LENS_CX_HEIGHT_RATIO;
-        float topCx = (defaultCxHeightRatio * h) / w;
-        float topCy = DEFAULT_TOP_LENS_CY_RATIO;
+        float topCx = (safeProfile.defaultCxHeightRatio * h) / w;
+        float topCy = safeProfile.defaultTopCyRatio;
         float botCx = topCx;
-        float botCy = DEFAULT_BOT_LENS_CY_RATIO;
-        float radiusH = DEFAULT_LENS_RING_RADIUS_H_RATIO;
+        float botCy = safeProfile.defaultBotCyRatio;
+        float radiusH = safeProfile.defaultRingRadiusHRatio;
+        float haloPad = safeProfile.flushUnderGlassLens ? 0.0098f : 0.013f;
 
         if (cutoutRects != null && !cutoutRects.isEmpty()) {
             List<int[]> leftCutouts = new ArrayList<>();
@@ -1037,58 +1366,70 @@ final class XiaomiRearScreenModel {
                         botCx = ((rBot[0] + rBot[2]) * 0.5f) / w;
                         botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
                         float holeDiamPx = Math.max(Math.max(topW, topH), Math.max(botW, botH));
-                        radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
+                        if (!safeProfile.flushUnderGlassLens || holeDiamPx <= h * 0.415f) {
+                            radiusH = (holeDiamPx * 0.5f) / h + haloPad;
+                        }
                     } else if (rTop[1] > 6 && rBot[3] < h - 6) {
-                        topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
-                        botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
                         float holeDiamPx = Math.max(topH, botH);
-                        topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
-                        botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
-                        radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
+                        if (!safeProfile.flushUnderGlassLens || holeDiamPx <= h * 0.415f) {
+                            topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
+                            botCy = ((rBot[1] + rBot[3]) * 0.5f) / h;
+                            topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
+                            botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
+                            radiusH = (holeDiamPx * 0.5f) / h + haloPad;
+                        }
                     } else if (rTop[1] > 6) {
                         // Top cutout has true vertical bounds while bottom safe-inset cutout extends to bottom display edge
-                        topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
                         float holeDiamPx = topH;
-                        topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
-                        botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
-                        radiusH = (holeDiamPx * 0.5f) / h + 0.013f;
-                        if (rBot[1] > h * 0.48f && rBot[1] + holeDiamPx <= h + 4) {
-                            botCy = (rBot[1] + holeDiamPx * 0.5f) / h;
+                        if (!safeProfile.flushUnderGlassLens || holeDiamPx <= h * 0.415f) {
+                            topCy = ((rTop[1] + rTop[3]) * 0.5f) / h;
+                            topCx = (rTop[2] - holeDiamPx * 0.5f) / w;
+                            botCx = (rBot[2] - holeDiamPx * 0.5f) / w;
+                            radiusH = (holeDiamPx * 0.5f) / h + haloPad;
+                            if (rBot[1] > h * 0.48f && rBot[1] + holeDiamPx <= h + 4) {
+                                botCy = (rBot[1] + holeDiamPx * 0.5f) / h;
+                            }
                         }
-                    } else {
-                        topCx = (rTop[2] * MERGED_LEFT_CUTOUT_CX_RATIO) / w;
-                        botCx = (rBot[2] * MERGED_LEFT_CUTOUT_CX_RATIO) / w;
                     }
+                    // When both rTop[0] <= 6 and rTop[1] <= 6, the rects are full-bleed safe-area zones
+                    // rather than optical lens bounds; retain safeProfile's calibrated optical centers.
                 }
             } else if (leftCutouts.size() == 1) {
                 int[] merged = leftCutouts.get(0);
                 int mw = merged[2] - merged[0];
                 int mh = merged[3] - merged[1];
-                if (mh >= h * 0.55f && merged[2] <= w * 0.42f) {
-                    if (merged[0] > 6) {
-                        topCx = ((merged[0] + merged[2]) * 0.5f) / w;
-                        botCx = topCx;
-                        float holeR = (mw * 0.5f) / h;
-                        if (holeR >= 0.19f && holeR <= 0.24f) {
-                            radiusH = holeR + 0.013f;
-                        }
-                    } else {
-                        topCx = (merged[2] * MERGED_LEFT_CUTOUT_CX_RATIO) / w;
-                        botCx = topCx;
+                if (mh >= h * 0.55f && merged[2] <= w * 0.42f && merged[0] > 6) {
+                    // Floating pill cutout with real left & right optical bounds (merged[0] > 6).
+                    // Note: flush left-edge safe-area boxes ([0, 0, right, h]) omit the left lens boundary
+                    // and vary in right-edge safe margin across HyperOS builds, so they stay locked to
+                    // safeProfile's hardware-verified optical centers & generation-specific hole radius.
+                    topCx = ((merged[0] + merged[2]) * 0.5f) / w;
+                    botCx = topCx;
+                    float holeR = (mw * 0.5f) / h;
+                    float minHoleR = safeProfile.flushUnderGlassLens ? 0.165f : 0.19f;
+                    float maxHoleR = safeProfile.flushUnderGlassLens ? 0.208f : 0.24f;
+                    if (holeR >= minHoleR && holeR <= maxHoleR) {
+                        radiusH = holeR + haloPad;
                     }
                 }
             }
         }
 
-        radiusH = clampFloat(radiusH * safeScale.multiplier, 0.195f, 0.2465f);
+        float minRadiusH = (safeProfile.flushUnderGlassLens || !safeFine.isZero()) ? 0.160f : 0.195f;
+        float maxRadiusH = !safeFine.isZero() ? 0.252f : 0.2465f;
+        radiusH = clampFloat(radiusH * safeScale.multiplier + safeFine.drDeltaRatio(), minRadiusH, maxRadiusH);
         float radiusW = radiusH / aspect;
         float maxSafeRightRatio = LENS_RING_STRIP_WIDTH_RATIO - 0.0065f;
         float minSafeLeftRatio = 0.0065f;
 
-        topCx = clampFloat(topCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
-        botCx = clampFloat(botCx + safeOffset.deltaXRatio, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
-        topCy = clampFloat(topCy, radiusH + 0.0065f, 0.492f);
-        botCy = clampFloat(botCy, 0.508f, 1.0f - radiusH - 0.0065f);
+        float totalDx = safeOffset.deltaXRatio + safeFine.dxDeltaRatio();
+        float totalDy = safeFine.dyDeltaRatio();
+        float spanHalf = safeFine.spanHalfDeltaRatio();
+
+        topCx = clampFloat(topCx + totalDx, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
+        botCx = clampFloat(botCx + totalDx, minSafeLeftRatio + radiusW, maxSafeRightRatio - radiusW);
+        topCy = clampFloat(topCy + totalDy - spanHalf, radiusH + 0.0065f, 0.492f);
+        botCy = clampFloat(botCy + totalDy + spanHalf, 0.508f, 1.0f - radiusH - 0.0065f);
 
         return new LensGeometry(topCx, topCy, botCx, botCy, radiusH, aspect);
     }
@@ -2206,6 +2547,20 @@ final class XiaomiRearScreenModel {
             int modeHeightPx,
             int fallbackMetricsWidthPx,
             int fallbackMetricsHeightPx) {
+        return resolveAuthoritativeRearDisplayDimensionsPx(
+                modeWidthPx,
+                modeHeightPx,
+                fallbackMetricsWidthPx,
+                fallbackMetricsHeightPx,
+                RearDeviceLensProfile.XIAOMI_17_PRO);
+    }
+
+    static int[] resolveAuthoritativeRearDisplayDimensionsPx(
+            int modeWidthPx,
+            int modeHeightPx,
+            int fallbackMetricsWidthPx,
+            int fallbackMetricsHeightPx,
+            RearDeviceLensProfile fallbackProfile) {
         int modeMax = Math.max(modeWidthPx, modeHeightPx);
         int modeMin = Math.min(modeWidthPx, modeHeightPx);
         if (modeWidthPx > 0 && modeHeightPx > 0 && modeMax <= 1440 && modeMin <= 900) {
@@ -2216,7 +2571,10 @@ final class XiaomiRearScreenModel {
         if (fallbackMetricsWidthPx > 0 && fallbackMetricsHeightPx > 0 && fbMax <= 1440 && fbMin <= 900) {
             return new int[]{fbMax, fbMin};
         }
-        return new int[]{DEFAULT_REAR_WIDTH_PX, DEFAULT_REAR_HEIGHT_PX};
+        RearDeviceLensProfile safeProfile = fallbackProfile == null
+                ? RearDeviceLensProfile.XIAOMI_17_PRO
+                : fallbackProfile;
+        return new int[]{safeProfile.nativeWidthPx, safeProfile.nativeHeightPx};
     }
 
     static RearPhysicalLayoutSpec resolveRearPhysicalLayout(int rawDisplayWidthPx, int rawDisplayHeightPx) {

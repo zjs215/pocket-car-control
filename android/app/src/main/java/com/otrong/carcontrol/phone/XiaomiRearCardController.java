@@ -929,6 +929,39 @@ final class XiaomiRearCardController {
         syncNow(true);
     }
 
+    XiaomiRearScreenModel.RearDeviceLensProfile detectedHardwareLensProfile() {
+        return displayHelper.detectedHardwareLensProfile();
+    }
+
+    XiaomiRearScreenModel.LensProfileOverride lensProfileOverride() {
+        return XiaomiRearScreenModel.loadLensProfileOverride(rearPrefs);
+    }
+
+    void setLensProfileOverride(XiaomiRearScreenModel.LensProfileOverride override) {
+        XiaomiRearScreenModel.saveLensProfileOverride(rearPrefs, override);
+        invalidatePublishedSnapshots();
+        syncNow(true);
+    }
+
+    XiaomiRearScreenModel.LensFineTune lensFineTune() {
+        return XiaomiRearScreenModel.loadLensFineTune(rearPrefs);
+    }
+
+    void setLensFineTune(XiaomiRearScreenModel.LensFineTune fineTune) {
+        XiaomiRearScreenModel.saveLensFineTune(rearPrefs, fineTune);
+        invalidatePublishedSnapshots();
+        syncNow(true);
+    }
+
+    void resetLensCalibrationToHardwareDefault() {
+        XiaomiRearScreenModel.saveLensProfileOverride(rearPrefs, XiaomiRearScreenModel.LensProfileOverride.AUTO);
+        XiaomiRearScreenModel.saveLensFineTune(rearPrefs, XiaomiRearScreenModel.LensFineTune.ZERO);
+        XiaomiRearScreenModel.saveLensRingScale(rearPrefs, XiaomiRearScreenModel.LensRingScale.STANDARD);
+        XiaomiRearScreenModel.saveLensRingOffset(rearPrefs, XiaomiRearScreenModel.LensRingOffset.CENTER);
+        invalidatePublishedSnapshots();
+        syncNow(true);
+    }
+
     void setPreferredSlots(List<CarAction> slots) {
         setPreferredSlotOptions(XiaomiRearScreenModel.RearSlotOption.fromActions(slots));
     }
@@ -1108,7 +1141,11 @@ final class XiaomiRearCardController {
     XiaomiRearScreenModel.LensGeometry currentLensGeometry(
             XiaomiRearScreenModel.LensRingScale scale,
             XiaomiRearScreenModel.LensRingOffset offset) {
-        return displayHelper.resolveHardwareLensGeometry(scale, offset);
+        return displayHelper.resolveHardwareLensGeometry(
+                scale,
+                offset,
+                XiaomiRearScreenModel.loadLensProfileOverride(rearPrefs),
+                XiaomiRearScreenModel.loadLensFineTune(rearPrefs));
     }
 
     void handleMamlProviderAction(String op, int slotIndex) {

@@ -883,6 +883,25 @@ final class WearDialStudioDialog {
             rearLensOffsetButtons.add(pill);
         }
         ui.add(rearLensFineTuneBox, rearLensOffsetRow, 5);
+        Button rearLensPixelCalBtn = compactPillButton("机型档案与像素级双轴精调 ›", () -> {
+            XiaomiRearCardController ctrl = app.xiaomiRearCard();
+            if (ctrl != null) {
+                XiaomiRearLensCalibratorDialog.show(activity, ui, dialogs, toast, ctrl, () -> {
+                    XiaomiRearScreenModel.Config synced = ctrl.currentConfig();
+                    draftRearLensRingScale = synced.lensRingScale();
+                    draftRearLensRingOffset = synced.lensRingOffset();
+                    if (draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.OFF
+                            && synced.lensRingMode() != XiaomiRearScreenModel.LensRingMode.OFF) {
+                        draftRearLensRingMode = synced.lensRingMode();
+                    }
+                    refreshUiState();
+                });
+            }
+        });
+        rearLensPixelCalBtn.setTextSize(11f);
+        rearLensPixelCalBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(31)));
+        ui.add(rearLensFineTuneBox, rearLensPixelCalBtn, 5);
         ui.add(rearScreenCard, rearLensFineTuneBox, 2);
 
         rearEnvHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
