@@ -17,6 +17,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -1538,6 +1539,31 @@ final class PhoneCockpitCard extends LinearLayout {
      * {@code (0, 0, width, widgetTargetHeightPx)} whenever a card is bound, using {@code translationX}
      * and {@code swipeTransit} only during active horizontal paging transitions.
      */
+    static int resolveStageIndicatorHeightDp(int pageCount) {
+        return pageCount >= 3 ? 34 : 22;
+    }
+
+    static int resolvePagerTapPageIndex(
+            float tapX,
+            float viewWidth,
+            int pageCount,
+            float trackLeft,
+            float trackRight) {
+        int safeCount = Math.max(2, Math.min(3, pageCount));
+        if (safeCount >= 3 && trackRight > trackLeft + 1f) {
+            if (tapX <= trackLeft) {
+                return 0;
+            }
+            if (tapX >= trackRight) {
+                return safeCount - 1;
+            }
+            int idx = (int) (((tapX - trackLeft) / (trackRight - trackLeft)) * safeCount);
+            return Math.max(0, Math.min(safeCount - 1, idx));
+        }
+        float safeWidth = Math.max(1f, viewWidth);
+        return Math.max(0, Math.min(safeCount - 1, (int) ((tapX / safeWidth) * safeCount)));
+    }
+
     static final class StageView extends FrameLayout {
         private static final long SETTLE_DURATION_MS = 190L;
 
@@ -1550,7 +1576,8 @@ final class PhoneCockpitCard extends LinearLayout {
         private final int touchSlop;
         private final float minFlingVelocityPxPerSec;
         private final int pageGapPx;
-        private final int indicatorHeightPx;
+        private final int twoPageIndicatorHeightPx;
+        private final int threePageIndicatorHeightPx;
 
         private int widgetTargetHeightPx;
         private boolean hasBoundCard;
@@ -1608,7 +1635,8 @@ final class PhoneCockpitCard extends LinearLayout {
                     300f * density,
                     ViewConfiguration.get(context).getScaledMinimumFlingVelocity() * 2.2f);
             this.pageGapPx = Math.round(12f * density);
-            this.indicatorHeightPx = Math.round(22f * density);
+            this.twoPageIndicatorHeightPx = Math.round(resolveStageIndicatorHeightDp(2) * density);
+            this.threePageIndicatorHeightPx = Math.round(resolveStageIndicatorHeightDp(3) * density);
 
             setClipChildren(true);
             setClipToPadding(true);
@@ -1622,13 +1650,17 @@ final class PhoneCockpitCard extends LinearLayout {
                     context,
                     ui,
                     pageIdx -> selectStagePageFromUser(StagePage.fromIndex(pageIdx, pageCount())));
-            addView(pagerDotsView, new LayoutParams(LayoutParams.MATCH_PARENT, this.indicatorHeightPx));
+            addView(pagerDotsView, new LayoutParams(LayoutParams.MATCH_PARENT, this.twoPageIndicatorHeightPx));
             cockpitCard.setVisibility(View.GONE);
             pagerDotsView.setVisibility(View.GONE);
         }
 
         int pageCount() {
             return (rearStagePage != null && rearStagePageEnabled) ? 3 : 2;
+        }
+
+        private int currentIndicatorHeightPx() {
+            return pageCount() >= 3 ? threePageIndicatorHeightPx : twoPageIndicatorHeightPx;
         }
 
         float maxPageOffset() {
@@ -1672,6 +1704,15 @@ final class PhoneCockpitCard extends LinearLayout {
                 int targetWidgetHeightPx,
                 StagePage targetPage,
                 boolean enableRearPage) {
+            updateStageState(hasCard, targetWidgetHeightPx, targetPage, enableRearPage, false);
+        }
+
+        void updateStageState(
+                boolean hasCard,
+                int targetWidgetHeightPx,
+                StagePage targetPage,
+                boolean enableRearPage,
+                boolean rearFeatureActive) {
             int safeHeight = Math.max(1, targetWidgetHeightPx);
             boolean wasBound = this.hasBoundCard;
             boolean heightChanged = this.widgetTargetHeightPx != safeHeight;
@@ -1681,6 +1722,7 @@ final class PhoneCockpitCard extends LinearLayout {
             this.widgetTargetHeightPx = safeHeight;
             this.rearStagePageEnabled = effectiveRearEnabled;
             this.pagerDotsView.setPageCount(pageCount());
+            this.pagerDotsView.setRearFeatureActive(rearFeatureActive);
 
             StagePage safePage = targetPage == null ? StagePage.NATIVE_COCKPIT : targetPage;
             if (!effectiveRearEnabled && safePage == StagePage.XIAOMI_REAR_CARD) {
@@ -1867,7 +1909,7 @@ final class PhoneCockpitCard extends LinearLayout {
             if (!hasBoundCard) return super.onInterceptTouchEvent(ev);
             // Let taps inside bottom pager dots go directly to pagerDotsView
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
-                    && ev.getY() >= getHeight() - indicatorHeightPx) {
+                    && ev.getY() >= getHeight() - currentIndicatorHeightPx()) {
                 return false;
             }
             int action = ev.getActionMasked();
@@ -2020,13 +2062,14 @@ final class PhoneCockpitCard extends LinearLayout {
                 }
             }
 
-            int exactDotsHeight = MeasureSpec.makeMeasureSpec(indicatorHeightPx, MeasureSpec.EXACTLY);
+            int indicatorH = currentIndicatorHeightPx();
+            int exactDotsHeight = MeasureSpec.makeMeasureSpec(indicatorH, MeasureSpec.EXACTLY);
             pagerDotsView.measure(exactWidth, exactDotsHeight);
 
             int cardViewportH = interpolateStageViewportHeight(
                     cockpitH, widgetTargetHeightPx, rearH, pageOffset, pageCount());
             lastAppliedViewportHeightPx = cardViewportH;
-            setMeasuredDimension(width, cardViewportH + indicatorHeightPx);
+            setMeasuredDimension(width, cardViewportH + indicatorH);
         }
 
         @Override
@@ -2044,7 +2087,7 @@ final class PhoneCockpitCard extends LinearLayout {
             }
             int cardViewportH = interpolateStageViewportHeight(
                     cockpitH, widgetTargetHeightPx, rearH, pageOffset, pageCount());
-            pagerDotsView.layout(0, cardViewportH, width, cardViewportH + indicatorHeightPx);
+            pagerDotsView.layout(0, cardViewportH, width, cardViewportH + currentIndicatorHeightPx());
         }
     }
 
@@ -2054,8 +2097,16 @@ final class PhoneCockpitCard extends LinearLayout {
      */
     private static final class PagerDotsView extends View {
         private static final int MAX_PAGES = 3;
+        private static final String[] THREE_PAGE_LABELS = {
+                XiaomiRearScreenModel.STAGE_LABEL_NATIVE_COCKPIT,
+                XiaomiRearScreenModel.STAGE_LABEL_OFFICIAL_CARD,
+                XiaomiRearScreenModel.STAGE_LABEL_XIAOMI_REAR
+        };
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Typeface normalLabelTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        private final Typeface boldLabelTypeface = Typeface.create("sans-serif-medium", Typeface.BOLD);
         private final RectF dotRect = new RectF();
         private final float[] widths = new float[MAX_PAGES];
         private final float[] weights = new float[MAX_PAGES];
@@ -2063,6 +2114,9 @@ final class PhoneCockpitCard extends LinearLayout {
         private ThemeStyles.Palette palette;
         private int pageCount = 2;
         private float pageOffset = 0f;
+        private boolean rearFeatureActive;
+        private float lastTrackLeft;
+        private float lastTrackRight;
 
         PagerDotsView(Context context, PhoneUiKit ui, Consumer<Integer> onPageIndexTapped) {
             super(context);
@@ -2088,6 +2142,13 @@ final class PhoneCockpitCard extends LinearLayout {
             }
         }
 
+        void setRearFeatureActive(boolean active) {
+            if (this.rearFeatureActive != active) {
+                this.rearFeatureActive = active;
+                invalidate();
+            }
+        }
+
         void setPageOffset(float offset) {
             float maxOff = pageCount - 1f;
             float clamped = Math.max(0f, Math.min(maxOff, offset));
@@ -2107,7 +2168,7 @@ final class PhoneCockpitCard extends LinearLayout {
                     case 1 -> "官方原卡";
                     default -> "小米背屏卡片";
                 };
-                setContentDescription("当前为" + label + "，第 " + (idx + 1) + " 页共 3 页，左右滑动或点击切换");
+                setContentDescription("当前为" + label + "，第 " + (idx + 1) + " 页共 3 页，左右滑动或点击下方标签切换");
             } else {
                 setContentDescription(idx == 0
                         ? "当前为原生座舱，第 1 页共 2 页，左右滑动或点击切换官方原卡"
@@ -2118,8 +2179,8 @@ final class PhoneCockpitCard extends LinearLayout {
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                float w = Math.max(1f, getWidth());
-                int tappedIdx = Math.max(0, Math.min(pageCount - 1, (int) ((event.getX() / w) * pageCount)));
+                int tappedIdx = resolvePagerTapPageIndex(
+                        event.getX(), getWidth(), pageCount, lastTrackLeft, lastTrackRight);
                 performClick();
                 onPageIndexTapped.accept(tappedIdx);
                 return true;
@@ -2139,11 +2200,18 @@ final class PhoneCockpitCard extends LinearLayout {
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
             float d = getResources().getDisplayMetrics().density;
-            boolean day = palette == ThemeStyles.DAY;
+            boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            float t = Math.max(0f, Math.min(pageCount - 1f, pageOffset));
+
+            if (pageCount >= 3) {
+                drawLabeledThreePageTrack(canvas, w, h, d, day, t);
+                return;
+            }
+
+            lastTrackLeft = 0f;
+            lastTrackRight = 0f;
             int activeColor = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
             int inactiveColor = day ? 0x42152c3c : 0x4ef3f8fc;
-
-            float t = Math.max(0f, Math.min(pageCount - 1f, pageOffset));
             float dotH = 5.5f * d;
             float activeW = 16f * d;
             float inactiveW = 5.5f * d;
@@ -2162,10 +2230,81 @@ final class PhoneCockpitCard extends LinearLayout {
             float radius = dotH / 2f;
 
             for (int i = 0; i < pageCount; i++) {
+                paint.setStyle(Paint.Style.FILL);
                 paint.setColor(HandheldMotion.blendArgb(inactiveColor, activeColor, weights[i]));
                 dotRect.set(curX, topY, curX + widths[i], topY + dotH);
                 canvas.drawRoundRect(dotRect, radius, radius, paint);
                 curX += widths[i] + gap;
+            }
+        }
+
+        private void drawLabeledThreePageTrack(
+                Canvas canvas, float w, float h, float d, boolean day, float t) {
+            float trackW = Math.min(Math.max(180f * d, w - 20f * d), 258f * d);
+            float trackH = 26f * d;
+            float trackL = (w - trackW) / 2f;
+            float trackT = (h - trackH) / 2f + 2f * d;
+            lastTrackLeft = trackL;
+            lastTrackRight = trackL + trackW;
+
+            // 1. Concentric outer trough
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(day ? 0x120F172A : 0x1AFFFFFF);
+            dotRect.set(trackL, trackT, trackL + trackW, trackT + trackH);
+            canvas.drawRoundRect(dotRect, trackH / 2f, trackH / 2f, paint);
+
+            // 2. Live-interpolated floating active capsule
+            float pad = 2.5f * d;
+            float segW = (trackW - pad * 2f) / 3f;
+            float pillH = trackH - pad * 2f;
+            float pillL = trackL + pad + t * segW;
+            float pillT = trackT + pad;
+            float pillR = pillH / 2f;
+            dotRect.set(pillL, pillT, pillL + segW, pillT + pillH);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(day ? 0xFFFFFFFF : PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette));
+            canvas.drawRoundRect(dotRect, pillR, pillR, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, 0.75f * d));
+            paint.setColor(day ? 0x160F172A : 0x36599CFF);
+            canvas.drawRoundRect(dotRect, pillR, pillR, paint);
+
+            // 3. Three micro-tab captions + mint discovery dot on "妙享背屏" when not yet enabled
+            float textPx = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 11.2f, getResources().getDisplayMetrics());
+            labelPaint.setTextSize(textPx);
+            int dayAccent = (palette != null && palette != ThemeStyles.DAY)
+                    ? palette.accent()
+                    : MiuixUiPrimitives.HYPER_BLUE_DAY;
+            int activeTextColor = day ? dayAccent : Color.WHITE;
+            int inactiveTextColor = day ? 0xFF556173 : PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+            int mintDotColor = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
+            Paint.FontMetrics fm = labelPaint.getFontMetrics();
+            float textBaseline = trackT + (trackH - (fm.ascent + fm.descent)) / 2f;
+
+            for (int i = 0; i < 3; i++) {
+                float activeFrac = Math.max(0f, 1f - Math.abs(t - i));
+                labelPaint.setTypeface(activeFrac >= 0.5f ? boldLabelTypeface : normalLabelTypeface);
+                labelPaint.setColor(HandheldMotion.blendArgb(inactiveTextColor, activeTextColor, activeFrac));
+                String text = THREE_PAGE_LABELS[i];
+                float textW = labelPaint.measureText(text);
+                boolean showDot = (i == 2) && !rearFeatureActive;
+                float dotRadius = 2.4f * d;
+                float dotGap = 3.2f * d;
+                float totalItemW = showDot ? (textW + dotGap + dotRadius * 2f) : textW;
+                float cellCenterX = trackL + pad + segW * (i + 0.5f);
+                float startX = cellCenterX - totalItemW / 2f;
+                canvas.drawText(text, startX, textBaseline, labelPaint);
+                if (showDot) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(mintDotColor);
+                    canvas.drawCircle(
+                            startX + textW + dotGap + dotRadius,
+                            trackT + trackH / 2f,
+                            dotRadius,
+                            paint);
+                }
             }
         }
     }

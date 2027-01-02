@@ -514,6 +514,31 @@ final class XiaomiRearCardController {
         return XiaomiRearScreenModel.shouldShowStudioRearScope(isRearScreenSupported());
     }
 
+    boolean shouldShowDiscoveryBanner(boolean currentlyViewingRearStagePage) {
+        return XiaomiRearScreenModel.shouldShowRearDiscoveryBanner(
+                isRearScreenSupported(),
+                isEnabled(),
+                XiaomiRearScreenModel.isRearDiscoveryBannerDismissed(rearPrefs),
+                currentlyViewingRearStagePage);
+    }
+
+    void dismissDiscoveryBanner() {
+        XiaomiRearScreenModel.dismissRearDiscoveryBanner(rearPrefs);
+    }
+
+    void ensurePreviewPageEnabled() {
+        if (isRearScreenSupported() && !currentConfig().previewPageEnabled()) {
+            XiaomiRearScreenModel.savePreviewPageEnabled(rearPrefs, true);
+        }
+    }
+
+    String settingsSummarySubtitle() {
+        return XiaomiRearScreenModel.formatSettingsRearScreenSubtitle(
+                isEnabled(),
+                currentEnhancementOptions().carrierMode(),
+                hasRegisteredSystemAppCard());
+    }
+
     void setEnabled(boolean enabled) {
         boolean effective = enabled && isRearScreenSupported();
         XiaomiRearScreenModel.saveEnabled(rearPrefs, effective);
