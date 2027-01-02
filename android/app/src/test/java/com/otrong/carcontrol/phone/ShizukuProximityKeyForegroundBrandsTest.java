@@ -131,10 +131,10 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
         ShizukuJump.PrereqSnapshot cleanupBlocked = ShizukuJump.PrereqSnapshot.evaluate(
                 36, true, false, true, "13.6.0", 1086L, true, false, 13, true, 2000, true);
 
-        // Missing switches always block regardless of bound state
-        assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(gwm, false, true, ready, false));
+        // Missing Shizuku booster switch blocks regardless of bound state; Shizuku booster ON + READY alone unlocks
+        assertFalse(GenericKeyEligibility.blockedByForegroundLaunch(gwm, false, true, ready, false));
         assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(gwm, true, false, ready, false));
-        assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(gwm, false, true, ready, true));
+        assertFalse(GenericKeyEligibility.blockedByForegroundLaunch(gwm, false, true, ready, true));
         assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(gwm, true, false, ready, true));
 
         // Before initial binding (!alreadyBoundProfile): requires live Shizuku READY
@@ -159,14 +159,14 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
                 .contains("Shizuku 未运行"));
         assertTrue(GenericKeyEligibility.shizukuRuntimeStandbyHint(gwm, true, true, unauthorized)
                 .contains("Shizuku 未授权"));
-        assertTrue(GenericKeyEligibility.shizukuRuntimeStandbyHint(gwm, false, true, ready)
-                .contains("允许跳转官方 App 执行"));
+        assertEquals("", GenericKeyEligibility.shizukuRuntimeStandbyHint(gwm, false, true, ready));
+        assertTrue(GenericKeyEligibility.shizukuRuntimeStandbyHint(gwm, true, false, ready)
+                .contains("Shizuku 增强模式"));
 
         String setupGuide = GenericKeyEligibility.formatShizukuRelaySetupGuidance(
                 gwm, false, false, notRunning, true, "GWM_BLE_01");
         assertTrue(setupGuide.contains("已保留原无感钥匙配置（GWM_BLE_01）"));
         assertTrue(setupGuide.contains("Shizuku 增强模式"));
-        assertTrue(setupGuide.contains("允许跳转官方 App 执行"));
         assertTrue(setupGuide.contains("原生蓝牙钥匙"));
     }
 
@@ -187,10 +187,13 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
         assertEquals(ActionRouter.ProximityJumpGateOutcome.BLOCKED_OFFICIAL_MANUAL_CONFIRM,
                 ActionRouter.evaluateProximityForegroundGate(true, true, true, ready, false));
 
-        // Offline Shizuku blocks immediately without unlock queue enqueue
+        // Offline Shizuku or disabled jump switch blocks immediately without unlock queue enqueue,
+        // while Shizuku READY + jump switch ON proceeds even when main-screen jump fallback is OFF
         assertEquals(ActionRouter.ProximityJumpGateOutcome.BLOCKED_SHIZUKU_UNREADY,
                 ActionRouter.evaluateProximityForegroundGate(false, true, true, notRunning, false));
         assertEquals(ActionRouter.ProximityJumpGateOutcome.BLOCKED_SHIZUKU_UNREADY,
+                ActionRouter.evaluateProximityForegroundGate(false, true, false, ready, false));
+        assertEquals(ActionRouter.ProximityJumpGateOutcome.PROCEED_SILENT_JUMP,
                 ActionRouter.evaluateProximityForegroundGate(false, false, true, ready, false));
 
         String lockBlockedReason = ActionRouter.formatProximityShizukuBlockedReason(
@@ -200,8 +203,8 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
         assertTrue(lockBlockedReason.contains("离开自动上锁"));
 
         String unlockBlockedReason = ActionRouter.formatProximityShizukuBlockedReason(
-                ControlDirection.UNLOCK, false, true, ready, "蔚来");
-        assertTrue(unlockBlockedReason.contains("允许跳转官方 App 执行"));
+                ControlDirection.UNLOCK, false, false, ready, "蔚来");
+        assertTrue(unlockBlockedReason.contains("Shizuku 增强模式"));
         assertTrue(unlockBlockedReason.contains("靠近自动解锁"));
 
         // Busy virtual display yields WAITING_JUMP_BUSY
@@ -250,7 +253,7 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
         ShizukuJump.PrereqSnapshot ready = ShizukuJump.PrereqSnapshot.evaluate(
                 36, false, false, true, "13.6.0", 1086L, true, false, 13, true, 2000, true);
         assertEquals("环境体检 ›", TripSettings.compactPrereqBannerAction(ready));
-        assertEquals("一键开启 ›",
+        assertEquals("环境体检 ›",
                 TripSettings.compactPrereqBannerAction(ready, false, true, true));
         assertEquals("环境体检 ›",
                 TripSettings.compactPrereqBannerAction(ready, true, true, true));

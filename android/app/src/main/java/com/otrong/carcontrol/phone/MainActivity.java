@@ -3327,6 +3327,14 @@ public final class MainActivity extends Activity {
                         ForegroundLaunchPolicy.compactOverlayActionLabel(grantedNow),
                         () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
                 overlayBanner.root.setVisibility(relevant ? View.VISIBLE : View.GONE);
+                ForegroundLaunchPolicy.applyShizukuRelaySheetState(
+                        brandRequiresJump,
+                        fgChecked,
+                        harmonyNext,
+                        app.brand.appName,
+                        app.actions.jump.prereqSnapshot(),
+                        launchSwitchRow,
+                        matrixRelayBanner);
             };
             syncOverlayRef[0] = syncOverlayRow;
             syncOverlayRow.run();
@@ -3342,6 +3350,18 @@ public final class MainActivity extends Activity {
 
         Switch finalForegroundLaunch = foregroundLaunch;
         TextView[] shizukuRowSummaryRef = new TextView[1];
+        TextView[] lockscreenRowSummaryRef = new TextView[1];
+        Runnable refreshConfirmationSubRows = () -> {
+            if (shizukuRowSummaryRef[0] != null) {
+                shizukuRowSummaryRef[0].setText(TripSettings.currentSummary(app));
+            }
+            if (lockscreenRowSummaryRef[0] != null) {
+                lockscreenRowSummaryRef[0].setText(LockscreenExpectationAndSelfTest.compactEntrySummary(
+                        app.brand, app.actions.jump.enabled(), app.actions.jump.prereqSnapshot()));
+            }
+            if (syncOverlayRef[0] != null) syncOverlayRef[0].run();
+            updateScreen();
+        };
         shizukuRowSummaryRef[0] = ui.addSettingsRow(
                 fields,
                 TripSettings.DIALOG_TITLE,
@@ -3355,19 +3375,14 @@ public final class MainActivity extends Activity {
                                 finalForegroundLaunch.setChecked(true);
                             }
                         },
-                        () -> {
-                            if (shizukuRowSummaryRef[0] != null) {
-                                shizukuRowSummaryRef[0].setText(TripSettings.currentSummary(app));
-                            }
-                            if (syncOverlayRef[0] != null) syncOverlayRef[0].run();
-                            updateScreen();
-                        }));
+                        refreshConfirmationSubRows));
 
         if (app.brand.controls != null) {
-            ui.addSettingsRow(
+            lockscreenRowSummaryRef[0] = ui.addSettingsRow(
                     fields,
                     "锁屏预期与 15 秒接力自测",
-                    LockscreenExpectationAndSelfTest.compactEntrySummary(app.brand),
+                    LockscreenExpectationAndSelfTest.compactEntrySummary(
+                            app.brand, app.actions.jump.enabled(), app.actions.jump.prereqSnapshot()),
                     () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
                             this, app, dialogs, ui,
                             quickTilesSection == null ? null : quickTilesSection::openQuickTilesPicker));

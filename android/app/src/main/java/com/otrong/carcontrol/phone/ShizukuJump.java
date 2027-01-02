@@ -532,7 +532,13 @@ final class ShizukuJump {
         out.append('\n');
 
         if (!foregroundSwitchChecked) {
-            if (jumpSwitchChecked && brandDeclaresForeground) {
+            if (jumpSwitchChecked && brandDeclaresForeground && state == State.READY) {
+                if (permAudit != null && permAudit.hasAnyConfirmedBlocker()) {
+                    out.append("前置待补齐：Shizuku 临时屏已就绪，但检测到下方系统权限/保活项未满足（锁屏临时屏拉起可能超时）");
+                } else {
+                    out.append("前置状态：全部满足（Shizuku 已就绪 + 增强模式已开启，锁屏与亮屏均走后台临时屏无感直控；主屏跳转兜底已关闭）");
+                }
+            } else if (jumpSwitchChecked && brandDeclaresForeground) {
                 out.append("前置未满足：上方「允许跳转官方 App 执行」尚未开启，跳转指令在派发前会被拦截，请同步开启并保存");
             } else if (brandDeclaresForeground) {
                 out.append("完整前置步骤：1.开启上方「允许跳转官方 App 执行」 → 2.安装并启动 Shizuku 服务（ADB 授权口袋车控） → 3.开启「Shizuku 增强模式」并保存");
@@ -563,7 +569,7 @@ final class ShizukuJump {
                     && !snapshot.preV11() && snapshot.serviceVersion() >= MIN_SERVICE_VERSION
                     && snapshot.serviceUid() == ADB_SHELL_UID;
             boolean step3Auth = state == State.READY;
-            boolean step4Switches = foregroundSwitchChecked && jumpSwitchChecked;
+            boolean step4Switches = jumpSwitchChecked && (foregroundSwitchChecked || state == State.READY);
 
             out.append("\n① 安装 Shizuku（Android 14+）：")
                     .append(step1Install ? "[已就绪]" : ("[待完成] " + step1Hint(snapshot, permAudit)));
@@ -571,10 +577,12 @@ final class ShizukuJump {
                     .append(step2Service ? "[已运行]" : "[待启动] 打开 Shizuku 启动无线调试或电脑 ADB 服务");
             out.append("\n③ 授权口袋车控：")
                     .append(step3Auth ? "[已授权]" : "[待授权] 在 Shizuku「已授权应用」允许口袋车控（点下方检查环境可请求授权）");
-            out.append("\n④ 开启双开关并保存：")
+            out.append("\n④ 开启增强模式并保存：")
                     .append(step4Switches
-                            ? "[已勾选] 请确保已点击底部「保存」"
-                            : "[待开启] 需同时勾选「允许跳转官方 App 执行」与「Shizuku 增强模式」并保存");
+                            ? (foregroundSwitchChecked
+                                    ? "[已勾选] 临时屏直控与解锁接力兜底均已启用，请确保已点击底部「保存」"
+                                    : "[已勾选] Shizuku 临时屏直控已启用（主屏跳转兜底已关闭），请确保已点击底部「保存」")
+                            : "[待开启] 请开启「Shizuku 增强模式」（可选开启「允许跳转官方 App 执行」作为掉线兜底）并保存");
 
             JumpPermissionInspector.RomProfile rom = (permAudit != null && permAudit.system() != null)
                     ? permAudit.system().romProfile()
@@ -857,7 +865,7 @@ final class ShizukuJump {
     }
 
     void check(Consumer<String> result) {
-        if (!enabled()) { result.accept("请先勾选「允许跳转官方 App 执行」与「Shizuku 增强模式」并点击保存"); return; }
+        if (!enabled()) { result.accept("请先开启「Shizuku 增强模式」并点击保存"); return; }
         String error = readiness();
         if (error != null) { result.accept(error); return; }
         if (current != null) { result.accept("正在使用临时屏幕，请稍后再试"); return; }
@@ -962,7 +970,9 @@ final class ShizukuJump {
     boolean quietReady() {
         KeyguardManager guard = app.getSystemService(KeyguardManager.class);
         PowerManager power = app.getSystemService(PowerManager.class);
-        return app.trip != null && app.trip.enabled(TripPolicy.Feature.QUIET)
+        boolean quietPreferred = (app.trip != null && app.trip.enabled(TripPolicy.Feature.QUIET))
+                || (app.actions != null && !app.actions.confirmations.foregroundLaunchEnabled());
+        return quietPreferred
                 && guard != null && !guard.isKeyguardLocked() && !guard.isDeviceLocked()
                 && power != null && power.isInteractive();
     }

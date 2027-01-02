@@ -113,7 +113,7 @@ public final class CompactUxPromptsAndChipsTest {
         ShizukuJump.PrereqSnapshot ready = ShizukuJump.PrereqSnapshot.evaluate(
                 34, false, false, true, "13.5.4", 1086L, true, false, 13, true, 2000, true);
         assertTrue(TripSettings.compactPrereqBannerSummary(ready, false, true, true)
-                .contains("允许跳转官方 App 执行"));
+                .contains("临时屏无感直控已生效"));
         assertTrue(TripSettings.compactPrereqBannerSummary(ready, true, true, true)
                 .contains("Shizuku 已就绪"));
         assertEquals("环境体检 ›", TripSettings.compactPrereqBannerAction(ready));

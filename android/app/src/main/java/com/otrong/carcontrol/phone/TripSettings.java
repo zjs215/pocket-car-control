@@ -92,7 +92,7 @@ final class TripSettings {
             return "Shizuku 状态：" + state.shortLabel();
         }
         if (jumpSwitchChecked && !foregroundSwitchChecked && brandRequiresJump) {
-            return "Shizuku 已就绪 · 需同步开启「允许跳转官方 App 执行」";
+            return "Shizuku 已就绪 · 临时屏无感直控已生效（免主屏跳转）";
         }
         return "Shizuku 已就绪 · 点此核对运行环境与临时屏";
     }
@@ -109,9 +109,6 @@ final class TripSettings {
         if (state == ShizukuJump.State.UNAUTHORIZED) return "去授权 ›";
         if (state == ShizukuJump.State.NOT_INSTALLED) return "使用指南 ›";
         if (state == ShizukuJump.State.NOT_RUNNING) return "环境体检 ›";
-        if (state == ShizukuJump.State.READY && jumpSwitchChecked && !foregroundSwitchChecked && brandRequiresJump) {
-            return "一键开启 ›";
-        }
         return "环境体检 ›";
     }
 
@@ -170,12 +167,8 @@ final class TripSettings {
         Runnable syncTopBanner = () -> {
             ShizukuJump.PrereqSnapshot snap = jump.prereqSnapshot();
             boolean jumpChecked = jumpToggle != null && jumpToggle.isChecked();
-            boolean ready = snap.isReady() && (!jumpChecked || pendingForegroundLaunchEnable || !brandRequiresJump);
-            PhoneUiKit.StatusTone tone = ready
-                    ? PhoneUiKit.StatusTone.READY
-                    : (snap.state() == ShizukuJump.State.READY
-                            ? PhoneUiKit.StatusTone.WARNING
-                            : PhoneUiKit.StatusTone.INFO);
+            boolean ready = snap.isReady();
+            PhoneUiKit.StatusTone tone = ready ? PhoneUiKit.StatusTone.READY : PhoneUiKit.StatusTone.INFO;
             String summary = compactPrereqBannerSummary(
                     snap, pendingForegroundLaunchEnable, jumpChecked, brandRequiresJump);
             String actionLabel = compactPrereqBannerAction(
@@ -185,14 +178,6 @@ final class TripSettings {
                     jump.request(activity, this::toast, false);
                 } else if (snap.state() == ShizukuJump.State.NOT_INSTALLED) {
                     openShizukuGuide();
-                } else if (snap.state() == ShizukuJump.State.READY
-                        && jumpChecked && !pendingForegroundLaunchEnable && brandRequiresJump) {
-                    pendingForegroundLaunchEnable = true;
-                    if (syncForegroundLaunchDraft != null) {
-                        syncForegroundLaunchDraft.accept(true);
-                    }
-                    if (refreshSectionRef[0] != null) refreshSectionRef[0].run();
-                    toast("已同步开启「允许跳转官方 App 执行」，点击右下角「保存」生效");
                 } else {
                     runUnifiedEnvironmentCheck();
                 }
@@ -277,11 +262,12 @@ final class TripSettings {
 
             Runnable syncJumpSection = () -> {
                 boolean jumpOn = jumpToggle.isChecked();
-                boolean quietReady = pendingForegroundLaunchEnable && jumpOn;
-                quietRow.setEnabledState(quietReady);
-                quietRow.setSubtitle(quietReady
-                        ? "亮屏触发时优先走后台临时屏，减少打断当前界面"
-                        : "需同时开启「允许跳转官方 App」与「Shizuku 增强模式」");
+                quietRow.setEnabledState(jumpOn);
+                quietRow.setSubtitle(!jumpOn
+                        ? "需先开启上方「Shizuku 增强模式」"
+                        : (pendingForegroundLaunchEnable
+                                ? "亮屏触发时优先走后台临时屏，减少打断当前界面"
+                                : "主屏跳转已关闭，亮屏触发默认走后台临时屏无打扰执行"));
                 jumpPermBox.setVisibility((brandRequiresJump || jumpOn) ? View.VISIBLE : View.GONE);
                 syncTopBanner.run();
             };
@@ -299,27 +285,28 @@ final class TripSettings {
                             ForegroundLaunchPolicy.silentBrandDirectControlNoticeMessage(app.brand.appName));
                     return;
                 }
+                if ("TAILG".equals(app.brand.id) && isChecked) {
+                    jumpToggle.setChecked(false);
+                    syncJumpSection.run();
+                    showInfoDialog("当前车型需主屏手动二次确认",
+                            "台铃智能小组件会拉起约 5 秒超时的透明确认弹窗，需在主屏手动点击确认，不支持 Shizuku 虚拟屏后台静默执行。");
+                    return;
+                }
+                ShizukuJump.PrereqSnapshot currentSnap = jump.prereqSnapshot();
                 if (ForegroundLaunchPolicy.shouldPromptForegroundLinkageOnJumpEnable(
-                        app.brand, isChecked, pendingForegroundLaunchEnable)) {
+                        app.brand, isChecked, pendingForegroundLaunchEnable, currentSnap)) {
                     dialogs.builder()
                             .setTitle(ForegroundLaunchPolicy.jumpForegroundLinkagePromptTitle())
                             .setMessage(ForegroundLaunchPolicy.jumpForegroundLinkagePromptMessage(
-                                    brandRequiresJump, app.brand.appName, jump.prereqSnapshot()))
-                            .setPositiveButton("同步勾选", (d, w) -> {
+                                    brandRequiresJump, app.brand.appName, currentSnap))
+                            .setPositiveButton("同步开启兜底", (d, w) -> {
                                 pendingForegroundLaunchEnable = true;
                                 if (syncForegroundLaunchDraft != null) {
                                     syncForegroundLaunchDraft.accept(true);
                                 }
                                 syncJumpSection.run();
                             })
-                            .setNegativeButton("暂不开启", (d, w) -> {
-                                jumpToggle.setChecked(false);
-                                syncJumpSection.run();
-                            })
-                            .setOnCancelListener(d -> {
-                                jumpToggle.setChecked(false);
-                                syncJumpSection.run();
-                            })
+                            .setNegativeButton("仅用临时屏", (d, w) -> syncJumpSection.run())
                             .show();
                 }
             });
@@ -464,9 +451,7 @@ final class TripSettings {
             if (activity.isFinishing() || activity.isDestroyed() || !owner.equals(app.activeVehicleId())) {
                 return;
             }
-            boolean canTestDisplay = jump.readiness() == null
-                    && jump.enabled()
-                    && app.actions.confirmations.foregroundLaunchEnabled();
+            boolean canTestDisplay = jump.readiness() == null && jump.enabled();
             var builder = dialogs.builder()
                     .setTitle("运行环境诊断")
                     .setMessage(detail)
@@ -601,7 +586,7 @@ final class TripSettings {
         }
 
         if (ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
-                app.brand, jumpChecked, pendingForegroundLaunchEnable)) {
+                app.brand, jumpChecked, pendingForegroundLaunchEnable, app.actions.jump.prereqSnapshot().isReady())) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         } else {
             toast("已保存 Shizuku 增强设置");
