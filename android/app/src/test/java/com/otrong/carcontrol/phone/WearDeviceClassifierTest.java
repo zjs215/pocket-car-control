@@ -114,6 +114,28 @@ public final class WearDeviceClassifierTest {
         assertEquals(Ecosystem.HUAWEI_LITE,
                 WearDeviceClassifier.classify("华为 WATCH FIT 4 Pro").ecosystem());
 
+        // HarmonyOS NEXT Stage smartwatches (WATCH 5 / 6+ / Ultimate 2 / SOC-AL00 / RTS-AL00)
+        Classification hwWatch5 = WearDeviceClassifier.classify("HUAWEI WATCH 5-A3F");
+        assertEquals(Ecosystem.HUAWEI_STAGE, hwWatch5.ecosystem());
+        assertEquals(ScreenFormFactor.ROUND, hwWatch5.screenFormFactor());
+        assertTrue(hwWatch5.isSupportedWearable());
+        assertFalse(hwWatch5.ecosystem().isInstallerSupported());
+        assertEquals(Ecosystem.HUAWEI_STAGE,
+                WearDeviceClassifier.classify("华为 WATCH 5 Pro").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_STAGE,
+                WearDeviceClassifier.classify("华为 WATCH 十周年款").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_STAGE,
+                WearDeviceClassifier.classify("HUAWEI WATCH 6-88A").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_STAGE,
+                WearDeviceClassifier.classify("SOC-AL00").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_STAGE,
+                WearDeviceClassifier.classify("RTS-AL00").ecosystem());
+        assertEquals(Ecosystem.HUAWEI_STAGE,
+                WearDeviceClassifier.classify("HUAWEI WATCH Ultimate 2-9C0").ecosystem());
+        // Ensure WATCH GT 5 Pro and 1st-gen Ultimate remain HUAWEI_LITE
+        assertEquals(Ecosystem.HUAWEI_LITE,
+                WearDeviceClassifier.classify("HUAWEI WATCH GT 5 Pro").ecosystem());
+
         // Amazfit Bip / GTS / Active (1st gen) / Active 2 Square are square; GTR / T-Rex / Active 2 (round) are round
         assertEquals(ScreenFormFactor.SQUARE,
                 WearDeviceClassifier.classify("Amazfit Bip 5").screenFormFactor());
@@ -143,8 +165,6 @@ public final class WearDeviceClassifierTest {
                 WearDeviceClassifier.classify("OPPO Watch S2").ecosystem());
         assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
                 WearDeviceClassifier.classify("OWW265").ecosystem());
-        assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
-                WearDeviceClassifier.classify("HUAWEI WATCH 5").ecosystem());
         assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,
                 WearDeviceClassifier.classify("HUAWEI WATCH GT-1A2").ecosystem());
         assertEquals(Ecosystem.UNSUPPORTED_OTHER_RTOS,

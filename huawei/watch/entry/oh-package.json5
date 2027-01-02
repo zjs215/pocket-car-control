@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "Pocket Car Control for HarmonyOS NEXT Stage Wearable (HUAWEI WATCH 5+)",
+  "main": "",
+  "author": "otrong",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

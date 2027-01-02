@@ -1,0 +1,26 @@
+{
+  "forms": [
+    {
+      "name": "PocketCarWatchCard",
+      "displayName": "$string:PocketCarFormAbility_label",
+      "description": "$string:PocketCarFormAbility_desc",
+      "src": "./ets/widget/pages/WidgetCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 466,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDynamic": true,
+      "isDefault": true,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "08:00",
+      "updateDuration": 1,
+      "defaultDimension": "2*2",
+      "supportDimensions": [
+        "1*2",
+        "2*2"
+      ]
+    }
+  ]
+}

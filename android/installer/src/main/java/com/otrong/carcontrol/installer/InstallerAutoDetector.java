@@ -53,6 +53,7 @@ final class InstallerAutoDetector {
         BLUEOS_NO_INSTALLER_NEEDED,
         ZEPP_USE_ZEPP_APP,
         HUAWEI_LITE_USE_HEALTH_HAP,
+        HUAWEI_STAGE_USE_HDC_HAP,
         UNSUPPORTED_CLOSED_RTOS
     }
 
@@ -335,6 +336,14 @@ final class InstallerAutoDetector {
                         2));
                 continue;
             }
+            if (eco == WearDeviceClassifier.Ecosystem.HUAWEI_STAGE) {
+                triageCandidates.add(new TriageCandidate(
+                        TriageKind.HUAWEI_STAGE_USE_HDC_HAP,
+                        peer,
+                        cls,
+                        2));
+                continue;
+            }
             if (eco.isUnsupportedWearable()) {
                 triageCandidates.add(new TriageCandidate(
                         TriageKind.UNSUPPORTED_CLOSED_RTOS,
@@ -450,6 +459,11 @@ final class InstallerAutoDetector {
                     cls.canonicalLabel().isEmpty() ? trimmed : cls.canonicalLabel(),
                     phoneCompanionInstalled);
         }
+        if (eco == WearDeviceClassifier.Ecosystem.HUAWEI_STAGE) {
+            return buildHuaweiStageTriageNotice(
+                    cls.canonicalLabel().isEmpty() ? trimmed : cls.canonicalLabel(),
+                    phoneCompanionInstalled);
+        }
         if (eco.isUnsupportedWearable()) {
             return buildUnsupportedTriageNotice(trimmed, cls.canonicalLabel(), phoneCompanionInstalled);
         }
@@ -515,6 +529,9 @@ final class InstallerAutoDetector {
         if (candidate.kind == TriageKind.HUAWEI_LITE_USE_HEALTH_HAP) {
             return buildHuaweiLiteTriageNotice(display, phoneCompanionInstalled);
         }
+        if (candidate.kind == TriageKind.HUAWEI_STAGE_USE_HDC_HAP) {
+            return buildHuaweiStageTriageNotice(display, phoneCompanionInstalled);
+        }
         return buildUnsupportedTriageNotice(
                 candidate.peer.name(),
                 display,
@@ -551,6 +568,17 @@ final class InstallerAutoDetector {
                 deviceName,
                 "检测到华为运动手表：" + deviceName,
                 "华为 WATCH GT 3–7 / FIT 2–4 / Ultimate（轻鸿蒙）无需通过本助手蓝牙或 ADB 刷包。表端轻鸿蒙 .hap 当前处于限量内测阶段（需登记手表 UDID 获取调测包，经华为「运动健康 → 应用调测助手」安装），装妥后打开手机端「口袋车控」连接即可。",
+                action);
+    }
+
+    private static TriageNotice buildHuaweiStageTriageNotice(String deviceName,
+                                                             boolean phoneCompanionInstalled) {
+        String action = phoneCompanionInstalled ? "打开口袋车控" : "前往安装口袋车控";
+        return new TriageNotice(
+                TriageKind.HUAWEI_STAGE_USE_HDC_HAP,
+                deviceName,
+                "检测到华为智能手表：" + deviceName,
+                "华为 WATCH 5 / 6+ / Ultimate 2（HarmonyOS NEXT Stage）不安装安卓 APK，无需通过本助手无线 ADB 刷包。请刷入 Stage 架构表端 .hap（开启无线调试后使用电脑 hdc install 安装，或待上架后从手表华为应用市场获取），再打开手机端「口袋车控」配合华为运动健康连接即可。",
                 action);
     }
 

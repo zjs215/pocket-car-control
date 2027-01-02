@@ -23,6 +23,7 @@ const ALLOWED_WEAR_PLATFORMS = new Set([
   'vivo',
   'zepp',
   'huawei_lite',
+  'huawei_stage',
 ]);
 const ALLOWED_APP_ROUTES = new Set([
   'pocket://brand-center',

@@ -115,6 +115,10 @@ public final class WearConnectionDiagnosticsTest {
                 WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH GT 7-E64", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.HUAWEI_LITE_WATCH,
                 WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH FIT 3-A12", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.HUAWEI_STAGE_WATCH,
+                WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH 5-A3F", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.HUAWEI_STAGE_WATCH,
+                WearConnectionDiagnostics.classifyPeerFamily("RTS-AL00", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_OTHER_RTOS,
                 WearConnectionDiagnostics.classifyPeerFamily("HUAWEI WATCH GT 2-8AB", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_OTHER_RTOS,

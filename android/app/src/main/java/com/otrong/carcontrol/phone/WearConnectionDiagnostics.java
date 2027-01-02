@@ -47,6 +47,7 @@ final class WearConnectionDiagnostics {
         BLUEOS_WATCH("vivo/iQOO 蓝河手表"),
         ZEPP_WATCH("华米 Amazfit/Zepp 手表"),
         HUAWEI_LITE_WATCH("华为轻鸿蒙运动手表"),
+        HUAWEI_STAGE_WATCH("华为纯血鸿蒙智能手表"),
         UNSUPPORTED_REDMI_WATCH_4("REDMI Watch 4（官方未开放跨端通信节点）"),
         UNSUPPORTED_XIAOMI_RTOS("小米/红米封闭系统机型"),
         UNSUPPORTED_OTHER_RTOS("非开放第三方应用的轻智能穿戴"),
@@ -88,6 +89,7 @@ final class WearConnectionDiagnostics {
         CHANNEL_MISMATCH_BLUEOS_WATCH,
         CHANNEL_MISMATCH_ZEPP_WATCH,
         CHANNEL_MISMATCH_HUAWEI_LITE_WATCH,
+        CHANNEL_MISMATCH_HUAWEI_STAGE_WATCH,
         CHANNEL_MISMATCH_OTHER_ANDROID_WATCH,
         DEVICE_UNSUPPORTED_REDMI_WATCH_4,
         DEVICE_UNSUPPORTED_XIAOMI_RTOS,
@@ -229,6 +231,7 @@ final class WearConnectionDiagnostics {
             case VIVO_BLUEOS -> PeerFamily.BLUEOS_WATCH;
             case HUAMI_ZEPP -> PeerFamily.ZEPP_WATCH;
             case HUAWEI_LITE -> PeerFamily.HUAWEI_LITE_WATCH;
+            case HUAWEI_STAGE -> PeerFamily.HUAWEI_STAGE_WATCH;
             case UNSUPPORTED_REDMI_WATCH_4 -> PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
             case UNSUPPORTED_XIAOMI_RTOS -> PeerFamily.UNSUPPORTED_XIAOMI_RTOS;
             case UNSUPPORTED_OTHER_RTOS -> PeerFamily.UNSUPPORTED_OTHER_RTOS;
@@ -653,6 +656,19 @@ final class WearConnectionDiagnostics {
                     "");
         }
 
+        ObservedWearablePeer huaweiStageWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.HUAWEI_STAGE_WATCH);
+        if (huaweiStageWatch != null) {
+            return new Diagnosis(
+                    Verdict.CHANNEL_MISMATCH_HUAWEI_STAGE_WATCH,
+                    "检测到华为智能手表 " + huaweiStageWatch.displayName() + "（请切换穿戴类型）",
+                    "系统蓝牙已配对 " + huaweiStageWatch.displayName() + "（华为 HarmonyOS NEXT 智能手表）",
+                    "该手表不走小米运动健康或安卓 APK 直连通道，请在「穿戴设备类型」切换为「华为运动手表（GT / FIT）」配合华为运动健康连接。",
+                    true,
+                    "",
+                    "",
+                    "");
+        }
+
         ObservedWearablePeer huaweiWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.HUAWEI_LITE_WATCH);
         if (huaweiWatch != null) {
             return new Diagnosis(
@@ -774,6 +790,18 @@ final class WearConnectionDiagnostics {
                     "检测到华米手表 " + zeppWatch.displayName(),
                     "系统蓝牙已配对 " + zeppWatch.displayName() + "（华米 Zepp OS）",
                     "请在「穿戴设备类型」切换为「华米手表（Amazfit / Zepp）」配合 Zepp App 配对连接。",
+                    false,
+                    "",
+                    "",
+                    "");
+        }
+        ObservedWearablePeer huaweiStageWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.HUAWEI_STAGE_WATCH);
+        if (huaweiStageWatch != null) {
+            return new Diagnosis(
+                    Verdict.CHANNEL_MISMATCH_HUAWEI_STAGE_WATCH,
+                    "检测到华为智能手表 " + huaweiStageWatch.displayName(),
+                    "系统蓝牙已配对 " + huaweiStageWatch.displayName() + "（华为 HarmonyOS NEXT 智能手表）",
+                    "请在「穿戴设备类型」切换为「华为运动手表（GT / FIT）」配合华为运动健康连接。",
                     false,
                     "",
                     "",

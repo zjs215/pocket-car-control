@@ -27,7 +27,7 @@ enum WearDeviceMode {
     HUAWEI(
             "huawei",
             "华为运动手表（GT / FIT）",
-            "华为运动手表（GT / FIT） · WATCH GT 3–7 / Pro、FIT 2–4、Ultimate（华为运动健康）"
+            "华为运动/智能手表 · WATCH 5 / 6、WATCH GT 3–7 / Pro、FIT 2–4、Ultimate（华为运动健康）"
     ),
     AUTO(
             "auto",

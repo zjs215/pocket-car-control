@@ -465,6 +465,7 @@ final class WearAutoModeResolver {
             case HUAMI_ZEPP:
                 return WearDeviceMode.ZEPP_OS;
             case HUAWEI_LITE:
+            case HUAWEI_STAGE:
                 return WearDeviceMode.HUAWEI;
             default:
                 return null;
