@@ -135,6 +135,7 @@ export function parseChannelSubsections(sectionBody) {
   const lines = String(sectionBody || '').replace(/\r\n/g, '\n').split('\n');
   const preambleLines = [];
   const channels = new Map();
+  const channelHeadings = new Map();
   const unrecognizedHeadings = [];
   let activeKey = null;
   let activeLines = [];
@@ -161,6 +162,9 @@ export function parseChannelSubsections(sectionBody) {
       if (key) {
         activeKey = key;
         activeLines = [];
+        const headings = channelHeadings.get(key) || [];
+        headings.push(rawTitle);
+        channelHeadings.set(key, headings);
       } else {
         unrecognizedHeadings.push(rawTitle);
         activeKey = null;
@@ -180,6 +184,7 @@ export function parseChannelSubsections(sectionBody) {
     hasSubsections: channels.size > 0 || unrecognizedHeadings.length > 0,
     preamble: preambleLines.join('\n').trim(),
     channels,
+    channelHeadings,
     unrecognizedHeadings,
   };
 }
@@ -211,7 +216,20 @@ export function extractChannelReleaseNotes(markdown, options) {
   const allowLegacy = options?.allowLegacy !== false;
 
   const sections = parseChangelogSections(markdown);
-  const section = sections.find((s) => headingContainsVersion(s.heading, version));
+  // Per-channel versions live in subsection headings (e.g. "### 小米穿戴端（1.1.13）"
+  // inside the "## 1.1.15" phone section). Prefer that exact channel+version
+  // match over the top-level heading, otherwise a wear/installer version that
+  // equals an older phone version (wear 1.1.13 vs "## 1.1.13") extracts the
+  // wrong section. Fall back to the top-level heading for phone/companion and
+  // legacy sections whose subsections carry no version.
+  const subsectionSection = channel === 'companion'
+    ? null
+    : sections.find((s) => {
+        const headings = parseChannelSubsections(s.body).channelHeadings.get(channel) || [];
+        return headings.some((h) => headingContainsVersion(h, version));
+      });
+  const section = subsectionSection
+    || sections.find((s) => headingContainsVersion(s.heading, version));
 
   if (!section) {
     const msg = `CHANGELOG.md 中未找到版本 ${version} 的章节（例如 "## ${version}"）。`;
