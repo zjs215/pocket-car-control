@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "LANDIAN",
   "name": "赛力斯蓝电",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "1.5.1",
   "packageName": "intl.seres.app.blue_e",
@@ -11,10 +11,10 @@
   "certificate": "3bf42f1c21fd3be2689f8cf130347062353792e94abb5225513dd2c6a4c6c118",
   "layout": "vehicle_widget_medium",
   "icon": {
-    "path": "landian/v1/icon.webp",
+    "path": "landian/v2/icon.webp",
     "sha256": "3422ea77e552aca31ad67be8844f40fd6034c3c7c6d0ed5ae314825c7e0f04f9"
   },
-  "changeNotes": "新增赛力斯蓝电 1.5.1 4x2/4x4 桌面车控小组件（VehicleMediumWidgetProvider）试装适配：支持总续航、纯电/燃油文本、行驶状态、实车图与更新时间同步，支持空调、车锁、车窗、闪灯与闪灯鸣笛五项车控、语音与快捷磁贴。",
+  "changeNotes": "赛力斯蓝电 v2：修正车锁图标状态与开闭锁方向映射（闭合挂锁 lock_close 表示车辆已上锁、点击解锁；开口挂锁 lock_open 表示车辆已解锁、点击上锁），解决锁态显示与官方 App 相反及无感靠近/离开自动控车被反向锁态拦截的问题；继续支持空调、车锁、车窗、闪灯与闪灯鸣笛五项车控、语音与快捷磁贴。",
   "fields": {
     "vehicleName": "txtTitle",
     "vehicleImage": "imgVehicle",
@@ -107,10 +107,10 @@
         "id": "lock",
         "label": "车锁",
         "unlock": [
-          "lock_open"
+          "lock_close"
         ],
         "lock": [
-          "lock_close"
+          "lock_open"
         ],
         "unlockLabels": [
           "解锁",
