@@ -143,6 +143,55 @@ class GalaxyWidgets implements BrandAdapter {
         private long confirmedReadingElapsed = -1;
         private long liveLockEventWall;
         private Target lastLockTarget;
+        record ObservedSlotBadge(
+                WidgetTree.SlotStatusBadge badge,
+                long transitionRevision,
+                long lastSeenRevision,
+                long observedWallMs) {}
+
+        record SlotBadgeScanSummary(boolean lockSuccessTransition, boolean anySuccessTransition) {
+            static final SlotBadgeScanSummary NONE = new SlotBadgeScanSummary(false, false);
+        }
+
+        private final Map<String, WidgetTree.SlotStatusBadge> lastLiveSlotBadges = new LinkedHashMap<>();
+        private final Map<String, ObservedSlotBadge> lastTerminalSlotBadges = new LinkedHashMap<>();
+
+        void clearObservedSlotBadges() {
+            lastLiveSlotBadges.clear();
+            lastTerminalSlotBadges.clear();
+        }
+
+        boolean observeSingleSlotBadge(
+                WidgetTree.SlotStatusBadge live,
+                String slot,
+                long currentRevision,
+                long observedWallMs) {
+            if (slot == null || slot.isEmpty()) return false;
+            WidgetTree.SlotStatusBadge safeLive = live == null ? WidgetTree.SlotStatusBadge.NONE : live;
+            WidgetTree.SlotStatusBadge prev = lastLiveSlotBadges.getOrDefault(slot, WidgetTree.SlotStatusBadge.NONE);
+            lastLiveSlotBadges.put(slot, safeLive);
+            if (!safeLive.isTerminal()) {
+                return false;
+            }
+            clearSlotLoadingTracking(slot);
+            observeLiveSlot(slot, currentRevision);
+            if (prev != safeLive) {
+                lastTerminalSlotBadges.put(slot, new ObservedSlotBadge(
+                        safeLive, currentRevision, currentRevision, observedWallMs));
+                return safeLive == WidgetTree.SlotStatusBadge.SUCCESS;
+            }
+            ObservedSlotBadge existing = lastTerminalSlotBadges.get(slot);
+            if (existing != null && currentRevision > existing.lastSeenRevision()) {
+                lastTerminalSlotBadges.put(slot, new ObservedSlotBadge(
+                        safeLive, existing.transitionRevision(), currentRevision, existing.observedWallMs()));
+            }
+            return false;
+        }
+
+        ObservedSlotBadge terminalSlotBadge(String slot) {
+            return slot == null ? null : lastTerminalSlotBadges.get(slot);
+        }
+
         private String lockReadingSignature = "";
         private record SlotSettle(long baseRevision, long untilElapsed) {}
         private boolean wasConfirming;
@@ -880,6 +929,7 @@ class GalaxyWidgets implements BrandAdapter {
         } else {
             for (Card card : cards.values()) {
                 card.view.cancelCollectionSync();
+                card.clearObservedSlotBadges();
                 card.lockReadingSignature = "";
             }
             host.stopListening();
@@ -1159,6 +1209,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.dirtyReceivedElapsed = -1L;
             card.confirmReadingAt(0L);
             card.lastLockTarget = null;
+            card.clearObservedSlotBadges();
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
             card.lastDroppedDuplicateLockSlots = Collections.emptySet();
@@ -1631,6 +1682,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.validReading = false;
             card.confirmReadingAt(0L);
             card.lastLockTarget = null;
+            card.clearObservedSlotBadges();
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
             card.lastDroppedDuplicateLockSlots = Collections.emptySet();
@@ -1784,6 +1836,12 @@ class GalaxyWidgets implements BrandAdapter {
                 wearCache.save(card.id, update, current);
             }
         }
+        Card.SlotBadgeScanSummary slotBadges = normal
+                ? observeCardSlotStatusBadges(card, readingAt, resolvedCurrent)
+                : Card.SlotBadgeScanSummary.NONE;
+        boolean liveLockConfirmed = lockStateFlipped
+                || (previousTime > 0L && slotBadges.lockSuccessTransition());
+        boolean liveSlotSuccessConfirmed = previousTime > 0L && slotBadges.anySuccessTransition();
         if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO || genericKeyCard) {
             card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
         }
@@ -1791,21 +1849,21 @@ class GalaxyWidgets implements BrandAdapter {
                 || (update.updatedLabel() != null && update.updatedLabel().startsWith("同步于 "));
         boolean canLogPush = primaryKeyCard && receivedAt > 0L && update.updatedAt() <= receivedAt;
         if (!responding) {
-            if (confirmedLiveLockEvent(previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh)) {
+            if (confirmedLiveLockEvent(previousTime, update.updatedAt(), readingAt, liveLockConfirmed, hostObservedRefresh)) {
                 card.liveLockEventWall = Math.max(update.updatedAt(), readingAt);
             } else if (card.liveLockEventWall < update.updatedAt()) {
                 card.liveLockEventWall = update.updatedAt();
             }
-            boolean newReading = lockStateFlipped
+            boolean newReading = liveLockConfirmed
                     || update.updatedAt() > previousTime
                             && (previousTime > 0L || receivedAt - update.updatedAt() <= PHONE_KEY_LOCK_MAX_AGE_MS);
             if (genericKeyCard && refresh == null && newReading && receivedAt > 0L && update.updatedAt() <= receivedAt) {
-                card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, lockStateFlipped)
+                card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, liveLockConfirmed)
                         ? receivedAt : 0L, effectiveElapsed);
             }
             if (!canLogPush || refresh != null || !newReading) return null;
             // Date same-minute lock flips, local-BLE unchanged-timestamp flips, and minute-boundary recent pushes by receipt time.
-            card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, lockStateFlipped)
+            card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, liveLockConfirmed)
                     ? receivedAt : 0L, effectiveElapsed);
             return new StatusPush(receivedAt, update.updatedAt());
         }
@@ -1816,9 +1874,11 @@ class GalaxyWidgets implements BrandAdapter {
         String rawControlsSig = resolvedCurrent != null
                 ? WidgetReadBackJudge.buildSettledControlsSignature(resolvedCurrent)
                 : refresh.previousControlsSignature;
-        String currentControlsSig = lockStateFlipped
+        String currentControlsSig = liveLockConfirmed
                 ? (rawControlsSig + "#lock_flip")
-                : (anySlotLoading ? refresh.previousControlsSignature : rawControlsSig);
+                : (liveSlotSuccessConfirmed
+                        ? (rawControlsSig + "#slot_success")
+                        : (anySlotLoading ? refresh.previousControlsSignature : rawControlsSig));
         WidgetReadBackJudge.Verdict refreshVerdict = WidgetReadBackJudge.evaluateRefresh(
                 "",
                 "",
@@ -1850,8 +1910,8 @@ class GalaxyWidgets implements BrandAdapter {
         if (refreshVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED || sawSpinnerSettledOldState) {
             boolean passive = refresh.observedPassively;
             boolean liveEvent = confirmedLiveLockEvent(
-                    refresh.previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh);
-            boolean newPassiveReading = lockStateFlipped || update.updatedAt() > refresh.previousTime;
+                    refresh.previousTime, update.updatedAt(), readingAt, liveLockConfirmed, hostObservedRefresh);
+            boolean newPassiveReading = liveLockConfirmed || update.updatedAt() > refresh.previousTime;
             if (liveEvent) {
                 card.liveLockEventWall = Math.max(update.updatedAt(), readingAt);
             } else if (card.liveLockEventWall < update.updatedAt()) {
@@ -1885,6 +1945,89 @@ class GalaxyWidgets implements BrandAdapter {
             retryLynkRefreshButton(card);
         }
         return null;
+    }
+
+    private Card.SlotBadgeScanSummary observeCardSlotStatusBadges(
+            Card card,
+            long readingAt,
+            Map<CarAction, Control> resolvedCurrent) {
+        if (card == null || card.view == null || !tree.supportsSlotStatusBadges()) {
+            return Card.SlotBadgeScanSummary.NONE;
+        }
+        boolean lockSuccess = false;
+        boolean anySuccess = false;
+        long rev = card.view.revision;
+        for (String slot : config.slots) {
+            WidgetTree.SlotStatusBadge live = tree.slotStatusBadge(card.view, slot);
+            if (card.observeSingleSlotBadge(live, slot, rev, readingAt)) {
+                anySuccess = true;
+                if (isLockOrUnlockSlotForBadge(card, slot, resolvedCurrent)) {
+                    lockSuccess = true;
+                }
+            }
+        }
+        return (lockSuccess || anySuccess)
+                ? new Card.SlotBadgeScanSummary(lockSuccess, anySuccess)
+                : Card.SlotBadgeScanSummary.NONE;
+    }
+
+    private boolean isLockOrUnlockSlotForBadge(
+            Card card,
+            String slot,
+            Map<CarAction, Control> resolvedCurrent) {
+        if (slot == null || slot.isEmpty()) return false;
+        if (resolvedCurrent != null) {
+            for (Map.Entry<CarAction, Control> entry : resolvedCurrent.entrySet()) {
+                CarAction act = entry.getKey();
+                Control ctrl = entry.getValue();
+                if ((act == CarAction.LOCK || act == CarAction.UNLOCK)
+                        && ctrl != null && slot.equals(ctrl.effectiveSlot())) {
+                    return true;
+                }
+            }
+        }
+        CarAction prevMapped = card.lastMapped.get(slot);
+        if (prevMapped == CarAction.LOCK || prevMapped == CarAction.UNLOCK) {
+            return true;
+        }
+        if (config.controls != null && config.controls.isIconButtons()) {
+            String visibleLabel = tree.slotVisibleLabelText(card.view, slot);
+            WidgetIcons.Match labelMatch = config.controls.matchTextLabel(visibleLabel);
+            if (labelMatch != null
+                    && (labelMatch.action() == CarAction.LOCK || labelMatch.action() == CarAction.UNLOCK)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static WidgetTree.SlotStatusBadge evaluatePostDispatchSlotBadge(
+            Card.ObservedSlotBadge observed,
+            long dispatchedRevision) {
+        if (observed == null || dispatchedRevision < 0L) {
+            return WidgetTree.SlotStatusBadge.NONE;
+        }
+        if (observed.transitionRevision() <= dispatchedRevision) {
+            return WidgetTree.SlotStatusBadge.NONE;
+        }
+        WidgetTree.SlotStatusBadge badge = observed.badge();
+        return (badge != null && badge.isTerminal()) ? badge : WidgetTree.SlotStatusBadge.NONE;
+    }
+
+    WidgetTree.SlotStatusBadge postDispatchSlotBadgeOutcome(
+            int cardId,
+            String slot,
+            long dispatchedRevision) {
+        if (!tree.supportsSlotStatusBadges() || slot == null || slot.isEmpty()) {
+            return WidgetTree.SlotStatusBadge.NONE;
+        }
+        Card card = cards.get(cardId);
+        if (card == null) return WidgetTree.SlotStatusBadge.NONE;
+        if (hasNormalLayout(card) && !showsSetup(card) && !showsUnavailable(card)) {
+            WidgetTree.SlotStatusBadge live = tree.slotStatusBadge(card.view, slot);
+            card.observeSingleSlotBadge(live, slot, card.view.revision, System.currentTimeMillis());
+        }
+        return evaluatePostDispatchSlotBadge(card.terminalSlotBadge(slot), dispatchedRevision);
     }
 
     static boolean refreshResponseConfirmed(long previousTime, long reportedTime, boolean sawLoading) {
