@@ -509,6 +509,7 @@ final class GenericKeyCarAudioMonitor {
         }
         if (name == null || name.isBlank()) return false;
         String upper = name.toUpperCase();
+        if (BrandPackDsl.matchesRegisteredCarAudioKeyword(upper)) return true;
         return upper.contains("CAR") || upper.contains("AUTO") || upper.contains("VEHICLE")
                 || upper.contains("ZEEKR") || upper.contains("GEELY") || upper.contains("BYD")
                 || upper.contains("NIO") || upper.contains("XIAOMI") || upper.contains("XPENG")

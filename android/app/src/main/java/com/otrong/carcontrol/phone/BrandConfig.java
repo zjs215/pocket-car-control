@@ -178,6 +178,7 @@ final class BrandConfig {
 
     BrandConfig(BrandPack pack) {
         this.pack = pack;
+        BrandPackDsl.registerBrandSpec(pack.id(), pack.dsl());
         controls = pack.controls();
         ownerButtons = pack.ownerButtons();
         brand = Brand.EXTERNAL;

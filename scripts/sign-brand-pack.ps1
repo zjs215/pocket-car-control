@@ -22,6 +22,17 @@ if ($rules.schema -eq 2) {
         $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
         if ($hash -ne $rules.icon.sha256) { throw 'Icon SHA-256 does not match the rules file.' }
     }
+} elseif ($rules.schema -eq 3) {
+    foreach ($inlineKey in @('iconInline', 'darkIconInline')) {
+        if ($rules.PSObject.Properties.Name -contains $inlineKey -and ![string]::IsNullOrWhiteSpace([string]$rules.$inlineKey)) {
+            $rawB64 = ([string]$rules.$inlineKey).Trim()
+            if ($rawB64 -match '^data:image/(?:webp|png);base64,(.+)$') { $rawB64 = $Matches[1] }
+            $inlineBytes = [Convert]::FromBase64String(($rawB64 -replace '\s', ''))
+            if ($inlineBytes.Length -eq 0 -or $inlineBytes.Length -gt 12 * 1024) {
+                throw "Schema 3 $inlineKey must decode to 1..12288 bytes."
+            }
+        }
+    }
 }
 $signatureFile = New-TemporaryFile
 $pubDerFile = New-TemporaryFile

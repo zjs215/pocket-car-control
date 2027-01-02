@@ -183,7 +183,7 @@ if ($Mode -eq 'release') {
 foreach ($slug in $brands) {
     $rulesPath = Join-Path $root "brand-packs/$slug.json"
     $rules = Get-Content -LiteralPath $rulesPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($rules.schema -ne 2) { throw "$slug.json must use schema 2 for the resource center." }
+    if ($rules.schema -notin @(2, 3)) { throw "$slug.json must use schema 2 or 3 for the resource center." }
     $vehicleType = 'car'
     if ($rules.PSObject.Properties.Name -contains 'vehicle_type' -and $null -ne $rules.vehicle_type) {
         $vehicleType = ([string]$rules.vehicle_type).Trim().ToLowerInvariant()
@@ -203,17 +203,36 @@ foreach ($slug in $brands) {
         if ($LASTEXITCODE -ne 0) { throw "Failed to sign $slug" }
     }
     if (!(Test-Path -LiteralPath $packPath -PathType Leaf)) { throw "Missing signed pack: $packPath" }
-    $iconRelative = [string]$rules.icon.path
-    if ($iconRelative -ne "$prefix/icon.webp") { throw "$slug icon path must be $prefix/icon.webp" }
     $assetDir = Join-Path $root "brand-packs/assets/$prefix"
     $iconPath = Join-Path $assetDir 'icon.webp'
     $previewPath = Join-Path $assetDir 'preview.webp'
-    foreach ($asset in @($iconPath, $previewPath)) {
-        if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing brand asset: $asset" }
-        if ((Get-Item -LiteralPath $asset).Length -gt 128 * 1024) { throw "Brand asset exceeds 128 KiB: $asset" }
+    $inlineIconBytes = $null
+    if ($rules.schema -eq 3 -and ($rules.PSObject.Properties.Name -contains 'iconInline') -and ![string]::IsNullOrWhiteSpace([string]$rules.iconInline)) {
+        $rawInline = ([string]$rules.iconInline).Trim()
+        if ($rawInline -match '^data:image/(?:webp|png);base64,(.+)$') { $rawInline = $Matches[1] }
+        $inlineIconBytes = [Convert]::FromBase64String(($rawInline -replace '\s', ''))
+        if ($inlineIconBytes.Length -eq 0 -or $inlineIconBytes.Length -gt 12 * 1024) {
+            throw "$slug iconInline exceeds 12 KiB limit."
+        }
     }
-    $iconHash = (Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($iconHash -ne $rules.icon.sha256) { throw "$slug icon digest does not match signed rules." }
+    if ($rules.PSObject.Properties.Name -contains 'icon' -and $null -ne $rules.icon) {
+        $iconRelative = [string]$rules.icon.path
+        if ($iconRelative -ne "$prefix/icon.webp") { throw "$slug icon path must be $prefix/icon.webp" }
+    } elseif (!$inlineIconBytes) {
+        throw "$slug must declare icon or iconInline for the resource center."
+    }
+    if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
+        if ((Get-Item -LiteralPath $iconPath).Length -gt 128 * 1024) { throw "Brand asset exceeds 128 KiB: $iconPath" }
+        $iconHash = (Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($rules.icon -and ($iconHash -ne $rules.icon.sha256)) { throw "$slug icon digest does not match signed rules." }
+    } elseif (!$inlineIconBytes) {
+        throw "Missing brand asset: $iconPath"
+    }
+    if (Test-Path -LiteralPath $previewPath -PathType Leaf) {
+        if ((Get-Item -LiteralPath $previewPath).Length -gt 128 * 1024) { throw "Brand asset exceeds 128 KiB: $previewPath" }
+    } elseif (!$inlineIconBytes) {
+        throw "Missing brand asset: $previewPath"
+    }
 
     $features = @($labelVehicleStatus)
     $isForegroundLaunch = [bool]($rules.controls -and ($rules.controls.PSObject.Properties.Name -contains 'foregroundLaunch') -and ([bool]$rules.controls.foregroundLaunch))
@@ -256,8 +275,8 @@ foreach ($slug in $brands) {
         name = [string]$rules.name
         version = $version
         vehicle_type = $vehicleType
-        minPhoneVersionCode = [int]$rules.minPhoneVersionCode
-        officialVersionName = [string]$rules.officialVersionName
+        minPhoneVersionCode = if ($rules.PSObject.Properties.Name -contains 'minPhoneVersionCode' -and $null -ne $rules.minPhoneVersionCode) { [int]$rules.minPhoneVersionCode } else { 0 }
+        officialVersionName = if ($rules.PSObject.Properties.Name -contains 'officialVersionName' -and $null -ne $rules.officialVersionName) { [string]$rules.officialVersionName } else { '' }
         officialVersion = [long]$rules.officialVersion
         package = "$prefix/$slug.brandpack"
         icon = "$prefix/icon.webp"
@@ -273,8 +292,16 @@ foreach ($slug in $brands) {
         $versionDir = Join-Path $target "brands/$prefix"
         New-Item -ItemType Directory -Path $versionDir -Force | Out-Null
         Copy-Item -LiteralPath $packPath -Destination (Join-Path $versionDir "$slug.brandpack") -Force
-        Copy-Item -LiteralPath $iconPath -Destination (Join-Path $versionDir 'icon.webp') -Force
-        Copy-Item -LiteralPath $previewPath -Destination (Join-Path $versionDir 'preview.webp') -Force
+        if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
+            Copy-Item -LiteralPath $iconPath -Destination (Join-Path $versionDir 'icon.webp') -Force
+        } elseif ($inlineIconBytes) {
+            [System.IO.File]::WriteAllBytes((Join-Path $versionDir 'icon.webp'), $inlineIconBytes)
+        }
+        if (Test-Path -LiteralPath $previewPath -PathType Leaf) {
+            Copy-Item -LiteralPath $previewPath -Destination (Join-Path $versionDir 'preview.webp') -Force
+        } elseif ($inlineIconBytes) {
+            [System.IO.File]::WriteAllBytes((Join-Path $versionDir 'preview.webp'), $inlineIconBytes)
+        }
     }
 }
 

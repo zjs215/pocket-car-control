@@ -236,18 +236,30 @@ final class WidgetConfigurationPolicy {
     }
 
     static String unsupportedLegacyCardReason(String brandId, String layout) {
+        BrandPackDsl.UnsupportedLayoutRule dslRule = BrandPackDsl.matchUnsupportedLayout(brandId, layout);
+        if (dslRule != null) {
+            return "unsupported_layout:" + layout;
+        }
         return isLegacyRangeOnlyFawvwLayout(brandId, layout)
                 ? "legacy_range_only:" + layout
                 : "";
     }
 
     static String unsupportedLegacyCardStatus(String brandId, String layout) {
+        BrandPackDsl.UnsupportedLayoutRule dslRule = BrandPackDsl.matchUnsupportedLayout(brandId, layout);
+        if (dslRule != null) {
+            return dslRule.status();
+        }
         return isLegacyRangeOnlyFawvwLayout(brandId, layout)
                 ? "当前车辆仅支持旧版续航卡（不含车控按钮）"
                 : "";
     }
 
     static String unsupportedLegacyCardHint(String brandId, String layout, String appName) {
+        BrandPackDsl.UnsupportedLayoutRule dslRule = BrandPackDsl.matchUnsupportedLayout(brandId, layout);
+        if (dslRule != null) {
+            return dslRule.hint();
+        }
         if (!isLegacyRangeOnlyFawvwLayout(brandId, layout)) return "";
         return "一汽大众当前返回旧代际卡片 " + layout + "（仅含续航与健康报告，无远程控车按钮）。"
                 + "请升级或在" + appName + " App 切换新版 MOS CEA / MDK 桌面组件后再试";

@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 final class BrandPackStore {
-    static final int MAX_BYTES = 16 * 1024;
+    static final int MAX_BYTES = 64 * 1024;
     private static final int MAX_ENVELOPE_CACHE = 48;
     // Trial signing keys. Their private halves are kept outside the source tree.
     private static final List<String> PUBLIC_KEYS = List.of(
@@ -119,7 +119,11 @@ final class BrandPackStore {
     private final StoreIo io;
 
     record VerifiedPayload(byte[] payload, String sha256) {}
-    record Prepared(BrandPack pack, byte[] envelope, boolean alreadyInstalled) {}
+    record Prepared(BrandPack pack, byte[] envelope, boolean alreadyInstalled, boolean allowCatalogRestore) {
+        Prepared(BrandPack pack, byte[] envelope, boolean alreadyInstalled) {
+            this(pack, envelope, alreadyInstalled, false);
+        }
+    }
 
     BrandPackStore(Context context) {
         this(new File(context.getFilesDir(), "brand-packs"), ANDROID_IO);
@@ -168,21 +172,53 @@ final class BrandPackStore {
         return prepare(readBounded(input));
     }
 
+    static boolean hasCompatibleOfficialIdentity(BrandPack previous, BrandPack target) {
+        return previous != null
+                && target != null
+                && target.packageName().equals(previous.packageName())
+                && target.certificate().equals(previous.certificate());
+    }
+
+    static Prepared prepareCatalogRestore(byte[] envelope, BrandPack installedPack) throws IOException {
+        BrandPack pack = verified(envelope);
+        if (installedPack != null && pack.id().equals(installedPack.id())) {
+            if (pack.equals(installedPack)) {
+                return new Prepared(installedPack, envelope, true, true);
+            }
+            if (!hasCompatibleOfficialIdentity(installedPack, pack)) {
+                throw new IOException("适配包版本或官方组件身份冲突");
+            }
+        }
+        return new Prepared(pack, envelope, false, true);
+    }
+
     synchronized Prepared prepare(byte[] envelope) throws IOException {
+        return prepareInternal(envelope, false);
+    }
+
+    synchronized Prepared prepareCatalogRestore(byte[] envelope) throws IOException {
+        return prepareInternal(envelope, true);
+    }
+
+    private Prepared prepareInternal(byte[] envelope, boolean allowCatalogRestore) throws IOException {
         BrandPack pack = verified(envelope);
         for (BrandPack previous : installed()) {
             if (pack.id().equals(previous.id())) {
-                if (pack.version() < previous.version()) throw new IOException("已安装更新版本，不能降级");
-                if (pack.equals(previous)) return new Prepared(previous, envelope, true);
-                if (pack.version() == previous.version() || !pack.packageName().equals(previous.packageName())
-                        || !pack.provider().equals(previous.provider()) || !pack.certificate().equals(previous.certificate())) {
+                if (!allowCatalogRestore && pack.version() < previous.version()) {
+                    throw new IOException("已安装更新版本，不能降级");
+                }
+                if (pack.equals(previous)) return new Prepared(previous, envelope, true, allowCatalogRestore);
+                if (!allowCatalogRestore && pack.version() == previous.version()) {
+                    throw new IOException("适配包版本或官方组件身份冲突");
+                }
+                if (!hasCompatibleOfficialIdentity(previous, pack)) {
                     throw new IOException("适配包版本或官方组件身份冲突");
                 }
             } else if (pack.hostId() == previous.hostId()) {
                 throw new IOException("适配包宿主标识冲突");
             }
         }
-        return new Prepared(pack, envelope, false);
+        return new Prepared(pack, envelope, false, allowCatalogRestore);
     }
 
     synchronized BrandPack commit(Prepared prepared) throws IOException {
@@ -194,12 +230,17 @@ final class BrandPackStore {
             throw new IOException("待提交适配包摘要与预检结果不一致");
         }
         BrandPack pack = verifiedEnvelopePack;
+        boolean allowRestore = prepared.allowCatalogRestore();
         for (BrandPack previous : installed()) {
             if (pack.id().equals(previous.id())) {
-                if (pack.version() < previous.version()) throw new IOException("已安装更新版本，不能降级");
+                if (!allowRestore && pack.version() < previous.version()) {
+                    throw new IOException("已安装更新版本，不能降级");
+                }
                 if (pack.equals(previous)) return previous;
-                if (pack.version() == previous.version() || !pack.packageName().equals(previous.packageName())
-                        || !pack.provider().equals(previous.provider()) || !pack.certificate().equals(previous.certificate())) {
+                if (!allowRestore && pack.version() == previous.version()) {
+                    throw new IOException("适配包版本或官方组件身份冲突");
+                }
+                if (!hasCompatibleOfficialIdentity(previous, pack)) {
                     throw new IOException("适配包版本或官方组件身份冲突");
                 }
             } else if (pack.hostId() == previous.hostId()) {
