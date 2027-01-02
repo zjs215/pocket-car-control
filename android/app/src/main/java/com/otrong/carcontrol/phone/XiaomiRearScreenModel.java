@@ -151,16 +151,13 @@ final class XiaomiRearScreenModel {
         XiaomiRearEnhancementPolicy.CarrierMode safe = mode == null
                 ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD : mode;
         if (safe.usesDirectRearOverlay()) {
-            return buildStep2SubScreenNotificationGuideBody(true);
+            return "当前为「无通知直显」模式：副屏直显宿主不走系统通知通道，建议进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知」将「口袋车控」取消勾选，避免其他后台状态或系统锁屏隐藏内容在背屏弹出「你有一条新消息」；点亮直显状态下点击右上角「收起」或下滑即可退回系统原生背屏应用卡。";
         }
-        if (safe.requiresOngoingNotification()) {
-            return buildStep2SubScreenNotificationGuideBody(false);
-        }
-        return "当前为「系统应用卡」模式：卡片直接驻留系统背屏「我的应用」列表，主屏零常驻通知。进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」可调整「我的应用」卡片顺序并开启「背屏常亮显示（息屏显示）」；同时建议在「背屏通知」中将「口袋车控」取消勾选，避免弹出「你有一条新消息」横幅（若切换回「原生卡片」模式再重新勾选）。";
+        return "当前为「系统应用卡」模式：卡片直接驻留系统背屏「我的应用」列表，主屏零常驻通知。进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）」可调整「我的应用」卡片顺序并开启「背屏常亮显示（息屏显示）」；同时建议在「背屏通知」中将「口袋车控」取消勾选，避免弹出「你有一条新消息」横幅。";
     }
 
     static String buildStep4VersionGuideBody() {
-        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持背屏应用卡、动态通知卡与后摄刷脸；小米 17 Pro 建议前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统、智能助理与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退系统应用卡或原生卡片保底）。"
+        return "小米 18 Pro 系列出厂澎湃 OS 4 原生支持背屏应用卡与后摄刷脸；小米 17 Pro 建议前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统、智能助理与背屏组件升至最新版（建议 1.0.261210 及以上，或澎湃新分支 4.0.x 及以上；已预装 4.0.x 无需降级回 1.0.x；若使用「无通知直显」模式需启动 Shizuku 并授权，未启动时自动回退系统应用卡通道）。"
                 + "背屏软件不是最新版的，可去夸克网盘主分享『" + QUARK_REAR_UPDATE_FOLDER
                 + "』目录下载官方更新包（" + BrandCatalog.QUARK_SHARE_URL + "）。";
     }
@@ -2172,6 +2169,9 @@ final class XiaomiRearScreenModel {
             return NATIVE_PICKER_TITLE;
         }
         String base = formatRearTitle(model);
+        if (base.isEmpty() && model != null && switchableVehicleCount >= 2) {
+            base = model.title() == null ? "" : model.title().trim();
+        }
         if (base.isEmpty() || switchableVehicleCount < 2) {
             return base;
         }

@@ -19,6 +19,9 @@ CRITICAL XIAOMI MAML EXPRESSION GRAMMAR RULES:
   4. Under `frameRate="0"`, async ContentProviderBinder / BroadcastBinder updates MUST pulse a short
      `<FramerateController>` window and invoke `<ExternCommand command="__requestUpdate"/>` so MAML's
      hardware canvas repaints immediately without continuous idle frame ticking.
+  5. `actionProvider` MUST fire a completion `<Trigger>` that clears `@actionQuery` and immediately
+     refreshes `stateProvider`, `visualProvider`, `iconsProvider`, and `faceProvider` inside
+     `com.xiaomi.subscreencenter` without depending solely on cross-UID broadcasts.
 """
 
 import io
@@ -53,6 +56,7 @@ def assert_valid_maml_dom(root: ET.Element) -> None:
 
     formula_vars = set()
     mutated_vars = set()
+    action_has_completion_refresh = False
     for elem in root.iter():
         if elem.tag == "Var" and "expression" in elem.attrib and elem.attrib.get("const") != "true":
             vname = elem.attrib.get("name", "").strip()
@@ -75,6 +79,19 @@ def assert_valid_maml_dom(root: ET.Element) -> None:
                     f"Illegal numeric `#var` inside ContentProviderBinder uriExp=\"{uri_exp}\"; "
                     "MAML BinaryExpression.evaluateStr() returns null for NumberVariableExpression."
                 )
+            if elem.attrib.get("name") == "actionProvider":
+                refreshed = {
+                    bc.attrib.get("name")
+                    for bc in elem.findall("./Trigger/BinderCommand")
+                    if bc.attrib.get("command") == "refresh"
+                }
+                if {"stateProvider", "visualProvider", "iconsProvider", "faceProvider"} <= refreshed:
+                    action_has_completion_refresh = True
+
+    if not action_has_completion_refresh:
+        raise ValueError(
+            "actionProvider MUST include a completion <Trigger> refreshing state/visual/icons/face providers."
+        )
 
     clobbered = sorted(formula_vars & mutated_vars)
     if clobbered:
@@ -116,7 +133,6 @@ def build_manifest_xml() -> str:
                     <Trigger action="up">
                         <VariableCommand name="actionQuery" expression="'?op=slot&amp;slot={i}'" type="string"/>
                         <BinderCommand name="actionProvider" command="refresh"/>
-                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
                     </Trigger>
                 </Triggers>
@@ -156,6 +172,7 @@ def build_manifest_xml() -> str:
     <Var name="slotH" expression="#dockH" const="false"/>
     <Var name="anyConfirmWait" expression="#slot0State == 2 || #slot1State == 2 || #slot2State == 2 || #slot3State == 2" const="false"/>
     <Var name="subColorSafe" type="string" expression="ifelse(strIsEmpty(@subtitleColor), '#C8FFFFFF', @subtitleColor)" const="false"/>
+    <Var name="statusRightPad" expression="ifelse(#multiSwitch == 1, 166, 104)" const="false"/>
 
     <!-- Top Status Row 4-Second Segmented Carousel (Date / Weekday / Lunar / Dual-URI Xiaomi Weather) -->
     <Var name="miuiTableWeather" type="string" expression="ifelse(#hasMiuiWeatherTable }} 0 ** ifelse(strIsEmpty(@miuiTableTemp), 0, 1), ifelse(strIsEmpty(@miuiTableDesc), @miuiTableTemp, @miuiTableDesc + ' ' + @miuiTableTemp), '')" const="false"/>
@@ -199,7 +216,6 @@ def build_manifest_xml() -> str:
             <MultiCommand condition="#faceState == 1">
                 <VariableCommand name="actionQuery" expression="'?op=' + 'aod_enter'" type="string"/>
                 <BinderCommand name="actionProvider" command="refresh"/>
-                <VariableCommand name="actionQuery" expression="''" type="string"/>
             </MultiCommand>
             <ExternCommand command="__requestUpdate"/>
         </Trigger>
@@ -322,6 +338,15 @@ def build_manifest_xml() -> str:
             columns="ack"
             queryAtStart="false">
             <Variable name="lastActionAck" type="int" column="ack" row="0"/>
+            <Trigger>
+                <VariableCommand name="actionQuery" expression="''" type="string"/>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <BinderCommand name="stateProvider" command="refresh"/>
+                <BinderCommand name="visualProvider" command="refresh"/>
+                <BinderCommand name="iconsProvider" command="refresh"/>
+                <BinderCommand name="faceProvider" command="refresh"/>
+                <ExternCommand command="__requestUpdate"/>
+            </Trigger>
         </ContentProviderBinder>
 
         <BroadcastBinder
@@ -358,16 +383,18 @@ def build_manifest_xml() -> str:
 
     <!-- 2. Screen-On Interactive Cockpit (Right 69.7% Safe Area) -->
     <Group visibility="#inAod == 0">
-        <!-- Vehicle Title & Optional Multi-Vehicle Switch Hotspot -->
-        <Text x="#panelX + 20" y="24" w="max(120, #panelW - 186)" ellipsis="true" size="28" color="#D8FFFFFF"
+        <!-- Vehicle Title & Multi-Vehicle Switch Capsule Hotspot -->
+        <Rectangle x="#panelX + 12" y="16" w="max(168, min(312, #panelW - 182))" h="44"
+            cornerRadius="22" fillColor="#1FFFFFFF" visibility="#multiSwitch == 1 ** #showBtnBg == 1"/>
+        <Text x="#panelX + ifelse(#multiSwitch == 1 ** #showBtnBg == 1, 24, 20)" y="24"
+            w="max(120, #panelW - 186)" ellipsis="true" size="28" color="#EBFFFFFF"
             bold="true" multiLine="false" textExp="ifelse(strIsEmpty(@carTitle), '口袋车控', @carTitle)"/>
-        <Button x="#panelX + 12" y="14" w="max(132, #panelW - 174)" h="52"
+        <Button x="#panelX + 8" y="12" w="max(176, #panelW - 170)" h="56"
             visibility="#multiSwitch == 1" alignChildren="false">
             <Triggers>
                 <Trigger action="up">
                     <VariableCommand name="actionQuery" expression="'?op=switch_vehicle'" type="string"/>
                     <BinderCommand name="actionProvider" command="refresh"/>
-                    <VariableCommand name="actionQuery" expression="''" type="string"/>
                     <AnimationCommand target="framerateAni" command="play"/>
                 </Trigger>
             </Triggers>
@@ -378,11 +405,11 @@ def build_manifest_xml() -> str:
             bold="true" multiLine="false" textExp="ifelse(strIsEmpty(@heroText), '--', @heroText)"/>
 
         <!-- Status / 4s Segmented Carousel Row (Vehicle Status <-> Calendar/Lunar <-> Live Weather) -->
-        <Text x="#panelX + 20" y="118" w="max(140, #panelW - 104)" ellipsis="true" size="25" color="@subColorSafe"
+        <Text x="#panelX + 20" y="118" w="max(120, #panelW - #statusRightPad)" ellipsis="true" size="25" color="@subColorSafe"
             multiLine="false" visibility="#anyConfirmWait == 0 ** #carouselSlot == 0"
             textExp="ifelse(strIsEmpty(@subtitleText), '轻点刷新同步车况', @subtitleText)"/>
 
-        <Text x="#panelX + 20" y="118" w="max(140, #panelW - 104)" ellipsis="true" size="25" color="#E6FFFFFF"
+        <Text x="#panelX + 20" y="118" w="max(120, #panelW - #statusRightPad)" ellipsis="true" size="25" color="#E6FFFFFF"
             multiLine="false" visibility="#anyConfirmWait == 0 ** #carouselSlot == 1"
             textExp="@envDateText"/>
 
@@ -399,17 +426,17 @@ def build_manifest_xml() -> str:
                 w="24" h="24" src="assets/ic_weather_haze.png" visibility="#effEnvCat == 5"/>
 
             <Text x="#panelX + ifelse(#effEnvCat }} 0, 49, 20)" y="118"
-                w="max(116, #panelW - ifelse(#effEnvCat }} 0, 133, 104))" ellipsis="true"
+                w="max(96, #panelW - #statusRightPad - ifelse(#effEnvCat }} 0, 29, 0))" ellipsis="true"
                 size="25" color="@envWeatherColorSafe" bold="true" multiLine="false"
                 textExp="@effEnvWeather"/>
         </Group>
 
-        <Text x="#panelX + 20" y="118" w="max(140, #panelW - 104)" ellipsis="true" size="25" color="#FFFFD166"
+        <Text x="#panelX + 20" y="118" w="max(120, #panelW - #statusRightPad)" ellipsis="true" size="25" color="#FFFFD166"
             bold="true" multiLine="false" visibility="#anyConfirmWait == 1"
             textExp="ifelse(strIsEmpty(@subtitleText), '再点一次确认', @subtitleText)"/>
 
         <!-- Tap Subtitle Area to Manually Step Carousel Frame -->
-        <Button x="#panelX + 12" y="106" w="max(140, #panelW - 104)" h="52"
+        <Button x="#panelX + 12" y="106" w="max(120, #panelW - #statusRightPad)" h="52"
             visibility="#carouselCount }} 1" alignChildren="false">
             <Triggers>
                 <Trigger action="up">
@@ -419,6 +446,23 @@ def build_manifest_xml() -> str:
                 </Trigger>
             </Triggers>
         </Button>
+
+        <!-- Dedicated Row-3 Multi-Vehicle Switch Button (outside top-edge system gesture zone) -->
+        <Group visibility="#multiSwitch == 1">
+            <Rectangle x="#sw - 138" y="110" w="52" h="46" cornerRadius="23"
+                fillColor="#24FFFFFF" visibility="#showBtnBg == 1"/>
+            <Image x="#sw - 112" y="133" align="center" alignV="center"
+                w="26" h="26" src="assets/ic_switch_car.png"/>
+            <Button x="#sw - 144" y="104" w="58" h="58" alignChildren="false">
+                <Triggers>
+                    <Trigger action="up">
+                        <VariableCommand name="actionQuery" expression="'?op=switch_vehicle'" type="string"/>
+                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <AnimationCommand target="framerateAni" command="play"/>
+                    </Trigger>
+                </Triggers>
+            </Button>
+        </Group>
 
         <Group>
             <Rectangle x="#sw - 78" y="110" w="52" h="46" cornerRadius="23"
@@ -430,7 +474,6 @@ def build_manifest_xml() -> str:
                     <Trigger action="up">
                         <VariableCommand name="actionQuery" expression="'?op=refresh'" type="string"/>
                         <BinderCommand name="actionProvider" command="refresh"/>
-                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
                     </Trigger>
                 </Triggers>
@@ -495,7 +538,6 @@ def build_manifest_xml() -> str:
                     <Trigger action="up">
                         <VariableCommand name="actionQuery" expression="'?op=face_cancel'" type="string"/>
                         <BinderCommand name="actionProvider" command="refresh"/>
-                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
                     </Trigger>
                 </Triggers>
@@ -513,7 +555,6 @@ def build_manifest_xml() -> str:
                     <Trigger action="up">
                         <VariableCommand name="actionQuery" expression="'?op=face_cancel'" type="string"/>
                         <BinderCommand name="actionProvider" command="refresh"/>
-                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
                     </Trigger>
                 </Triggers>
@@ -528,7 +569,6 @@ def build_manifest_xml() -> str:
                     <Trigger action="up">
                         <VariableCommand name="actionQuery" expression="'?op=face_retry'" type="string"/>
                         <BinderCommand name="actionProvider" command="refresh"/>
-                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
                     </Trigger>
                 </Triggers>
@@ -570,6 +610,19 @@ def make_refresh_icon() -> bytes:
     pad = 16
     d.arc([pad, pad, s - pad, s - pad], start=35, end=315, fill=(255, 255, 255, 240), width=10)
     d.polygon([(74, 14), (86, 38), (58, 36)], fill=(255, 255, 255, 240))
+    img = img.resize((48, 48), Image.Resampling.LANCZOS)
+    return save_png_bytes(img)
+
+
+def make_switch_car_icon() -> bytes:
+    s = 96
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    c = (255, 255, 255, 242)
+    d.line([(18, 33), (70, 33)], fill=c, width=9)
+    d.polygon([(62, 18), (82, 33), (62, 48)], fill=c)
+    d.line([(26, 63), (78, 63)], fill=c, width=9)
+    d.polygon([(34, 48), (14, 63), (34, 78)], fill=c)
     img = img.resize((48, 48), Image.Resampling.LANCZOS)
     return save_png_bytes(img)
 
@@ -695,17 +748,14 @@ def make_preview_png(dark: bool) -> bytes:
     d.rounded_rectangle([px, 34, px + 146, 58], radius=12, fill=muted)
     d.rounded_rectangle([px, 76, px + 310, 118], radius=14, fill=ink)
 
-    # Top Row 3 status + inline weather sun glyph preview (carousel active, zero lower-left box)
     d.ellipse([px, 134, px + 22, 156], fill=(251, 191, 36))
     d.rounded_rectangle([px + 30, 136, px + 236, 156], radius=10, fill=(45, 212, 191))
 
-    # Top-right clock + weather linked capsule preview
     top_pill_fill = (32, 46, 68) if dark else (204, 218, 238)
     d.rounded_rectangle([w - 196, 30, w - 42, 66], radius=18, fill=top_pill_fill)
     d.ellipse([w - 110, 39, w - 92, 57], fill=(251, 191, 36))
     d.rounded_rectangle([w - 84, 42, w - 54, 54], radius=6, fill=ink)
 
-    # Full-size centered vehicle showcase stage
     car_cx = px + 314
     car_y = 358
     car_body = (226, 236, 248) if dark else (48, 76, 122)
@@ -757,6 +807,7 @@ def build_maml_zip() -> bytes:
         ("manifest.xml", build_manifest_xml().encode("utf-8")),
         ("strings/strings.xml", build_strings_xml().encode("utf-8")),
         ("assets/ic_refresh.png", make_refresh_icon()),
+        ("assets/ic_switch_car.png", make_switch_car_icon()),
         ("assets/ic_weather_clear.png", make_weather_icon("clear")),
         ("assets/ic_weather_cloudy.png", make_weather_icon("cloudy")),
         ("assets/ic_weather_rain.png", make_weather_icon("rain")),

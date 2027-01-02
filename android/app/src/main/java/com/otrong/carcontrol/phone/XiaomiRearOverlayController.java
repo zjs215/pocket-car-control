@@ -670,9 +670,25 @@ final class XiaomiRearOverlayController {
         restoreParkedHostTaskToRearFront(taskId, rearDisplayId, false, true);
     }
 
-    void onParkedHostCoveredWhileRearAwake(XiaomiRearHostActivity activity, int taskId, int rearDisplayId) {
+    void onHostYieldedToNativeRearForCurrentWake() {
+        cancelPendingAutoCollapse();
+        closeVehiclePickerDrawer();
+        cancelWakeReasserts();
+    }
+
+    void onParkedHostCoveredWhileRearAwake(
+            XiaomiRearHostActivity activity,
+            int taskId,
+            int rearDisplayId,
+            boolean collapsedToCapsule,
+            boolean yieldedToNativeRearThisWake,
+            boolean userInteractingWithNativeRearCards) {
         if (activity != activeHostActivity || rearDisplayId <= Display.DEFAULT_DISPLAY) return;
         activeHostTaskId = taskId;
+        if (!collapsedToCapsule || yieldedToNativeRearThisWake || userInteractingWithNativeRearCards) {
+            cancelWakeReasserts();
+            return;
+        }
         long nowElapsed = SystemClock.elapsedRealtime();
         long sinceLast = lastCoveredResurfaceElapsedMs < 0L
                 ? -1L : (nowElapsed - lastCoveredResurfaceElapsedMs);
@@ -682,6 +698,9 @@ final class XiaomiRearOverlayController {
                 isPrimaryDisplayCurrentlyInteractive(),
                 false,
                 activity.isHostTopResumed(),
+                collapsedToCapsule,
+                yieldedToNativeRearThisWake,
+                userInteractingWithNativeRearCards,
                 coveredResurfaceCountThisWake,
                 sinceLast)) {
             return;
@@ -708,8 +727,11 @@ final class XiaomiRearOverlayController {
                 true,
                 true,
                 false,
+                activeHostActivity.isDisplaySleeping(),
                 false,
-                false,
+                activeHostActivity.isCollapsedToCapsule(),
+                activeHostActivity.isYieldedToNativeRearThisWake(),
+                activeHostActivity.hasPresentedThisWake(),
                 coveredResurfaceCountThisWake,
                 sinceLast)) {
             return;
@@ -746,7 +768,9 @@ final class XiaomiRearOverlayController {
                 || isPrimaryDisplayCurrentlyInteractive()) {
             return;
         }
-        if (activeHostActivity.isHostTopResumed()) {
+        if (activeHostActivity.isHostTopResumed()
+                || activeHostActivity.isYieldedToNativeRearThisWake()
+                || activeHostActivity.hasPresentedThisWake()) {
             return;
         }
         restoreParkedHostTaskToRearFront(activeHostTaskId, attachedDisplayId, false, true);
@@ -1091,8 +1115,10 @@ final class XiaomiRearOverlayController {
             activeHostActivity.syncWakePresentationPreference(this.currentWakePresentation);
             if (!liveRearAwake) {
                 activeHostActivity.enterRearSleepState();
-            } else {
-                activeHostActivity.wakeFromRearSleepState();
+            } else if (!activeHostActivity.isYieldedToNativeRearThisWake() || safeFace.isVisible()) {
+                if (activeHostActivity.isDisplaySleeping() || safeFace.isVisible()) {
+                    activeHostActivity.wakeFromRearSleepState();
+                }
                 if (safeFace.isVisible() && activeHostActivity.isCollapsedToCapsule()) {
                     activeHostActivity.setCollapsedCapsuleState(false);
                 }
@@ -1101,11 +1127,12 @@ final class XiaomiRearOverlayController {
                 boolean primaryInteractive = isPrimaryDisplayCurrentlyInteractive();
                 if (primaryInteractive) {
                     cancelWakeReasserts();
-                } else if (XiaomiRearEnhancementPolicy.shouldAssertRearHostTopFocus(
-                        true,
-                        liveRearAwake,
-                        false,
-                        activeHostActivity.isHostTopResumed())) {
+                } else if ((!activeHostActivity.hasPresentedThisWake() || safeFace.isVisible())
+                        && XiaomiRearEnhancementPolicy.shouldAssertRearHostTopFocus(
+                                true,
+                                liveRearAwake,
+                                false,
+                                activeHostActivity.isHostTopResumed())) {
                     restoreParkedHostTaskToRearFront(taskId, rearDisplay.getDisplayId(), true, false);
                 }
             }

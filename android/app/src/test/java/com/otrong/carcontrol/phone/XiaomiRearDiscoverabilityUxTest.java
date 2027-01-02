@@ -180,9 +180,9 @@ public final class XiaomiRearDiscoverabilityUxTest {
                 XiaomiRearScreenModel.formatSettingsRearScreenSubtitle(
                         true, XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY, false));
         assertEquals(
-                "已开启 · 原生常驻通知卡模式",
+                "已开启 · 系统应用卡（待添加至背屏）",
                 XiaomiRearScreenModel.formatSettingsRearScreenSubtitle(
-                        true, XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD, false));
+                        true, XiaomiRearEnhancementPolicy.CarrierMode.fromId("native_card"), false));
 
         // Cross-scope shortcut in WearDialStudioDialog: visible ONLY in [手机座舱 / 穿戴表盘 -> 按键与车名] on 17/18 Pro
         assertTrue(WearDialStudioModel.isCardVisible(

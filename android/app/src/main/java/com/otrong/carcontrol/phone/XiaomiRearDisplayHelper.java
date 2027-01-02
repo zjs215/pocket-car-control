@@ -189,8 +189,19 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
 
         IssueActionKind primarySystemCardIssueAction(boolean cardEnabled, boolean systemCardRegistered) {
+            return primarySystemCardIssueAction(cardEnabled, systemCardRegistered, false);
+        }
+
+        IssueActionKind primarySystemCardIssueAction(
+                boolean cardEnabled,
+                boolean systemCardRegistered,
+                boolean needsTemplateRefresh) {
             if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
                 return IssueActionKind.OPEN_TROUBLESHOOTING_GUIDE;
+            }
+            if (cardEnabled && systemCardRegistered && needsTemplateRefresh
+                    && (isXiaomiDevice || hasHardwareRearDisplay)) {
+                return IssueActionKind.INSTALL_SYSTEM_APP_CARD;
             }
             if (cardEnabled && !systemCardRegistered && (isXiaomiDevice || hasHardwareRearDisplay)) {
                 return IssueActionKind.INSTALL_SYSTEM_APP_CARD;
@@ -199,9 +210,20 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
 
         String primarySystemCardIssueBanner(boolean cardEnabled, boolean systemCardRegistered) {
+            return primarySystemCardIssueBanner(cardEnabled, systemCardRegistered, false);
+        }
+
+        String primarySystemCardIssueBanner(
+                boolean cardEnabled,
+                boolean systemCardRegistered,
+                boolean needsTemplateRefresh) {
             if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
                 return "检测到本机背屏组件版本较旧（" + subScreenCenterVersionShort
                         + "），建议升级系统与背屏组件后添加系统应用卡 · 查看引导 ›";
+            }
+            if (cardEnabled && systemCardRegistered && needsTemplateRefresh
+                    && (isXiaomiDevice || hasHardwareRearDisplay)) {
+                return "检测到背屏应用卡模板已升级（支持多车即时切换） · 点此一键覆盖更新 ›";
             }
             if (cardEnabled && !systemCardRegistered && (isXiaomiDevice || hasHardwareRearDisplay)) {
                 return "尚未添加至系统背屏 · 点此一键拉起详情页加入背屏「我的应用」 ›";
@@ -817,7 +839,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 context,
                 directOverlayActive
                         ? XiaomiRearEnhancementPolicy.CarrierMode.WINDOW_OVERLAY
-                        : XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                        : XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
                 toast);
     }
 
@@ -988,15 +1010,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                     + " · 呼出：" + enhOpts.wakePresentation().label + "）";
             stateHealthy = true;
         } else if (reqMode.usesDirectRearOverlay()) {
-            cardStateLine = "背屏状态：无通知直显待启动 Shizuku · 当前已自动回退"
-                    + (effMode.usesSystemAppCard() ? "系统应用卡通道" : ("原生卡片保底" + (activeInShade ? " ✓" : "")));
-            stateHealthy = effMode.usesSystemAppCard() ? systemCardRegistered : (activeInShade && !shadeDismissed);
-        } else if (effMode.requiresOngoingNotification()) {
-            cardStateLine = "原生通知卡："
-                    + (shadeDismissed ? "主屏通知已被手动划掉（请点下方「立即重推/同步」）"
-                    : activeInShade ? "已驻留通知栏 ✓（亦推荐体验上方零通知「系统应用卡」）"
-                    : "等待绑定车辆小组件或开启通知权限");
-            stateHealthy = activeInShade && !shadeDismissed;
+            cardStateLine = "背屏状态：无通知直显待启动 Shizuku · 当前已自动回退系统应用卡通道";
+            stateHealthy = systemCardRegistered && !ctrl.needsSystemAppCardTemplateRefresh();
         } else if (systemCardRegistered && ctrl.needsSystemAppCardTemplateRefresh()) {
             cardStateLine = "系统应用卡：检测到旧版卡片缓存，请点下方「"
                     + ctrl.systemAppCardButtonLabel() + "」覆盖更新";
@@ -1027,11 +1042,10 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         appendGuideStep(root, ui,
-                "1. 三种背屏承载模式（系统应用卡推荐 / 原生卡片兼容保留 / 无通知直显）",
+                "1. 两种零通知背屏模式（系统应用卡推荐 / 无通知直显）",
                 "• 系统应用卡（推荐）：点击下方「" + ctrl.systemAppCardButtonLabel()
-                        + "」一键拉起详情页加入背屏「我的应用」与息屏显示，主屏零常驻通知。\n"
-                        + "• 原生卡片（过渡保留）：原常驻通知栏投递方案，需开启「锁屏通知」渠道权限与系统「背屏通知」。\n"
-                        + "• 无通知直显：由 Shizuku 驱动背屏独立宿主，支持点亮直显与底部灵动上滑条。");
+                        + "」一键拉起详情页加入背屏「我的应用」与息屏显示，主屏零常驻通知，支持多车切换。\n"
+                        + "• 无通知直显：由 Shizuku 驱动背屏独立宿主，支持点亮直显（点收起或下滑即退回原生应用卡）与底部灵动上滑条。");
         appendGuideStep(root, ui,
                 "2. 背屏面部识别（关闭 / 仅锁屏 / 始终验证）",
                 "可按习惯设为「关闭」、「仅锁屏」或「始终验证」（主屏已解锁时控车亦需刷脸），并支持选择仅对解锁、尾门、车窗、启动等高风险动作验证，或对全部控车按键验证。可点下方「测试面部识别」体验。");
