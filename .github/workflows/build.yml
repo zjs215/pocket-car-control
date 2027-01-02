@@ -156,7 +156,7 @@ jobs:
           }
       - name: Run release plan & validation unit tests
         shell: bash
-        run: node --test scripts/test-release-plan.mjs scripts/test-quick-release.mjs scripts/test-release-notes.mjs scripts/test-preview-release.mjs cloudflare/feedback-worker/test/worker.test.mjs
+        run: node --test scripts/test-release-plan.mjs scripts/test-quick-release.mjs scripts/test-release-notes.mjs scripts/test-preview-release.mjs cloudflare/feedback-worker/test/worker.test.mjs scripts/test-brandpack-builder.mjs
       - name: Check brand pack downloads locally
         if: steps.diff_scope.outputs.version_only != 'true'
         shell: pwsh
