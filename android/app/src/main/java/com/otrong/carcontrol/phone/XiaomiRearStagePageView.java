@@ -510,9 +510,20 @@ final class XiaomiRearStagePageView extends LinearLayout {
         lensRingButton.setMinHeight(ui.dp(32));
         lensRingButton.setMinimumHeight(ui.dp(32));
         lensRingButton.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2));
-        LayoutParams ringBtnLp = new LayoutParams(0, ui.dp(32), 1f);
-        ringBtnLp.setMarginStart(ui.dp(6));
+        LayoutParams ringBtnLp = new LayoutParams(0, ui.dp(32), 1.08f);
+        ringBtnLp.setMarginStart(ui.dp(5));
         visualPillsRow.addView(lensRingButton, ringBtnLp);
+
+        Button lensCalibrateBtn = ui.button("镜圈对位", this::openLensCalibratorDialog);
+        lensCalibrateBtn.setTextSize(11.1f);
+        lensCalibrateBtn.setSingleLine(true);
+        lensCalibrateBtn.setEllipsize(TextUtils.TruncateAt.END);
+        lensCalibrateBtn.setMinHeight(ui.dp(32));
+        lensCalibrateBtn.setMinimumHeight(ui.dp(32));
+        lensCalibrateBtn.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2));
+        LayoutParams calBtnLp = new LayoutParams(0, ui.dp(32), 0.78f);
+        calBtnLp.setMarginStart(ui.dp(5));
+        visualPillsRow.addView(lensCalibrateBtn, calBtnLp);
 
         LayoutParams visualRowLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         visualRowLp.topMargin = ui.dp(7);
@@ -667,6 +678,17 @@ final class XiaomiRearStagePageView extends LinearLayout {
         XiaomiRearScreenModel.LensRingMode next = ctrl.currentConfig().lensRingMode().next();
         ctrl.setLensRingMode(next);
         this.onConfigMutated.run();
+    }
+
+    private void openLensCalibratorDialog() {
+        if (lastApp == null || lastApp.xiaomiRearCard() == null || dialogs == null) return;
+        XiaomiRearLensCalibratorDialog.show(
+                getContext(),
+                ui,
+                dialogs,
+                toast,
+                lastApp.xiaomiRearCard(),
+                this.onConfigMutated);
     }
 
     private Button compactEnvButton(String label, Runnable action) {

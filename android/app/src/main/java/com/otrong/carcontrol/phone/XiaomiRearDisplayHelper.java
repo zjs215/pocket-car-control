@@ -294,7 +294,23 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         this.displayManager = this.appContext.getSystemService(DisplayManager.class);
         this.mainHandler = mainHandler == null ? new Handler(Looper.getMainLooper()) : mainHandler;
         this.onRearDisplayStateChanged = onRearDisplayStateChanged == null ? () -> {} : onRearDisplayStateChanged;
+        applyHardwareProfileFallbackDimensions();
         refreshMatchedDisplay();
+    }
+
+    private void applyHardwareProfileFallbackDimensions() {
+        XiaomiRearScreenModel.RearDeviceLensProfile hwProfile =
+                XiaomiRearScreenModel.detectRearDeviceLensProfile(
+                        Build.MODEL, resolveMarketName(), Build.DEVICE, 0, 0);
+        matchedRearWidthPx = hwProfile.nativeWidthPx;
+        matchedRearHeightPx = hwProfile.nativeHeightPx;
+    }
+
+    XiaomiRearScreenModel.RearDeviceLensProfile detectedHardwareLensProfile() {
+        int dispW = matchedRearDisplayId > Display.DEFAULT_DISPLAY ? matchedRearWidthPx : 0;
+        int dispH = matchedRearDisplayId > Display.DEFAULT_DISPLAY ? matchedRearHeightPx : 0;
+        return XiaomiRearScreenModel.detectRearDeviceLensProfile(
+                Build.MODEL, resolveMarketName(), Build.DEVICE, dispW, dispH);
     }
 
     void startListening() {
@@ -401,6 +417,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         lastDisplayState = matched == null ? Display.STATE_UNKNOWN : matched.getState();
         if (matched != null) {
             updateHardwareCutoutCache(matched);
+        } else {
+            applyHardwareProfileFallbackDimensions();
         }
     }
 
@@ -425,8 +443,11 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             } else if (realMetrics.densityDpi > 0) {
                 matchedRearDensityDpi = realMetrics.densityDpi;
             }
+            XiaomiRearScreenModel.RearDeviceLensProfile fallbackProfile =
+                    XiaomiRearScreenModel.detectRearDeviceLensProfile(
+                            Build.MODEL, resolveMarketName(), Build.DEVICE, 0, 0);
             int[] resolvedDims = XiaomiRearScreenModel.resolveAuthoritativeRearDisplayDimensionsPx(
-                    modeW, modeH, realMetrics.widthPixels, realMetrics.heightPixels);
+                    modeW, modeH, realMetrics.widthPixels, realMetrics.heightPixels, fallbackProfile);
             matchedRearWidthPx = resolvedDims[0];
             matchedRearHeightPx = resolvedDims[1];
             int rawW = modeW > 0 ? modeW : matchedRearWidthPx;
@@ -463,12 +484,36 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     XiaomiRearScreenModel.LensGeometry resolveHardwareLensGeometry(
             XiaomiRearScreenModel.LensRingScale scale,
             XiaomiRearScreenModel.LensRingOffset offset) {
+        return resolveHardwareLensGeometry(
+                scale,
+                offset,
+                XiaomiRearScreenModel.LensProfileOverride.AUTO,
+                XiaomiRearScreenModel.LensFineTune.ZERO);
+    }
+
+    XiaomiRearScreenModel.LensGeometry resolveHardwareLensGeometry(
+            XiaomiRearScreenModel.LensRingScale scale,
+            XiaomiRearScreenModel.LensRingOffset offset,
+            XiaomiRearScreenModel.LensProfileOverride profileOverride,
+            XiaomiRearScreenModel.LensFineTune fineTune) {
+        XiaomiRearScreenModel.RearDeviceLensProfile detected = detectedHardwareLensProfile();
+        XiaomiRearScreenModel.RearDeviceLensProfile effectiveProfile =
+                (profileOverride == null ? XiaomiRearScreenModel.LensProfileOverride.AUTO : profileOverride)
+                        .resolveEffective(detected);
+        int effectiveW = matchedRearDisplayId > Display.DEFAULT_DISPLAY
+                ? matchedRearWidthPx
+                : effectiveProfile.nativeWidthPx;
+        int effectiveH = matchedRearDisplayId > Display.DEFAULT_DISPLAY
+                ? matchedRearHeightPx
+                : effectiveProfile.nativeHeightPx;
         return XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
-                matchedRearWidthPx,
-                matchedRearHeightPx,
+                effectiveW,
+                effectiveH,
                 cachedRearCutoutRects,
                 scale,
-                offset);
+                offset,
+                effectiveProfile,
+                fineTune);
     }
 
     private static Display findMatchingRearDisplay(
