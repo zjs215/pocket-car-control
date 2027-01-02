@@ -38,7 +38,39 @@ final class WearWireState {
             boolean hasUpdatedReading,
             boolean hasRetainedDisplayCarImage,
             boolean primaryCarImageRefreshing,
-            boolean alreadyLoggedMissingCarImage) {}
+            boolean alreadyLoggedMissingCarImage,
+            boolean foregroundLaunchEnabled,
+            ShizukuJump.PrereqSnapshot shizukuPrereq,
+            LearnedExecutionStore.BrandSnapshot learnedForeground) {
+        LiveControlsInput(
+                BrandConfig brand,
+                Map<CarAction, BrandAdapter.Control> controls,
+                Set<CarAction> busy,
+                String initialNotice,
+                boolean strictRefreshStale,
+                boolean switchStateCheck,
+                ActionRouter.ControlPause pause,
+                boolean showsLastReading,
+                boolean includeRasterAssets,
+                boolean velaLiteSession,
+                boolean allowCacheWrite,
+                boolean dialDisablesCarImage,
+                boolean cardDisablesCarImage,
+                Map<String, CarImage.Packaged> actionIcons,
+                CarImage.Packaged overrideCarImage,
+                CarImage.Packaged wearCarImage,
+                boolean hasFullCarImage,
+                boolean hasUpdatedReading,
+                boolean hasRetainedDisplayCarImage,
+                boolean primaryCarImageRefreshing,
+                boolean alreadyLoggedMissingCarImage) {
+            this(brand, controls, busy, initialNotice, strictRefreshStale, switchStateCheck, pause,
+                    showsLastReading, includeRasterAssets, velaLiteSession, allowCacheWrite,
+                    dialDisablesCarImage, cardDisablesCarImage, actionIcons, overrideCarImage,
+                    wearCarImage, hasFullCarImage, hasUpdatedReading, hasRetainedDisplayCarImage,
+                    primaryCarImageRefreshing, alreadyLoggedMissingCarImage, true, null, null);
+        }
+    }
 
     record CarImageLogDecision(boolean nextLoggedMissingCarImage, boolean emitMissingEvent) {}
 
@@ -52,7 +84,14 @@ final class WearWireState {
         boolean switchStateCheck = in.switchStateCheck();
 
         String notice = in.initialNotice() == null ? "" : in.initialNotice();
-        if (notice.isEmpty() && controls.isEmpty() && in.strictRefreshStale()) {
+        String appName = brand == null ? "" : brand.appName;
+        String globalFgBlock = notice.isEmpty()
+                ? ForegroundLaunchPolicy.wearStatusForegroundBlockNotice(
+                        brand, in.foregroundLaunchEnabled(), appName, in.shizukuPrereq(), in.learnedForeground())
+                : "";
+        if (!globalFgBlock.isEmpty()) {
+            notice = globalFgBlock;
+        } else if (notice.isEmpty() && controls.isEmpty() && in.strictRefreshStale()) {
             notice = "请在手机或表端刷新" + brand.name + "车况";
         }
 
@@ -73,9 +112,25 @@ final class WearWireState {
                     tapActions.put(id);
                 }
             }
+            String actionFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
+                    brand,
+                    entry.getKey(),
+                    control.wearDirection(),
+                    control.ready() || control.wearDirection() != null,
+                    in.foregroundLaunchEnabled(),
+                    appName,
+                    true,
+                    in.shizukuPrereq(),
+                    in.learnedForeground());
+            if (!globalFgBlock.isEmpty()) {
+                blocked.put(id, !actionFgBlock.isEmpty() ? actionFgBlock : globalFgBlock);
+                continue;
+            }
             if (!notice.isEmpty()) continue;
             if (busy.contains(entry.getKey())) {
                 blocked.put(id, ActionRouter.ControlPause.FUNCTION.message);
+            } else if (!actionFgBlock.isEmpty()) {
+                blocked.put(id, actionFgBlock);
             } else if (control.ready() || directionBlocked) {
                 available.put(id);
             } else {

@@ -50,6 +50,51 @@ final class XiaomiLink implements WearTransport {
     static final long STEADY_INTERACTIVE_NODE_POLL_MS = 60_000;
     static final long STEADY_SCREEN_OFF_POLL_PAUSED_MS = -1L;
     static final long MISSING_WEAR_APP_COOLDOWN_MS = 5 * 60_000L;
+    static final long TRANSIENT_EMPTY_NODES_CONFIRM_DELAY_MS = 1_500L;
+    static final long EMPTY_NODES_DIAG_COOLDOWN_MS = 3 * 60_000L;
+
+    record EmptyNodesLogDecision(
+            boolean emitLog,
+            String nextSignature,
+            long nextLoggedElapsedMs,
+            int nextSuppressedCount,
+            int mergedFlapCount) {}
+
+    static boolean shouldDeferTransientEmptyNodesDisconnect(
+            boolean currentEmpty,
+            boolean hadConnectedNodes,
+            boolean listenerActive,
+            boolean serviceBound,
+            boolean explicitAclDisconnected,
+            boolean alreadyDeferredOnce) {
+        return currentEmpty
+                && hadConnectedNodes
+                && listenerActive
+                && serviceBound
+                && !explicitAclDisconnected
+                && !alreadyDeferredOnce;
+    }
+
+    static EmptyNodesLogDecision evaluateEmptyNodesLogThrottle(
+            String signature,
+            String lastLoggedSignature,
+            long lastLoggedElapsedMs,
+            long nowElapsedMs,
+            int priorSuppressedCount) {
+        String safeSig = (signature == null || signature.trim().isEmpty()) ? "DEFAULT_EMPTY" : signature.trim();
+        String prevSig = lastLoggedSignature == null ? "" : lastLoggedSignature;
+        boolean sameSig = safeSig.equals(prevSig);
+        boolean withinCooldown = sameSig
+                && lastLoggedElapsedMs >= 0L
+                && nowElapsedMs >= lastLoggedElapsedMs
+                && (nowElapsedMs - lastLoggedElapsedMs) < EMPTY_NODES_DIAG_COOLDOWN_MS;
+        if (withinCooldown) {
+            return new EmptyNodesLogDecision(
+                    false, prevSig, lastLoggedElapsedMs, priorSuppressedCount + 1, 0);
+        }
+        int merged = sameSig ? Math.max(0, priorSuppressedCount) : 0;
+        return new EmptyNodesLogDecision(true, safeSig, nowElapsedMs, 0, merged);
+    }
     private static final long NODE_REPLY_TIMEOUT_MS = 10_000;
     private static final long MAX_IDLE_POLL_MS = 60_000;
     private static final long LISTENER_TIMEOUT_MS = 12_000;
@@ -141,7 +186,10 @@ final class XiaomiLink implements WearTransport {
                     || BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
                 if (Intent.ACTION_SCREEN_ON.equals(action)) screenInteractive = true;
                 if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                    lastBroadcastWasAclDisconnect = false;
                     clearMissingWearAppCooldowns(checkedWearApp, verifiedWearApps, missingWearAppCooldownUntilMs);
+                } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+                    lastBroadcastWasAclDisconnect = true;
                 }
                 if (active && !parkedWithoutService) {
                     if (isServiceBound()) {
@@ -174,6 +222,10 @@ final class XiaomiLink implements WearTransport {
     private String lastNodeSignature = "";
     private List<String> connectedDevices = List.of();
     private String lastEmptyNodesSignature = "";
+    private boolean pendingTransientEmptyConfirm;
+    private boolean lastBroadcastWasAclDisconnect;
+    private long lastEmptyNodesLoggedElapsedMs = -1L;
+    private int suppressedEmptyNodesDiagCount;
     static final String VELA_ENTRY_PATH = "/garage";
     static final String VELA_ROUND_LITE_ENTRY_PATH = "/round";
     private boolean preferBluetoothWatch;
@@ -547,7 +599,12 @@ final class XiaomiLink implements WearTransport {
         lastListenerError = "";
         lastResetDetail = "";
         lastNodeSignature = "";
-        lastEmptyNodesSignature = "";
+        pendingTransientEmptyConfirm = false;
+        lastBroadcastWasAclDisconnect = false;
+        pendingTransientEmptyConfirm = false;
+        lastBroadcastWasAclDisconnect = false;
+        lastEmptyNodesLoggedElapsedMs = -1L;
+        suppressedEmptyNodesDiagCount = 0;
         immediateSlotClearRetried = false;
         if (!listenerPending && listener != null && listenerRetiring) {
             retiredListener = listener;
@@ -1024,8 +1081,23 @@ final class XiaomiLink implements WearTransport {
             return;
         }
         lastPollError = "";
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (shouldDeferTransientEmptyNodesDisconnect(
+                current.isEmpty(),
+                !connected.isEmpty(),
+                listener != null && (listenerReady || listenerPending) && !listenerRetiring,
+                isServiceBound(),
+                lastBroadcastWasAclDisconnect,
+                pendingTransientEmptyConfirm)) {
+            pendingTransientEmptyConfirm = true;
+            suppressedEmptyNodesDiagCount++;
+            schedulePoll(TRANSIENT_EMPTY_NODES_CONFIRM_DELAY_MS);
+            return;
+        }
+        pendingTransientEmptyConfirm = false;
         if (!current.isEmpty()) {
             everConnectedNode = true;
+            lastBroadcastWasAclDisconnect = false;
         }
         for (String previous : connected) {
             if (!current.contains(previous)) onDisconnect.accept(previous);
@@ -1054,19 +1126,30 @@ final class XiaomiLink implements WearTransport {
             if (deviceMode == WearDeviceMode.XIAOMI_VELA || deviceMode == WearDeviceMode.AUTO) {
                 WearConnectionDiagnostics.Diagnosis diag = emptyNodesDiagnosisSupplier == null
                         ? null : emptyNodesDiagnosisSupplier.get();
-                if (diag != null && !diag.logTitle().trim().isEmpty()) {
-                    String sig = diag.signature();
-                    if (!sig.equals(lastEmptyNodesSignature)) {
-                        lastEmptyNodesSignature = sig;
+                String sig = (diag != null && !diag.logTitle().trim().isEmpty())
+                        ? diag.signature() : "DEFAULT_EMPTY";
+                EmptyNodesLogDecision logDecision = evaluateEmptyNodesLogThrottle(
+                        sig,
+                        lastEmptyNodesSignature,
+                        lastEmptyNodesLoggedElapsedMs,
+                        nowElapsed,
+                        suppressedEmptyNodesDiagCount);
+                lastEmptyNodesSignature = logDecision.nextSignature();
+                lastEmptyNodesLoggedElapsedMs = logDecision.nextLoggedElapsedMs();
+                suppressedEmptyNodesDiagCount = logDecision.nextSuppressedCount();
+                if (logDecision.emitLog()) {
+                    String mergeSuffix = logDecision.mergedFlapCount() > 0
+                            ? ("（期间已合并 " + logDecision.mergedFlapCount() + " 次重复瞬态抖动）")
+                            : "";
+                    if (diag != null && !diag.logTitle().trim().isEmpty()) {
                         String body = diag.headline().trim().isEmpty()
                                 ? diag.detail()
                                 : (diag.headline() + " — " + diag.detail());
-                        diagnostics.log(diag.logTitle(), body, diag.warning());
+                        diagnostics.log(diag.logTitle(), body + mergeSuffix, diag.warning());
+                    } else {
+                        diagnostics.log("小米运动健康暂未返回已连接设备",
+                                "请确认穿戴设备在小米运动健康内已连接，并关闭表盘自定义工具等占连应用" + mergeSuffix, false);
                     }
-                } else if (lastEmptyNodesSignature.isEmpty()) {
-                    lastEmptyNodesSignature = "DEFAULT_EMPTY";
-                    diagnostics.log("小米运动健康暂未返回已连接设备",
-                            "请确认穿戴设备在小米运动健康内已连接，并关闭表盘自定义工具等占连应用", false);
                 }
             }
             setStatus(deviceMode == WearDeviceMode.XIAOMI_VELA ? "小米运动健康返回空设备列表" : "等待手环连接");
@@ -1075,7 +1158,6 @@ final class XiaomiLink implements WearTransport {
         if (lastNodeSignature.isEmpty() && listener == null && !isAuthorizing()) {
             setStatus("已发现小米穿戴设备，正在检查通信状态");
         }
-        lastEmptyNodesSignature = "";
         labels.sort(String::compareTo);
         String signature = String.join(", ", labels);
         if (!signature.equals(lastNodeSignature)) {
@@ -1086,7 +1168,6 @@ final class XiaomiLink implements WearTransport {
             if (!listenerRetiring) checkWearAppInstalled(listener.node(), requestGeneration);
             return;
         }
-        long nowElapsed = SystemClock.elapsedRealtime();
         if (nowElapsed < listenerRetryAt) return;
         List<String> candidates = new ArrayList<>(current);
         candidates.sort(String::compareTo);

@@ -1464,11 +1464,16 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 || WatchProtocol.GUARD_TIER3_CONFIRM.equals(vehicleGuard) || !confirmTitle.isEmpty()) return false;
         if (!linked || controlPending || !mapped.contains(action)) return false;
         if (WatchProtocol.blocksControl(lynkControlLabels, controlStates, action)) return false;
-        if ("live".equals(mode) && !available.contains(action)
-                && (action.startsWith("lynk_")
-                || (switchStateCheck && (WatchProtocol.needsDirection(action, controlDirectionsSupported, tapActions)
-                || ("lock".equals(action) && cachedVehicle))))) {
-            return false;
+        if ("live".equals(mode) && !available.contains(action)) {
+            if ((blockedControls != null && !blockedControls.optString(action).isEmpty())
+                    || !controlNotice.isEmpty()) {
+                return false;
+            }
+            if (action.startsWith("lynk_")
+                    || (switchStateCheck && (WatchProtocol.needsDirection(action, controlDirectionsSupported, tapActions)
+                    || ("lock".equals(action) && cachedVehicle)))) {
+                return false;
+            }
         }
         return true;
     }
@@ -1666,17 +1671,24 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             showToast(slotHint.isEmpty() ? WatchProtocol.LYNK_UNVERIFIED : slotHint);
             return;
         }
-        if ("live".equals(mode) && !available.contains(action)
-                && (action.startsWith("lynk_")
-                || (switchStateCheck && (WatchProtocol.needsDirection(action, controlDirectionsSupported, tapActions)
-                || ("lock".equals(action) && cachedVehicle))))) {
-            String reason = blockedControls.optString(action);
-            String notice = (controlDirectionsSupported || "lock".equals(action))
-                    ? (!controlNotice.isEmpty() ? controlNotice : (!reason.isEmpty() ? reason : "请刷新车况，核对按钮状态"))
-                    : "请更新手机端后使用此项车控";
-            showToast(notice);
-            vibrateFailure();
-            return;
+        if ("live".equals(mode) && !available.contains(action)) {
+            String reason = blockedControls == null ? "" : blockedControls.optString(action);
+            String explicitBlock = !reason.isEmpty() ? reason : controlNotice;
+            if (!explicitBlock.isEmpty()) {
+                showToast(explicitBlock);
+                vibrateFailure();
+                return;
+            }
+            if (action.startsWith("lynk_")
+                    || (switchStateCheck && (WatchProtocol.needsDirection(action, controlDirectionsSupported, tapActions)
+                    || ("lock".equals(action) && cachedVehicle)))) {
+                String notice = (controlDirectionsSupported || "lock".equals(action))
+                        ? "请刷新车况，核对按钮状态"
+                        : "请更新手机端后使用此项车控";
+                showToast(notice);
+                vibrateFailure();
+                return;
+            }
         }
         clearToast();
         if (supportsRequest("prepare")) vibrateShort();
@@ -2165,6 +2177,6 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 brand, brandName(), externalBrand(), brandControls, linked, canOpenPhoneSetup(), phoneConfirmation,
                 controlPending, lockUnlocked, compatibilityNotice, mapped, available,
                 controlDirections, lynkControlLabels, controlStates,
-                WatchProtocol.isLongPressTrigger(triggerMode)));
+                WatchProtocol.isLongPressTrigger(triggerMode), controlNotice, blockedControls));
     }
 }

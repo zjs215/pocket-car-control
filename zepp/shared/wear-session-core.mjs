@@ -983,7 +983,10 @@ export function createWearGarageSession(options) {
       else if (phoneConfirmation) hint = '待手机确认'
       else if (state === 'state_unknown' || (state === 'unknown' && action.indexOf('lynk_') !== 0)) hint = '状态未知'
       else if (!online) hint = '未连接'
-      else if (!isAvailable && blocked) hint = blocked.slice(0, 6)
+      else if (!isAvailable && ((blocked && blocked.indexOf('允许跳转官方 App 执行') !== -1) ||
+        (controlNotice && controlNotice.indexOf('允许跳转官方 App 执行') !== -1))) {
+        hint = '需开允许跳转'
+      } else if (!isAvailable && blocked) hint = blocked.slice(0, 6)
       else if (action === 'lock' && (lockState === 'locked' || vehicleUnlocked)) {
         hint = vehicleUnlocked ? '当前未锁' : '当前已锁'
       } else if (dir === 'close') {
