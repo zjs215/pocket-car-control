@@ -1579,6 +1579,19 @@ final class WidgetProbeSandbox {
         frameLp.topMargin = dp(4);
         body.addView(frameSummary, frameLp);
 
+        TextView diagnosticsSummaryView = new TextView(ctx);
+        diagnosticsSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f);
+        diagnosticsSummaryView.setTypeface(Typeface.MONOSPACE);
+        diagnosticsSummaryView.setTextColor(palette.ink());
+        diagnosticsSummaryView.setLineSpacing(dp(2), 1f);
+        diagnosticsSummaryView.setBackground(new SquircleDrawable(
+                glassFill, glassStroke, dp(14), glassStrokePx));
+        diagnosticsSummaryView.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams diagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        diagLp.topMargin = dp(8);
+        body.addView(diagnosticsSummaryView, diagLp);
+
         CheckBox redirectCheck = new CheckBox(ctx);
         redirectCheck.setText("点击组件按钮后跳转了官方 App 前台");
         redirectCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -1649,6 +1662,8 @@ final class WidgetProbeSandbox {
                     + "证书 SHA-256：" + certShort
                     + " · 布局：" + (layoutNow.isEmpty() ? "待渲染" : layoutNow));
             frameSummary.setText(cur.summaryLine());
+            WidgetProbeDiagnostics.DiagnosticReport liveDiag = buildDiagnosticReport(sandboxMode, cur, live);
+            diagnosticsSummaryView.setText(liveDiag.summaryBanner());
 
             String prettyJson = cur.toJsonString(2);
             jsonPreview.setText(prettyJson);
@@ -1716,6 +1731,7 @@ final class WidgetProbeSandbox {
                     catalog.rawInputs(), catalog.rawAdvices());
             SnapshotPreviewView.showVisualAndJsonPreviewDialog(activity, dialogs, snap, audit);
         });
+        addChipButton(actionRow, palette, "适配诊断", 8, () -> showDiagnosticsDetailDialog(sandboxMode));
         addChipButton(actionRow, palette, "展开/收起 JSON", 8, () -> {
             boolean show = jsonPreview.getVisibility() != View.VISIBLE;
             jsonPreview.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -1825,6 +1841,75 @@ final class WidgetProbeSandbox {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (marginStartDp > 0) lp.setMarginStart(dp(marginStartDp));
         row.addView(btn, lp);
+    }
+
+    private View liveHostViewFor(boolean sandboxMode) {
+        if (sandboxMode) {
+            return probeView;
+        }
+        if (app.widgets == null) return null;
+        GalaxyWidgets.Card card = app.widgets.primary();
+        return card == null ? null : card.view;
+    }
+
+    private WidgetProbeDiagnostics.DiagnosticReport buildDiagnosticReport(
+            boolean sandboxMode,
+            WidgetSnapshotDumper.Session session,
+            WidgetSnapshotDumper.FrameSnapshot liveFrame) {
+        BrandConfig activeConfig = (!sandboxMode && !app.needsBrandSelection()) ? app.brand : null;
+        return WidgetProbeDiagnostics.diagnoseLive(
+                activity,
+                sandboxMode,
+                activeConfig,
+                liveHostViewFor(sandboxMode),
+                session,
+                liveFrame);
+    }
+
+    private void showDiagnosticsDetailDialog(boolean sandboxMode) {
+        WidgetSnapshotDumper.Session cur = sessionFor(sandboxMode);
+        if (cur == null) return;
+        ensureFallbackFrameBeforeExport(sandboxMode);
+        WidgetSnapshotDumper.FrameSnapshot live = latestLiveFor(sandboxMode);
+        WidgetProbeDiagnostics.DiagnosticReport report = buildDiagnosticReport(sandboxMode, cur, live);
+        String text = report.toDiagnosticText();
+
+        Context ctx = dialogs.context();
+        ThemeStyles.Palette palette = dialogs.palette();
+        ScrollView detailScroll = new ScrollView(ctx);
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(12));
+
+        TextView tv = new TextView(ctx);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+        tv.setTextColor(palette.ink());
+        tv.setLineSpacing(dp(2), 1f);
+        tv.setTextIsSelectable(true);
+        tv.setText(text);
+        box.addView(tv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        detailScroll.addView(box, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle(sandboxMode ? "探测沙盒 · 实时适配诊断" : (app.brand.name + " · 字段与槽位诊断"))
+                .setView(detailScroll)
+                .setPositiveButton("复制诊断", (d, w) -> copyDiagnosticsToClipboard(text))
+                .setNegativeButton("关闭", null)
+                .show();
+        ThemeDialogs.bindRotaryScroll(dialog, detailScroll);
+    }
+
+    private void copyDiagnosticsToClipboard(String reportText) {
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        if (clipboard == null) {
+            activity.toast("无法访问系统剪贴板");
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控零隐私适配诊断", reportText));
+        activity.toast("已复制零隐私适配诊断报告");
     }
 
     private void copySnapshotToClipboard(String json) {
