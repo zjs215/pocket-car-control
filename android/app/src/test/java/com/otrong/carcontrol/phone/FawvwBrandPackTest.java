@@ -40,46 +40,55 @@ public final class FawvwBrandPackTest {
     }
 
     @Test
-    public void verifiesSignedFawvwV2PackLegacyV1CompatibilityAnd5zbzLockAndFindMapping() throws Exception {
+    public void verifiesSignedFawvwV3ForegroundLaunchLegacyCompatibilityAnd5zbzLockAndFindMapping() throws Exception {
         Path dir = brandPacksDir();
-        byte[] iconBytes = Files.readAllBytes(dir.resolve("assets/fawvw/v2/icon.webp"));
+        byte[] iconBytes = Files.readAllBytes(dir.resolve("assets/fawvw/v3/icon.webp"));
         assertTrue(iconBytes.length > 0 && iconBytes.length <= BrandIcons.MAX_BYTES);
         assertEquals(256, BrandIcons.header(iconBytes).width());
         assertEquals(256, BrandIcons.header(iconBytes).height());
 
-        byte[] previewBytes = Files.readAllBytes(dir.resolve("assets/fawvw/v2/preview.webp"));
+        byte[] previewBytes = Files.readAllBytes(dir.resolve("assets/fawvw/v3/preview.webp"));
         assertTrue(previewBytes.length > 0 && previewBytes.length <= 128 * 1024);
         assertEquals(512, BrandIcons.header(previewBytes).width());
 
         byte[] rawJson = Files.readAllBytes(dir.resolve("fawvw.json"));
-        byte[] signedV2 = Files.readAllBytes(dir.resolve("fawvw-v2.brandpack"));
-        JSONObject envelopeV2 = new JSONObject(new String(signedV2, StandardCharsets.UTF_8));
-        assertEquals("50d365f3cdc03364", envelopeV2.getString("kid"));
+        byte[] signedV3 = Files.readAllBytes(dir.resolve("fawvw-v3.brandpack"));
+        JSONObject envelopeV3 = new JSONObject(new String(signedV3, StandardCharsets.UTF_8));
+        assertEquals("50d365f3cdc03364", envelopeV3.getString("kid"));
 
-        BrandPack v2 = BrandPackStore.verified(signedV2);
-        assertTrue(v2.hasVerifiedPayload());
-        assertEquals(BrandPack.parse(new JSONObject(new String(rawJson, StandardCharsets.UTF_8)), v2.payloadSha256()), v2);
-        assertEquals("FAWVW", v2.id());
-        assertEquals("一汽大众", v2.name());
-        assertEquals(2, v2.version());
-        assertEquals(203, v2.minPhoneVersionCode());
-        assertEquals("4.29.1", v2.officialVersionName());
-        assertEquals(20261210L, v2.officialVersion());
-        assertEquals("com.timanetworks.android.faw.vw.aftermarket.release", v2.packageName());
-        assertEquals("com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider", v2.provider());
-        assertEquals("34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf", v2.certificate());
-        assertTrue(v2.matchesLayout("mdk_meb_widget_2x4"));
-        assertTrue(v2.matchesLayout("mos_cea_meb_widget_2x4"));
+        BrandPack v3 = BrandPackStore.verified(signedV3);
+        assertTrue(v3.hasVerifiedPayload());
+        assertEquals(BrandPack.parse(new JSONObject(new String(rawJson, StandardCharsets.UTF_8)), v3.payloadSha256()), v3);
+        assertEquals("FAWVW", v3.id());
+        assertEquals("一汽大众", v3.name());
+        assertEquals(3, v3.version());
+        assertEquals("fawvw/v3/icon.webp", v3.icon().path());
+        assertEquals(203, v3.minPhoneVersionCode());
+        assertEquals("4.29.1", v3.officialVersionName());
+        assertEquals(20261210L, v3.officialVersion());
+        assertEquals("com.timanetworks.android.faw.vw.aftermarket.release", v3.packageName());
+        assertEquals("com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider", v3.provider());
+        assertEquals("34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf", v3.certificate());
+        assertTrue(v3.matchesLayout("mdk_meb_widget_2x4"));
+        assertTrue(v3.matchesLayout("mos_cea_meb_widget_2x4"));
 
-        // Legacy v1 remains readable for downgrade/history verification
+        // Legacy v1 and v2 remain readable for downgrade/history verification
         BrandPack v1 = readVerifiedPack("fawvw-v1.brandpack");
         assertTrue(v1.hasVerifiedPayload());
         assertEquals(1, v1.version());
+        assertFalse(v1.controls().foregroundLaunch());
 
-        LiAuto.Profile controls = v2.controls();
+        BrandPack v2 = readVerifiedPack("fawvw-v2.brandpack");
+        assertTrue(v2.hasVerifiedPayload());
+        assertEquals(2, v2.version());
+        assertFalse(v2.controls().foregroundLaunch());
+        assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v2, v3));
+
+        LiAuto.Profile controls = v3.controls();
         assertNotNull(controls);
         assertTrue(controls.isIconButtons());
-        assertFalse(controls.foregroundLaunch());
+        assertTrue(controls.foregroundLaunch());
+        assertFalse(ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(controls.foregroundLaunch()));
         assertEquals(4, controls.slots().size());
 
         Map<String, WidgetIcons.Match> icons = controls.icons();
@@ -94,7 +103,16 @@ public final class FawvwBrandPackTest {
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
                 icons.get("ic_mdk_widget_locked"));
 
-        BrandConfig brand = new BrandConfig(v2);
+        BrandConfig brand = new BrandConfig(v3);
+        assertTrue(ForegroundLaunchPolicy.brandRequiresForegroundJump(brand));
+        assertTrue(ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand));
+        assertEquals(GenericKeyEligibility.LockMode.NONE, GenericKeyEligibility.lockMode(brand));
+        assertFalse(GenericKeyEligibility.supportsBrand(brand));
+        assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(brand, false));
+        assertEquals(GenericKeyEligibility.LockMode.STATEFUL_SINGLE, GenericKeyEligibility.widgetLockMode(brand));
+        assertEquals(GenericKeyEligibility.LockMode.STATEFUL_SINGLE, GenericKeyEligibility.lockMode(brand, true));
+        assertTrue(GenericKeyEligibility.supportsBrand(brand, true));
+        assertTrue(GenericKeyEligibility.requiresShizukuRelay(brand));
         List<WidgetTree.Button> mdkDualButtons = Arrays.asList(
                 new WidgetTree.Button(null, "ll_widget_unlock", "fp_u", null, "开锁", "",
                         icons.get("ic_mdk_widget_unlock"), null),
@@ -142,7 +160,7 @@ public final class FawvwBrandPackTest {
 
     @Test
     public void promotedFindCompanionLiLeftNeverLeaksLeftSlidingDoorLabelOrL3RiskWhilePreservingGenuineLixiang() throws Exception {
-        BrandConfig fawvw = new BrandConfig(readVerifiedPack("fawvw-v2.brandpack"));
+        BrandConfig fawvw = new BrandConfig(readVerifiedPack("fawvw-v3.brandpack"));
         BrandConfig lixiang = new BrandConfig(readVerifiedPack("lixiang-v3.brandpack"));
 
         assertEquals(CarAction.FIND, fawvw.canonicalControlAction(CarAction.LI_LEFT));
@@ -259,7 +277,7 @@ public final class FawvwBrandPackTest {
     @Test
     public void formatsControlPauseMessagesWithActiveBrandNameFor7epjGwmWithoutHardcodedGalaxyLeak() throws Exception {
         BrandConfig gwm = new BrandConfig(readVerifiedPack("gwm-v3.brandpack"));
-        BrandConfig fawvw = new BrandConfig(readVerifiedPack("fawvw-v2.brandpack"));
+        BrandConfig fawvw = new BrandConfig(readVerifiedPack("fawvw-v3.brandpack"));
 
         assertEquals("正在同步长城汽车车况", ActionRouter.ControlPause.DISPATCH.messageForBrand(gwm));
         assertEquals("正在同步一汽大众车况", ActionRouter.ControlPause.DISPATCH.messageForBrand(fawvw));

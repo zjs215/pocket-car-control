@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "FAWVW",
   "name": "一汽大众",
-  "version": 2,
+  "version": 3,
   "minPhoneVersionCode": 203,
   "officialVersionName": "4.29.1",
   "packageName": "com.timanetworks.android.faw.vw.aftermarket.release",
@@ -11,10 +11,10 @@
   "certificate": "34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf",
   "layout": "mdk_meb_widget_2x4",
   "icon": {
-    "path": "fawvw/v2/icon.webp",
+    "path": "fawvw/v3/icon.webp",
     "sha256": "5125cb8d5c15783f11d9f7b6364884e92c16a1eada179c542bf94e6a39016a6b"
   },
-  "changeNotes": "v2 基于一汽大众 4.29.1（MOS CEA）真机快照实证升级：修正单键「车锁」开闭锁图标方向反相（cea_ic_widget_locked 对应已闭锁待解锁），清理中性文案对空调/尾箱/通风开关图标的遮蔽并扩充寻车鸣笛/喇叭/闪灯双槽标签。",
+  "changeNotes": "一汽大众 v3：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合座舱、穿戴、语音或快捷磁贴可顺畅控车）；继续兼容 MDK 与 MOS CEA 多套 4x2 车控布局回读与单/双车锁识别。",
   "fields": {
     "vehicleName": "txt_widget_car_type",
     "vehicleImage": "img_widget_car_model",
@@ -185,6 +185,7 @@
         ]
       }
     ],
-    "iconPrefix": "ic_mdk_widget_"
+    "iconPrefix": "ic_mdk_widget_",
+    "foregroundLaunch": true
   }
 }

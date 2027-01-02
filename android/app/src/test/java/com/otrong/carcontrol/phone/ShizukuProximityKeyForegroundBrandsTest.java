@@ -27,6 +27,7 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
                 "chery.json",
                 "cheryqq.json",
                 "exeed.json",
+                "fawvw.json",
                 "freelander.json",
                 "jetour.json",
                 "mercedes.json",
