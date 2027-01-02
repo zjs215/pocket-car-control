@@ -2699,7 +2699,8 @@ final class WearDialStudioDialog {
                             : banner);
                 } else {
                     boolean cardReg = app.xiaomiRearCard().hasRegisteredSystemAppCard();
-                    String banner = rearEnv.primarySystemCardIssueBanner(draftRearEnabled, cardReg);
+                    boolean needsRefresh = app.xiaomiRearCard().needsSystemAppCardTemplateRefresh();
+                    String banner = rearEnv.primarySystemCardIssueBanner(draftRearEnabled, cardReg, needsRefresh);
                     rearEnvHintView.setText(banner.isEmpty()
                             ? ("运行体检：" + rearEnv.systemCardSummaryLine(cardReg, draftRearFaceAuthScene, draftRearLockAuthMode))
                             : banner);

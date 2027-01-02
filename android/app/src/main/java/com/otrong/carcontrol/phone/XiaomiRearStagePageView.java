@@ -764,8 +764,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(ctx);
             return true;
         }
-        boolean reg = lastApp != null && lastApp.xiaomiRearCard() != null && lastApp.xiaomiRearCard().hasRegisteredSystemAppCard();
-        toast.accept("无通知直显需 Shizuku 运行并授权 · 未就绪前已自动回退" + (reg ? "「系统应用卡」通道" : "「原生卡片」保底显示"));
+        toast.accept("无通知直显需 Shizuku 运行并授权 · 未就绪前已自动回退「系统应用卡」通道");
         promptShizukuSetup(ctx);
         return false;
     }
@@ -946,10 +945,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 shizukuFallbackBannerActive = !hostFailed;
                 issueBannerView.setText(fallbackBanner);
                 issueBannerView.setVisibility(View.VISIBLE);
-                envSummaryView.setText(systemCardRegistered
-                        ? ("自动回退系统应用卡通道："
-                                + env.systemCardSummaryLine(true, enhOpts.faceAuthScene(), enhOpts.lockAuthMode()))
-                        : ("自动回退保底中（原生卡片）：" + env.summaryLine()));
+                envSummaryView.setText("自动回退系统应用卡通道："
+                        + env.systemCardSummaryLine(systemCardRegistered, enhOpts.faceAuthScene(), enhOpts.lockAuthMode()));
             } else {
                 issueBannerView.setVisibility(View.GONE);
                 boolean hostParked = ctrl.peekOverlayController() != null
@@ -973,8 +970,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
             }
             envSummaryView.setText("澎湃环境体检：" + env.summaryLine());
         } else {
-            String issueText = env.primarySystemCardIssueBanner(cfg.enabled(), systemCardRegistered);
-            activeIssueAction = env.primarySystemCardIssueAction(cfg.enabled(), systemCardRegistered);
+            boolean needsTemplateRefresh = ctrl.needsSystemAppCardTemplateRefresh();
+            String issueText = env.primarySystemCardIssueBanner(cfg.enabled(), systemCardRegistered, needsTemplateRefresh);
+            activeIssueAction = env.primarySystemCardIssueAction(cfg.enabled(), systemCardRegistered, needsTemplateRefresh);
             if (!issueText.isEmpty()) {
                 issueBannerView.setText(issueText);
                 issueBannerView.setVisibility(View.VISIBLE);

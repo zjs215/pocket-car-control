@@ -56,7 +56,7 @@ final class XiaomiRearAppCardInstaller {
 
     static final String KEY_REGISTERED_CARD_VERSION = "rear.system_card.registered_vc";
     static final String KEY_REGISTERED_MAML_REVISION = "rear.system_card.registered_maml_rev";
-    static final int CURRENT_MAML_TEMPLATE_REVISION = 2;
+    static final int CURRENT_MAML_TEMPLATE_REVISION = 3;
 
     record AssetInspection(
             boolean ready,

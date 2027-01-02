@@ -398,9 +398,9 @@ public final class XiaomiRearMultiVehicleSwitchTest {
                         true,
                         XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED,
                         false));
-        assertFalse("Must not auto-collapse in NATIVE_CARD mode",
+        assertFalse("Must not auto-collapse in SYSTEM_APP_CARD mode",
                 XiaomiRearEnhancementPolicy.shouldScheduleAutoCollapseAfterVerified(
-                        XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD,
+                        XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD,
                         XiaomiRearEnhancementPolicy.WakePresentation.SWIPE_UP_HANDLE,
                         true,
                         XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED,

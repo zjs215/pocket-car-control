@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -14,6 +15,11 @@ import android.os.Looper;
 import android.os.Process;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Bidirectional IPC bridge between Xiaomi HyperOS {@code com.xiaomi.subscreencenter} MAML card
@@ -32,6 +38,7 @@ public final class XiaomiRearContentProvider extends ContentProvider {
     static final String ACTION_REAR_MAML_REFRESH =
             "com.otrong.carcontrol.phone.ACTION_REAR_MAML_REFRESH";
     static final String EXTRA_REFRESH_TARGET = "target";
+    static final long ACTION_MAIN_DISPATCH_TIMEOUT_MS = 450L;
 
     static final String SUBSCREEN_CENTER_PKG = "com.xiaomi.subscreencenter";
     static final String PERSONAL_ASSISTANT_PKG = "com.miui.personalassistant";
@@ -176,9 +183,43 @@ public final class XiaomiRearContentProvider extends ContentProvider {
         return false;
     }
 
+    static List<String> affectedEndpointsForTarget(String target) {
+        String safeTarget = (target == null || target.trim().isEmpty()) ? TARGET_ALL : target.trim();
+        switch (safeTarget) {
+            case TARGET_STATE:
+                return Collections.singletonList(PATH_STATE);
+            case TARGET_VISUALS:
+                return Collections.singletonList(PATH_VISUALS);
+            case TARGET_ICONS:
+                return Collections.singletonList(PATH_ICONS);
+            case TARGET_FACE:
+                return Collections.singletonList(PATH_FACE);
+            default: {
+                List<String> all = new ArrayList<>(4);
+                all.add(PATH_STATE);
+                all.add(PATH_VISUALS);
+                all.add(PATH_ICONS);
+                all.add(PATH_FACE);
+                return all;
+            }
+        }
+    }
+
     static void notifyMamlChanged(Context context, String target) {
         if (context == null) return;
         String safeTarget = (target == null || target.isEmpty()) ? TARGET_ALL : target;
+        try {
+            ContentResolver cr = context.getContentResolver();
+            if (cr != null) {
+                String pkg = context.getPackageName();
+                String safePkg = (pkg == null || pkg.isEmpty()) ? "com.otrong.carcontrol.phone" : pkg;
+                String base = "content://" + safePkg + AUTHORITY_SUFFIX + "/";
+                for (String path : affectedEndpointsForTarget(safeTarget)) {
+                    cr.notifyChange(Uri.parse(base + path), null);
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
         try {
             Intent intent = new Intent(ACTION_REAR_MAML_REFRESH);
             intent.setPackage(SUBSCREEN_CENTER_PKG);
@@ -222,6 +263,19 @@ public final class XiaomiRearContentProvider extends ContentProvider {
         return null;
     }
 
+    private Cursor attachNotificationUri(Cursor cursor, Uri uri) {
+        if (cursor == null || uri == null) return cursor;
+        try {
+            Context ctx = getContext();
+            ContentResolver cr = ctx == null ? null : ctx.getContentResolver();
+            if (cr != null) {
+                cursor.setNotificationUri(cr, uri);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return cursor;
+    }
+
     @Override
     public Cursor query(
             Uri uri,
@@ -235,15 +289,23 @@ public final class XiaomiRearContentProvider extends ContentProvider {
 
         switch (endpoint) {
             case PATH_STATE:
-                return buildStateCursor(ctrl == null ? MamlSnapshot.emptyFallback() : ctrl.snapshotForMamlProvider());
+                return attachNotificationUri(
+                        buildStateCursor(ctrl == null ? MamlSnapshot.emptyFallback() : ctrl.snapshotForMamlProvider()),
+                        uri);
             case PATH_VISUALS:
-                return buildVisualsCursor(ctrl == null ? MamlSnapshot.emptyFallback() : ctrl.snapshotForMamlProvider());
+                return attachNotificationUri(
+                        buildVisualsCursor(ctrl == null ? MamlSnapshot.emptyFallback() : ctrl.snapshotForMamlProvider()),
+                        uri);
             case PATH_ICONS:
-                return buildIconsCursor(ctrl == null ? MamlSnapshot.emptyFallback() : ctrl.snapshotForMamlProvider());
+                return attachNotificationUri(
+                        buildIconsCursor(ctrl == null ? MamlSnapshot.emptyFallback() : ctrl.snapshotForMamlProvider()),
+                        uri);
             case PATH_FACE:
-                return buildFaceCursor(ctrl == null
-                        ? XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE
-                        : ctrl.currentFaceUiSnapshot());
+                return attachNotificationUri(
+                        buildFaceCursor(ctrl == null
+                                ? XiaomiRearFaceAuthCoordinator.FaceUiSnapshot.IDLE
+                                : ctrl.currentFaceUiSnapshot()),
+                        uri);
             case PATH_ACTION:
                 return handleActionQuery(uri, ctrl);
             default:
@@ -322,6 +384,34 @@ public final class XiaomiRearContentProvider extends ContentProvider {
         return cursor;
     }
 
+    /**
+     * Dispatches MAML action synchronously onto the main thread (awaiting up to {@code timeoutMs})
+     * so {@code publishedMamlSnapshot} is already updated before {@code actionProvider} returns
+     * {@code ack=1} and triggers MAML's immediate {@code state/visual/icons/face} pull refresh.
+     */
+    private void dispatchActionAndAwaitMain(Runnable task) {
+        if (task == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+            return;
+        }
+        final CountDownLatch latch = new CountDownLatch(1);
+        boolean posted = mainHandler.post(() -> {
+            try {
+                task.run();
+            } finally {
+                latch.countDown();
+            }
+        });
+        if (posted) {
+            try {
+                latch.await(ACTION_MAIN_DISPATCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private Cursor handleActionQuery(Uri uri, XiaomiRearCardController ctrl) {
         MatrixCursor cursor = new MatrixCursor(ACTION_COLUMNS, 1);
         if (uri == null || ctrl == null) {
@@ -342,7 +432,7 @@ public final class XiaomiRearContentProvider extends ContentProvider {
             }
         }
         final int slotIndex = parsedSlot;
-        mainHandler.post(() -> ctrl.handleMamlProviderAction(op, slotIndex));
+        dispatchActionAndAwaitMain(() -> ctrl.handleMamlProviderAction(op, slotIndex));
         cursor.addRow(new Object[]{1});
         return cursor;
     }

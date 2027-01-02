@@ -234,7 +234,7 @@ final class XiaomiRearCardController {
         if (directOverlayController == null) {
             directOverlayController = new XiaomiRearOverlayController(
                     app,
-                    this::triggerRearSlot,
+                    this::triggerRearSlotFromOverlay,
                     this::triggerRearRefresh,
                     () -> syncNow(true),
                     this::handleUnexpectedOverlayHostDetached,
@@ -312,12 +312,8 @@ final class XiaomiRearCardController {
         this.lastObservedDisplayMetricsSignature = this.displayHelper.displayMetricsSignature();
         if (this.displayHelper.isRearScreenSupportedDevice()) {
             XiaomiRearScreenModel.migrateLegacyPreviewPrefIfNeeded(this.rearPrefs, true);
-            preserveExistingActiveNativeCardOnUpgradeIfNeeded();
-            if (!effectiveCarrierMode().requiresOngoingNotification()) {
-                withdrawNotificationOnly();
-            } else {
-                ensureNotificationChannel(app);
-            }
+            migrateRetiredNativeCardModeIfNeeded();
+            withdrawNotificationOnly();
             this.displayHelper.startListening();
             registerUnlockReceiverIfNeeded();
         } else {
@@ -325,12 +321,11 @@ final class XiaomiRearCardController {
         }
     }
 
-    private void preserveExistingActiveNativeCardOnUpgradeIfNeeded() {
-        if (rearPrefs.getBoolean(XiaomiRearScreenModel.KEY_ENABLED, false)
-                && !rearPrefs.contains(XiaomiRearEnhancementPolicy.KEY_CARRIER_MODE)
-                && !XiaomiRearAppCardInstaller.hasRegisteredSystemCard(rearPrefs)) {
+    private void migrateRetiredNativeCardModeIfNeeded() {
+        String rawMode = rearPrefs.getString(XiaomiRearEnhancementPolicy.KEY_CARRIER_MODE, null);
+        if (rawMode != null && "native_card".equalsIgnoreCase(rawMode.trim())) {
             XiaomiRearEnhancementPolicy.saveCarrierMode(
-                    rearPrefs, XiaomiRearEnhancementPolicy.CarrierMode.NATIVE_CARD);
+                    rearPrefs, XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD);
         }
     }
 
@@ -1179,7 +1174,7 @@ final class XiaomiRearCardController {
             case "cycle_env" -> cycleRearEnvCarousel();
             case "slot" -> {
                 if (slotIndex >= 0 && slotIndex < XiaomiRearScreenModel.MAX_QUICK_SLOTS) {
-                    triggerRearSlot(slotIndex);
+                    triggerRearSlot(slotIndex, true);
                 }
             }
             default -> {
@@ -1223,7 +1218,7 @@ final class XiaomiRearCardController {
             default -> -1;
         };
         if (slotIdx >= 0) {
-            triggerRearSlot(slotIdx);
+            triggerRearSlot(slotIdx, true);
         }
     }
 
@@ -1404,13 +1399,21 @@ final class XiaomiRearCardController {
                 hasMultipleSwitchableVehicles());
     }
 
+    private void triggerRearSlotFromOverlay(int slotIndex) {
+        triggerRearSlot(slotIndex, false);
+    }
+
     private void triggerRearSlot(int slotIndex) {
+        triggerRearSlot(slotIndex, !effectiveCarrierMode().usesDirectRearOverlay());
+    }
+
+    private void triggerRearSlot(int slotIndex, boolean cardSurface) {
         app.updateWidgetListening();
-        if (effectiveCarrierMode().usesDirectRearOverlay()) {
+        if (!cardSurface) {
             recordRearTapIngress("WINDOW_OVERLAY", "slot", slotIndex);
         }
         long entryElapsed = SystemClock.elapsedRealtime();
-        if (!effectiveCarrierMode().usesDirectRearOverlay()) {
+        if (cardSurface) {
             List<XiaomiRearScreenModel.NativePickerSlot> pickerSlots =
                     inlinePickerGate.activeSlots(currentVehicleScope(), entryElapsed);
             if (pickerSlots != null) {
@@ -1450,7 +1453,7 @@ final class XiaomiRearCardController {
                 && slotIndex >= 0
                 && slotIndex < preResolved.size()
                 && XiaomiRearScreenModel.isSwitchVehicleTile(preResolved.get(slotIndex))) {
-            triggerRearSwitchVehicle(!effectiveCarrierMode().usesDirectRearOverlay());
+            triggerRearSwitchVehicle(cardSurface);
             return;
         }
         if (XiaomiRearScreenModel.isWithinPostSwitchControlGuard(
@@ -2083,11 +2086,11 @@ final class XiaomiRearCardController {
             withdrawNotificationOnly();
             renderAndSyncDirectOverlay(
                     model, liveControls, currentConfig(), enhOpts, nowRearInteractive, deviceLocked, scope, forceUrgent);
-            return;
-        }
-        lastDirectOverlaySignature = "";
-        if (directOverlayController != null && directOverlayController.isAttached()) {
-            directOverlayController.detachWindow();
+        } else {
+            lastDirectOverlaySignature = "";
+            if (directOverlayController != null && directOverlayController.isAttached()) {
+                directOverlayController.detachWindow();
+            }
         }
         if (!useOngoingNotification) {
             withdrawNotificationOnly();
