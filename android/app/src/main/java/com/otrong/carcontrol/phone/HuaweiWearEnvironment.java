@@ -45,7 +45,7 @@ final class HuaweiWearEnvironment {
         }
 
         String checklistReport(boolean deviceManagerAuthorized, String liveLinkStatus) {
-            StringBuilder out = new StringBuilder(320);
+            StringBuilder out = new StringBuilder(360);
             out.append("1. 华为运动健康：")
                     .append(healthInstalled
                             ? ("✓ 已安装（v" + (healthVersion.isEmpty() ? "未知" : healthVersion) + "）"
@@ -66,10 +66,10 @@ final class HuaweiWearEnvironment {
             } else {
                 out.append("3. 系统协同保活：请在手机管家为「口袋车控」开启手动启动管理（自启动 + 关联启动 + 后台活动）\n");
             }
-            out.append("4. Wear Engine 授权与证书：")
+            out.append("4. Wear Engine 授权与对端凭据：")
                     .append(deviceManagerAuthorized ? "✓ 已授权设备通信" : "待点击授权设备通信")
-                    .append(" · 表端指纹 ")
-                    .append(watchCertConfigured ? ("✓ " + watchCertShort) : "待配置（AGC 生成 .cer 后填入）");
+                    .append(" · 表端凭据 ")
+                    .append(watchCertConfigured ? ("✓ " + watchCertShort) : "待配置（填入表端 .cer 证书或公钥/SHA-256）");
             if (liveLinkStatus != null && !liveLinkStatus.isBlank()) {
                 out.append("\n\n当前链路状态：").append(liveLinkStatus.trim());
             }
@@ -79,13 +79,14 @@ final class HuaweiWearEnvironment {
 
     static final String HUAWEI_WATCH_INSTALL_GUIDE =
             "适用机型：华为 WATCH GT 3 / 4 / 5 / 6 / 7 / Pro、WATCH FIT 2 / 3 / 4、WATCH Ultimate（轻鸿蒙 Lite Wearable）。\n"
-                    + "（注：华为 WATCH 3 / 4 数字系列标准模式请切换至「安卓手表 APK」模式，用安装助手无线直装。）\n\n"
+                    + "（注：华为 WATCH 3 / 4 数字系列标准模式请切换至「安卓手表 APK」模式，用安装助手无线直装，无需 UDID。）\n\n"
+                    + "【轻鸿蒙内测提醒】表端 .hap 安装包当前处于限量内测阶段：因华为轻鸿蒙侧载限制，未上架应用市场前需先登记手表 UDID 获取所属分组调测包（未登记设备直接安装会提示签名验证失败 / 错误码 31）；手机端直接使用正式版「口袋车控」APK 即可，无需 UDID。\n\n"
                     + "1. 手机端环境准备（非华为安卓手机必看）：\n"
                     + "   • 安装官方最新版「华为运动健康」与「HMS Core」，登录华为账号并保持手表蓝牙已连接；\n"
                     + "   • 在手机系统权限中为「华为运动健康」开启「后台弹出界面 + 自启动 + 省电无限制」（否则运动健康授权框无法弹出）。\n\n"
                     + "2. 安装手表端「腕上车控」（.hap）：\n"
-                    + "   • 内测调测期：将已登记手表 UDID 签名的 .hap 放入手机 /sdcard/haps/，在运动健康「我的 → 设置 → 设备能力开放 → 应用调测助手」开启设备管理权限后，通过华为「应用调测助手」一键安装；\n"
-                    + "   • 邀请测试 / 正式版：直接在「华为运动健康 → 设备 → 应用市场」一键安装。\n\n"
+                    + "   • 限量内测期：将包含您手表 UDID 授权的分组 .hap 放入手机 /sdcard/haps/，在运动健康「我的 → 设置 → 设备能力开放 → 应用调测助手」开启设备管理权限后，通过华为「应用调测助手」一键安装；\n"
+                    + "   • 邀请测试 / 正式上架后：直接在「华为运动健康 → 设备 → 应用市场」一键安装。\n\n"
                     + "3. 授权并连接：\n"
                     + "   • 在口袋车控点击「授权华为穿戴通信」勾选设备基础信息权限，抬腕打开手表「腕上车控」即可秒连同步车况与车图。";
 
@@ -94,9 +95,9 @@ final class HuaweiWearEnvironment {
     static Snapshot inspect(Context context, SharedPreferences prefs) {
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         boolean huaweiRom = rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI;
-        String watchCert = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
-        boolean watchCertConfigured = !watchCert.isEmpty();
-        String watchCertShort = HuaweiWearConfig.shortenFingerprint(watchCert);
+        String peerId = HuaweiWearConfig.peerIdentity(prefs);
+        boolean watchCertConfigured = !peerId.isEmpty();
+        String watchCertShort = HuaweiWearConfig.describeConfiguredWatchIdentity(prefs);
         if (context == null) {
             return new Snapshot(false, "", false, false, "", huaweiRom, rom, watchCertConfigured, watchCertShort);
         }

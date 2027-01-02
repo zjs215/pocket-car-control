@@ -23,29 +23,61 @@ def huaweiWatchPkg = providers.gradleProperty('huaweiWatchPackage')
         .get().trim()
 def huaweiWatchCertSha256 = providers.gradleProperty('huaweiWatchCertSha256')
         .orElse(huaweiProps.getProperty('watchCertSha256', ''))
-        .get().replace(':', '').replace(' ', '').trim().toUpperCase(Locale.ROOT)
+        .get().replace(':', '').replace('-', '').replace(' ', '').trim().toUpperCase(Locale.ROOT)
 if (!huaweiWatchCertSha256.isEmpty() && !(huaweiWatchCertSha256 ==~ /[0-9A-F]{64}/)) {
     throw new GradleException('Invalid huaweiWatchCertSha256: expected 64-character hex SHA-256 fingerprint.')
 }
-// Bind the Lite peer ID to the pinned leaf, not the first CA in the chain.
-def huaweiPeerId = ''
-def certPath = providers.gradleProperty('huaweiWatchCertFile').orNull
-if (certPath) {
-    def chain = file(certPath).withInputStream { java.security.cert.CertificateFactory.getInstance('X.509').generateCertificates(it) }
-    def leaf = chain.find { java.security.MessageDigest.getInstance('SHA-256').digest(it.encoded).encodeHex().toString().equalsIgnoreCase(huaweiWatchCertSha256) }
+// Bind the Lite peer ID to the pinned leaf P-256 signing certificate (supports -PhuaweiWatchCertFile,
+// .local/huawei-wear.properties watchCertFile, or automatic .local/huawei-watch.cer in CI releases).
+def huaweiPeerId = providers.gradleProperty('huaweiLitePeerId')
+        .orElse(huaweiProps.getProperty('litePeerId', ''))
+        .get().trim()
+def defaultHuaweiCertFile = new File(workspace, '.local/huawei-watch.cer')
+def rawCertPath = providers.gradleProperty('huaweiWatchCertFile')
+        .orElse(huaweiProps.getProperty('watchCertFile', ''))
+        .get().trim()
+def resolvedCertFile = !rawCertPath.isEmpty()
+        ? (new File(rawCertPath).isAbsolute() ? new File(rawCertPath) : new File(workspace, rawCertPath))
+        : (defaultHuaweiCertFile.isFile() ? defaultHuaweiCertFile : null)
+if (resolvedCertFile != null) {
+    if (!resolvedCertFile.isFile()) {
+        throw new GradleException("Huawei watch certificate file not found: ${resolvedCertFile}")
+    }
+    def chain = resolvedCertFile.withInputStream {
+        java.security.cert.CertificateFactory.getInstance('X.509').generateCertificates(it)
+    }
+    def sha256Of = { java.security.cert.Certificate c ->
+        java.security.MessageDigest.getInstance('SHA-256').digest(c.encoded).encodeHex().toString().toUpperCase(Locale.ROOT)
+    }
+    def leaf = !huaweiWatchCertSha256.isEmpty()
+            ? chain.find { sha256Of(it).equalsIgnoreCase(huaweiWatchCertSha256) }
+            : (chain.find {
+                it instanceof java.security.cert.X509Certificate
+                        && it.basicConstraints < 0
+                        && it.publicKey instanceof java.security.interfaces.ECPublicKey
+                        && it.publicKey.params.curve.field.fieldSize == 256
+            } ?: (chain.size() == 1 ? chain.iterator().next() : null))
     def key = leaf?.publicKey
     if (!(key instanceof java.security.interfaces.ECPublicKey) || key.params.curve.field.fieldSize != 256) {
         throw new GradleException('Expected a matching P-256 watch certificate')
+    }
+    if (huaweiWatchCertSha256.isEmpty()) {
+        huaweiWatchCertSha256 = sha256Of(leaf)
     }
     def point = new byte[65]
     point[0] = 4
     [key.w.affineX, key.w.affineY].eachWithIndex { coord, i ->
         byte[] raw = coord.toByteArray()
+        if (raw.length > 33 || (raw.length == 33 && raw[0] != 0)) {
+            throw new GradleException('Invalid P-256 coordinate length in watch certificate')
+        }
         int n = Math.min(raw.length, 32)
         System.arraycopy(raw, raw.length - n, point, 1 + i * 32 + 32 - n, n)
     }
     huaweiPeerId = huaweiWatchPkg + '_' + point.encodeBase64().toString()
-    if (huaweiPeerId.length() > 127) throw new GradleException('Lite peer ID exceeds 127 characters')
+}
+if (!huaweiPeerId.isEmpty() && huaweiPeerId.length() > 127) {
+    throw new GradleException('Lite peer ID exceeds 127 characters')
 }
 def huaweiRemoteAppInfo = huaweiWatchCertSha256.isEmpty()
         ? huaweiWatchPkg

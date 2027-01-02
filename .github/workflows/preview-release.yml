@@ -158,6 +158,8 @@ jobs:
           INST_KEYSTORE_PASS: ${{ secrets.INSTALLER_KEYSTORE_PASSWORD }}
           INST_KEY_ALIAS: ${{ secrets.INSTALLER_KEY_ALIAS }}
           INST_STORE_TYPE: ${{ secrets.INSTALLER_STORE_TYPE }}
+          HUAWEI_WATCH_CERT_B64: ${{ secrets.HUAWEI_WATCH_CERT_BASE64 }}
+          HUAWEI_WATCH_CERT_VAR: ${{ vars.HUAWEI_WATCH_CERT_BASE64 }}
         run: |
           $plan = $env:PLAN_JSON | ConvertFrom-Json
           $needsCompanion = (@($plan.channels) -contains 'phone') -or (@($plan.channels) -contains 'wear')
@@ -198,6 +200,16 @@ jobs:
             $actualFp = [BitConverter]::ToString($sha.ComputeHash($der)).Replace('-', ':').ToUpperInvariant()
             if ($allowed -notcontains $actualFp) {
               throw "签名证书 SHA-256 指纹 ($actualFp) 与正式发布白名单不匹配！"
+            }
+
+            $hwCertRaw = if (![string]::IsNullOrWhiteSpace($env:HUAWEI_WATCH_CERT_B64)) { $env:HUAWEI_WATCH_CERT_B64.Trim() } elseif (![string]::IsNullOrWhiteSpace($env:HUAWEI_WATCH_CERT_VAR)) { $env:HUAWEI_WATCH_CERT_VAR.Trim() } else { '' }
+            if (![string]::IsNullOrWhiteSpace($hwCertRaw)) {
+              if ($hwCertRaw.Contains('-----BEGIN CERTIFICATE-----')) {
+                [IO.File]::WriteAllText((Join-Path $PWD '.local/huawei-watch.cer'), $hwCertRaw, (New-Object Text.UTF8Encoding($false)))
+              } else {
+                [IO.File]::WriteAllBytes((Join-Path $PWD '.local/huawei-watch.cer'), [Convert]::FromBase64String(($hwCertRaw -replace '\s', '')))
+              }
+              Write-Host "Restored Huawei Lite Wearable public watch certificate (.local/huawei-watch.cer)."
             }
           }
 

@@ -1659,7 +1659,7 @@ final class WearableSectionController {
 
         SharedPreferences peerPrefs = garagePrefs();
         if (HuaweiWearConfig.hasLiteIdentity(peerPrefs)) {
-            boolean lite = HuaweiWearConfig.peerIdentity(peerPrefs).equals(BuildConfig.HUAWEI_LITE_PEER_ID);
+            boolean lite = HuaweiWearConfig.isUsingLitePeerIdentity(peerPrefs);
             items.add(lite ? "当前使用公钥 · 切换至 SHA-256" : "当前使用 SHA-256 · 切换至公钥");
             actions.add(() -> {
                 peerPrefs.edit().putString(HuaweiWearConfig.PREF_PEER_MODE, lite ? "sha" : "lite").apply();
@@ -1673,7 +1673,7 @@ final class WearableSectionController {
             else toast.accept("请先启动穿戴通信服务");
         });
 
-        items.add("配置表端 .hap 证书 SHA-256 指纹（当前：" + env.watchCertShort() + "）");
+        items.add("配置表端 .hap 证书公钥 / SHA-256（当前：" + env.watchCertShort() + "）");
         actions.add(this::openHuaweiWatchCertDialog);
 
         items.add("查看表端安装说明与手机端双签名指纹");
@@ -1709,46 +1709,46 @@ final class WearableSectionController {
 
     private void openHuaweiWatchCertDialog() {
         SharedPreferences prefs = garagePrefs();
-        String current = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
+        String current = HuaweiWearConfig.peerIdentity(prefs);
         LinearLayout box = ui.column();
         box.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(4));
         TextView hint = ui.text(
-                "填入 AGC 后台为手表端 " + HuaweiWearConfig.watchPackageName() + " (.hap) 签发的证书 SHA-256 指纹（64 位十六进制，支持带冒号粘贴；留空可恢复安装包内置默认值）。",
+                "支持直接粘贴手表端 " + HuaweiWearConfig.watchPackageName() + " (.hap) 的公开证书（.cer PEM / Base64，自动提取轻鸿蒙 P-256 公钥与指纹）、公钥 Peer ID 或 64 位 SHA-256 指纹；留空可恢复安装包内置默认值。",
                 12, PhoneUiKit.MUTED, false);
         hint.setLineSpacing(ui.dp(2), 1f);
         box.addView(hint);
 
         EditText input = new EditText(dialogs.context());
-        input.setHint("例如：A1B2C3D4…（64 位 SHA-256）");
+        input.setHint("粘贴 .cer 证书文本、公钥 Peer ID 或 64 位 SHA-256");
         input.setText(current);
         input.setTextSize(13);
         input.setSingleLine(false);
-        input.setMaxLines(3);
+        input.setMaxLines(4);
         ui.add(box, input, 10);
 
         AlertDialog dialog = dialogs.builder()
-                .setTitle("表端 .hap 证书 SHA-256 指纹")
+                .setTitle("表端 .hap 证书公钥 / SHA-256")
                 .setView(box)
                 .setPositiveButton("保存并重连", null)
                 .setNeutralButton("清空自定义", (d, w) -> {
                     HuaweiWearConfig.saveWatchCertFingerprintOverride(prefs, "");
                     app.link.reconnectHuaweiWatch();
                     refreshStatus();
-                    toast.accept("已恢复默认表端证书指纹配置");
+                    toast.accept("已恢复默认表端证书配置");
                 })
                 .setNegativeButton("取消", null)
                 .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String raw = input.getText() == null ? "" : input.getText().toString().trim();
-            if (!raw.isEmpty() && !HuaweiWearConfig.isValidSha256(raw)) {
-                toast.accept("指纹格式有误：请输入 64 位十六进制 SHA-256");
+            if (!raw.isEmpty() && !HuaweiWearConfig.isValidWatchCertInput(raw)) {
+                toast.accept("格式有误：请粘贴有效的 P-256 .cer 证书、公钥 Peer ID 或 64 位 SHA-256");
                 return;
             }
             HuaweiWearConfig.saveWatchCertFingerprintOverride(prefs, raw);
             dialog.dismiss();
             app.link.reconnectHuaweiWatch();
             refreshStatus();
-            toast.accept(raw.isEmpty() ? "已恢复默认配置" : "已保存表端证书指纹并重新握手");
+            toast.accept(raw.isEmpty() ? "已恢复默认配置" : "已保存表端对端凭据并重新握手");
         });
     }
 

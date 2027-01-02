@@ -550,7 +550,7 @@ final class InstallerAutoDetector {
                 TriageKind.HUAWEI_LITE_USE_HEALTH_HAP,
                 deviceName,
                 "检测到华为运动手表：" + deviceName,
-                "华为 WATCH GT 3–7 / FIT 2–4 / Ultimate（轻鸿蒙）无需通过本助手蓝牙或 ADB 刷包。请通过华为「运动健康 / 应用调测助手」安装表端 .hap，再打开手机端「口袋车控」连接即可。",
+                "华为 WATCH GT 3–7 / FIT 2–4 / Ultimate（轻鸿蒙）无需通过本助手蓝牙或 ADB 刷包。表端轻鸿蒙 .hap 当前处于限量内测阶段（需登记手表 UDID 获取调测包，经华为「运动健康 → 应用调测助手」安装），装妥后打开手机端「口袋车控」连接即可。",
                 action);
     }
 

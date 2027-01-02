@@ -14,7 +14,7 @@
 | 表端 `bundleName` | `com.otrong.carcontrol.huawei` | 与手机端 `huaweiWatchPackage` 及调试 Profile 的包名一致 |
 | 手机端 v3 轮换签名 SHA-256 | `CC0C3A4BB1EF0745253D9CAFC6A0A141D692D8FB8DF8141BE89ADEE3CE05E8C8` | Android 13+（API 33+）活跃签名，需在 AGC 登记指纹 2 |
 | 手机端旧版兼容签名 SHA-256 | `51219F2D15849D119BC53B1046CF7E5861FA806919504850D678EB5438DBD3D7` | Android 9–12（API 28–32）兼容签名；表端 `p2p-transport.mjs` 默认 `auto` 自动双签回退 |
-| 表端 `.hap` 证书 SHA-256 | 编译期 `-PhuaweiWatchCertSha256=<64位HEX>` 或 `.local/huawei-wear.properties` `watchCertSha256=`；亦可在手机端「穿戴设备 → 华为运动手表 → 配置表端 .hap 证书 SHA-256 指纹」运行时填入并立即重连 | AGC 生成表端调试/发布 `.cer` 后提取公钥证书 SHA-256 填入 |
+| 表端 `.hap` 公开证书（公钥 Peer ID & SHA-256） | 编译期放置 `.local/huawei-watch.cer`（CI 发版自动读取仓库 `HUAWEI_WATCH_CERT_BASE64` Secret/Variable）或 `-PhuaweiWatchCertFile=...`，构建脚本自动提取叶子 P-256 公钥生成 `HUAWEI_LITE_PEER_ID` 与 `HUAWEI_WATCH_CERT_SHA256`；亦可在手机端「穿戴设备 → 华为运动手表 → 配置表端 .hap 证书公钥 / SHA-256」直接粘贴 `.cer` 文本、公钥 Peer ID 或 SHA-256 运行时生效 | 仅含 X.509 公钥证书链，不含私钥或 UDID |
 
 ## 3. 表端编译、签名与 GitHub Actions 流水线
 
