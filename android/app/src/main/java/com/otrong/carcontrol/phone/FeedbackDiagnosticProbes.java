@@ -1491,7 +1491,8 @@ final class FeedbackDiagnosticProbes {
         GalaxyUnlockProfiles.Actions def = prof.defaults();
         return "默认解锁=" + def.unlock() + "(" + def.unlockDbm() + "dBm)"
                 + "/默认闭锁=" + def.lock() + "(" + def.lockDbm() + "dBm)"
-                + "/地点方案数=" + prof.profiles().size();
+                + "/地点方案数=" + prof.profiles().size()
+                + "/排除方案数=" + prof.exclusionProfileCount();
     }
 
     // ---- Android Runtime Collectors (defensive against any OEM binder error) ----

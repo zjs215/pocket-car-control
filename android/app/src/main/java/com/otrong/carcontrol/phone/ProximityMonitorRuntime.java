@@ -91,6 +91,7 @@ final class ProximityMonitorRuntime {
     private final Object wakeTiming = new Object();
     private long nextWakeRenewAtMs;
 
+    final PlaceAnchorLatch placeLatch = new PlaceAnchorLatch();
     private GalaxyUnlockLocation location;
     private GalaxyUnlockProfiles.Point stickyPluggedLocation;
     private boolean locationForeground;
@@ -126,6 +127,7 @@ final class ProximityMonitorRuntime {
         networkPaused = false;
         networkSuppressions = 0L;
         stickyPluggedLocation = null;
+        placeLatch.resetAll();
     }
 
     boolean carAudioConnected() { return carAudio.connected(); }
@@ -572,7 +574,7 @@ final class ProximityMonitorRuntime {
     }
 
     private void refreshNetworkIfNeeded(GarageApp app) {
-        if (app != null && app.networkSuppressionEnabled()
+        if (app != null && (app.networkSuppressionEnabled() || placeLatch.isLatched())
                 && (app.phoneVisible() || !network.snapshot().hasSsid())) {
             network.refresh(app);
         }
@@ -684,6 +686,7 @@ final class ProximityMonitorRuntime {
 
     void initLocation(Context context) {
         location = new GalaxyUnlockLocation(context);
+        placeLatch.resetAll();
         locationForeground = false;
         triedLocationForeground = false;
     }
@@ -692,12 +695,22 @@ final class ProximityMonitorRuntime {
         return location;
     }
 
+    GalaxyUnlockProfiles.Point effectivePlacePoint() {
+        GalaxyUnlockProfiles.Point live = location == null ? null : location.current();
+        return placeLatch.effectivePoint(live, SystemClock.elapsedRealtime());
+    }
+
+    String effectivePlaceWifiSsid() {
+        NetworkSuppressionGate.WifiSnapshot snap = network.snapshot();
+        return snap != null && snap.hasSsid() ? snap.ssid() : "";
+    }
+
     void cancelInFlightLocationOnly() {
         if (location != null) location.cancelInFlight();
     }
 
     GalaxyUnlockProfiles.Point effectivePlugPauseLocation(boolean vehiclePlugged) {
-        GalaxyUnlockProfiles.Point live = location == null ? null : location.current();
+        GalaxyUnlockProfiles.Point live = effectivePlacePoint();
         if (!vehiclePlugged) {
             stickyPluggedLocation = null;
             return live;
@@ -715,6 +728,7 @@ final class ProximityMonitorRuntime {
 
     void resetLocationState() {
         stopLocation();
+        placeLatch.resetAll();
         stickyPluggedLocation = null;
         locationForeground = false;
         triedLocationForeground = false;
@@ -722,16 +736,25 @@ final class ProximityMonitorRuntime {
 
     /**
      * Promotes the foreground service bitmask to include {@code FOREGROUND_SERVICE_TYPE_LOCATION}
-     * while the app UI is visible when Wi-Fi suppression is configured (without activating GPS
-     * providers), so Android 11+ continues delivering unredacted Wi-Fi SSIDs after screen-off
-     * even when {@code evaluateEnvironment} returns early into {@code PAUSED_NETWORK} or {@code HOME}.
+     * while the app UI is visible when Wi-Fi suppression or place rules are configured (without
+     * activating GPS providers), so Android 11+ continues delivering unredacted Wi-Fi SSIDs and
+     * single-shot location fixes after screen-off.
      */
     void syncLocationForegroundForSuppression(Service service,
                                               GarageApp app,
                                               int noticeId,
                                               Supplier<Notification> notificationSupplier) {
-        if (service == null || app == null || !app.networkSuppressionEnabled()
-                || app.networkSuppressionSsids().isEmpty()) {
+        syncLocationForegroundForSuppression(service, app, noticeId, notificationSupplier, false);
+    }
+
+    void syncLocationForegroundForSuppression(Service service,
+                                              GarageApp app,
+                                              int noticeId,
+                                              Supplier<Notification> notificationSupplier,
+                                              boolean hasPlaceWifiOrRules) {
+        boolean globalWifi = app != null && app.networkSuppressionEnabled()
+                && !app.networkSuppressionSsids().isEmpty();
+        if (service == null || app == null || (!globalWifi && !hasPlaceWifiOrRules)) {
             return;
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !GalaxyUnlockLocation.allowed(service)) {
@@ -768,19 +791,51 @@ final class ProximityMonitorRuntime {
                               GalaxyUnlockProfiles profiles, boolean unlockEnabled, boolean lockEnabled,
                               boolean preparingUnlockWindow, boolean hasRecentSignal,
                               boolean suppressForHome, boolean stopWhenSignalIdle) {
-        if (location == null) return;
+        if (location == null || profiles == null) return;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        if (app != null) {
+            placeLatch.bindPersistence(app.getSharedPreferences("place_anchor_latch", Context.MODE_PRIVATE), app.activeVehicleId(), nowElapsed, nowWall);
+            if (profiles.hasWifiLinkedPlaces() && (app.phoneVisible() || !network.snapshot().hasSsid())) {
+                network.refresh(app);
+            }
+        }
         if (suppressForHome) {
-            location.stop();
+            location.cancelInFlight();
+            location.stopPassiveTracking();
             return;
         }
-        boolean unlockPlaces = unlockEnabled && profiles.hasEnabledPlaces(ControlDirection.UNLOCK);
-        boolean lockPlaces = lockEnabled && profiles.hasEnabledPlaces(ControlDirection.LOCK);
-        if (cabin.saving() && !lockPlaces) {
+        boolean anyPlaceRules = profiles.hasAnyEnabledPlaceRules(unlockEnabled, lockEnabled);
+        if (!anyPlaceRules) {
+            location.stop();
+            placeLatch.clearLatch(true);
+            if (app == null || !app.networkSuppressionEnabled() || app.networkSuppressionSsids().isEmpty()) {
+                triedLocationForeground = false;
+            }
+            return;
+        }
+        String wifiSsid = effectivePlaceWifiSsid();
+        long wifiKey = network.activeNetworkKey();
+        LocalDateTime time = LocalDateTime.now();
+        int matchedRadius = profiles.effectiveMatchedRadiusMetres(effectivePlacePoint(), wifiSsid, time);
+        boolean activeSignal = hasRecentSignal || cabin.recovering(nowElapsed);
+        placeLatch.onEnvironmentTick(
+                carAudio.connected(),
+                activeSignal,
+                wifiKey,
+                wifiSsid,
+                profiles.selectionRevision(),
+                matchedRadius,
+                nowElapsed,
+                nowWall);
+
+        boolean lockRules = lockEnabled
+                && (profiles.hasEnabledPlaces(ControlDirection.LOCK) || profiles.hasEnabledExclusions(ControlDirection.LOCK));
+        if (cabin.saving() && !lockRules && !carAudio.connected()) {
             location.cancelInFlight();
             return;
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !(unlockPlaces || lockPlaces)
-                || !GalaxyUnlockLocation.allowed(service)) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !GalaxyUnlockLocation.allowed(service)) {
             location.stop();
             if (app == null || !app.networkSuppressionEnabled() || app.networkSuppressionSsids().isEmpty()) {
                 triedLocationForeground = false;
@@ -788,17 +843,49 @@ final class ProximityMonitorRuntime {
             return;
         }
         if (!ensureLocationForegroundIfVisible(service, app, noticeId, notificationSupplier)) {
+            // Even when launched in background without location-FGS promotion yet, keep any restored
+            // persisted latch or Wi-Fi direct match intact without spinning up active requests.
+            location.cancelInFlight();
             return;
         }
-        LocalDateTime time = LocalDateTime.now();
-        boolean activePlaces = (unlockPlaces && (preparingUnlockWindow || profiles.hasActivePlaces(time, ControlDirection.UNLOCK)))
-                || (lockPlaces && profiles.hasActivePlaces(time, ControlDirection.LOCK));
-        if (!activePlaces) {
-            location.stop();
-        } else if (hasRecentSignal || (lockPlaces && cabin.recovering(SystemClock.elapsedRealtime()))) {
-            location.startIfAvailable();
-        } else if (stopWhenSignalIdle) {
-            location.stop();
+        boolean activeRulesNow = profiles.hasActivePlaceRulesAt(unlockEnabled, lockEnabled, preparingUnlockWindow, time);
+        if (!activeRulesNow) {
+            location.cancelInFlight();
+            location.stopPassiveTracking();
+            return;
+        }
+        // Zero-power passive listener captures pre-garage driving anchors & out-of-zone shifts.
+        location.syncPassiveTracking(true, reading -> {
+            long rNow = SystemClock.elapsedRealtime();
+            long rWall = System.currentTimeMillis();
+            String curWifi = effectivePlaceWifiSsid();
+            int rad = profiles.effectiveMatchedRadiusMetres(reading.point(), curWifi, LocalDateTime.now());
+            placeLatch.observePassiveReading(
+                    reading.point(),
+                    reading.observedAt(),
+                    rNow,
+                    rWall,
+                    carAudio.connected() || hasRecentSignal,
+                    network.activeNetworkKey(),
+                    curWifi,
+                    rad);
+        });
+
+        boolean wifiSatisfied = profiles.satisfiedByConnectedWifi(unlockEnabled, lockEnabled, wifiSsid, time);
+        if (placeLatch.shouldRequestSingleFix(activeRulesNow, wifiSatisfied, activeSignal, carAudio.connected())) {
+            location.requestSingleFix(reading -> {
+                long fixNow = SystemClock.elapsedRealtime();
+                long fixWall = System.currentTimeMillis();
+                String curWifi = effectivePlaceWifiSsid();
+                int rad = profiles.effectiveMatchedRadiusMetres(reading.point(), curWifi, LocalDateTime.now());
+                placeLatch.latch(reading.point(), rad, network.activeNetworkKey(), curWifi, fixNow, fixWall);
+            });
+        } else {
+            // Once latched, satisfied by Wi-Fi, driving on car-audio, or away from vehicle signal,
+            // cancel any in-flight active location request so periodic 45s polling never runs.
+            if (placeLatch.isLatched() || wifiSatisfied || (!activeSignal && stopWhenSignalIdle)) {
+                location.cancelInFlight();
+            }
         }
     }
 

@@ -414,7 +414,7 @@ public final class GalaxyProximityService extends Service {
             return false;
         }
         GalaxyUnlockProfiles.Choice liveChoice = proximity.unlockProfiles()
-                .choose(runtime.location() != null ? runtime.location().current() : null, localNow);
+                .choose(runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), localNow);
         return liveChoice != null && liveChoice.activeAt(localNow);
     }
 
@@ -732,7 +732,7 @@ public final class GalaxyProximityService extends Service {
         // A live link alone is not a reason to post a waiting notice. Fresh readings
         // still support manual controls independently of automatic lock settings.
         if (!fresh && (!hasLiveKeyLink() || !proximity.unlockProfiles().hasActiveNoticePlan(
-                unlock, lock, runtime.location().current(), LocalDateTime.now()))) {
+                unlock, lock, runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), LocalDateTime.now()))) {
             hideQuickControlNotice();
             return;
         }
@@ -1260,16 +1260,19 @@ public final class GalaxyProximityService extends Service {
     }
 
     private GalaxyUnlockProfiles.Choice chooseUnlockProfile(LocalDateTime now) {
-        return proximity.enabled(ControlDirection.UNLOCK) ? proximity.unlockProfiles().choose(runtime.location().current(), now) : null;
+        return proximity.enabled(ControlDirection.UNLOCK)
+                ? proximity.unlockProfiles().choose(runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), now)
+                : null;
     }
 
     private GalaxyUnlockProfiles.Choice chooseLockProfile(LocalDateTime now) {
         if (!proximity.enabled(ControlDirection.LOCK)) return null;
         var profiles = proximity.unlockProfiles();
-        var point = runtime.location().current();
-        var unlock = proximity.enabled(ControlDirection.UNLOCK) ? profiles.choose(point, now) : null;
+        var point = runtime.effectivePlacePoint();
+        String wifi = runtime.effectivePlaceWifiSsid();
+        var unlock = proximity.enabled(ControlDirection.UNLOCK) ? profiles.choose(point, wifi, now) : null;
         var activeUnlock = unlock == null ? null : engine.effectiveUnlockProfile();
-        return profiles.chooseLock(point, now, unlock, activeUnlock);
+        return profiles.chooseLock(point, wifi, now, unlock, activeUnlock);
     }
 
     private boolean canDispatchLock() {
@@ -1389,7 +1392,8 @@ public final class GalaxyProximityService extends Service {
         }
         updateScanNotice("蓝牙扫描已暂停 · " + status);
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, proximity.enabled(ControlDirection.UNLOCK),
-                proximity.unlockProfiles(), engine.upcoming(), runtime.location(), this, now.toLocalDateTime());
+                proximity.unlockProfiles(), engine.upcoming(), runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(),
+                runtime.location(), this, now.toLocalDateTime());
         proximity.showStatus(session, status, "", ScanState.PAUSED, profile, null);
         scheduleEvaluation(now, Long.MAX_VALUE);
     }
@@ -1406,7 +1410,8 @@ public final class GalaxyProximityService extends Service {
         updateLocation(lastEvaluatedAt, false);
         updateScanNotice("手机蓝牙已关闭 · 开启后自动恢复");
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, proximity.enabled(ControlDirection.UNLOCK),
-                proximity.unlockProfiles(), engine.upcoming(), runtime.location(), this, now.toLocalDateTime());
+                proximity.unlockProfiles(), engine.upcoming(), runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(),
+                runtime.location(), this, now.toLocalDateTime());
         proximity.showStatus(session, "手机蓝牙已关闭 · 开启后自动恢复", "", ScanState.PAUSED, profile, null);
         scheduleEvaluation(now, Long.MAX_VALUE);
     }
@@ -1533,7 +1538,9 @@ public final class GalaxyProximityService extends Service {
             }
             return;
         }
-        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
+        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification,
+                proximity.unlockProfiles().hasAnyEnabledPlaceRules(
+                        proximity.enabled(ControlDirection.UNLOCK), proximity.enabled(ControlDirection.LOCK)));
         var env = runtime.evaluateEnvironment(
                 app,
                 proximity.enabled(ControlDirection.LOCK),
@@ -1690,10 +1697,24 @@ public final class GalaxyProximityService extends Service {
             scanModePinnedUntilMs = 0L;
         }
         boolean homeSuppressed = runtime.arbiter.home();
+        if (!homeSuppressed) {
+            updateLocation(lastEvaluatedAt);
+        }
+        LocalDateTime evalLocalNow = now.toLocalDateTime();
+        String placeWifi = runtime.effectivePlaceWifiSsid();
+        GalaxyUnlockProfiles.Point placePoint = runtime.effectivePlacePoint();
         boolean allPlansPausedByPlug = proximity.unlockProfiles().allEnabledPlansPausedByPlug(
-                unlock, lock, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), now.toLocalDateTime());
-        boolean passiveStandby = !homeSuppressed && GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
-                screenOn, pendingProximityWork, unlock || lock, allPlansPausedByPlug);
+                unlock, lock, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), placeWifi, evalLocalNow);
+        boolean lockVisitSettled = !inVehiclePresence
+                && (engine.activePolicy(ControlDirection.LOCK).visit() != GalaxyProximityPolicy.Visit.NEAR);
+        boolean allPlansSuppressedAtPlace = !runtime.carAudioConnected()
+                && proximity.unlockProfiles().allEnabledPlansSuppressedAtPlace(
+                        unlock, lock, lockVisitSettled, placePoint, placeWifi,
+                        runtime.placeLatch.isLatched(), evalLocalNow);
+        String placeSuppressionNote = proximity.unlockProfiles().placeSuppressionStatus(
+                unlock, lock, placePoint, placeWifi, evalLocalNow);
+        boolean passiveStandby = !homeSuppressed && GalaxyKeyPowerSavePolicy.isPassiveStandby(
+                screenOn, pendingProximityWork, unlock || lock, allPlansPausedByPlug, allPlansSuppressedAtPlace);
         boolean motion = engine.hasUnlockApproachTrend(lastEvaluatedAt);
         boolean connectedDwell = runtime.cabin.saving() || !recoveringCabin && !homeSuppressed && !passiveStandby
                 && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
@@ -1793,17 +1814,23 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         if (passiveStandby) {
+            if (allPlansSuppressedAtPlace) {
+                unbindOfficialKeyKeepAlive();
+                hideQuickControlNotice();
+            }
             runtime.cancelInFlightLocationOnly();
             pocket.update(false, lastEvaluatedAt);
             engine.clearPocketApproach();
             if (proximity.enabled(ControlDirection.UNLOCK)) engine.selectUnlockProfile(this::chooseUnlockProfile);
-            engine.selectLockProfile(chooseLockProfile(now.toLocalDateTime()));
+            engine.selectLockProfile(chooseLockProfile(evalLocalNow));
             updateWakeLock(false, false, lastEvaluatedAt);
-            showStatus(BluetoothKeyDisplay.distanceStatus(engine, lastEvaluatedAt, lock, unlock));
+            if (!placeSuppressionNote.isEmpty() && allPlansSuppressedAtPlace) {
+                updateScanNotice(placeSuppressionNote);
+            }
+            showStatus(BluetoothKeyDisplay.distanceStatus(engine, lastEvaluatedAt, lock, unlock, placeSuppressionNote));
             scheduleEvaluation(now, GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS);
             return;
         }
-        updateLocation(lastEvaluatedAt);
         if (proximity.enabled(ControlDirection.UNLOCK)) engine.selectUnlockProfile(this::chooseUnlockProfile);
         engine.selectLockProfile(chooseLockProfile(now.toLocalDateTime()));
         var pocketChoice = currentPocketChoice();
@@ -2606,10 +2633,12 @@ public final class GalaxyProximityService extends Service {
             details.add(connectedRssi.connected() ? "车机已连接，等待测距样本" : "连接态测距 · " + connectedRssi.status());
         }
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, proximity.enabled(ControlDirection.UNLOCK),
-                proximity.unlockProfiles(), engine.upcoming(), runtime.location(), this, localTime);
+                proximity.unlockProfiles(), engine.upcoming(), runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(),
+                runtime.location(), this, localTime);
         if (proximity.enabled(ControlDirection.LOCK)) details.add("上锁方案 · "
                 + BluetoothKeyDisplay.planMatchStatus(ControlDirection.LOCK, true, proximity.unlockProfiles(),
-                engine.lockProfile(), runtime.location(), this, localTime));
+                engine.lockProfile(), runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(),
+                runtime.location(), this, localTime));
         String carAudioDetail = runtime.carAudioBindingDetailLine(proximity.carAudioAddress());
         if (!carAudioDetail.isEmpty()) details.add(carAudioDetail);
         if (runtime.location().locating() && !"正在定位".equals(profile)) details.add("正在定位");

@@ -426,7 +426,8 @@ public final class LynkKeyService extends Service {
             evaluateWash(nowCheck, card);
             return;
         }
-        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
+        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification,
+                profiles != null && run != null && profiles.hasAnyEnabledPlaceRules(run.unlock(), run.lock()));
         var env = runtime.evaluateEnvironment(
                 app,
                 run.lock(),
@@ -501,10 +502,18 @@ public final class LynkKeyService extends Service {
         if (runtime.arbiter.home() || profiles == null || run == null) return false;
         boolean unlockActive = run.unlock() && profiles.canUnlockAt(localTime);
         boolean lockActive = run.lock();
+        String placeWifi = runtime.effectivePlaceWifiSsid();
+        GalaxyUnlockProfiles.Point placePoint = runtime.effectivePlacePoint();
         boolean allPausedByPlug = profiles.allEnabledPlansPausedByPlug(
-                unlockActive, lockActive, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), localTime);
-        return GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
-                screenOn, hasPendingProximityProposal(), unlockActive || lockActive, allPausedByPlug);
+                unlockActive, lockActive, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), placeWifi, localTime);
+        boolean lockVisitSettled = !sameVehicle && !runtime.carAudioConnected()
+                && (engine == null || engine.activePolicy(ControlDirection.LOCK).visit() != GalaxyProximityPolicy.Visit.NEAR);
+        boolean suppressedAtPlace = !runtime.carAudioConnected()
+                && profiles.allEnabledPlansSuppressedAtPlace(
+                        unlockActive, lockActive, lockVisitSettled, placePoint, placeWifi,
+                        runtime.placeLatch.isLatched(), localTime);
+        return GalaxyKeyPowerSavePolicy.isPassiveStandby(
+                screenOn, hasPendingProximityProposal(), unlockActive || lockActive, allPausedByPlug, suppressedAtPlace);
     }
 
     private boolean isAwayIdle(long nowElapsed) {
@@ -900,8 +909,8 @@ public final class LynkKeyService extends Service {
                 hideQuickControlNotice();
             }
         }
+        updateLocation();
         if (passiveStandby) runtime.cancelInFlightLocationOnly();
-        else updateLocation();
         engine.syncUnlockSelection(profiles.selectionRevision());
         updateConnectedRssi(now, verified && !passiveStandby);
         evaluate(now);
@@ -1095,11 +1104,14 @@ public final class LynkKeyService extends Service {
         }
         if (app.washMode.blocked()) status = "洗车已结束 · 确认远离后恢复靠近解锁";
         else if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) status = runtime.arbiter.status();
+        String placeWifi = runtime.effectivePlaceWifiSsid();
+        GalaxyUnlockProfiles.Point placePoint = runtime.effectivePlacePoint();
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, run.unlock(), profiles,
-                choice, runtime.location(), this, time);
+                choice, placePoint, placeWifi, runtime.location(), this, time);
         StringBuilder details = new StringBuilder(status).append("\n解锁方案 · ").append(profile);
         if (run.lock()) details.append("\n上锁方案 · ").append(BluetoothKeyDisplay.planMatchStatus(ControlDirection.LOCK,
-                true, profiles, chooseLockProfile(display, time, choice), runtime.location(), this, time));
+                true, profiles, chooseLockProfile(display, time, choice), placePoint, placeWifi,
+                runtime.location(), this, time));
         if (wakeAllowed && officialWake.state() != LynkOfficialWake.State.IDLE) {
             details.append("\n官方唤醒 · ").append(officialWake.state().label);
         }
@@ -1196,7 +1208,7 @@ public final class LynkKeyService extends Service {
                 && signal.signalBand() != null
                 && signal.smoothedRssi() != Integer.MIN_VALUE;
         if (!fresh && (!sameVehicle || !profiles.hasActiveNoticePlan(
-                run.unlock(), run.lock(), runtime.location().current(), time))) {
+                run.unlock(), run.lock(), runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), time))) {
             hideQuickControlNotice();
             return;
         }
@@ -1626,7 +1638,7 @@ public final class LynkKeyService extends Service {
                     && engine.matchesPocketApproach(chooseUnlockProfile(now), pocket.coveredSince());
         }
         var choice = engine.activePolicy(ControlDirection.UNLOCK).sensitivity();
-        var current = profiles.choose(runtime.location().current(), now);
+        var current = profiles.choose(runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), now);
         if (engine.unlockSelectionRevision() != profiles.selectionRevision() || current == null
                 || profiles.pausedByPlug(choice)) return false;
         if (choice.activeAt(now) && Objects.equals(choice, current)) return true;
@@ -1636,13 +1648,16 @@ public final class LynkKeyService extends Service {
     }
 
     private GalaxyUnlockProfiles.Choice chooseUnlockProfile(LocalDateTime time) {
-        return run.unlock() ? profiles.choose(runtime.location().current(), time) : null;
+        return run.unlock()
+                ? profiles.choose(runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), time)
+                : null;
     }
 
     private GalaxyUnlockProfiles.Choice chooseLockProfile(CarProximityEngine distance, LocalDateTime time,
                                                          GalaxyUnlockProfiles.Choice unlock) {
         if (!run.lock()) return null;
-        return profiles.chooseLock(runtime.location().current(), time, unlock, unlock == null ? null : distance.effectiveUnlockProfile());
+        return profiles.chooseLock(runtime.effectivePlacePoint(), runtime.effectivePlaceWifiSsid(), time, unlock,
+                unlock == null ? null : distance.effectiveUnlockProfile());
     }
 
     private boolean lockChoiceStillMatches() {
