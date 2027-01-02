@@ -2129,3 +2129,82 @@ test('FB-261231-KJPF: BlueOS Garage/index.ux hardens two-page tp-home & squircle
   assert.equal(dayHalo.motionDotColor, '#683bbc')
   assert.equal(dayHalo.motionDisplay, '充电 · 剩1小时15分')
 })
+
+test('FB-270102-X32Z: stalled slot loading fast-polls boundedly then converges to non-ready 状态未知 without bypassing confirmation', () => {
+  const h = createHarness({ deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '1.1.12',
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack']
+  })
+
+  // Phone finished 5s observation (controlPending: false), but official widget left window_vent in loading
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    mode: 'live',
+    status: 'ready',
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleName: '银河 E5',
+    mapped: ['lock', 'find', 'climate', 'window_vent'],
+    available: ['lock', 'find', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    controlStates: { window_vent: 'loading' },
+    blocked: { window_vent: '加载中' },
+    controlPending: false,
+    phoneConfirmation: false,
+    vehicle: { totalKm: 420, electricPercent: 82, motion: '已插枪', updatedAt: 1767321960000, updatedLabel: '10:46' }
+  })
+
+  let ventSlot = h.getRender().slots.find(s => s.id === 'window_vent')
+  assert.equal(ventSlot.loading, true)
+  assert.equal(ventSlot.hint, '执行中')
+  assert.equal(ventSlot.ready, false)
+
+  // Active loading slot schedules fast status poll at postExecuteSyncMs (1500ms) instead of waiting 30s
+  const beforeFastPollCount = h.outbound.length
+  h.advance(1500)
+  assert.equal(h.outbound.length, beforeFastPollCount + 1)
+  assert.equal(h.outbound.at(-1).type, 'status')
+
+  // After 15s of stuck loading with controlPending === false, watch converges out of loading spinner
+  // and keeps the slot non-ready (even if a buggy peer omitted removing it from available!)
+  h.advance(14000)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'reply',
+    mode: 'live',
+    status: 'ready',
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleName: '银河 E5',
+    mapped: ['lock', 'find', 'climate', 'window_vent'],
+    available: ['lock', 'find', 'climate', 'window_vent'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    controlStates: { window_vent: 'loading' },
+    blocked: { window_vent: '状态待确认，请刷新车况' },
+    controlPending: false,
+    phoneConfirmation: false,
+    vehicle: { totalKm: 420, electricPercent: 82, motion: '已插枪', updatedAt: 1767321960000, updatedLabel: '10:46' }
+  })
+
+  ventSlot = h.getRender().slots.find(s => s.id === 'window_vent')
+  assert.equal(ventSlot.loading, false, 'must exit perpetual loading spinner after 15s')
+  assert.equal(ventSlot.hint, '状态未知')
+  assert.equal(ventSlot.ready, false, 'must NEVER blindly mark unverified stalled slot ready')
+
+  // Polling backs off from 1500ms to normal statusPollMs (30000ms)
+  const afterConvergeCount = h.outbound.length
+  h.advance(2000)
+  assert.equal(h.outbound.length, afterConvergeCount, '1.5s fast-poll loop must stop once converged')
+})

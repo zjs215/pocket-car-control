@@ -4958,22 +4958,25 @@ final class ActionRouter {
                 return;
             }
         }
-        if (!confirming
-                && pending.observedOfficialFailure.isEmpty()
-                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
-                && app != null
-                && app.widgets != null) {
+        boolean postTargetOrCardStillLoading = false;
+        if (!confirming && app != null && app.widgets != null) {
             Map<CarAction, BrandAdapter.Control> latestControls;
             try {
                 latestControls = app.activeBrand().resolve();
             } catch (RuntimeException unavailable) {
                 latestControls = Map.of();
             }
-            VehicleStatus latestReading = app.widgets.read();
-            WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
-                    pending, latestControls, latestReading, app.activeVehicleId());
-            if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
-                pending.applyUnifiedVerdict(finalVerdict);
+            BrandAdapter.Control latestTargetCtrl = latestControls.get(finished.action());
+            postTargetOrCardStillLoading = app.widgets.isLoadingPrimaryCard()
+                    || (latestTargetCtrl != null && "loading".equals(latestTargetCtrl.slotState()));
+            if (pending.observedOfficialFailure.isEmpty()
+                    && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                VehicleStatus latestReading = app.widgets.read();
+                WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
+                        pending, latestControls, latestReading, app.activeVehicleId());
+                if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                    pending.applyUnifiedVerdict(finalVerdict);
+                }
             }
         }
         boolean effectiveWidgetUpdated = widgetUpdated
@@ -5157,6 +5160,18 @@ final class ActionRouter {
                             ? WidgetReadBackJudge.PENDING_CONFIRM_PROMPT
                             : "已转交，结果待核对");
             app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, voicePendingNote);
+            if (shouldTriggerPostTimeoutLoadingRefresh(
+                    timedOut,
+                    pending.clicked,
+                    false,
+                    finished.foregroundLaunch(),
+                    finished.entry(),
+                    pending.observedOfficialFailure,
+                    pending.unifiedVerdict,
+                    postTargetOrCardStillLoading,
+                    hasPendingWidgetObservation())) {
+                schedulePostTimeoutLoadingRefresh(pending);
+            }
         } else if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
             if (!lynkObservationCurrent(pending)) return;
             if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
@@ -5244,22 +5259,46 @@ final class ActionRouter {
                 String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "无感钥匙";
                 app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
+                boolean needsFollowUpRefresh = shouldTriggerPostTimeoutLoadingRefresh(
+                        timedOut,
+                        pending.clicked,
+                        false,
+                        finished.foregroundLaunch(),
+                        finished.entry(),
+                        pending.observedOfficialFailure,
+                        pending.unifiedVerdict,
+                        postTargetOrCardStillLoading,
+                        hasPendingWidgetObservation());
                 if (timedOut) {
                     String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                     if (!weakWifi.isEmpty()) {
                         app.setResult(weakWifi);
+                        if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                         return;
                     }
                 }
                 app.changed();
+                if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
             }
         } else {
+            boolean needsFollowUpRefresh = shouldTriggerPostTimeoutLoadingRefresh(
+                    timedOut,
+                    pending.clicked,
+                    false,
+                    finished.foregroundLaunch(),
+                    finished.entry(),
+                    pending.observedOfficialFailure,
+                    pending.unifiedVerdict,
+                    postTargetOrCardStillLoading,
+                    hasPendingWidgetObservation());
             if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
                 app.setResult(WidgetReadBackJudge.CONTENT_REFRESHED_NOTE);
+                if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                 return;
             }
             if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
                 app.setResult(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT);
+                if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                 return;
             }
             if (effectiveTimedOut && app.widgets != null) {
@@ -5303,11 +5342,121 @@ final class ActionRouter {
                 String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                 if (!weakWifi.isEmpty()) {
                     app.setResult(weakWifi);
+                    if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
                     return;
                 }
             }
             app.changed();
+            if (needsFollowUpRefresh) schedulePostTimeoutLoadingRefresh(pending);
         }
+    }
+
+    static boolean shouldTriggerPostTimeoutLoadingRefresh(
+            boolean timedOut,
+            boolean clicked,
+            boolean confirming,
+            boolean foregroundLaunch,
+            LegacyEntry entry,
+            String observedOfficialFailure,
+            WidgetReadBackJudge.Verdict unifiedVerdict,
+            boolean cardOrTargetSlotStillLoading,
+            boolean hasOtherPendingObservation) {
+        if (!timedOut || !clicked || confirming || foregroundLaunch) return false;
+        if (entry == LegacyEntry.LYNK_PROXIMITY || entry == LegacyEntry.GENERIC_PROXIMITY) {
+            return false;
+        }
+        if (observedOfficialFailure != null && !observedOfficialFailure.isEmpty()) return false;
+        if (unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                || unifiedVerdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE
+                || unifiedVerdict == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+            return false;
+        }
+        return cardOrTargetSlotStillLoading && !hasOtherPendingObservation;
+    }
+
+    private void schedulePostTimeoutLoadingRefresh(PendingControl pending) {
+        if (app == null || app.widgets == null || pending == null) return;
+        final Dispatch finished = pending.dispatch;
+        final long refreshStartedElapsed = SystemClock.elapsedRealtime();
+        refresh((state, note) -> {
+            if (app.widgets == null
+                    || !LockedActionQueue.vehicleMatches(finished.vehicleId(), app.activeVehicleId())
+                    || app.widgets.primary() == null
+                    || app.widgets.primary().id != finished.cardId()
+                    || app.widgets.hasOfficialConfirmation(finished.cardId())
+                    || hasPendingWidgetObservation()) {
+                return;
+            }
+            Map<CarAction, BrandAdapter.Control> refreshedControls;
+            try {
+                refreshedControls = app.activeBrand().resolve();
+            } catch (RuntimeException unavailable) {
+                refreshedControls = Map.of();
+            }
+            VehicleStatus refreshedReading = app.widgets.read();
+            WidgetReadBackJudge.Verdict postVerdict = evaluateLiveFlightReadBack(
+                    pending, refreshedControls, refreshedReading, app.activeVehicleId());
+            if (postVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                pending.applyUnifiedVerdict(postVerdict);
+                pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.VERIFIED);
+                if (finished.entry() == LegacyEntry.PHONE_WIDGET) {
+                    notifyRearObservationIfTracked(
+                            finished.action(),
+                            finished.vehicleId(),
+                            XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED,
+                            "",
+                            true);
+                }
+                app.setResult(WidgetReadBackJudge.CONTENT_REFRESHED_NOTE);
+                return;
+            }
+            if (postVerdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE) {
+                String failText = WidgetReadBackJudge.extractNewOfficialFailure(
+                        finished.initialDetail(), refreshedReading.motion());
+                if (!failText.isEmpty()) {
+                    pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.FAILURE);
+                    String appName = externalCarApp();
+                    boolean restricted = VendorKeepAlive.isInstalledPackageBatteryRestricted(
+                            app, app.brand.packageName);
+                    boolean screenLockedOrOff = !app.widgets.isScreenInteractive()
+                            || app.widgets.isKeyguardLocked();
+                    String hint = officialControlFailureHint(appName, restricted, screenLockedOrOff, false);
+                    app.setFailureResult(app.brand.name + "小组件返回「" + failText + "」", hint);
+                    return;
+                }
+            }
+            if (postVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                pending.applyUnifiedVerdict(postVerdict);
+                pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.REFRESHED);
+            }
+            BrandAdapter.Control refreshedCtrl = refreshedControls.get(finished.action());
+            boolean stillSlotLoading = refreshedCtrl != null && "loading".equals(refreshedCtrl.slotState());
+            if (!stillSlotLoading) {
+                app.changed();
+                return;
+            }
+            long refreshElapsed = SystemClock.elapsedRealtime() - refreshStartedElapsed;
+            if ("cached".equals(state) && refreshElapsed < 1_000L) {
+                long remainingGraceMs = Math.max(1_000L,
+                        GalaxyWidgets.STALLED_SLOT_LOADING_TIMEOUT_MS - CONTROL_WAIT_MS - refreshElapsed);
+                main.postDelayed(() -> {
+                    if (app.widgets == null
+                            || !LockedActionQueue.vehicleMatches(finished.vehicleId(), app.activeVehicleId())
+                            || app.widgets.primary() == null
+                            || app.widgets.primary().id != finished.cardId()
+                            || hasPendingWidgetObservation()) {
+                        return;
+                    }
+                    if (app.widgets.expireStalledSlotLoadingIfStillLoading(finished.cardId(), finished.slot())) {
+                        app.changed();
+                    }
+                }, remainingGraceMs);
+                return;
+            }
+            if (app.widgets.expireStalledSlotLoadingIfStillLoading(finished.cardId(), finished.slot())) {
+                app.changed();
+            }
+        });
     }
 
     private boolean lynkObservationCurrent(PendingControl pending) {

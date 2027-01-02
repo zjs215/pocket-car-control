@@ -323,6 +323,8 @@ function readLynkControlLabels(brand, labels, mapped, states) {
   return result
 }
 
+const STALLED_LOADING_MS = 15000
+
 function readControlStates(states, mapped, confirming = false) {
   const result = {}
   if (!states) return result
@@ -332,6 +334,27 @@ function readControlStates(states, mapped, confirming = false) {
         || (state === 'state_unknown' && action.indexOf('lynk_') === 0)) result[action] = state
   }
   return result
+}
+
+function convergeStalledLoading(states, mapped, activePending, labels, sinceMap, now) {
+  if (!sinceMap) return states
+  for (const k of Object.keys(sinceMap)) {
+    if (mapped.indexOf(k) < 0 || states[k] !== 'loading') delete sinceMap[k]
+  }
+  let out = null
+  for (const action of mapped) {
+    if (states[action] !== 'loading') continue
+    if (activePending) {
+      sinceMap[action] = now
+      continue
+    }
+    const t0 = typeof sinceMap[action] === 'number' ? sinceMap[action] : (sinceMap[action] = now)
+    if (now >= t0 && now - t0 >= STALLED_LOADING_MS) {
+      if (!out) out = Object.assign({}, states)
+      out[action] = (action.indexOf('lynk_') === 0 && labels && labels[action]) ? 'state_unknown' : 'unknown'
+    }
+  }
+  return out || states
 }
 
 function controlHint(action, state) {
@@ -858,6 +881,7 @@ export function createGaragePage(options = {}) {
     this.tapActions = []
     this.lynkControlLabels = {}
     this.controlStates = {}
+    this.loadingSince = {}
     this.dial = null
     this.rowsKey = ''
     this.confirmAction = ''
@@ -3265,6 +3289,7 @@ export function createGaragePage(options = {}) {
     }
     const action = this.confirmAction
     const token = this.confirmToken
+    this.loadingSince = {}
     this.clearConfirmation()
     if (!skipPulse) this.vibrateShort()
     this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送「' + command + '」…')
@@ -3463,6 +3488,7 @@ export function createGaragePage(options = {}) {
     this.tapActions = []
     this.lynkControlLabels = {}
     this.controlStates = {}
+    this.loadingSince = {}
     this.dial = null
     this.dialRingCfg = null
     this.cachedSquareBand = null
@@ -3785,8 +3811,12 @@ export function createGaragePage(options = {}) {
     const partialUpdate = this.controlPending && !firstReply && mapped.length < this.mapped.length
       && mapped.every(action => this.mapped.indexOf(action) >= 0)
     if (!partialUpdate) this.mapped = mapped
-    this.controlStates = readControlStates(reply.controlStates, this.mapped, this.brand === 'LYNKCO' && this.phoneConfirmation)
-    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped, this.controlStates)
+    if (firstReply) this.loadingSince = {}
+    const rawStates = readControlStates(reply.controlStates, this.mapped, this.brand === 'LYNKCO' && this.phoneConfirmation)
+    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped, rawStates)
+    this.controlStates = convergeStalledLoading(
+      rawStates, this.mapped, this.controlPending || this.phoneConfirmation,
+      this.lynkControlLabels, this.loadingSince || (this.loadingSince = {}), Date.now())
     const reportedDirections = reply.controlDirections
     this.switchStateCheck = reply.switchStateCheck !== false
     this.controlDirectionsSupported = !!reportedDirections && typeof reportedDirections === 'object'
@@ -4336,6 +4366,7 @@ export function createGaragePage(options = {}) {
     this.lockUnlocked = false
     this.blockedControls = {}
     this.controlStates = {}
+    this.loadingSince = {}
     this.statusOnly = true
     this.switchStateCheck = true
     this.controlDirectionsSupported = false

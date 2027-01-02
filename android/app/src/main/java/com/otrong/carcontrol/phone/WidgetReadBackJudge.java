@@ -489,7 +489,7 @@ final class WidgetReadBackJudge {
         return !cur.equals(base);
     }
 
-    private static String extractNewOfficialFailure(String initialDetail, String currentDetail) {
+    static String extractNewOfficialFailure(String initialDetail, String currentDetail) {
         String failure = ActionRouter.extractOfficialControlFailure(currentDetail);
         if (failure.isEmpty()) return "";
         String initial = initialDetail == null ? "" : initialDetail;
