@@ -114,11 +114,13 @@ final class GenericKeyAutomation {
     }
 
     boolean supportedForCurrentBrand() {
-        return !app.needsBrandSelection() && GenericKeyEligibility.supportsBrand(app.brand, true);
+        return !app.needsBrandSelection()
+                && GenericKeyEligibility.supportsBrand(app.brand, true, app.learnedForegroundSnapshot());
     }
 
     boolean requiresShizukuRelay() {
-        return !app.needsBrandSelection() && GenericKeyEligibility.requiresShizukuRelay(app.brand);
+        return !app.needsBrandSelection()
+                && GenericKeyEligibility.requiresShizukuRelay(app.brand, app.learnedForegroundSnapshot());
     }
 
     boolean isShizukuRelayLiveReady() {
@@ -131,15 +133,16 @@ final class GenericKeyAutomation {
     }
 
     boolean blockedByForegroundLaunch() {
+        LearnedExecutionStore.BrandSnapshot learned = app.learnedForegroundSnapshot();
         if (app.actions == null) {
-            return GenericKeyEligibility.blockedByForegroundLaunch(app.brand, false);
+            return GenericKeyEligibility.blockedByForegroundLaunch(app.brand, false, learned);
         }
         boolean fgEnabled = app.actions.confirmations.foregroundLaunchEnabled();
         boolean jumpEnabled = app.actions.jump.enabled();
-        ShizukuJump.PrereqSnapshot snap = GenericKeyEligibility.requiresShizukuRelay(app.brand)
+        ShizukuJump.PrereqSnapshot snap = GenericKeyEligibility.requiresShizukuRelay(app.brand, learned)
                 ? app.actions.jump.prereqSnapshot() : null;
         return GenericKeyEligibility.blockedByForegroundLaunch(
-                app.brand, fgEnabled, jumpEnabled, snap, profileConfigured());
+                app.brand, fgEnabled, jumpEnabled, snap, profileConfigured(), learned);
     }
 
     String shizukuRuntimeStandbyHint() {
@@ -148,7 +151,8 @@ final class GenericKeyAutomation {
                 app.brand,
                 app.actions.confirmations.foregroundLaunchEnabled(),
                 app.actions.jump.enabled(),
-                app.actions.jump.prereqSnapshot());
+                app.actions.jump.prereqSnapshot(),
+                app.learnedForegroundSnapshot());
     }
 
     String foregroundBlockGuidance() {

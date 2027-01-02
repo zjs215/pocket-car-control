@@ -1138,7 +1138,7 @@ final class BluetoothKeyPanelController {
     private boolean canSwitchToBackgroundSilentControl() {
         return app.brand != null
                 && app.brand.controls != null
-                && !ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand)
+                && !ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand, app.learnedForegroundSnapshot())
                 && app.actions != null
                 && app.actions.confirmations != null
                 && app.actions.confirmations.foregroundLaunchEnabled();

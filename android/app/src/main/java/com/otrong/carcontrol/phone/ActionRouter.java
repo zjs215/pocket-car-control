@@ -479,7 +479,8 @@ final class ActionRouter {
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
         ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, pending.action(), pending.target().direction(), confirmations.foregroundLaunchEnabled());
+                app.brand, pending.action(), pending.target().direction(),
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         boolean brandDeclaresForeground = execDecision.declaredForeground();
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean gateRequired = execDecision.requiresForegroundGate();
@@ -578,7 +579,8 @@ final class ActionRouter {
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
         ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, pending.action(), pending.target().direction(), confirmations.foregroundLaunchEnabled());
+                app.brand, pending.action(), pending.target().direction(),
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         boolean brandDeclaresForeground = execDecision.declaredForeground();
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean gateRequired = execDecision.requiresForegroundGate();
@@ -1175,7 +1177,8 @@ final class ActionRouter {
 
     private boolean isUnnecessaryForegroundLaunch(CarAction action, ControlDirection direction) {
         return ForegroundLaunchPolicy.resolveExecution(
-                app.brand, action, direction, confirmations.foregroundLaunchEnabled())
+                app.brand, action, direction,
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot())
                 .unnecessaryUserForegroundOverride();
     }
 
@@ -1183,7 +1186,8 @@ final class ActionRouter {
         app.trip.prepareWear();
         if (!jump.enabled()) return;
         ForegroundLaunchPolicy.ExecutionDecision decision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, action, direction, confirmations.foregroundLaunchEnabled());
+                app.brand, action, direction,
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         if (decision.deferUntilUnlocked()) {
             jump.prewarmForUpcomingExecute();
         }
@@ -1230,7 +1234,8 @@ final class ActionRouter {
         }
         String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 app.brand, request.action(), request.direction(), false,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot());
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true,
+                jump.prereqSnapshot(), app.learnedForegroundSnapshot());
         if (!earlyFgBlock.isEmpty()) {
             app.reply(session, request, "blocked", earlyFgBlock);
             return;
@@ -1492,7 +1497,8 @@ final class ActionRouter {
         if (app.brand == null || !jump.enabled() || !confirmations.foregroundLaunchEnabled()) {
             return;
         }
-        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand)) {
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(
+                app.brand, app.learnedForegroundSnapshot())) {
             jump.prewarmForProximityApproach();
         }
     }
@@ -1620,7 +1626,8 @@ final class ActionRouter {
         ControlDirection selDir = selected.target() == null ? null : selected.target().direction();
         String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
                 brand, action, selDir, selected.target() != null,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), false, jump.prereqSnapshot());
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), false,
+                jump.prereqSnapshot(), app.learnedForegroundSnapshot());
         if (!earlyFgBlock.isEmpty()) {
             result.accept("blocked", earlyFgBlock);
             return;
@@ -1729,7 +1736,8 @@ final class ActionRouter {
         }
         String fgBlocked = ForegroundLaunchPolicy.prepareBlockedHint(
                 app.brand, request.action(), target.direction(), true,
-                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot());
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true,
+                jump.prereqSnapshot(), app.learnedForegroundSnapshot());
         if (!fgBlocked.isEmpty()) {
             app.reply(session, request, "blocked", fgBlocked);
             return;
@@ -2790,7 +2798,8 @@ final class ActionRouter {
             default -> null;
         };
         ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
-                app.brand, action, target.direction(), confirmations.foregroundLaunchEnabled());
+                app.brand, action, target.direction(),
+                confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
         boolean brandDeclaresForeground = execDecision.declaredForeground();
         boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
         boolean unnecessaryForegroundLaunch = execDecision.unnecessaryUserForegroundOverride();
@@ -3020,6 +3029,12 @@ final class ActionRouter {
             confirmations.clearWearable();
             confirmations.clearMiHome();
         }
+        boolean firstClickAutoLearnedActivity = !foregroundLaunch
+                && !perActionOfficialConfirm
+                && relay == null
+                && clickKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY
+                && app.brand.controls != null
+                && app.brand.controls.executionMode() == ForegroundLaunchPolicy.ExecutionMode.AUTO;
         String note = (perActionOfficialConfirm && clickKind != ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN)
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
                 : foregroundLaunch
@@ -3029,6 +3044,10 @@ final class ActionRouter {
                                 externalCarApp(), foregroundWakeAttempt, unnecessaryForegroundLaunch))
                 : perActionOfficialConfirm
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
+                : firstClickAutoLearnedActivity
+                ? (authorized.entry() == LegacyEntry.PHONE_WIDGET && app.phoneVisible()
+                        ? ForegroundLaunchPolicy.dispatchedNote(externalCarApp(), false, false)
+                        : ForegroundLaunchPolicy.autoLearnedForegroundBlockedNote(externalCarApp()))
                 : switch (authorized.entry()) {
                     case PROXIMITY, LYNK_PROXIMITY -> proximityDispatchedNote(false);
                     case GENERIC_PROXIMITY -> proximityDispatchedNote(
@@ -3583,7 +3602,8 @@ final class ActionRouter {
                         dispatch.targetDirection(), dispatch.entry(), true, false, before.motion(),
                         dispatch.vehicleId(), before.updatedAt());
                 ForegroundLaunchPolicy.ExecutionDecision policy = ForegroundLaunchPolicy.resolveExecution(
-                        app.brand, slot.action(), slot.expectedDirection(), confirmations.foregroundLaunchEnabled());
+                        app.brand, slot.action(), slot.expectedDirection(),
+                        confirmations.foregroundLaunchEnabled(), app.learnedForegroundSnapshot());
                 DispatchResult sent = clickAuthorized(authorized, actual, meta.function(), meta.exclusive(),
                         policy.effectiveForegroundLaunch(), policy.officialAppConfirm(),
                         slot.canDisableInAuthSettings(), relay);
@@ -4903,6 +4923,12 @@ final class ActionRouter {
                 && pending.observedOfficialFailure.isEmpty() && !timedOut) {
             app.keyJourneys.confirmed(finished.vehicleId(), finished.phoneLockDirection(), finished.dispatchedWall());
         }
+        if (pending.clicked && !finished.foregroundLaunch() && !confirming && app.widgets != null) {
+            long observedPostRev = app.widgets.primaryRevision();
+            if (observedPostRev > finished.widgetRevision()) {
+                app.recordHealthyBackgroundControlOutcome(finished.action(), false);
+            }
+        }
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
             if (pending.confirmationSubmitted) {
@@ -5149,11 +5175,20 @@ final class ActionRouter {
                     app.widgets.markPrimaryNoFrameDormant(finished.widgetRevision());
                     OfficialWidgetWakePolicy.PackageRuntimeState pkgState =
                             app.widgets.inspectOfficialPackageState();
+                    if (!finished.foregroundLaunch()
+                            && pkgState != null
+                            && pkgState.installed()
+                            && !pkgState.forceStopped()) {
+                        app.recordHealthyBackgroundControlOutcome(finished.action(), true);
+                    }
                     boolean autoWoken = maybeWakeAndRefreshOnlyAfterControlNoFrameTimeout(finished);
                     String title = OfficialWidgetWakePolicy.formatControlNoFrameTimeoutTitle(
                             externalCarApp(), pkgState);
                     String hint = OfficialWidgetWakePolicy.formatControlNoFrameTimeoutHint(
                             externalCarApp(), pkgState, autoWoken);
+                    if (!finished.foregroundLaunch() && app.learnedForegroundSnapshot().suspectQueuedBroadcast()) {
+                        hint = hint + "；" + ForegroundLaunchPolicy.suspectQueuedBroadcastTimeoutHint(externalCarApp());
+                    }
                     if (voice == null) {
                         app.setFailureResult(title, hint);
                     } else {

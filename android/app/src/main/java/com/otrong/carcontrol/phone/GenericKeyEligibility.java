@@ -23,6 +23,12 @@ final class GenericKeyEligibility {
     }
 
     static LockMode lockMode(BrandConfig brand, boolean allowShizukuForegroundRelay) {
+        return lockMode(brand, allowShizukuForegroundRelay, null);
+    }
+
+    static LockMode lockMode(BrandConfig brand,
+                             boolean allowShizukuForegroundRelay,
+                             LearnedExecutionStore.BrandSnapshot learned) {
         if (brand == null || brand == BrandConfig.GALAXY || brand == BrandConfig.LYNKCO || brand.readOnly()) {
             return LockMode.NONE;
         }
@@ -32,7 +38,7 @@ final class GenericKeyEligibility {
             return LockMode.NONE;
         }
         if (!allowShizukuForegroundRelay
-                && ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand)) {
+                && ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand, learned)) {
             return LockMode.NONE;
         }
         return widgetLockMode(brand);
@@ -96,12 +102,23 @@ final class GenericKeyEligibility {
     }
 
     static boolean supportsBrand(BrandConfig brand, boolean allowShizukuForegroundRelay) {
-        return lockMode(brand, allowShizukuForegroundRelay) != LockMode.NONE;
+        return lockMode(brand, allowShizukuForegroundRelay, null) != LockMode.NONE;
+    }
+
+    static boolean supportsBrand(BrandConfig brand,
+                                 boolean allowShizukuForegroundRelay,
+                                 LearnedExecutionStore.BrandSnapshot learned) {
+        return lockMode(brand, allowShizukuForegroundRelay, learned) != LockMode.NONE;
     }
 
     static boolean requiresShizukuRelay(BrandConfig brand) {
+        return requiresShizukuRelay(brand, null);
+    }
+
+    static boolean requiresShizukuRelay(BrandConfig brand,
+                                        LearnedExecutionStore.BrandSnapshot learned) {
         return widgetLockMode(brand) != LockMode.NONE
-                && ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand);
+                && ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand, learned);
     }
 
     static boolean hasShizukuRelaySwitchesConfigured(boolean userForegroundSwitchEnabled,
@@ -123,11 +140,17 @@ final class GenericKeyEligibility {
     }
 
     static boolean blockedByForegroundLaunch(BrandConfig brand, boolean userForegroundSwitchEnabled) {
+        return blockedByForegroundLaunch(brand, userForegroundSwitchEnabled, null);
+    }
+
+    static boolean blockedByForegroundLaunch(BrandConfig brand,
+                                             boolean userForegroundSwitchEnabled,
+                                             LearnedExecutionStore.BrandSnapshot learned) {
         if (brand == null || brand.controls == null) return false;
-        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand)) return true;
-        // When a brand declares fine-grained action rules (e.g. only trunk requires foreground),
-        // enabling the foreground permission switch does NOT block verified background lock/unlock.
-        return userForegroundSwitchEnabled && !brand.controls.hasActionLevelForegroundRules();
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand, learned)) return true;
+        boolean hasFineRules = brand.controls.hasActionLevelForegroundRules()
+                || (learned != null && learned.hasActionSpecificLearnedRules());
+        return userForegroundSwitchEnabled && !hasFineRules;
     }
 
     /**
@@ -149,8 +172,18 @@ final class GenericKeyEligibility {
                                              boolean shizukuJumpEnabled,
                                              ShizukuJump.PrereqSnapshot shizuku,
                                              boolean alreadyBoundProfile) {
+        return blockedByForegroundLaunch(
+                brand, userForegroundSwitchEnabled, shizukuJumpEnabled, shizuku, alreadyBoundProfile, null);
+    }
+
+    static boolean blockedByForegroundLaunch(BrandConfig brand,
+                                             boolean userForegroundSwitchEnabled,
+                                             boolean shizukuJumpEnabled,
+                                             ShizukuJump.PrereqSnapshot shizuku,
+                                             boolean alreadyBoundProfile,
+                                             LearnedExecutionStore.BrandSnapshot learned) {
         if (brand == null || brand.controls == null) return false;
-        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand)) {
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand, learned)) {
             if (widgetLockMode(brand) == LockMode.NONE) return true;
             if (!hasShizukuRelaySwitchesConfigured(userForegroundSwitchEnabled, shizukuJumpEnabled)) {
                 return true;
@@ -162,14 +195,24 @@ final class GenericKeyEligibility {
                     && (shizuku.state() == ShizukuJump.State.UNSUPPORTED_ANDROID
                             || shizuku.state() == ShizukuJump.State.CLEANUP_BLOCKED);
         }
-        return userForegroundSwitchEnabled && !brand.controls.hasActionLevelForegroundRules();
+        boolean hasFineRules = brand.controls.hasActionLevelForegroundRules()
+                || (learned != null && learned.hasActionSpecificLearnedRules());
+        return userForegroundSwitchEnabled && !hasFineRules;
     }
 
     static String shizukuRuntimeStandbyHint(BrandConfig brand,
                                             boolean userForegroundSwitchEnabled,
                                             boolean shizukuJumpEnabled,
                                             ShizukuJump.PrereqSnapshot shizuku) {
-        if (!requiresShizukuRelay(brand)) return "";
+        return shizukuRuntimeStandbyHint(brand, userForegroundSwitchEnabled, shizukuJumpEnabled, shizuku, null);
+    }
+
+    static String shizukuRuntimeStandbyHint(BrandConfig brand,
+                                            boolean userForegroundSwitchEnabled,
+                                            boolean shizukuJumpEnabled,
+                                            ShizukuJump.PrereqSnapshot shizuku,
+                                            LearnedExecutionStore.BrandSnapshot learned) {
+        if (!requiresShizukuRelay(brand, learned)) return "";
         if (isShizukuRelayLiveReady(userForegroundSwitchEnabled, shizukuJumpEnabled, shizuku)) {
             return "";
         }

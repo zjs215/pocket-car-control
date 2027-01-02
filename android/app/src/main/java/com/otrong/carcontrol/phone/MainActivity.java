@@ -3006,8 +3006,12 @@ public final class MainActivity extends Activity {
                 .anyMatch(entry -> entry.getValue().target() != null
                         && app.actions.confirmations.confirmationSettings(
                                 entry.getKey(), entry.getValue().target()).wearable());
+        LearnedExecutionStore.BrandSnapshot learnedFg = app.learnedForegroundSnapshot();
         boolean unnecessaryFgLaunch = app.brand.controls != null
                 && !app.brand.controls.foregroundLaunch()
+                && !app.brand.controls.hasActionLevelForegroundRules()
+                && !learnedFg.requiresAnyForegroundJump()
+                && !learnedFg.suspectQueuedBroadcast()
                 && app.actions.confirmations.foregroundLaunchEnabled();
         String baseArmedHint = ControlPolicy.compactArmedControlSubtitle(unnecessaryFgLaunch);
         String armedHint = duplicateLockIconsDropped
@@ -3277,17 +3281,23 @@ public final class MainActivity extends Activity {
         Switch foregroundLaunch = null;
         Runnable[] syncOverlayRef = new Runnable[1];
         if (app.brand.controls != null) {
-            boolean brandDeclaresFg = app.brand.controls.foregroundLaunch();
-            boolean hasFineFg = app.brand.controls.hasActionLevelForegroundRules();
+            LearnedExecutionStore.BrandSnapshot learnedSheetFg = app.learnedForegroundSnapshot();
+            boolean staticBrandFg = app.brand.controls.foregroundLaunch();
+            boolean autoLearnedFg = learnedSheetFg.requiresAnyForegroundJump();
+            boolean suspectQueuedFg = learnedSheetFg.suspectQueuedBroadcast();
+            boolean effectiveGlobalFg = staticBrandFg || learnedSheetFg.requiresGlobalForeground();
+            boolean hasFineFg = app.brand.controls.hasActionLevelForegroundRules()
+                    || learnedSheetFg.hasActionSpecificLearnedRules();
             boolean initialFgChecked = app.actions.confirmations.foregroundLaunchEnabled();
             PhoneUiKit.CompactSwitchRow launchSwitchRow = ui.compactSwitchRow(
                     "允许跳转官方 App 执行",
                     ForegroundLaunchPolicy.compactSettingsSubtitle(
-                            brandDeclaresFg, initialFgChecked, app.brand.appName),
+                            staticBrandFg, autoLearnedFg, suspectQueuedFg, initialFgChecked, app.brand.appName),
                     initialFgChecked,
                     () -> dialogs.builder()
                             .setTitle("允许跳转官方 App 执行")
-                            .setMessage(ForegroundLaunchPolicy.settingsHint(brandDeclaresFg, app.brand.appName))
+                            .setMessage(ForegroundLaunchPolicy.settingsHint(
+                                    staticBrandFg || autoLearnedFg, app.brand.appName))
                             .setPositiveButton("知道了", null)
                             .show());
             foregroundLaunch = launchSwitchRow.toggle;
@@ -3298,21 +3308,21 @@ public final class MainActivity extends Activity {
             add(fields, overlayBanner.root, 4);
 
             Switch launchToggleRef = foregroundLaunch;
-            boolean brandRequiresJump = brandDeclaresFg || hasFineFg;
+            boolean brandRequiresJump = effectiveGlobalFg || hasFineFg || suspectQueuedFg;
             Runnable syncOverlayRow = () -> {
                 boolean fgChecked = launchToggleRef.isChecked();
                 launchSwitchRow.setSubtitle(ForegroundLaunchPolicy.compactSettingsSubtitle(
-                        brandDeclaresFg, fgChecked, app.brand.appName));
+                        staticBrandFg, autoLearnedFg, suspectQueuedFg, fgChecked, app.brand.appName));
 
                 String relayCopy = harmonyNext
                         ? LockscreenExpectationAndSelfTest.BehaviorTier.HARMONY_NEXT_CONTAINER.description
                         : ForegroundLaunchPolicy.compactMatrixRelayBanner(
-                                brandDeclaresFg, hasFineFg, fgChecked, app.brand.appName);
+                                effectiveGlobalFg, hasFineFg || suspectQueuedFg, fgChecked, app.brand.appName);
                 if (relayCopy.isEmpty()) {
                     matrixRelayBanner.root.setVisibility(View.GONE);
                 } else {
-                    PhoneUiKit.StatusTone relayTone = (brandDeclaresFg && !fgChecked)
-                            || (!brandDeclaresFg && !hasFineFg && fgChecked)
+                    PhoneUiKit.StatusTone relayTone = (effectiveGlobalFg && !fgChecked)
+                            || (!effectiveGlobalFg && !hasFineFg && !suspectQueuedFg && fgChecked)
                             ? PhoneUiKit.StatusTone.WARNING
                             : PhoneUiKit.StatusTone.INFO;
                     matrixRelayBanner.update(relayTone, relayCopy, "", null);
@@ -3442,7 +3452,8 @@ public final class MainActivity extends Activity {
                 && ForegroundLaunchPolicy.shouldWarnMissingForegroundLaunchOnSave(
                         app.brand,
                         app.actions.jump.enabled(),
-                        foregroundLaunch != null && foregroundLaunch.isChecked());
+                        foregroundLaunch != null && foregroundLaunch.isChecked(),
+                        app.learnedForegroundSnapshot());
         if (warnedMissingForegroundLaunch) {
             toast("提示：「允许跳转官方 App 执行」仍处于关闭状态，跳转类指令将被拦截");
         } else if (saved && ControlPolicy.shouldShowDisarmedConfirmationBanner(app.isArmed(), app.brand.readOnly())) {

@@ -119,10 +119,12 @@ public final class ForegroundLaunchPrepareAndWearNoticeTest {
         String routerSrc = readPhoneSource("ActionRouter.java");
         assertTrue(routerSrc.contains("ForegroundLaunchPolicy.prepareBlockedHint(\n"
                 + "                app.brand, request.action(), request.direction(), false,\n"
-                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot())"));
+                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true,\n"
+                + "                jump.prereqSnapshot(), app.learnedForegroundSnapshot())"));
         assertTrue(routerSrc.contains("ForegroundLaunchPolicy.prepareBlockedHint(\n"
                 + "                app.brand, request.action(), target.direction(), true,\n"
-                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true, jump.prereqSnapshot())"));
+                + "                confirmations.foregroundLaunchEnabled(), externalCarApp(), true,\n"
+                + "                jump.prereqSnapshot(), app.learnedForegroundSnapshot())"));
         assertTrue(routerSrc.contains("authorized.entry() == LegacyEntry.WEAR\n"
                 + "                        ? ForegroundLaunchPolicy.wearBlockedHint(readiness, externalCarApp(), shizuku)\n"
                 + "                        : ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp(), shizuku)"));
