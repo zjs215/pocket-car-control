@@ -202,3 +202,21 @@ test('CLI writes extracted channel notes cleanly to output file', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('channel subsection version wins over colliding older top-level section', () => {
+  // wear 1.1.13 / installer 1.0.9 ship inside the phone 1.1.15 section, while
+  // an older "## 1.1.13" phone section also exists. Extraction must use the
+  // subsection heading version, not the colliding top-level heading.
+  const sample = `## 1.1.15\n\n### 手机端\n- 手机新功能。\n\n### 小米穿戴端（1.1.13）\n- 手环大字排版。\n\n### 车控安装助手（1.0.9）\n- 内置穿戴包同步。\n\n## 1.1.13\n\n### 手机端\n- 旧手机说明。\n\n### 小米穿戴端（1.1.11）\n- 旧手环说明。\n`;
+  const wear = extractChannelReleaseNotes(sample, { channel: 'wear', version: '1.1.13' });
+  assert.equal(wear.sectionHeading, '1.1.15');
+  assert.match(wear.notes, /手环大字排版/);
+  assert.doesNotMatch(wear.notes, /旧手环说明|旧手机说明/);
+
+  const installer = extractChannelReleaseNotes(sample, { channel: 'installer', version: '1.0.9' });
+  assert.equal(installer.sectionHeading, '1.1.15');
+  assert.match(installer.notes, /内置穿戴包同步/);
+
+  const phone = extractChannelReleaseNotes(sample, { channel: 'phone', version: '1.1.15' });
+  assert.match(phone.notes, /手机新功能/);
+});
