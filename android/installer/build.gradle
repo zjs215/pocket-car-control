@@ -36,8 +36,8 @@ android {
         applicationId 'com.otrong.carcontrol.installer'
         minSdk 28
         targetSdk 35
-        versionCode 113
-        versionName '1.0.8'
+        versionCode 114
+        versionName '1.0.9'
     }
 
     // HarmonyOS 4.x (e.g. HUAWEI P50) package installer requires META-INF JAR (V1) certificate
