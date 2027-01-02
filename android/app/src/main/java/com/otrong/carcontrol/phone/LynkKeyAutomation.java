@@ -791,7 +791,7 @@ final class LynkKeyAutomation {
         scanState = scan;
         status = message;
         signal = reading;
-        if (app.phoneVisible()) app.changed();
+        app.keyTelemetryChanged();
     }
 
     void finished(Run selected, String message) {

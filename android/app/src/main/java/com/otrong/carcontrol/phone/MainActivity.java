@@ -837,7 +837,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         themeClock.start();
-        app.setScreen(true, this::updateScreen);
+        app.setScreen(true, this::updateScreen, this::onKeyTelemetryUpdated);
         updateScreen();
         handleConfirmationIntent(getIntent());
     }
@@ -969,8 +969,17 @@ public final class MainActivity extends Activity {
         bluetoothKeySection.setVisitingFromNotification(false);
         themeClock.stop();
         voiceSection.onStop();
-        app.setScreen(false, null);
+        app.setScreen(false, null, null);
         super.onStop();
+    }
+
+    private void onKeyTelemetryUpdated() {
+        if (isFinishing() || isDestroyed()) return;
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
+        refreshTopHeaderKeepAliveCapsule();
+        if (settingsOpen) {
+            settingsController.updateSettingsSummary();
+        }
     }
 
     @Override protected void onDestroy() {

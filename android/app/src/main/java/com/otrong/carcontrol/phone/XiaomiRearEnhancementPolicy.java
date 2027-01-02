@@ -750,6 +750,25 @@ final class XiaomiRearEnhancementPolicy {
         return lastRawDy <= -salvageUpThreshold && absDy >= absDx * 0.60f;
     }
 
+    /**
+     * Determines whether {@link XiaomiRearOverlayController} may elevate the pre-parked rear host
+     * task via {@code setFocusedRootTask} / {@code moveTaskToFront}.
+     *
+     * <p>Strictly yields when the primary front display ({@code DEFAULT_DISPLAY}) is interactive so
+     * foreground phone usage (such as calibrating proximity BLE keys in {@link MainActivity}) never
+     * suffers cross-display focus stealing when both displays are simultaneously awake.
+     */
+    static boolean shouldAssertRearHostTopFocus(
+            boolean hostSettledOnRear,
+            boolean rearDisplayInteractive,
+            boolean primaryDisplayInteractive,
+            boolean hostCurrentlyResumed) {
+        return hostSettledOnRear
+                && rearDisplayInteractive
+                && !primaryDisplayInteractive
+                && !hostCurrentlyResumed;
+    }
+
     static boolean shouldAutoResurfaceCoveredHost(
             boolean hostSettledOnRear,
             boolean rearDisplayInteractive,
@@ -757,8 +776,27 @@ final class XiaomiRearEnhancementPolicy {
             boolean hostCurrentlyResumed,
             int resurfaceCountThisWake,
             long elapsedSinceLastResurfaceMs) {
+        return shouldAutoResurfaceCoveredHost(
+                hostSettledOnRear,
+                rearDisplayInteractive,
+                false,
+                hostSleeping,
+                hostCurrentlyResumed,
+                resurfaceCountThisWake,
+                elapsedSinceLastResurfaceMs);
+    }
+
+    static boolean shouldAutoResurfaceCoveredHost(
+            boolean hostSettledOnRear,
+            boolean rearDisplayInteractive,
+            boolean primaryDisplayInteractive,
+            boolean hostSleeping,
+            boolean hostCurrentlyResumed,
+            int resurfaceCountThisWake,
+            long elapsedSinceLastResurfaceMs) {
         if (!hostSettledOnRear
                 || !rearDisplayInteractive
+                || primaryDisplayInteractive
                 || hostSleeping
                 || hostCurrentlyResumed) {
             return false;

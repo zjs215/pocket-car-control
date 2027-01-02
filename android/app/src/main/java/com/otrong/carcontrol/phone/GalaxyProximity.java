@@ -1106,7 +1106,7 @@ final class GalaxyProximity {
             scanState = scan;
             signal = visibleSignal;
             matchingProfile = profile;
-            app.changed();
+            app.keyTelemetryChanged();
         }
     }
 
