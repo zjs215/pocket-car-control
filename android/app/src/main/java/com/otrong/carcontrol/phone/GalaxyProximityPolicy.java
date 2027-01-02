@@ -217,7 +217,7 @@ final class GalaxyProximityPolicy {
         if (at <= lastSampleAt || at > now || now - at > tuning.sampleAgeMs() || rssi <= -127 || rssi >= 0) return;
         if (lastSampleAt >= 0 && at - lastSampleAt > tuning.sampleAgeMs()) {
             if (tuning.gapRetainMs() > 0 && at - lastSampleAt <= tuning.gapRetainMs()
-                    && (visit == Visit.AWAY || visit == Visit.NEAR)) {
+                    && shouldRetainAcrossSampleGap()) {
                 retainedGaps++;
                 clearSampleWindowForGap(at);
             } else {
@@ -363,10 +363,22 @@ final class GalaxyProximityPolicy {
         return hasFreshSample(now) && rangeLostAt < 0 ? pending : null;
     }
 
+    private boolean shouldRetainAcrossSampleGap() {
+        return visit == Visit.AWAY
+                || visit == Visit.NEAR
+                || (visit == Visit.LEFT && pending != null && pending == awaitingLock);
+    }
+
     private void expirePending(long now) {
         if (pending == null) return;
+        long rangeRecheckBudgetMs = (pending == awaitingLock
+                && pending.direction() == ControlDirection.LOCK
+                && band == Band.FAR)
+                ? Math.max(tuning.leaveGuardMs(),
+                        tuning.sampleAgeMs() * Math.max(1, tuning.minSamples() - 1))
+                : tuning.leaveGuardMs();
         if (now - pending.at() > pending.maxAge(tuning, pending == awaitingLock)
-                || rangeLostAt >= 0 && now - rangeLostAt > tuning.leaveGuardMs()) consume();
+                || rangeLostAt >= 0 && now - rangeLostAt > rangeRecheckBudgetMs) consume();
     }
 
     void waitForLock(Proposal proposal) {
