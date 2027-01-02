@@ -55,7 +55,17 @@ final class GalaxyKeyPowerSavePolicy {
                                              boolean pendingProposal,
                                              boolean hasActiveAutoAction,
                                              boolean allAutoPlansPausedByPlug) {
-        return !screenOn && !pendingProposal && (!hasActiveAutoAction || allAutoPlansPausedByPlug);
+        return isPassiveStandby(screenOn, pendingProposal, hasActiveAutoAction, allAutoPlansPausedByPlug, false);
+    }
+
+    static boolean isPassiveStandby(boolean screenOn,
+                                    boolean pendingProposal,
+                                    boolean hasActiveAutoAction,
+                                    boolean allAutoPlansPausedByPlug,
+                                    boolean allAutoPlansSuppressedAtPlace) {
+        if (pendingProposal) return false;
+        if (allAutoPlansSuppressedAtPlace) return true;
+        return !screenOn && (!hasActiveAutoAction || allAutoPlansPausedByPlug);
     }
 
     static boolean isScreenOffConnectedDwell(boolean screenOn,

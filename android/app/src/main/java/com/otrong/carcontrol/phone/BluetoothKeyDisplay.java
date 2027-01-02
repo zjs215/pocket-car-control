@@ -30,12 +30,24 @@ final class BluetoothKeyDisplay {
     }
 
     static String distanceStatus(CarProximityEngine engine, long now, boolean monitorLock, boolean monitorUnlock) {
+        return distanceStatus(engine, now, monitorLock, monitorUnlock, "");
+    }
+
+    static String distanceStatus(CarProximityEngine engine, long now, boolean monitorLock, boolean monitorUnlock,
+                                 String placeSuppressionHint) {
+        if (placeSuppressionHint != null && !placeSuppressionHint.isEmpty()
+                && engine.upcoming() == null && (!monitorLock || engine.lockProfile() == null)) {
+            return placeSuppressionHint + " · 驻留省电待命";
+        }
         boolean locationMatched = engine.upcoming() != null;
         if (monitorLock && !monitorUnlock) return "仅监测离开上锁 · " + lockDistanceStatus(engine, now);
         if (monitorUnlock && !locationMatched && engine.sampleFresh(now)) {
-            return monitorLock
-                    ? "靠近解锁 · 不在设定的自动解锁地点范围内\n离开上锁 · " + lockDistanceStatus(engine, now)
+            String unlockHint = (placeSuppressionHint != null && !placeSuppressionHint.isEmpty())
+                    ? placeSuppressionHint
                     : "靠近解锁 · 不在设定的自动解锁地点范围内";
+            return monitorLock
+                    ? unlockHint + "\n离开上锁 · " + lockDistanceStatus(engine, now)
+                    : unlockHint;
         }
         if (!engine.sampleFresh(now)) return "等待车机测距信号";
         if (!monitorLock && !monitorUnlock) return "近距离车锁通知 · 正在监测距离";
@@ -91,18 +103,31 @@ final class BluetoothKeyDisplay {
     static String planMatchStatus(ControlDirection direction, boolean enabled, GalaxyUnlockProfiles profiles,
                                   GalaxyUnlockProfiles.Choice match, GalaxyUnlockLocation location,
                                   Context context, LocalDateTime now) {
+        GalaxyUnlockProfiles.Point livePoint = location == null ? null : location.current();
+        return planMatchStatus(direction, enabled, profiles, match, livePoint, "", location, context, now);
+    }
+
+    static String planMatchStatus(ControlDirection direction, boolean enabled, GalaxyUnlockProfiles profiles,
+                                  GalaxyUnlockProfiles.Choice match, GalaxyUnlockProfiles.Point effectivePoint,
+                                  String connectedWifiSsid, GalaxyUnlockLocation location,
+                                  Context context, LocalDateTime now) {
         boolean lock = direction == ControlDirection.LOCK;
         if (!enabled) return lock ? "自动上锁已关闭" : "自动解锁已关闭";
         if (!(lock ? profiles.canLockAt(now) : profiles.canUnlockAt(now))) {
             return profiles.hasEnabledPlaces(direction) ? "当前不在设定时段内" : "暂无启用的方案";
         }
         if (match != null) return profileLabel(match);
-        if (profiles.pausedAt(direction, location == null ? null : location.current(), now)) {
+        GalaxyUnlockProfiles.Profile excluded =
+                profiles.matchedExclusion(direction, effectivePoint, connectedWifiSsid, now);
+        if (excluded != null) {
+            return "已按「" + excluded.name() + "」排除暂停";
+        }
+        if (profiles.pausedAt(direction, effectivePoint, connectedWifiSsid, now)) {
             return "车辆已插枪，本方案已暂停";
         }
         if (!GalaxyUnlockLocation.allowed(context)) return "等待授予位置权限以匹配地点方案";
-        if (location.locating()) return "正在定位匹配地点方案";
-        return location.current() == null ? "等待系统返回当前位置" : "当前位置不在已启用的地点方案内";
+        if (location != null && location.locating()) return "正在定位匹配地点方案";
+        return effectivePoint == null ? "等待近车单次定位匹配地点方案" : "当前位置不在已启用的地点方案内";
     }
 
     static String profileLabel(GalaxyUnlockProfiles.Choice choice) {

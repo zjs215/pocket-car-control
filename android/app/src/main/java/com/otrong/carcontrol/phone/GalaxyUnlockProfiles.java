@@ -14,13 +14,14 @@ import java.time.ZonedDateTime;
 import java.time.zone.ZoneRules;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
-/** Local automatic lock and unlock plans for places and phone-local times. */
+/** Local automatic lock and unlock plans (and exclusion zones) for places and phone-local times. */
 final class GalaxyUnlockProfiles {
     static final int DEFAULT_DBM = -75;
     static final int MIN_DBM = -95;
@@ -31,7 +32,13 @@ final class GalaxyUnlockProfiles {
     static final int MIN_DISTANCE_GAP_DBM = 5;
     static final int EVERY_DAY = 0x7f;
     static final double MAX_ACCURACY_METRES = 2_500;
-    private static final double PLACE_RADIUS_METRES = 1_500;
+    static final int LEGACY_PLACE_RADIUS_METRES = 1_500;
+    static final int DEFAULT_EXCLUDE_RADIUS_METRES = 200;
+    static final int DEFAULT_CUSTOM_RADIUS_METRES = 350;
+    static final int MIN_PLACE_RADIUS_METRES = 100;
+    static final int MAX_PLACE_RADIUS_METRES = 2_000;
+    static final int[] RADIUS_PRESETS_METRES = {100, 200, 350, 500, 1_500};
+    private static final double PLACE_RADIUS_METRES = LEGACY_PLACE_RADIUS_METRES;
     private static final String PROFILES = "galaxyUnlock.placeProfiles";
     private static final String FALLBACK = "galaxyUnlock.defaultDbm";
     private static final String FALLBACK_ENABLED = "galaxyUnlock.defaultEnabled";
@@ -42,8 +49,65 @@ final class GalaxyUnlockProfiles {
     private static final String PAUSE_PLUGGED = "pauseWhenPlugged";
     private static final String FALLBACK_PAUSE_PLUGGED = "galaxyUnlock.defaultPauseWhenPlugged";
     private static final String NOTIFICATION = "preferNotification";
+    private static final String PLACE_MODE = "placeMode";
+    private static final String RADIUS_METRES = "radiusMetres";
+    private static final String WIFI_SSIDS = "wifiSsids";
     static final String LEGACY_DEFAULT_WAKE = "galaxyUnlock.defaultOfficialWake";
     private static final String FALLBACK_NOTIFICATION = "galaxyUnlock.defaultPreferNotification";
+
+    enum PlaceMode {
+        CUSTOM("custom"),
+        EXCLUDE_ALL("exclude_all"),
+        EXCLUDE_UNLOCK_ONLY("exclude_unlock_only");
+
+        private final String wire;
+
+        PlaceMode(String wire) {
+            this.wire = wire;
+        }
+
+        String wireValue() {
+            return wire;
+        }
+
+        boolean isExclude() {
+            return this != CUSTOM;
+        }
+
+        boolean excludes(ControlDirection direction) {
+            if (this == EXCLUDE_ALL) {
+                return direction == ControlDirection.UNLOCK || direction == ControlDirection.LOCK;
+            }
+            if (this == EXCLUDE_UNLOCK_ONLY) {
+                return direction == ControlDirection.UNLOCK;
+            }
+            return false;
+        }
+
+        static PlaceMode fromWire(String raw) {
+            if (raw == null) return CUSTOM;
+            String clean = raw.trim();
+            for (PlaceMode mode : values()) {
+                if (mode.wire.equalsIgnoreCase(clean) || mode.name().equalsIgnoreCase(clean)) {
+                    return mode;
+                }
+            }
+            return CUSTOM;
+        }
+    }
+
+    static int clampRadiusMetres(int metres) {
+        return Math.max(MIN_PLACE_RADIUS_METRES, Math.min(MAX_PLACE_RADIUS_METRES, metres));
+    }
+
+    static String formatRadiusLabel(int metres) {
+        int clamped = clampRadiusMetres(metres);
+        if (clamped >= 1_000 && clamped % 100 == 0) {
+            if (clamped % 1_000 == 0) return (clamped / 1_000) + " 公里";
+            return (clamped / 1_000) + "." + ((clamped % 1_000) / 100) + " 公里";
+        }
+        return clamped + " 米";
+    }
 
     record Point(double latitude, double longitude, double accuracy) {
         boolean usable() {
@@ -123,25 +187,73 @@ final class GalaxyUnlockProfiles {
     static int clampLock(int dbm) { return Math.max(MIN_LOCK_DBM, Math.min(MAX_LOCK_DBM, dbm)); }
 
     record Profile(String id, String name, Point point, Actions actions, List<Period> periods, String nearbyAddress,
-                   boolean enabled) {
+                   boolean enabled, PlaceMode mode, int radiusMetres, List<String> wifiSsids) {
+        Profile(String id, String name, Point point, Actions actions, List<Period> periods, String nearbyAddress,
+                boolean enabled) {
+            this(id, name, point, actions, periods, nearbyAddress, enabled,
+                    PlaceMode.CUSTOM, LEGACY_PLACE_RADIUS_METRES, List.of());
+        }
+
         Profile {
-            periods = List.copyOf(periods);
+            periods = periods == null ? List.of() : List.copyOf(periods);
             nearbyAddress = nearbyAddress == null ? "" : nearbyAddress.trim();
+            mode = mode == null ? PlaceMode.CUSTOM : mode;
+            radiusMetres = radiusMetres <= 0
+                    ? (mode.isExclude() ? DEFAULT_EXCLUDE_RADIUS_METRES : LEGACY_PLACE_RADIUS_METRES)
+                    : clampRadiusMetres(radiusMetres);
+            wifiSsids = sanitizeWifiList(wifiSsids);
         }
 
         boolean matches(Point location) {
+            return matches(location, "");
+        }
+
+        boolean matches(Point location, String connectedWifiSsid) {
+            if (matchesWifi(connectedWifiSsid)) return true;
+            if (location == null || !location.usable()) return false;
+            if (mode.isExclude()) {
+                double maxAllowedAccuracy = Math.max(350.0, radiusMetres * 1.5);
+                if (location.accuracy() > maxAllowedAccuracy) return false;
+                double accuracyAllowance = Math.min(100.0, Math.max(point.accuracy(), location.accuracy()) * 0.5);
+                return point.metresTo(location) <= radiusMetres + accuracyAllowance;
+            }
+            if (radiusMetres < LEGACY_PLACE_RADIUS_METRES) {
+                double radius = Math.max(radiusMetres, Math.min(500.0, Math.max(point.accuracy(), location.accuracy())));
+                return point.metresTo(location) <= radius;
+            }
             double radius = Math.max(PLACE_RADIUS_METRES, Math.max(point.accuracy(), location.accuracy()));
             return point.metresTo(location) <= radius;
         }
 
-        boolean enabled(ControlDirection direction) { return enabled && actions.enabled(direction); }
+        boolean matchesWifi(String connectedWifiSsid) {
+            return !wifiSsids.isEmpty() && NetworkSuppressionGate.matchesNetwork(connectedWifiSsid, wifiSsids);
+        }
+
+        boolean excludes(ControlDirection direction) {
+            return enabled && mode.excludes(direction);
+        }
+
+        boolean enabled(ControlDirection direction) {
+            return enabled && !mode.isExclude() && actions.enabled(direction);
+        }
+
         Choice choice(ControlDirection direction) {
             return actions.choice(id, name, periods, direction);
         }
 
         Profile withEnabled(boolean enabled) {
-            return new Profile(id, name, point, actions, periods, nearbyAddress, enabled);
+            return new Profile(id, name, point, actions, periods, nearbyAddress, enabled, mode, radiusMetres, wifiSsids);
         }
+    }
+
+    private static List<String> sanitizeWifiList(List<String> raw) {
+        if (raw == null || raw.isEmpty()) return List.of();
+        LinkedHashSet<String> cleaned = new LinkedHashSet<>();
+        for (String item : raw) {
+            String norm = NetworkSuppressionGate.normalizeSsid(item);
+            if (!norm.isEmpty()) cleaned.add(norm);
+        }
+        return cleaned.isEmpty() ? List.of() : List.copyOf(cleaned);
     }
 
     record Choice(String name, int dbm, List<Period> periods, boolean fallback, String planId,
@@ -241,9 +353,123 @@ final class GalaxyUnlockProfiles {
         return false;
     }
 
+    boolean hasActiveExclusions(LocalDateTime time, ControlDirection direction) {
+        for (Profile profile : profiles.values()) {
+            if (profile.excludes(direction) && activeDuring(profile.periods(), time)) return true;
+        }
+        return false;
+    }
+
+    boolean hasEnabledExclusions(ControlDirection direction) {
+        return profiles.values().stream().anyMatch(profile -> profile.excludes(direction));
+    }
+
+    boolean hasAnyEnabledPlaceRules(boolean unlockEnabled, boolean lockEnabled) {
+        for (Profile profile : profiles.values()) {
+            if (!profile.enabled()) continue;
+            if (unlockEnabled && (profile.enabled(ControlDirection.UNLOCK) || profile.excludes(ControlDirection.UNLOCK))) {
+                return true;
+            }
+            if (lockEnabled && (profile.enabled(ControlDirection.LOCK) || profile.excludes(ControlDirection.LOCK))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean hasActivePlaceRulesAt(boolean unlockEnabled, boolean lockEnabled, boolean preparingUnlockWindow,
+                                  LocalDateTime time) {
+        for (Profile profile : profiles.values()) {
+            if (!profile.enabled()) continue;
+            boolean inPeriod = activeDuring(profile.periods(), time);
+            if (unlockEnabled && (profile.enabled(ControlDirection.UNLOCK) || profile.excludes(ControlDirection.UNLOCK))
+                    && (preparingUnlockWindow || inPeriod)) {
+                return true;
+            }
+            if (lockEnabled && (profile.enabled(ControlDirection.LOCK) || profile.excludes(ControlDirection.LOCK))
+                    && inPeriod) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean hasWifiLinkedPlaces() {
+        for (Profile profile : profiles.values()) {
+            if (profile.enabled() && !profile.wifiSsids().isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns {@code true} when the currently connected Wi-Fi SSID already deterministically
+     * resolves the active place rule (either directly hitting an active exclusion zone covering
+     * all enabled directions, or matching the only active place rules without needing a GPS/network fix).
+     */
+    boolean satisfiedByConnectedWifi(boolean unlockEnabled, boolean lockEnabled,
+                                     String connectedWifiSsid, LocalDateTime time) {
+        String cleanSsid = NetworkSuppressionGate.normalizeSsid(connectedWifiSsid);
+        if (cleanSsid.isEmpty()) return false;
+        boolean unlockCovered = !unlockEnabled;
+        boolean lockCovered = !lockEnabled;
+        List<Profile> wifiMatched = new ArrayList<>();
+        for (Profile profile : profiles.values()) {
+            if (!profile.enabled() || !activeDuring(profile.periods(), time)) continue;
+            if (!profile.matchesWifi(cleanSsid)) continue;
+            wifiMatched.add(profile);
+            if (unlockEnabled && (profile.excludes(ControlDirection.UNLOCK) || profile.enabled(ControlDirection.UNLOCK))) {
+                unlockCovered = true;
+            }
+            if (lockEnabled && (profile.excludes(ControlDirection.LOCK) || profile.enabled(ControlDirection.LOCK))) {
+                lockCovered = true;
+            }
+        }
+        if (wifiMatched.isEmpty()) return false;
+        // Only require a coordinate fix if another active exclusion zone physically overlaps one of
+        // the Wi-Fi-matched places and could override a custom sensitivity plan.
+        for (Profile profile : profiles.values()) {
+            if (!profile.enabled() || !activeDuring(profile.periods(), time) || profile.matchesWifi(cleanSsid)) {
+                continue;
+            }
+            boolean overlapsMatched = false;
+            for (Profile hit : wifiMatched) {
+                double safeSeparation = profile.radiusMetres() + hit.radiusMetres() + 100.0;
+                if (profile.point().metresTo(hit.point()) <= safeSeparation) {
+                    overlapsMatched = true;
+                    break;
+                }
+            }
+            if (!overlapsMatched) continue;
+            if (unlockEnabled && profile.excludes(ControlDirection.UNLOCK)
+                    && matchedExclusion(ControlDirection.UNLOCK, null, cleanSsid, time) == null) {
+                return false;
+            }
+            if (lockEnabled && profile.excludes(ControlDirection.LOCK)
+                    && matchedExclusion(ControlDirection.LOCK, null, cleanSsid, time) == null) {
+                return false;
+            }
+        }
+        return unlockCovered && lockCovered;
+    }
+
+    int effectiveMatchedRadiusMetres(Point location, String connectedWifiSsid, LocalDateTime time) {
+        int best = DEFAULT_EXCLUDE_RADIUS_METRES;
+        boolean found = false;
+        for (Profile profile : profiles.values()) {
+            if (!profile.enabled() || !activeDuring(profile.periods(), time)) continue;
+            if (profile.matches(location, connectedWifiSsid)) {
+                int r = profile.radiusMetres();
+                best = !found ? r : Math.min(best, r);
+                found = true;
+            }
+        }
+        return best;
+    }
+
     boolean canUseOfficialNotifications(boolean unlock, boolean lock) {
         if (defaults.preferNotification() && (unlock && defaults.unlock() || lock && defaults.lock())) return true;
-        return profiles.values().stream().anyMatch(profile -> profile.actions().preferNotification()
+        return profiles.values().stream().anyMatch(profile -> !profile.mode().isExclude()
+                && profile.actions().preferNotification()
                 && (unlock && profile.enabled(ControlDirection.UNLOCK) || lock && profile.enabled(ControlDirection.LOCK)));
     }
 
@@ -252,6 +478,10 @@ final class GalaxyUnlockProfiles {
     }
     long selectionRevision() { return selectionRevision; }
     List<Profile> profiles() { return List.copyOf(profiles.values()); }
+
+    long exclusionProfileCount() {
+        return profiles.values().stream().filter(p -> p.mode().isExclude()).count();
+    }
 
     void setDefaults(Actions settings) {
         if (defaults.equals(settings)) return;
@@ -266,7 +496,9 @@ final class GalaxyUnlockProfiles {
     }
 
     void save(Profile profile) {
-        validateDistances(profile.actions());
+        if (!profile.mode().isExclude()) {
+            validateDistances(profile.actions());
+        }
         Profile previous = profiles.put(profile.id(), profile);
         if (Objects.equals(previous, profile)) return;
         if (profile.enabled() || previous != null && previous.enabled()) selectionRevision++;
@@ -285,8 +517,9 @@ final class GalaxyUnlockProfiles {
         for (var entry : profiles.entrySet()) {
             Profile profile = entry.getValue();
             if (!profile.actions().pocketUnlock()) continue;
-            entry.setValue(new Profile(profile.id(), profile.name(), profile.point(), profile.actions().withoutPocketUnlock(),
-                    profile.periods(), profile.nearbyAddress(), profile.enabled()));
+            entry.setValue(new Profile(profile.id(), profile.name(), profile.point(),
+                    profile.actions().withoutPocketUnlock(), profile.periods(), profile.nearbyAddress(),
+                    profile.enabled(), profile.mode(), profile.radiusMetres(), profile.wifiSsids()));
             changed = true;
         }
         if (!changed) return;
@@ -341,16 +574,31 @@ final class GalaxyUnlockProfiles {
     }
 
     boolean hasActiveNoticePlan(boolean unlock, boolean lock, Point location, LocalDateTime time) {
-        return (unlock && chooseFor(ControlDirection.UNLOCK, location, time) != null)
-                || (lock && chooseFor(ControlDirection.LOCK, location, time) != null);
+        return hasActiveNoticePlan(unlock, lock, location, "", time);
+    }
+
+    boolean hasActiveNoticePlan(boolean unlock, boolean lock, Point location, String connectedWifiSsid,
+                                LocalDateTime time) {
+        return (unlock && chooseFor(ControlDirection.UNLOCK, location, connectedWifiSsid, time) != null)
+                || (lock && chooseFor(ControlDirection.LOCK, location, connectedWifiSsid, time) != null);
     }
 
     Choice choose(Point location, LocalDateTime time) {
-        return chooseFor(ControlDirection.UNLOCK, location, time);
+        return choose(location, "", time);
+    }
+
+    Choice choose(Point location, String connectedWifiSsid, LocalDateTime time) {
+        return chooseFor(ControlDirection.UNLOCK, location, connectedWifiSsid, time);
     }
 
     Choice chooseLock(Point location, LocalDateTime time, Choice plannedUnlock, Choice activeUnlock) {
-        return limitLockDistance(chooseFor(ControlDirection.LOCK, location, time), plannedUnlock, activeUnlock);
+        return chooseLock(location, "", time, plannedUnlock, activeUnlock);
+    }
+
+    Choice chooseLock(Point location, String connectedWifiSsid, LocalDateTime time,
+                      Choice plannedUnlock, Choice activeUnlock) {
+        return limitLockDistance(chooseFor(ControlDirection.LOCK, location, connectedWifiSsid, time),
+                plannedUnlock, activeUnlock);
     }
 
     static Choice limitLockDistance(Choice lock, Choice plannedUnlock, Choice activeUnlock) {
@@ -362,19 +610,96 @@ final class GalaxyUnlockProfiles {
                 lock.planId(), lock.pocketUnlock(), lock.preferNotification());
     }
 
-    private Choice chooseFor(ControlDirection direction, Point location, LocalDateTime time) {
-        // Resolve the winning plan first. A paused place must not silently activate the default.
-        Choice selected = matchedPlan(direction, location, time);
+    private Choice chooseFor(ControlDirection direction, Point location, String connectedWifiSsid,
+                             LocalDateTime time) {
+        // Resolve the winning plan first. An excluded or plug-paused place must never silently activate the default.
+        if (matchedExclusion(profiles.values(), direction, location, connectedWifiSsid, time) != null) {
+            return null;
+        }
+        Choice selected = matchedPlan(direction, location, connectedWifiSsid, time);
         return pausedByPlug(selected) ? null : selected;
     }
 
-    private Choice matchedPlan(ControlDirection direction, Point location, LocalDateTime time) {
+    private Choice matchedPlan(ControlDirection direction, Point location, String connectedWifiSsid,
+                               LocalDateTime time) {
         Choice fallback = defaults.enabled(direction) ? defaults.choice("", "其他地点", List.of(), direction) : null;
-        return choose(profiles.values(), fallback, location, time, direction);
+        return choose(profiles.values(), fallback, location, connectedWifiSsid, time, direction);
+    }
+
+    Profile matchedExclusion(ControlDirection direction, Point location, LocalDateTime time) {
+        return matchedExclusion(direction, location, "", time);
+    }
+
+    Profile matchedExclusion(ControlDirection direction, Point location, String connectedWifiSsid,
+                             LocalDateTime time) {
+        return matchedExclusion(profiles.values(), direction, location, connectedWifiSsid, time);
+    }
+
+    static Profile matchedExclusion(Iterable<Profile> profiles, ControlDirection direction,
+                                    Point location, String connectedWifiSsid, LocalDateTime time) {
+        for (Profile profile : profiles) {
+            if (!profile.excludes(direction)) continue;
+            if (!activeDuring(profile.periods(), time)) continue;
+            if (profile.matches(location, connectedWifiSsid)) return profile;
+        }
+        return null;
+    }
+
+    /**
+     * Returns {@code true} when all active automatic actions are currently suppressed at this
+     * location (either by an explicit exclusion zone, or in whitelist-only mode when a latched
+     * location confirms the vehicle is outside every enabled place), allowing the service to
+     * suspend connected-RSSI polling and CPU wake locks for minimal power draw.
+     */
+    boolean allEnabledPlansSuppressedAtPlace(boolean unlockMonitorActive,
+                                             boolean lockMonitorActive,
+                                             boolean lockAlreadySatisfiedForVisit,
+                                             Point location,
+                                             String connectedWifiSsid,
+                                             boolean locationLatched,
+                                             LocalDateTime time) {
+        if (!unlockMonitorActive && !lockMonitorActive) return false;
+        boolean unlockSuppressed = !unlockMonitorActive
+                || matchedExclusion(ControlDirection.UNLOCK, location, connectedWifiSsid, time) != null
+                || (locationLatched && !defaults.unlock()
+                        && chooseFor(ControlDirection.UNLOCK, location, connectedWifiSsid, time) == null);
+        boolean lockSuppressed = !lockMonitorActive
+                || matchedExclusion(ControlDirection.LOCK, location, connectedWifiSsid, time) != null
+                || (lockAlreadySatisfiedForVisit
+                        && matchedExclusion(ControlDirection.UNLOCK, location, connectedWifiSsid, time) != null)
+                || (locationLatched && !defaults.lock()
+                        && chooseFor(ControlDirection.LOCK, location, connectedWifiSsid, time) == null);
+        return unlockSuppressed && lockSuppressed;
+    }
+
+    String placeSuppressionStatus(boolean unlockMonitorActive,
+                                  boolean lockMonitorActive,
+                                  Point location,
+                                  String connectedWifiSsid,
+                                  LocalDateTime time) {
+        Profile unlockEx = unlockMonitorActive
+                ? matchedExclusion(ControlDirection.UNLOCK, location, connectedWifiSsid, time) : null;
+        Profile lockEx = lockMonitorActive
+                ? matchedExclusion(ControlDirection.LOCK, location, connectedWifiSsid, time) : null;
+        if (unlockEx != null && (!lockMonitorActive || lockEx != null)) {
+            return "已按「" + unlockEx.name() + "」排除暂停解闭锁";
+        }
+        if (unlockEx != null) {
+            return "「" + unlockEx.name() + "」已暂停靠近解锁 · 保留离车上锁";
+        }
+        if (lockEx != null) {
+            return "已按「" + lockEx.name() + "」暂停离开上锁";
+        }
+        return "";
     }
 
     boolean pausedAt(ControlDirection direction, Point location, LocalDateTime time) {
-        return pausedByPlug(matchedPlan(direction, location, time));
+        return pausedAt(direction, location, "", time);
+    }
+
+    boolean pausedAt(ControlDirection direction, Point location, String connectedWifiSsid, LocalDateTime time) {
+        if (matchedExclusion(direction, location, connectedWifiSsid, time) != null) return false;
+        return pausedByPlug(matchedPlan(direction, location, connectedWifiSsid, time));
     }
 
     boolean allEnabledPlansPausedByPlug(boolean unlockMonitorActive,
@@ -383,7 +708,17 @@ final class GalaxyUnlockProfiles {
                                         LocalDateTime time) {
         return allEnabledPlansPausedByPlug(
                 defaults, profiles.values(), vehiclePlugged.getAsBoolean(),
-                unlockMonitorActive, lockMonitorActive, location, time);
+                unlockMonitorActive, lockMonitorActive, location, "", time);
+    }
+
+    boolean allEnabledPlansPausedByPlug(boolean unlockMonitorActive,
+                                        boolean lockMonitorActive,
+                                        Point location,
+                                        String connectedWifiSsid,
+                                        LocalDateTime time) {
+        return allEnabledPlansPausedByPlug(
+                defaults, profiles.values(), vehiclePlugged.getAsBoolean(),
+                unlockMonitorActive, lockMonitorActive, location, connectedWifiSsid, time);
     }
 
     static boolean allEnabledPlansPausedByPlug(Actions defaults,
@@ -393,12 +728,24 @@ final class GalaxyUnlockProfiles {
                                                boolean lockMonitorActive,
                                                Point location,
                                                LocalDateTime time) {
+        return allEnabledPlansPausedByPlug(defaults, profiles, vehiclePlugged,
+                unlockMonitorActive, lockMonitorActive, location, "", time);
+    }
+
+    static boolean allEnabledPlansPausedByPlug(Actions defaults,
+                                               Iterable<Profile> profiles,
+                                               boolean vehiclePlugged,
+                                               boolean unlockMonitorActive,
+                                               boolean lockMonitorActive,
+                                               Point location,
+                                               String connectedWifiSsid,
+                                               LocalDateTime time) {
         if (!unlockMonitorActive && !lockMonitorActive) return false;
         if (!vehiclePlugged) return false;
         boolean unlockPaused = !unlockMonitorActive
-                || directionPausedByPlug(defaults, profiles, ControlDirection.UNLOCK, location, time);
+                || directionPausedByPlug(defaults, profiles, ControlDirection.UNLOCK, location, connectedWifiSsid, time);
         boolean lockPaused = !lockMonitorActive
-                || directionPausedByPlug(defaults, profiles, ControlDirection.LOCK, location, time);
+                || directionPausedByPlug(defaults, profiles, ControlDirection.LOCK, location, connectedWifiSsid, time);
         return unlockPaused && lockPaused;
     }
 
@@ -406,10 +753,12 @@ final class GalaxyUnlockProfiles {
                                                  Iterable<Profile> profiles,
                                                  ControlDirection direction,
                                                  Point location,
+                                                 String connectedWifiSsid,
                                                  LocalDateTime time) {
+        if (matchedExclusion(profiles, direction, location, connectedWifiSsid, time) != null) return true;
         if (!hasUnpausedPlanAtTime(defaults, profiles, direction, time)) return true;
         Choice fallback = defaults.enabled(direction) ? defaults.choice("", "其他地点", List.of(), direction) : null;
-        Choice matched = choose(profiles, fallback, location, time, direction);
+        Choice matched = choose(profiles, fallback, location, connectedWifiSsid, time, direction);
         if (matched == null) return false;
         if (matched.fallback()) return defaults.pauseWhenPlugged();
         for (Profile profile : profiles) {
@@ -446,17 +795,27 @@ final class GalaxyUnlockProfiles {
     }
 
     static Choice choose(Iterable<Profile> profiles, Choice fallback, Point location, LocalDateTime time) {
-        return choose(profiles, fallback, location, time, ControlDirection.UNLOCK);
+        return choose(profiles, fallback, location, "", time, ControlDirection.UNLOCK);
     }
 
     static Choice choose(Iterable<Profile> profiles, Choice fallback, Point location, LocalDateTime time,
                          ControlDirection direction) {
-        if (location == null || !location.usable()) return fallback;
+        return choose(profiles, fallback, location, "", time, direction);
+    }
+
+    static Choice choose(Iterable<Profile> profiles, Choice fallback, Point location, String connectedWifiSsid,
+                         LocalDateTime time, ControlDirection direction) {
+        if (matchedExclusion(profiles, direction, location, connectedWifiSsid, time) != null) {
+            return null;
+        }
+        boolean hasWifi = !NetworkSuppressionGate.normalizeSsid(connectedWifiSsid).isEmpty();
+        boolean hasLoc = location != null && location.usable();
+        if (!hasLoc && !hasWifi) return fallback;
         Choice match = null;
         for (Profile profile : profiles) {
             if (!profile.enabled(direction)) continue;
             Choice choice = profile.choice(direction);
-            if (!choice.activeAt(time) || !profile.matches(location)) continue;
+            if (!choice.activeAt(time) || !profile.matches(location, connectedWifiSsid)) continue;
             if (match != null) return fallback;
             match = choice;
         }
@@ -499,7 +858,7 @@ final class GalaxyUnlockProfiles {
         for (Period p : profile.periods()) {
             periods.put(new JSONObject().put("days", p.days()).put("start", p.startMinute()).put("end", p.endMinute()));
         }
-        return new JSONObject().put("id", profile.id()).put("name", profile.name())
+        JSONObject obj = new JSONObject().put("id", profile.id()).put("name", profile.name())
                 .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
                 .put("accuracy", profile.point().accuracy()).put("dbm", profile.actions().unlockDbm()).put("periods", periods)
                 .put("unlock", profile.actions().unlock()).put("lock", profile.actions().lock())
@@ -507,6 +866,18 @@ final class GalaxyUnlockProfiles {
                 .put(NOTIFICATION, profile.actions().preferNotification())
                 .put(PAUSE_PLUGGED, profile.actions().pauseWhenPlugged())
                 .put("nearbyAddress", profile.nearbyAddress()).put("enabled", profile.enabled());
+        if (profile.mode() != PlaceMode.CUSTOM) {
+            obj.put(PLACE_MODE, profile.mode().wireValue());
+        }
+        if (profile.radiusMetres() != LEGACY_PLACE_RADIUS_METRES || profile.mode() != PlaceMode.CUSTOM) {
+            obj.put(RADIUS_METRES, profile.radiusMetres());
+        }
+        if (!profile.wifiSsids().isEmpty()) {
+            JSONArray wifis = new JSONArray();
+            for (String ssid : profile.wifiSsids()) wifis.put(ssid);
+            obj.put(WIFI_SSIDS, wifis);
+        }
+        return obj;
     }
 
     static Profile decode(JSONObject entry) {
@@ -533,7 +904,19 @@ final class GalaxyUnlockProfiles {
                 entry.optBoolean("lock", false), entry.optInt("lockDbm", DEFAULT_LOCK_DBM),
                 entry.optBoolean(POCKET, pocket), entry.optBoolean(NOTIFICATION, notification),
                 entry.optBoolean(PAUSE_PLUGGED, false));
+        PlaceMode mode = PlaceMode.fromWire(entry.optString(PLACE_MODE, PlaceMode.CUSTOM.wireValue()));
+        int defaultRadius = mode.isExclude() ? DEFAULT_EXCLUDE_RADIUS_METRES : LEGACY_PLACE_RADIUS_METRES;
+        int radius = clampRadiusMetres(entry.optInt(RADIUS_METRES, defaultRadius));
+        List<String> wifis = new ArrayList<>();
+        JSONArray wifiArr = entry.optJSONArray(WIFI_SSIDS);
+        if (wifiArr != null) {
+            for (int i = 0; i < wifiArr.length(); i++) {
+                String norm = NetworkSuppressionGate.normalizeSsid(wifiArr.optString(i, ""));
+                if (!norm.isEmpty()) wifis.add(norm);
+            }
+        }
         return new Profile(id, name, point, actions, periods,
-                entry.optString("nearbyAddress", ""), entry.optBoolean("enabled", true));
+                entry.optString("nearbyAddress", ""), entry.optBoolean("enabled", true),
+                mode, radius, wifis);
     }
 }

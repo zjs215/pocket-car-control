@@ -317,6 +317,10 @@ final class NetworkSuppressionGate {
         return snapshot.ssid();
     }
 
+    long activeNetworkKey() {
+        return activeWifiNetworkKey;
+    }
+
     WifiSnapshot snapshot() {
         return snapshot;
     }

@@ -47,6 +47,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 final class GalaxyUnlockProfileDialogs {
     static final int LOCATION_REQUEST = MainActivityRequestCodes.PROXIMITY_LOCATION_PERMISSION_REQUEST;
@@ -126,7 +127,7 @@ final class GalaxyUnlockProfileDialogs {
         add(content, placesTitle, 20);
         if (places.isEmpty()) {
             LinearLayout empty = surface();
-            add(empty, label("按地点和时段选择自动动作，并设置各自的距离。"), 0);
+            add(empty, label("支持按地点排除暂停（如在家免打扰）或设置专属距离与时段。"), 0);
             add(content, empty, 8);
         } else {
             updateEnabledCount(enabledCount);
@@ -592,7 +593,7 @@ final class GalaxyUnlockProfileDialogs {
             case 1 -> periodLabel(profile.periods().get(0));
             default -> profile.periods().size() + " 个生效时段";
         };
-        add(edit, label(actionsLabel(profile.actions())), 3);
+        add(edit, label(profileSummaryLabel(profile)), 3);
         add(edit, label(schedule), 3);
         if (!profile.nearbyAddress().isEmpty()) {
             TextView address = label(profile.nearbyAddress());
@@ -675,9 +676,18 @@ final class GalaxyUnlockProfileDialogs {
         return editor;
     }
 
+    static final String MODE_TAB_EXCLUDE = "排除此地点";
+    static final String MODE_TAB_CUSTOM = "专属灵敏度";
+    static final String EXCLUDE_TAB_ALL = "完全暂停解闭锁";
+    static final String EXCLUDE_TAB_UNLOCK_ONLY = "仅禁靠近解锁";
+
     private static final class Draft {
         GalaxyUnlockProfiles.Point point;
         String nearbyAddress = "";
+        GalaxyUnlockProfiles.PlaceMode mode;
+        int radiusMetres;
+        boolean radiusManuallyChosen;
+        final List<String> wifiSsids = new ArrayList<>();
         final List<GalaxyUnlockProfiles.Period> periods = new ArrayList<>();
         CancellationSignal capture;
 
@@ -685,7 +695,15 @@ final class GalaxyUnlockProfileDialogs {
             if (original != null) {
                 point = original.point();
                 nearbyAddress = original.nearbyAddress();
+                mode = original.mode();
+                radiusMetres = original.radiusMetres();
+                radiusManuallyChosen = true;
+                wifiSsids.addAll(original.wifiSsids());
                 periods.addAll(original.periods());
+            } else {
+                mode = GalaxyUnlockProfiles.PlaceMode.EXCLUDE_ALL;
+                radiusMetres = GalaxyUnlockProfiles.DEFAULT_EXCLUDE_RADIUS_METRES;
+                radiusManuallyChosen = false;
             }
         }
     }
@@ -693,6 +711,26 @@ final class GalaxyUnlockProfileDialogs {
     AlertDialog editProfile(GalaxyUnlockProfiles.Profile original) {
         Draft draft = new Draft(original);
         LinearLayout content = column();
+
+        LinearLayout modeHeader = row();
+        modeHeader.addView(heading("方案作用"), new LinearLayout.LayoutParams(-2, -2));
+        TextView modeInfoBadge = buildMiniInfoBadge("地点与省电机制", () -> showQuickInfo(
+                "零轮询地点锚定与省电",
+                "1. 平时远离车辆零定位唤醒；仅在熄火断开车载蓝牙或首次扫到本车信号时做 1 次毫秒级定位并锁存结果。\n"
+                        + "2. 入地下无信号车库时，自动复用 5 分钟内地面驾驶坐标，免搜星耗电。\n"
+                        + "3. 命中排除地点后自动挂起连接态测距省电；开车重连或脱离信号满 60 秒后自动恢复外场无感解闭锁。"));
+        LinearLayout.LayoutParams modeBadgeLp = new LinearLayout.LayoutParams(-2, -2);
+        modeBadgeLp.setMarginStart(dp(6));
+        modeHeader.addView(modeInfoBadge, modeBadgeLp);
+        add(content, modeHeader, 0);
+
+        int initialTopTab = draft.mode.isExclude() ? 0 : 1;
+        GalaxyUnlockProfiles.PlaceMode[] lastExcludeVariant = {
+                draft.mode == GalaxyUnlockProfiles.PlaceMode.EXCLUDE_UNLOCK_ONLY
+                        ? GalaxyUnlockProfiles.PlaceMode.EXCLUDE_UNLOCK_ONLY
+                        : GalaxyUnlockProfiles.PlaceMode.EXCLUDE_ALL
+        };
+
         EditText name = new EditText(dialogs.context());
         name.setSingleLine(true);
         name.setHint("例如 家里");
@@ -701,8 +739,6 @@ final class GalaxyUnlockProfileDialogs {
         if (original != null) name.setText(original.name());
         dialogs.styleInput(name);
         name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        add(content, heading("方案名称"), 0);
-        add(content, name, 7);
 
         LinearLayout location = surface();
         TextView pointLabel = label(draft.point == null ? "尚未标记" : locationSummary("已标记", draft.point));
@@ -717,12 +753,99 @@ final class GalaxyUnlockProfileDialogs {
         Button locationHelp = button("", null);
         locationHelp.setVisibility(View.GONE);
         add(location, locationHelp, 6);
-        add(content, location, 12);
 
+        LinearLayout radiusRow = row();
+        radiusRow.setMinimumHeight(dp(42));
+        radiusRow.addView(label("有效范围", 14, true, dialogs.palette().ink()),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView radiusPill = buildCompactLinkPill(GalaxyUnlockProfiles.formatRadiusLabel(draft.radiusMetres) + " ▾", null);
+        radiusRow.addView(radiusPill, new LinearLayout.LayoutParams(-2, -2));
+        Runnable openRadiusPicker = () -> showRadiusPickerDialog(draft, () ->
+                radiusPill.setText(GalaxyUnlockProfiles.formatRadiusLabel(draft.radiusMetres) + " ▾"));
+        radiusPill.setOnClickListener(v -> openRadiusPicker.run());
+        radiusRow.setOnClickListener(v -> openRadiusPicker.run());
+        add(location, radiusRow, 8);
+
+        LinearLayout wifiRow = row();
+        wifiRow.setMinimumHeight(dp(42));
+        LinearLayout wifiCopy = group();
+        add(wifiCopy, label("关联 Wi-Fi 秒判", 14, true, dialogs.palette().ink()), 0);
+        add(wifiCopy, label("连上指定网络免定位即刻命中", 12, false, dialogs.palette().muted()), 2);
+        wifiRow.addView(wifiCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView wifiPill = buildCompactLinkPill(formatPlaceWifiSummary(draft.wifiSsids), null);
+        wifiRow.addView(wifiPill, new LinearLayout.LayoutParams(-2, -2));
+        Runnable openPlaceWifiPicker = () -> showPlaceWifiPickerDialog(draft, () ->
+                wifiPill.setText(formatPlaceWifiSummary(draft.wifiSsids)));
+        wifiPill.setOnClickListener(v -> openPlaceWifiPicker.run());
+        wifiRow.setOnClickListener(v -> openPlaceWifiPicker.run());
+        add(location, wifiRow, 4);
+
+        LinearLayout excludePolicyBox = surface();
+        add(excludePolicyBox, label("暂停范围", 14, true, dialogs.palette().ink()), 0);
+        TextView excludeSubHint = label("", 12, false, dialogs.palette().muted());
+        Runnable refreshExcludeHint = () -> excludeSubHint.setText(
+                draft.mode == GalaxyUnlockProfiles.PlaceMode.EXCLUDE_UNLOCK_ONLY
+                        ? "回家首次离车照常自动上锁，驻留期禁靠近解锁"
+                        : "驻留期间停用自动解闭锁并挂起连接测距省电");
+        LinearLayout excludeSubTabs = buildConcentricSegmentedTabs(
+                new String[]{EXCLUDE_TAB_ALL, EXCLUDE_TAB_UNLOCK_ONLY},
+                lastExcludeVariant[0] == GalaxyUnlockProfiles.PlaceMode.EXCLUDE_UNLOCK_ONLY ? 1 : 0,
+                idx -> {
+                    lastExcludeVariant[0] = idx == 1
+                            ? GalaxyUnlockProfiles.PlaceMode.EXCLUDE_UNLOCK_ONLY
+                            : GalaxyUnlockProfiles.PlaceMode.EXCLUDE_ALL;
+                    if (draft.mode.isExclude()) {
+                        draft.mode = lastExcludeVariant[0];
+                    }
+                    refreshExcludeHint.run();
+                });
+        add(excludePolicyBox, excludeSubTabs, 8);
+        add(excludePolicyBox, excludeSubHint, 6);
+        refreshExcludeHint.run();
+
+        LinearLayout customActionsBox = group();
         var defaults = profiles.defaults();
-        ActionEditor actions = addActions(content, original == null
+        ActionEditor actions = addActions(customActionsBox, original == null
                 ? new GalaxyUnlockProfiles.Actions(true, defaults.unlockDbm(), false, defaults.lockDbm())
                 : original.actions());
+
+        Runnable syncModeVisibility = () -> {
+            boolean excluding = draft.mode.isExclude();
+            excludePolicyBox.setVisibility(excluding ? View.VISIBLE : View.GONE);
+            customActionsBox.setVisibility(excluding ? View.GONE : View.VISIBLE);
+            name.setHint(excluding ? "例如 家里" : "例如 公司地库");
+            if (excluding) {
+                stopLiveCalibrationSampler();
+            }
+        };
+
+        LinearLayout modeTabs = buildConcentricSegmentedTabs(
+                new String[]{MODE_TAB_EXCLUDE, MODE_TAB_CUSTOM},
+                initialTopTab,
+                idx -> {
+                    if (idx == 0) {
+                        draft.mode = lastExcludeVariant[0];
+                        if (!draft.radiusManuallyChosen) {
+                            draft.radiusMetres = GalaxyUnlockProfiles.DEFAULT_EXCLUDE_RADIUS_METRES;
+                            radiusPill.setText(GalaxyUnlockProfiles.formatRadiusLabel(draft.radiusMetres) + " ▾");
+                        }
+                    } else {
+                        draft.mode = GalaxyUnlockProfiles.PlaceMode.CUSTOM;
+                        if (!draft.radiusManuallyChosen) {
+                            draft.radiusMetres = GalaxyUnlockProfiles.DEFAULT_CUSTOM_RADIUS_METRES;
+                            radiusPill.setText(GalaxyUnlockProfiles.formatRadiusLabel(draft.radiusMetres) + " ▾");
+                        }
+                    }
+                    syncModeVisibility.run();
+                });
+        add(content, modeTabs, 7);
+        add(content, heading("方案名称"), 14);
+        add(content, name, 7);
+        add(content, location, 12);
+        add(content, excludePolicyBox, 12);
+        add(content, customActionsBox, 4);
+        syncModeVisibility.run();
+
         add(content, heading("生效时段"), 17);
         LinearLayout periods = group();
         add(content, periods, 4);
@@ -771,10 +894,13 @@ final class GalaxyUnlockProfileDialogs {
                 return;
             }
             var settings = actions.value();
-            if (!checkDistances(settings)) return;
+            if (!draft.mode.isExclude() && !checkDistances(settings)) return;
+            GalaxyUnlockProfiles.Point savedPoint = draft.point;
             String id = original == null ? UUID.randomUUID().toString() : original.id();
-            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, settings,
-                    draft.periods, draft.nearbyAddress, original != null && original.enabled()));
+            boolean savedEnabled = original == null || original.enabled();
+            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, savedPoint, settings,
+                    draft.periods, draft.nearbyAddress, savedEnabled,
+                    draft.mode, draft.radiusMetres, draft.wifiSsids));
             editor.dismiss();
             onChanged.run();
             show();
@@ -1295,6 +1421,183 @@ final class GalaxyUnlockProfileDialogs {
                 + " 或更远，或将解锁调近至 "
                 + thresholdLabel(GalaxyUnlockProfiles.minUnlockDbm(settings.lockDbm())));
         return false;
+    }
+
+    static String profileSummaryLabel(GalaxyUnlockProfiles.Profile profile) {
+        String wifiTag = profile.wifiSsids().isEmpty() ? "" : " · 含 Wi-Fi";
+        if (profile.mode() == GalaxyUnlockProfiles.PlaceMode.EXCLUDE_ALL) {
+            return "排除此地点 · 完全暂停 · "
+                    + GalaxyUnlockProfiles.formatRadiusLabel(profile.radiusMetres()) + wifiTag;
+        }
+        if (profile.mode() == GalaxyUnlockProfiles.PlaceMode.EXCLUDE_UNLOCK_ONLY) {
+            return "排除此地点 · 仅禁靠近解锁 · "
+                    + GalaxyUnlockProfiles.formatRadiusLabel(profile.radiusMetres()) + wifiTag;
+        }
+        String base = actionsLabel(profile.actions());
+        String radiusTag = profile.radiusMetres() != GalaxyUnlockProfiles.LEGACY_PLACE_RADIUS_METRES
+                ? " · " + GalaxyUnlockProfiles.formatRadiusLabel(profile.radiusMetres())
+                : "";
+        return base + radiusTag + wifiTag;
+    }
+
+    private static String formatPlaceWifiSummary(List<String> ssids) {
+        if (ssids == null || ssids.isEmpty()) return "未关联 ›";
+        if (ssids.size() == 1) return ssids.get(0) + " ▾";
+        return ssids.get(0) + " 等 " + ssids.size() + " 个 ▾";
+    }
+
+    private LinearLayout buildConcentricSegmentedTabs(String[] labels, int initialSelectedIndex, IntConsumer onSelect) {
+        LinearLayout track = row();
+        track.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = dp(3);
+        track.setPadding(pad, pad, pad, pad);
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        int trackFill = day ? 0x101A2538 : 0x22FFFFFF;
+        track.setBackground(new SquircleDrawable(trackFill, 0, dp(15), 0f));
+
+        int[] selected = {Math.max(0, Math.min(labels.length - 1, initialSelectedIndex))};
+        TextView[] tabs = new TextView[labels.length];
+        Runnable applyStyles = () -> {
+            for (int i = 0; i < tabs.length; i++) {
+                boolean active = (i == selected[0]);
+                TextView tab = tabs[i];
+                tab.setTypeface(Typeface.create(active ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+                tab.setTextColor(active ? dialogs.palette().ink() : dialogs.palette().muted());
+                if (active) {
+                    int fill = day ? 0xFFFFFFFF : 0x2EFFFFFF;
+                    int stroke = day ? 0x14000000 : 0x26FFFFFF;
+                    float strokePx = Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
+                    tab.setBackground(new SquircleDrawable(fill, stroke, dp(12), strokePx));
+                } else {
+                    tab.setBackground(null);
+                }
+            }
+        };
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            TextView tab = new TextView(dialogs.context());
+            tab.setText(labels[i]);
+            tab.setTextSize(13f);
+            tab.setSingleLine(true);
+            tab.setEllipsize(TextUtils.TruncateAt.END);
+            tab.setGravity(Gravity.CENTER);
+            tab.setMinimumHeight(dp(34));
+            tab.setPadding(dp(10), dp(6), dp(10), dp(6));
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            HandheldMotion.attachSpringPress(tab);
+            tab.setOnClickListener(v -> {
+                if (selected[0] == index) return;
+                selected[0] = index;
+                applyStyles.run();
+                if (onSelect != null) onSelect.accept(index);
+            });
+            tabs[i] = tab;
+            track.addView(tab, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        applyStyles.run();
+        return track;
+    }
+
+    private void showRadiusPickerDialog(Draft draft, Runnable onUpdated) {
+        int[] presets = GalaxyUnlockProfiles.RADIUS_PRESETS_METRES;
+        String[] labels = {
+                "100 米（院落 / 独立车库）",
+                "200 米（推荐 · 住宅小区）",
+                "350 米（园区 / 写字楼）",
+                "500 米（大型社区）",
+                "1.5 公里（宽泛兼容）"
+        };
+        int checked = 1;
+        for (int i = 0; i < presets.length; i++) {
+            if (presets[i] == draft.radiusMetres) {
+                checked = i;
+                break;
+            }
+        }
+        planDialog("选择有效范围")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    if (which >= 0 && which < presets.length) {
+                        draft.radiusMetres = presets[which];
+                        draft.radiusManuallyChosen = true;
+                        if (onUpdated != null) onUpdated.run();
+                    }
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showPlaceWifiPickerDialog(Draft draft, Runnable onUpdated) {
+        var selected = new java.util.LinkedHashSet<>(draft.wifiSsids);
+        LinearLayout content = column();
+        add(content, label("连上所选 Wi-Fi 时免定位即刻命中本方案（可选）：", 12, false, dialogs.palette().muted()), 0);
+        TextView currentSignal = summary("");
+        add(content, currentSignal, 6);
+        LinearLayout rows = group();
+        add(content, rows, 6);
+
+        LinearLayout manualRow = row();
+        EditText manualInput = new EditText(dialogs.context());
+        manualInput.setSingleLine(true);
+        manualInput.setHint("手动输入 Wi-Fi 名称（SSID）");
+        manualInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+        dialogs.styleInput(manualInput);
+        manualRow.addView(manualInput, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button manualAdd = button("添加", null);
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-2, -2);
+        addLp.setMarginStart(dp(8));
+        manualRow.addView(manualAdd, addLp);
+        add(content, manualRow, 8);
+
+        Runnable render = () -> {
+            var live = NetworkSuppressionGate.readCurrentSnapshot(activity);
+            String current = live.ssid();
+            currentSignal.setText(live.hasSsid() ? "当前连接：" + current : "当前未连接 Wi-Fi");
+            boolean allowed = GalaxyUnlockLocation.preciseAllowed(activity);
+            var manager = activity.getSystemService(android.location.LocationManager.class);
+            boolean locOn = manager != null && manager.isLocationEnabled();
+            var visible = allowed && locOn ? nearbyNetworks() : List.<String>of();
+            var retained = new ArrayList<>(draft.wifiSsids);
+            retained.addAll(selected);
+            var choices = NetworkSuppressionGate.choices(current, retained, visible);
+            rows.removeAllViews();
+            for (String ssid : choices) {
+                var cb = new android.widget.CheckBox(dialogs.context());
+                String suffix = ssid.equals(current) ? "  ·  当前连接" : "";
+                cb.setText(ssid + suffix);
+                cb.setTextColor(dialogs.palette().ink());
+                cb.setMinHeight(dp(44));
+                cb.setChecked(selected.contains(ssid));
+                cb.setOnCheckedChangeListener((btn, checked) -> {
+                    if (checked) selected.add(ssid);
+                    else selected.remove(ssid);
+                });
+                add(rows, cb, 0);
+            }
+        };
+        manualAdd.setOnClickListener(v -> {
+            String candidate = NetworkSuppressionGate.normalizeSsid(manualInput.getText().toString());
+            if (candidate.isEmpty()) return;
+            selected.add(candidate);
+            manualInput.setText("");
+            render.run();
+        });
+        render.run();
+
+        planDialog("关联地点 Wi-Fi")
+                .setView(scroll(content))
+                .setNegativeButton("取消", null)
+                .setNeutralButton("清空", (d, w) -> {
+                    draft.wifiSsids.clear();
+                    if (onUpdated != null) onUpdated.run();
+                })
+                .setPositiveButton("确定", (d, w) -> {
+                    draft.wifiSsids.clear();
+                    draft.wifiSsids.addAll(selected);
+                    if (onUpdated != null) onUpdated.run();
+                })
+                .show();
     }
 
     private static String actionsLabel(GalaxyUnlockProfiles.Actions actions) {
