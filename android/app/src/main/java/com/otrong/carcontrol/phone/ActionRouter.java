@@ -940,7 +940,7 @@ final class ActionRouter {
                     control.target(), null, control.target().title()));
         } else {
             result = dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, action, control.target(),
-                    lynkVoiceConfirmation(control.target(), toggle), proposal.label()));
+                    inCardVoiceConfirmation(action, control.target(), toggle), proposal.label()));
         }
         Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                 + " result=" + result.state());
@@ -1069,7 +1069,7 @@ final class ActionRouter {
         }
         DispatchResult result = blocked.isEmpty()
                 ? dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, pending.action(), control.target(),
-                        lynkVoiceConfirmation(control.target(), pending.toggle()), pending.title()))
+                        inCardVoiceConfirmation(pending.action(), control.target(), pending.toggle()), pending.title()))
                 : new DispatchResult("blocked", blocked);
         Log.i(TAG, "event=dispatch_result id=" + pending.id() + " type=voice_confirmation action="
                 + pending.action().id + " result=" + result.state());
@@ -1601,7 +1601,7 @@ final class ActionRouter {
         }
         DispatchResult sent = dispatchControl(new AuthorizedTarget(
                 LegacyEntry.PHONE_WIDGET, null, action, current.target(),
-                lynkConfirmation(current.target()), null));
+                inCardConfirmation(action, current.target()), null));
         result.accept(sent.state(), sent.note());
     }
 
@@ -1805,7 +1805,7 @@ final class ActionRouter {
             dispatchReply(session, request, "blocked", "确认已失效或按钮已变化，请重新选择");
             return;
         }
-        LynkConfirmation expected = lynkConfirmation(target);
+        LynkConfirmation expected = inCardConfirmation(executing, target);
         var authorized = new AuthorizedTarget(LegacyEntry.WEAR, session, executing, target, expected, null);
         if (app.brand.controls != null) {
             dispatchLi(authorized, request.token(), () -> app.hasService() && app.link.isCurrent(session),
@@ -1901,7 +1901,7 @@ final class ActionRouter {
         nextTileAt = now + 2000L;
         BrandAdapter.Target target = control.target();
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_TILE, null, dispatchAction,
-                target, lynkConfirmation(target), null));
+                target, inCardConfirmation(dispatchAction, target), null));
     }
 
     void confirmLiTile(BrandConfig brand, CarAction action, QuickSettingsTilePolicy.Request request,
@@ -1993,7 +1993,7 @@ final class ActionRouter {
             return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
         }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
-                CarAction.LOCK, target, null, null));
+                CarAction.LOCK, target, LynkConfirmation.forLockDirection(direction), null));
     }
 
     DispatchResult executeLynkQuickNoticeControl(LynkKeyAutomation.Run run, ControlDirection direction) {
@@ -2769,7 +2769,7 @@ final class ActionRouter {
                     + "」 · 锁态「" + target.lockState() + "」", false);
         }
         LegacyLynkConfirmation.Attempt attempt = null;
-        if (app.brand == BrandConfig.LYNKCO) {
+        if (shouldPrepareInCardConfirmation(app.brand, authorized.entry(), authorized.expected())) {
             BooleanSupplier confirmationReady = switch (authorized.entry()) {
                 case MI_HOME -> app::miHomeReady;
                 case PHONE_WIDGET -> app::isArmed;
@@ -4018,6 +4018,12 @@ final class ActionRouter {
             return false;
         }
 
+        LegacyEntry resumedEntry = meta == null ? LegacyEntry.WEAR : meta.entry();
+        LynkConfirmation resumedExpected = inCardConfirmation(slot.action(), currentTarget);
+        LegacyLynkConfirmation.Attempt resumedAttempt =
+                shouldPrepareInCardConfirmation(app.brand, resumedEntry, resumedExpected)
+                        ? legacyLynk.prepare(currentTarget, resumedExpected, app::isArmed)
+                        : null;
         VehicleStatus preResumeReading = app.widgets.read();
         Dispatch resumedDispatch = new Dispatch(
                 currentTarget.cardId(),
@@ -4026,11 +4032,11 @@ final class ActionRouter {
                 slot.action(),
                 currentTarget.slot(),
                 currentTarget.key(),
-                null,
+                resumedAttempt,
                 meta == null ? null : meta.voice(),
                 meta == null ? null : meta.phoneLockDirection(),
                 currentTarget.direction(),
-                meta == null ? LegacyEntry.WEAR : meta.entry(),
+                resumedEntry,
                 true,
                 true,
                 preResumeReading.motion(),
@@ -4746,16 +4752,87 @@ final class ActionRouter {
                 ? LYNK_PROXIMITY_WAIT_MS : CONTROL_WAIT_MS;
     }
 
+    static boolean supportsAutoInCardConfirmation(BrandConfig brand) {
+        return brand == BrandConfig.LYNKCO
+                || brand == BrandConfig.GALAXY
+                || brand == BrandConfig.GEELY;
+    }
+
+    static boolean shouldPrepareInCardConfirmation(
+            BrandConfig brand,
+            LegacyEntry entry,
+            LynkConfirmation expected) {
+        if (!supportsAutoInCardConfirmation(brand)) return false;
+        if (entry == LegacyEntry.PROXIMITY
+                || entry == LegacyEntry.PHONE_KEY
+                || entry == LegacyEntry.GENERIC_PROXIMITY) {
+            return false;
+        }
+        return brand == BrandConfig.LYNKCO || expected != null;
+    }
+
+    static boolean shouldKeepObservationAfterAutoConfirm(LegacyEntry entry) {
+        return entry == LegacyEntry.LYNK_PROXIMITY
+                || entry == LegacyEntry.QUICK_ISLAND
+                || entry == LegacyEntry.PHONE_WIDGET;
+    }
+
+    static long postAutoConfirmWaitMs(LegacyEntry entry) {
+        return entry == LegacyEntry.LYNK_PROXIMITY || entry == LegacyEntry.QUICK_ISLAND
+                ? LYNK_PROXIMITY_WAIT_MS
+                : CONTROL_WAIT_MS;
+    }
+
     private LynkConfirmation lynkConfirmation(BrandAdapter.Target target) {
         if (app.brand != BrandConfig.LYNKCO || !app.widgets.hasValidReading(target.cardId())) return null;
         return lynkConfirmationForTarget(target);
     }
 
-    private LynkConfirmation lynkVoiceConfirmation(BrandAdapter.Target target, LynkConfirmation requestedToggle) {
-        if (app.brand != BrandConfig.LYNKCO || target == null || !app.widgets.hasValidReading(target.cardId())) {
-            return null;
+    private LynkConfirmation inCardConfirmation(CarAction action, BrandAdapter.Target target) {
+        boolean validReading = target != null && app.widgets != null && app.widgets.hasValidReading(target.cardId());
+        return inCardConfirmationForBrand(app.brand, validReading, action, target);
+    }
+
+    static LynkConfirmation inCardConfirmationForBrand(
+            BrandConfig brand,
+            boolean hasValidReading,
+            CarAction action,
+            BrandAdapter.Target target) {
+        if (brand == null || target == null) return null;
+        if (brand == BrandConfig.LYNKCO) {
+            return hasValidReading ? lynkConfirmationForTarget(target) : null;
         }
-        return expectedLynkVoiceConfirmation(target, requestedToggle);
+        if (brand == BrandConfig.GALAXY || brand == BrandConfig.GEELY) {
+            return LynkConfirmation.forCarAction(action, target.direction());
+        }
+        return null;
+    }
+
+    private LynkConfirmation inCardVoiceConfirmation(
+            CarAction action,
+            BrandAdapter.Target target,
+            LynkConfirmation requestedToggle) {
+        boolean validReading = target != null && app.widgets != null && app.widgets.hasValidReading(target.cardId());
+        return inCardVoiceConfirmationForBrand(app.brand, validReading, action, target, requestedToggle);
+    }
+
+    static LynkConfirmation inCardVoiceConfirmationForBrand(
+            BrandConfig brand,
+            boolean hasValidReading,
+            CarAction action,
+            BrandAdapter.Target target,
+            LynkConfirmation requestedToggle) {
+        if (brand == null || target == null) return null;
+        if (brand == BrandConfig.LYNKCO) {
+            return hasValidReading ? expectedLynkVoiceConfirmation(target, requestedToggle) : null;
+        }
+        if (brand == BrandConfig.GALAXY || brand == BrandConfig.GEELY) {
+            if (requestedToggle != null && requestedToggle.requiredDirection() != null) {
+                return requestedToggle;
+            }
+            return LynkConfirmation.forCarAction(action, target.direction());
+        }
+        return null;
     }
 
     static LynkConfirmation expectedLynkVoiceConfirmation(BrandAdapter.Target target, LynkConfirmation requestedToggle) {
@@ -4822,6 +4899,32 @@ final class ActionRouter {
         if (!inFlight.remove(pending.function, pending)) return;
         publishRelayBusy();
         main.removeCallbacks(pending.timeout);
+        String autoConfirmFallback = null;
+        if (confirming
+                && !pending.confirmationSubmitted
+                && !pending.sharedConfirmation
+                && pending.clicked
+                && supportsAutoInCardConfirmation(app.brand)
+                && finished.lynkAttempt() != null) {
+            autoConfirmFallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
+            if (autoConfirmFallback.isEmpty()) {
+                VoiceObservation autoVoice = finished.voice();
+                pending.receipt.finish(ControlReceipts.Stage.SUBMITTED);
+                handledConfirmation = finished.cardId();
+                publishRelayBusy();
+                if (shouldKeepObservationAfterAutoConfirm(finished.entry())) {
+                    pending.confirmationSubmitted = true;
+                    inFlight.add(pending.function, pending, pending.exclusive);
+                    publishRelayBusy();
+                    main.postDelayed(pending.timeout, postAutoConfirmWaitMs(finished.entry()));
+                }
+                updateConfirmationNotice();
+                String note = "已提交" + app.brand.name + "官方确认，等待车况回传";
+                if (autoVoice == null) app.setResult(note);
+                else app.reportMiHomeControl(autoVoice.title(), ControlStage.DISPATCHED, note);
+                return;
+            }
+        }
         if (!confirming
                 && pending.observedOfficialFailure.isEmpty()
                 && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
@@ -4906,7 +5009,10 @@ final class ActionRouter {
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
             if (pending.confirmationSubmitted) {
-                app.setResult("领克自动车锁 · 官方确认已提交，锁态待核对");
+                String prefix = finished.entry() == LegacyEntry.LYNK_PROXIMITY
+                        ? "领克自动车锁"
+                        : app.brand.name;
+                app.setResult(prefix + " · 官方确认已提交，状态待核对");
                 return;
             }
             if (pending.sharedConfirmation) {
@@ -4914,26 +5020,8 @@ final class ActionRouter {
                 app.changed();
                 return;
             }
-            if (pending.clicked && app.brand == BrandConfig.LYNKCO && finished.lynkAttempt() != null) {
-                String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
-                if (fallback.isEmpty()) {
-                    pending.receipt.finish(ControlReceipts.Stage.SUBMITTED);
-                    handledConfirmation = finished.cardId();
-                    publishRelayBusy();
-                    if (finished.entry() == LegacyEntry.LYNK_PROXIMITY
-                            || finished.entry() == LegacyEntry.QUICK_ISLAND) {
-                        pending.confirmationSubmitted = true;
-                        inFlight.add(pending.function, pending, pending.exclusive);
-                        publishRelayBusy();
-                        main.postDelayed(pending.timeout, LYNK_PROXIMITY_WAIT_MS);
-                    }
-                    updateConfirmationNotice();
-                    String note = "已提交领克官方确认，等待车况回传";
-                    if (voice == null) app.setResult(note);
-                    else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
-                    return;
-                }
-                app.appendEvent("领克仍需手机确认", fallback, true);
+            if (autoConfirmFallback != null) {
+                app.appendEvent(app.brand.name + "仍需手机确认", autoConfirmFallback, true);
             }
             String note = ControlPause.PHONE_CONFIRM.messageForBrand(app.brand);
             pending.receipt.finish(ControlReceipts.Stage.CONFIRM);
@@ -5500,14 +5588,19 @@ final class ActionRouter {
 
     private ControlPause manualControlPause(CarAction action, BrandAdapter.Control control) {
         BrandAdapter.Target target = control == null ? null : control.target();
-        boolean exclusive = target != null && target.brand() == BrandConfig.Brand.LYNKCO
-                && lynkRequiresExclusive(target, lynkConfirmation(target));
+        boolean exclusive = target != null
+                && lynkRequiresExclusive(target, inCardConfirmation(action, target));
         return controlPause(ControlDispatches.function(action, control), exclusive);
     }
 
-    private static boolean lynkRequiresExclusive(BrandAdapter.Target target, LynkConfirmation expected) {
-        // Preserve the single originating click for the established Lynk confirmation flow.
-        return target.brand() == BrandConfig.Brand.LYNKCO && (expected != null || target.lynkCategory().isEmpty());
+    static boolean lynkRequiresExclusive(BrandAdapter.Target target, LynkConfirmation expected) {
+        // Preserve a single originating click whenever card-level official confirmation auto-submit is armed.
+        if (target == null) return false;
+        if (target.brand() == BrandConfig.Brand.LYNKCO) {
+            return expected != null || target.lynkCategory().isEmpty();
+        }
+        return (target.brand() == BrandConfig.Brand.GALAXY || target.brand() == BrandConfig.Brand.GEELY)
+                && expected != null;
     }
 
     private ControlPause controlPause(String function, boolean exclusive) {
@@ -5887,17 +5980,22 @@ final class ActionRouter {
             return;
         }
 
+        LynkConfirmation refreshedExpected = inCardConfirmation(authorized.action(), freshTarget);
         AuthorizedTarget refreshedAuth = new AuthorizedTarget(
                 authorized.entry(),
                 authorized.session(),
                 authorized.action(),
                 freshTarget,
-                lynkConfirmation(freshTarget),
+                refreshedExpected,
                 authorized.voiceTitle(),
                 authorized.proximityDirection(),
                 authorized.confirmationSource(),
                 authorized.allowStaleLock(),
                 authorized.allowDisconnectLock());
+        LegacyLynkConfirmation.Attempt refreshedAttempt =
+                shouldPrepareInCardConfirmation(app.brand, authorized.entry(), refreshedExpected)
+                        ? legacyLynk.prepare(freshTarget, refreshedExpected, () -> sourceReady(refreshedAuth))
+                        : originalDispatch.lynkAttempt();
         VehicleStatus postWakeReading = app.widgets.read();
         Dispatch refreshedDispatch = new Dispatch(
                 freshTarget.cardId(),
@@ -5906,7 +6004,7 @@ final class ActionRouter {
                 authorized.action(),
                 freshTarget.slot(),
                 freshTarget.key(),
-                originalDispatch.lynkAttempt(),
+                refreshedAttempt,
                 voice,
                 originalDispatch.phoneLockDirection(),
                 freshTarget.direction(),
