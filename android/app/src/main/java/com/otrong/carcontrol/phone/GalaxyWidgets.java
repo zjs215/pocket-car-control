@@ -120,6 +120,7 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean validReading;
         private boolean readingDirty;
         private long dirtyReceivedAt;
+        private long dirtyReceivedElapsed = -1L;
         private boolean refreshTimedOut;
         private long noFrameDormantAtRevision = -1L;
 
@@ -270,9 +271,13 @@ class GalaxyWidgets implements BrandAdapter {
         }
 
         private void confirmReadingAt(long receivedAt) {
+            confirmReadingAt(receivedAt, receivedAt > 0L ? SystemClock.elapsedRealtime() : -1L);
+        }
+
+        private void confirmReadingAt(long receivedAt, long receivedElapsed) {
             confirmedReadingWall = receivedAt;
-            confirmedReadingElapsed = receivedAt > 0L ? SystemClock.elapsedRealtime() : -1L;
-            if (receivedAt <= 0L) liveLockEventWall = 0L;
+            confirmedReadingElapsed = (receivedAt > 0L && receivedElapsed >= 0L) ? receivedElapsed : -1L;
+            if (receivedAt <= 0L || confirmedReadingElapsed < 0L) liveLockEventWall = 0L;
         }
 
         void clearImages() {
@@ -527,12 +532,14 @@ class GalaxyWidgets implements BrandAdapter {
             }
             Card card = cards.get(getAppWidgetId());
             if (card != null && card.view == this) {
+                long receivedElapsed = SystemClock.elapsedRealtime();
                 if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
                     card.readingDirty = true;
                     card.dirtyReceivedAt = receivedAt;
+                    card.dirtyReceivedElapsed = receivedElapsed;
                     return;
                 }
-                var push = recordReading(card, receivedAt, views != null);
+                var push = recordReading(card, receivedAt, receivedElapsed, views != null);
                 if (push != null && statusPushListener != null) statusPushListener.accept(push);
                 // The visible host may need a layout pass before its new buttons have bounds.
                 main.post(() -> onChange.accept(card.id));
@@ -620,12 +627,14 @@ class GalaxyWidgets implements BrandAdapter {
             lastCollectionSignature = signature;
             revision++;
             long now = System.currentTimeMillis();
+            long nowElapsed = SystemClock.elapsedRealtime();
             if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
                 card.readingDirty = true;
                 card.dirtyReceivedAt = now;
+                card.dirtyReceivedElapsed = nowElapsed;
                 return;
             }
-            var push = recordReading(card, now);
+            var push = recordReading(card, now, nowElapsed, false);
             if (push != null && statusPushListener != null) statusPushListener.accept(push);
             onChange.accept(card.id);
         }
@@ -825,9 +834,11 @@ class GalaxyWidgets implements BrandAdapter {
     private void flushDirtyReading(Card card) {
         if (card == null || !card.readingDirty) return;
         long receivedAt = card.dirtyReceivedAt;
+        long receivedElapsed = card.dirtyReceivedElapsed;
         card.readingDirty = false;
         card.dirtyReceivedAt = 0L;
-        var push = recordReading(card, receivedAt);
+        card.dirtyReceivedElapsed = -1L;
+        var push = recordReading(card, receivedAt, receivedElapsed, false);
         if (push != null && statusPushListener != null) statusPushListener.accept(push);
     }
 
@@ -869,6 +880,7 @@ class GalaxyWidgets implements BrandAdapter {
         } else {
             for (Card card : cards.values()) {
                 card.view.cancelCollectionSync();
+                card.lockReadingSignature = "";
             }
             host.stopListening();
         }
@@ -1144,6 +1156,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.validReading = false;
             card.readingDirty = false;
             card.dirtyReceivedAt = 0L;
+            card.dirtyReceivedElapsed = -1L;
             card.confirmReadingAt(0L);
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
@@ -1595,12 +1608,18 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private StatusPush recordReading(Card card, long receivedAt) {
-        return recordReading(card, receivedAt, false);
+        return recordReading(card, receivedAt, -1L, false);
     }
 
     private StatusPush recordReading(Card card, long receivedAt, boolean providerFrame) {
+        return recordReading(card, receivedAt, -1L, providerFrame);
+    }
+
+    private StatusPush recordReading(Card card, long receivedAt, long receivedElapsed, boolean providerFrame) {
         card.readingDirty = false;
         card.dirtyReceivedAt = 0L;
+        card.dirtyReceivedElapsed = -1L;
+        long effectiveElapsed = receivedElapsed >= 0L ? receivedElapsed : SystemClock.elapsedRealtime();
         if (card.view != null) {
             card.clearNoFrameDormancyIfAdvanced(card.view.revision);
         }
@@ -1782,12 +1801,12 @@ class GalaxyWidgets implements BrandAdapter {
                             && (previousTime > 0L || receivedAt - update.updatedAt() <= PHONE_KEY_LOCK_MAX_AGE_MS);
             if (genericKeyCard && refresh == null && newReading && receivedAt > 0L && update.updatedAt() <= receivedAt) {
                 card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, lockStateFlipped)
-                        ? receivedAt : 0L);
+                        ? receivedAt : 0L, effectiveElapsed);
             }
             if (!canLogPush || refresh != null || !newReading) return null;
-            // Date same-minute lock flips and minute-boundary recent pushes by receipt time.
+            // Date same-minute lock flips, local-BLE unchanged-timestamp flips, and minute-boundary recent pushes by receipt time.
             card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, lockStateFlipped)
-                    ? receivedAt : 0L);
+                    ? receivedAt : 0L, effectiveElapsed);
             return new StatusPush(receivedAt, update.updatedAt());
         }
         if (update.updatedAt() < refresh.previousTime) return null;
@@ -1840,12 +1859,12 @@ class GalaxyWidgets implements BrandAdapter {
             }
             if (!passive) {
                 if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
-                    card.confirmReadingAt(receivedAt);
+                    card.confirmReadingAt(receivedAt, effectiveElapsed);
                 } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config, true)) {
-                    card.confirmReadingAt(readingAt);
+                    card.confirmReadingAt(readingAt, effectiveElapsed);
                 }
             } else if (liveEvent) {
-                card.confirmReadingAt(receivedAt);
+                card.confirmReadingAt(receivedAt, effectiveElapsed);
             }
             String finishNote;
             if (update.updatedAt() > refresh.previousTime) {
@@ -1881,7 +1900,8 @@ class GalaxyWidgets implements BrandAdapter {
         if (previous <= 0L || reported > received) return false;
         long age = received - reported;
         if (reported > previous && age <= 75_000L) return true;
-        return lockStateFlipped && reported >= previous && age <= 90_000L;
+        if (lockStateFlipped && reported == previous) return true;
+        return lockStateFlipped && reported > previous && age <= 90_000L;
     }
 
     static boolean confirmedLiveLockEvent(long previous, long reported, long received,
