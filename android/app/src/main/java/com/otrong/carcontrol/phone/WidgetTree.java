@@ -58,6 +58,17 @@ final class WidgetTree {
     }
     record OfficialConfirmation(View accept, View cancel, String title) {}
 
+    enum SlotStatusBadge {
+        NONE,
+        LOADING,
+        SUCCESS,
+        FAILURE;
+
+        boolean isTerminal() {
+            return this == SUCCESS || this == FAILURE;
+        }
+    }
+
     enum LynkScanResult {
         CONTAINER_MISSING, CONTAINER_HIDDEN, MULTIPLE_CONTAINERS, CONFIRMING, LOADING,
         ICON_MISSING, ICON_HIDDEN, MULTIPLE_ICONS, ZERO_SIZE, NO_DRAWABLE, NO_CURRENT_DRAWABLE,
@@ -658,6 +669,120 @@ final class WidgetTree {
         return resolveSlotClickTarget(resolved, icon, root, false);
     }
 
+    boolean supportsSlotStatusBadges() {
+        return config != null && "TRUMPCHI".equals(config.id);
+    }
+
+    static String deriveTrumpchiSlotStatusIconId(BrandConfig config, BrandConfig.Slot model) {
+        if (config == null || !"TRUMPCHI".equals(config.id) || model == null) return "";
+        String icon = model.icon();
+        if (icon != null && icon.startsWith("icon_") && icon.length() > 5) {
+            return "status_icon_" + icon.substring(5);
+        }
+        String container = model.container();
+        if (container != null && container.startsWith("iv_") && container.length() > 3) {
+            return "status_icon_" + container.substring(3);
+        }
+        return "";
+    }
+
+    static SlotStatusBadge classifyTrumpchiStatusBadgePixels(int[] argb48) {
+        if (argb48 == null || argb48.length != 48 * 48) {
+            return SlotStatusBadge.NONE;
+        }
+        int green = 0;
+        int centerGreen = 0;
+        int red = 0;
+        int centerRed = 0;
+        for (int y = 0; y < 48; y++) {
+            boolean centerY = y >= 16 && y <= 31;
+            int rowOffset = y * 48;
+            for (int x = 0; x < 48; x++) {
+                int px = argb48[rowOffset + x];
+                int a = (px >>> 24) & 0xFF;
+                if (a < 48) continue;
+                int r = (px >>> 16) & 0xFF;
+                int g = (px >>> 8) & 0xFF;
+                int b = px & 0xFF;
+                boolean center = centerY && x >= 16 && x <= 31;
+                if (g >= 110 && (g - r) >= 20 && (g - b) >= 50) {
+                    green++;
+                    if (center) centerGreen++;
+                }
+                if (r >= 150 && (r - g) >= 50 && (r - b) >= 50) {
+                    red++;
+                    if (center) centerRed++;
+                }
+            }
+        }
+        int outerRed = red - centerRed;
+        int outerGreen = green - centerGreen;
+        if (outerRed >= 120 && centerRed >= 35 && red > green * 2) {
+            return SlotStatusBadge.FAILURE;
+        }
+        if (outerGreen >= 120 && green > red * 2) {
+            if (centerGreen >= 28) {
+                return SlotStatusBadge.SUCCESS;
+            }
+            if (centerGreen <= 8) {
+                return SlotStatusBadge.LOADING;
+            }
+        }
+        return SlotStatusBadge.NONE;
+    }
+
+    SlotStatusBadge slotStatusBadge(View root, String slotName) {
+        if (!supportsSlotStatusBadges() || root == null || slotName == null || slotName.isEmpty()) {
+            return SlotStatusBadge.NONE;
+        }
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        return resolved == null
+                ? SlotStatusBadge.NONE
+                : slotStatusBadge(root, resolved.slotRoot(), model);
+    }
+
+    private SlotStatusBadge slotStatusBadge(View root, View slot, BrandConfig.Slot model) {
+        String statusId = deriveTrumpchiSlotStatusIconId(config, model);
+        if (statusId.isEmpty() || slot == null) return SlotStatusBadge.NONE;
+        View node = named(slot, statusId);
+        if (!(node instanceof ImageView iv) || !isVisibleToRoot(iv, root)) {
+            return SlotStatusBadge.NONE;
+        }
+        Drawable drawable = iv.getDrawable();
+        if (drawable == null) return SlotStatusBadge.NONE;
+        try {
+            int[] pixels = renderDrawableOrViewPixels48(iv, drawable);
+            return classifyTrumpchiStatusBadgePixels(pixels);
+        } catch (RuntimeException unsupportedDrawable) {
+            return SlotStatusBadge.NONE;
+        }
+    }
+
+    private static int[] renderDrawableOrViewPixels48(ImageView view, Drawable drawable) {
+        Bitmap bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(bitmap);
+            if (view != null && view.getWidth() > 0 && view.getHeight() > 0) {
+                canvas.scale(48f / view.getWidth(), 48f / view.getHeight());
+                view.draw(canvas);
+            } else {
+                Rect saved = drawable.copyBounds();
+                try {
+                    drawable.setBounds(0, 0, 48, 48);
+                    drawable.draw(canvas);
+                } finally {
+                    drawable.setBounds(saved);
+                }
+            }
+            int[] pixels = new int[48 * 48];
+            bitmap.getPixels(pixels, 0, 48, 0, 0, 48, 48);
+            return pixels;
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
     boolean slotLoading(View root, String slotName) {
         BrandConfig.Slot model = config.slot(slotName);
         ResolvedSlot resolved = resolveSlot(root, model);
@@ -830,6 +955,9 @@ final class WidgetTree {
             if (isSlotActionLoadingText(text(labelNode))) {
                 return true;
             }
+        }
+        if (supportsSlotStatusBadges() && slotStatusBadge(null, slot, model) == SlotStatusBadge.LOADING) {
+            return true;
         }
         return false;
     }
@@ -1626,7 +1754,8 @@ final class WidgetTree {
         for (BrandConfig.Slot slot : config.slotModels) {
             if (entry.equals(slot.container()) || entry.equals(slot.collection())
                     || entry.equals(slot.icon()) || entry.equals(slot.progress())
-                    || entry.equals(slot.activeIcon()) || entry.equals(slot.labelView())) {
+                    || entry.equals(slot.activeIcon()) || entry.equals(slot.labelView())
+                    || entry.equals(deriveTrumpchiSlotStatusIconId(config, slot))) {
                 return true;
             }
         }

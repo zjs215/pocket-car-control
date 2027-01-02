@@ -777,9 +777,14 @@ final class ActionRouter {
                     if (flight.clicked) {
                         String currentDetail = liveReading.motion();
                         String failure = extractOfficialControlFailure(currentDetail);
+                        if (failure.isEmpty() && verdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE) {
+                            failure = OFFICIAL_SLOT_BADGE_FAILURE_TEXT;
+                        }
                         if (failure.isEmpty()) {
                             flight.sawNonFailureDetail = true;
-                        } else if (flight.sawNonFailureDetail || !currentDetail.equals(sent.initialDetail())) {
+                        } else if (verdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE
+                                || flight.sawNonFailureDetail
+                                || !currentDetail.equals(sent.initialDetail())) {
                             flight.observedOfficialFailure = failure;
                             finishControlObservation(flight, true);
                         }
@@ -1256,6 +1261,7 @@ final class ActionRouter {
                 target -> prepareCurrent(session, request), (state, note) -> app.reply(session, request, state, note));
     }
 
+    static final String OFFICIAL_SLOT_BADGE_FAILURE_TEXT = "指令执行失败";
     static final long REFRESH_CALLBACK_LIMIT_MS = 10_500L;
 
     static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard, boolean minutePrecision,
@@ -5009,7 +5015,12 @@ final class ActionRouter {
                 VehicleStatus latestReading = app.widgets.read();
                 WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
                         pending, latestControls, latestReading, app.activeVehicleId());
-                if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                if (finalVerdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE) {
+                    String failText = WidgetReadBackJudge.extractNewOfficialFailure(
+                            finished.initialDetail(), latestReading.motion());
+                    pending.observedOfficialFailure = failText.isEmpty()
+                            ? OFFICIAL_SLOT_BADGE_FAILURE_TEXT : failText;
+                } else if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
                     pending.applyUnifiedVerdict(finalVerdict);
                 }
             }
@@ -5277,6 +5288,11 @@ final class ActionRouter {
                 }
             } else if (app.brand != BrandConfig.GALAXY) {
                 if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                    if (pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
+                        app.setResult("无感钥匙 · 顶部卡片回读"
+                                + (finished.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
+                        return;
+                    }
                     app.setResult("无感钥匙 · 已点按" + app.brand.name + "小组件"
                             + (finished.phoneLockDirection() == ControlDirection.LOCK ? "上锁" : "解锁"));
                     return;
@@ -5448,6 +5464,9 @@ final class ActionRouter {
             if (postVerdict == WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE) {
                 String failText = WidgetReadBackJudge.extractNewOfficialFailure(
                         finished.initialDetail(), refreshedReading.motion());
+                if (failText.isEmpty()) {
+                    failText = OFFICIAL_SLOT_BADGE_FAILURE_TEXT;
+                }
                 if (!failText.isEmpty()) {
                     pending.receipt.upgradeAfterFollowUpRefresh(ControlReceipts.Stage.FAILURE);
                     String appName = externalCarApp();
@@ -5613,15 +5632,22 @@ final class ActionRouter {
         boolean periodicRedrawNoise = app.brand != null && app.brand.hasPeriodicRedrawNoise();
         String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, sent.initialDetail());
 
+        WidgetTree.SlotStatusBadge slotBadgeOutcome = app.widgets == null
+                ? WidgetTree.SlotStatusBadge.NONE
+                : app.widgets.postDispatchSlotBadgeOutcome(sent.cardId(), sent.slot(), sent.widgetRevision());
+        if (slotBadgeOutcome == WidgetTree.SlotStatusBadge.FAILURE
+                && LockedActionQueue.vehicleMatches(sent.vehicleId(), activeVehicleId)) {
+            return WidgetReadBackJudge.Verdict.OFFICIAL_FAILURE;
+        }
         GenericKeyEligibility.LockMode liveLockMode = app.genericKey == null
                 ? GenericKeyEligibility.LockMode.NONE
                 : app.genericKey.lockMode();
         boolean separateMode = isSeparateButtonsReadBackMode(app.brand, liveLockMode, currentControls);
-        boolean externalConfirmed = false;
+        boolean externalConfirmed = slotBadgeOutcome == WidgetTree.SlotStatusBadge.SUCCESS;
         if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
             externalConfirmed = lynkLockReadBack(sent);
         } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
-            if (!separateMode) {
+            if (!separateMode && !externalConfirmed) {
                 externalConfirmed = genericLockReadBack(sent);
             }
         } else if (app.brand == BrandConfig.GALAXY && sent.phoneLockDirection() != null && app.isArmed()) {
