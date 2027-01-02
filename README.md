@@ -130,7 +130,7 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 | **iCAR** | `v1` | `com.chery.icar`（4×2 `MyWidgetProviderM`，兼容 4×4 `my_widget_layout_l`） | 纯电与增程总续航、油电百分比与进度条、告警提示、更新时间及车型图；兼容深浅五色背景轮廓识别车锁、空调、后备箱、车窗、天窗、发动机、快速降温、快速升温、除霜、寻车 10 项车控 | `ICAR_EXTERNAL` |
 | **东风奕派** | `v1` | `com.dfmc.dfpv.sapp`（4×2 `MiddleWidget`） | 常态续航、充电中状态与电量百分比、更新时间及车型图（保留瞬态指令提示不丢车况）；车锁、后备箱、空调、车窗、遮阳帘、远程启动、寻车 7 项车控（DF 平台后台直控，华为乾崑 DH 车型可按需开启跳转执行） | `YIPAI_EXTERNAL` |
 | **极狐** | `v2` | `com.bjev.arcfox`（4×2 `RemoteControlWidgetProvider`） | 车名、电量与续航合并文案、宿主观测时间同步、反馈状态与车型图；槽位文字标签识别车锁、空调、车窗、寻车 4 项车控，支持卡内二次确认遮罩标题校验与自动确认 | `ARCFOX_EXTERNAL` |
-| **广汽埃安** | `v1` | `com.gacne.www`（4×2 `MiddleAppWidget`，兼容 4×4 `normal_app_widget`） | 纯电续航、电量百分比与进度条、更新时间刷新胶囊及 4×4 车型图；`GridView` 集合槽位支持车锁、空调、车窗、透气模式、后备箱、天窗、远程启动、一键备车、杀毒净化、寻车 10 项后台车控 | `AION_EXTERNAL` |
+| **广汽埃安** | `v2` | `com.gacne.www`（4×2 `MiddleAppWidget`，兼容 4×4 `normal_app_widget`） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；纯电续航、电量百分比与进度条、更新时间刷新胶囊及 4×4 车型图，`GridView` 集合槽位支持车锁、空调、车窗、透气模式、后备箱、天窗、远程启动、一键备车、杀毒净化、寻车 10 项车控、语音与快捷磁贴 | `AION_EXTERNAL` |
 | **广汽传祺** | `v2` | `com.cloudy.component`（4×2 `SecondWidget`，兼容 4×4 `widget_first`） | 续航里程、更新时间、实车图片（`iv_car_img`）及 4×4 停车位置回读；四槽支持独立解锁、独立上锁、空调（制冷/制热/关空调）、发动机、后备箱、车窗、寻车（鸣笛/闪灯） 7 项后台车控与通用蓝牙钥匙 | `TRUMPCHI_EXTERNAL` |
 | **上汽大众** | `v1` | `com.svw.sc.mos`（4×2 `AppWidgetProvider2x4`，兼容 `mos_layout_widget2x4_new`） | 覆盖 F 系/纯电/插混/燃油/非 MOS 五类车况面板、实车图片与更新时间同步；三套按钮布局自动识别车锁、空调、发动机、寻车 4 项后台车控与通用蓝牙钥匙（安全排除遥控泊车与跳页入口） | `SVW_EXTERNAL` |
 | **极越汽车** | `v4` | `com.jiduauto.app`（4×2 `VehicleWidgetTwoAndFour`） | 纯电续航、可见电量进度、车型图（`iv_car`）与更新时间；车锁、尾门、鸣笛寻车、充电口盖、车窗透气（穿戴端 0.6.8 支持五项） | `JIYUE_EXTERNAL` |

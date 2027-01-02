@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "AION",
   "name": "广汽埃安",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "3.9.26",
   "packageName": "com.gacne.www",
@@ -11,10 +11,10 @@
   "certificate": "0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d",
   "layout": "middle_app_widget",
   "icon": {
-    "path": "aion/v1/icon.webp",
+    "path": "aion/v2/icon.webp",
     "sha256": "fae6cb8ff33b8d5275d58178bdf205f9511c3450d9bc26cf1221127030b6745f"
   },
-  "changeNotes": "新增广汽埃安 3.9.26 4x2/4x4 小组件（MiddleAppWidget）试装适配：支持 GridView 集合槽位寻址与后台静默车控，识别车锁、空调、车窗、透气、尾箱、天窗、远控上电、一键备车、杀毒净化、寻车共 10 项，接入语音、快捷磁贴与通用蓝牙钥匙。",
+  "changeNotes": "广汽埃安 v2：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合座舱、穿戴、语音或快捷磁贴可顺畅控车）；继续支持 4x2/4x4 集合槽位 10 项车控识别。",
   "fields": {
     "vehicleImage": "iv_car",
     "login": "tv_start_hyper",
@@ -189,6 +189,7 @@
           "horn_close"
         ]
       }
-    ]
+    ],
+    "foregroundLaunch": true
   }
 }

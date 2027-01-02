@@ -22,6 +22,7 @@ public final class ShizukuProximityKeyForegroundBrandsTest {
     @Test
     public void unlocksAllSixteenFourWheelForegroundBrandPacksWhilePreservingLegacyDefaultsAndExclusions() throws Exception {
         List<String> statefulForegroundPacks = Arrays.asList(
+                "aion.json",
                 "aito.json",
                 "baojun.json",
                 "chery.json",
