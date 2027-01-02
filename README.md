@@ -146,7 +146,7 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 | **东风日产** | `v1` | `com.szlanyou.nissaniov`（`QuickControlWidget1`） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；支持纯电、插混与燃油续航、电量百分比、告警、实车图与更新时间同步，支持车锁、空调、发动机、车窗、哨兵模式、寻车六项车控、语音与快捷磁贴。 | `NISSAN_EXTERNAL` |
 | **哪吒汽车** | `v1` | `com.hezhong.nezha`（`CarConditionAppWidgetProvider`） | 支持总续航、纯电/增程油电进度条、实车图与更新时间同步，支持车门、空调、尾门与寻车四项车控、语音与快捷磁贴。 | `NETA_EXTERNAL` |
 | **奇瑞QQ** | `v1` | `com.chery.app.qq`（`WidgetProviderM`） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；支持总续航、油电百分比与进度条、充电状态、告警、车型图与更新时间同步，支持车锁、空调、后备箱、尾门、前备箱、车窗与寻车六项车控、语音与快捷磁贴。 | `CHERYQQ_EXTERNAL` |
-| **赛力斯蓝电** | `v1` | `intl.seres.app.blue_e`（`VehicleMediumWidgetProvider`） | 支持总续航、纯电/燃油文本、行驶状态、实车图与更新时间同步，支持空调、车锁、车窗、闪灯与闪灯鸣笛五项车控、语音与快捷磁贴。 | `LANDIAN_EXTERNAL` |
+| **赛力斯蓝电** | `v2` | `intl.seres.app.blue_e`（`VehicleMediumWidgetProvider`） | 支持总续航、纯电/燃油文本、行驶状态、实车图与更新时间同步，支持空调、车锁、车窗、闪灯与闪灯鸣笛五项车控、语音与快捷磁贴。 | `LANDIAN_EXTERNAL` |
 | **丰云行** | `v2` | `com.yongyou`（`LaunchWidget4x2`） | 支持车型名、续航里程、实车图与更新时间同步，支持四槽位自定义按钮识别（车锁、远程空调、后备箱与寻车；单图标锁态方向待真机快照核对）、语音与快捷磁贴。 | `FENGYUNXING_EXTERNAL` |
 | **一汽大众** | `v3` | `com.timanetworks.android.faw.vw.aftermarket.release`（`CarWidget2x4Provider`） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；覆盖 MDK 与 MOS CEA 多套布局，支持续航、油电进度条、充电状态同步，支持开锁/上锁、空调、尾箱、通风与闪灯鸣笛。 | `FAWVW_EXTERNAL` |
 | **北京越野** | `v1` | `cn.com.beijingauto.offroad`（`BJCarWidgetProvider`） | 支持续航里程、车辆名称与秒级更新时间同步，支持独立开锁、独立落锁、空调开关与寻车四项车控、语音、快捷磁贴与通用蓝牙钥匙。 | `BAIC_EXTERNAL` |
