@@ -820,6 +820,18 @@ final class XiaomiRearEnhancementPolicy {
         return tier != LockedActionQueue.RiskTier.L1_LOW;
     }
 
+    /**
+     * Resolves the effective lockscreen high-risk continuation policy for rear-screen taps.
+     *
+     * <p>When a rear-screen tap is allowed while locked and has already passed explicit rear-screen
+     * verification (double-tap or rear-camera face auth), {@link LockedActionQueue.HighRiskMode#CONFIRM_AFTER_UNLOCK}
+     * upgrades to {@link LockedActionQueue.HighRiskMode#AUTO_ON_UNLOCK} regardless of whether
+     * Shizuku offscreen jump is active: with Shizuku ready it executes silently offscreen, and
+     * without Shizuku flipping the phone and passing system Keyguard unlock resumes immediately
+     * without popping up a redundant post-unlock Pocket Car Control confirmation. Explicit
+     * {@link LockedActionQueue.HighRiskMode#UNLOCKED_ONLY} and unverified single-tap triggers keep
+     * their safety gates intact.
+     */
     static LockedActionQueue.HighRiskMode resolveEffectiveJumpHighRiskMode(
             LockedActionQueue.HighRiskMode userHighRiskMode,
             boolean rearOrigin,
@@ -831,8 +843,7 @@ final class XiaomiRearEnhancementPolicy {
                 : userHighRiskMode;
         if (!rearOrigin
                 || !rearAllowWhileLocked
-                || !rearDoubleTapVerified
-                || !shizukuJumpReadyForLockedRear) {
+                || !rearDoubleTapVerified) {
             return safe;
         }
         if (safe == LockedActionQueue.HighRiskMode.UNLOCKED_ONLY) {

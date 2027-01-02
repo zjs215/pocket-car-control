@@ -86,6 +86,35 @@ enum LynkConfirmation {
         };
     }
 
+    static LynkConfirmation forCarAction(CarAction action, ControlDirection direction) {
+        if (action == null) return null;
+        return switch (action) {
+            case LOCK -> {
+                LynkConfirmation directional = forLockDirection(direction);
+                yield directional != null ? directional : LOCK_TOGGLE;
+            }
+            case UNLOCK -> UNLOCK;
+            case WINDOW_VENT -> direction == ControlDirection.CLOSE
+                    ? CLOSE
+                    : (direction == ControlDirection.OPEN ? VENT : WINDOW_TOGGLE);
+            case WINDOW_OPEN, WINDOW_TOGGLE -> direction == ControlDirection.CLOSE
+                    ? CLOSE
+                    : (direction == ControlDirection.OPEN ? OPEN : WINDOW_TOGGLE);
+            case TRUNK -> forTrunkDirection(direction);
+            case CLIMATE, CLIMATE_TOGGLE -> forClimateDirection(direction);
+            case FIND -> FIND;
+            case HEAT -> forHeatDirection(direction);
+            case COOL -> forCoolDirection(direction);
+            case PURIFY -> forPurifyDirection(direction);
+            case DEFROST -> forDefrostDirection(direction);
+            case ENGINE -> forEngineDirection(direction);
+            case SUNROOF -> forSunroofDirection(direction);
+            case SENTRY -> forSentryDirection(direction);
+            case CHARGE_PORT -> CHARGE_PORT;
+            default -> null;
+        };
+    }
+
     static LynkConfirmation forMark(String ownerCategory, ControlDirection direction) {
         if (ownerCategory == null || ownerCategory.isEmpty()) return null;
         return switch (ownerCategory) {
@@ -181,6 +210,160 @@ enum LynkConfirmation {
         else if (text.startsWith("是否确定")) text = "确认" + text.substring("是否确定".length());
         else if (text.startsWith("确定")) text = "确认" + text.substring("确定".length());
         for (String candidate : titles) if (candidate.equals(text)) return true;
+        return false;
+    }
+
+    boolean matchesPromptForBrand(BrandConfig brand, String title) {
+        if (title == null) return false;
+        if (brand == null || brand == BrandConfig.LYNKCO) {
+            return matches(title);
+        }
+        if (brand == BrandConfig.GALAXY || brand == BrandConfig.GEELY) {
+            return matches(title) || matchesGalaxyOrGeelyPrompt(title);
+        }
+        return false;
+    }
+
+    private boolean matchesGalaxyOrGeelyPrompt(String title) {
+        if (title == null) return false;
+        if (this == WINDOW_TOGGLE) {
+            return VENT.matchesGalaxyOrGeelyPrompt(title)
+                    || OPEN.matchesGalaxyOrGeelyPrompt(title)
+                    || CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == LOCK_TOGGLE) {
+            return LOCK.matchesGalaxyOrGeelyPrompt(title) || UNLOCK.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == TRUNK_TOGGLE) {
+            return TRUNK_OPEN.matchesGalaxyOrGeelyPrompt(title) || TRUNK_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == CLIMATE) {
+            return CLIMATE_OPEN.matchesGalaxyOrGeelyPrompt(title) || CLIMATE_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == ENGINE) {
+            return ENGINE_OPEN.matchesGalaxyOrGeelyPrompt(title) || ENGINE_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == SUNROOF) {
+            return SUNROOF_OPEN.matchesGalaxyOrGeelyPrompt(title) || SUNROOF_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == HEAT) {
+            return HEAT_OPEN.matchesGalaxyOrGeelyPrompt(title) || HEAT_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == COOL) {
+            return COOL_OPEN.matchesGalaxyOrGeelyPrompt(title) || COOL_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == PURIFY) {
+            return PURIFY_OPEN.matchesGalaxyOrGeelyPrompt(title) || PURIFY_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == DEFROST) {
+            return DEFROST_OPEN.matchesGalaxyOrGeelyPrompt(title) || DEFROST_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        if (this == SENTRY) {
+            return SENTRY_OPEN.matchesGalaxyOrGeelyPrompt(title) || SENTRY_CLOSE.matchesGalaxyOrGeelyPrompt(title);
+        }
+        String core = normalizePromptCore(title);
+        if (core.isEmpty()) return false;
+        return switch (this) {
+            case LOCK -> !containsAny(core, "后备箱", "尾门", "行李箱", "车窗", "天窗", "空调", "童锁", "充电", "发动机", "引擎")
+                    && !containsAny(core, "解锁", "开锁")
+                    && containsAny(core, "上锁", "锁车", "闭锁", "关锁", "锁定");
+            case UNLOCK -> !containsAny(core, "后备箱", "尾门", "行李箱", "车窗", "天窗", "空调", "童锁", "充电", "发动机", "引擎")
+                    && containsAny(core, "解锁", "开锁")
+                    && !containsAny(core.replace("解锁", "").replace("开锁", ""), "上锁", "锁车", "闭锁", "关锁", "锁定");
+            case VENT -> !containsAny(core, "关闭", "关窗", "座舱通风", "空调", "后备箱", "尾门", "天窗")
+                    && containsAny(core, "微开", "透气", "留缝");
+            case OPEN -> !containsAny(core, "关闭", "关窗", "微开", "透气", "留缝", "后备箱", "尾门", "行李箱", "天窗", "空调", "充电")
+                    && (containsAny(core, "开窗")
+                            || (containsAny(core, "车窗") && containsAny(core, "打开", "开启", "全开", "降下")));
+            case CLOSE -> !containsAny(core, "后备箱", "尾门", "行李箱", "天窗", "空调", "充电", "座舱")
+                    && (containsAny(core, "关窗")
+                            || (containsAny(core, "车窗", "透气", "留缝") && containsAny(core, "关闭", "升起", "合上")));
+            case TRUNK_OPEN -> containsAny(core, "后备箱", "尾门", "行李箱")
+                    && !containsAny(core, "关闭", "关上")
+                    && containsAny(core, "打开", "开启", "解锁", "弹开");
+            case TRUNK_CLOSE -> containsAny(core, "后备箱", "尾门", "行李箱")
+                    && !containsAny(core, "打开", "开启", "解锁", "弹开")
+                    && containsAny(core, "关闭", "关上");
+            case CLIMATE_OPEN -> containsAny(core, "空调")
+                    && !containsAny(core, "关闭")
+                    && containsAny(core, "开启", "打开", "启动");
+            case CLIMATE_CLOSE -> containsAny(core, "空调")
+                    && !containsAny(core, "开启", "打开", "启动")
+                    && containsAny(core, "关闭");
+            case FIND -> !containsAny(core, "关闭")
+                    && containsAny(core, "寻车", "闪灯", "鸣笛");
+            case ENGINE_OPEN -> containsAny(core, "发动机", "引擎")
+                    && !containsAny(core, "关闭", "熄火")
+                    && containsAny(core, "启动", "开启", "打开");
+            case ENGINE_CLOSE -> containsAny(core, "发动机", "引擎", "熄火")
+                    && !containsAny(core, "启动", "开启", "打开")
+                    && containsAny(core, "关闭", "熄火");
+            case SUNROOF_OPEN -> containsAny(core, "天窗")
+                    && !containsAny(core, "关闭", "遮阳帘")
+                    && containsAny(core, "打开", "开启");
+            case SUNROOF_CLOSE -> containsAny(core, "天窗")
+                    && !containsAny(core, "打开", "开启", "遮阳帘")
+                    && containsAny(core, "关闭");
+            case SUNSHADE -> containsAny(core, "遮阳帘");
+            case HEAT_OPEN -> containsAny(core, "升温", "制热")
+                    && !containsAny(core, "关闭");
+            case HEAT_CLOSE -> containsAny(core, "升温", "制热")
+                    && !containsAny(core, "开启", "打开")
+                    && containsAny(core, "关闭");
+            case COOL_OPEN -> containsAny(core, "降温", "制冷")
+                    && !containsAny(core, "关闭");
+            case COOL_CLOSE -> containsAny(core, "降温", "制冷")
+                    && !containsAny(core, "开启", "打开")
+                    && containsAny(core, "关闭");
+            case PURIFY_OPEN -> containsAny(core, "净化", "座舱通风", "换气")
+                    && !containsAny(core, "关闭");
+            case PURIFY_CLOSE -> containsAny(core, "净化", "座舱通风", "换气")
+                    && !containsAny(core, "开启", "打开")
+                    && containsAny(core, "关闭");
+            case DEFROST_OPEN -> containsAny(core, "除霜", "除雾")
+                    && !containsAny(core, "关闭");
+            case DEFROST_CLOSE -> containsAny(core, "除霜", "除雾")
+                    && !containsAny(core, "开启", "打开")
+                    && containsAny(core, "关闭");
+            case SENTRY_OPEN -> containsAny(core, "哨兵", "守卫")
+                    && !containsAny(core, "关闭");
+            case SENTRY_CLOSE -> containsAny(core, "哨兵", "守卫")
+                    && !containsAny(core, "开启", "打开")
+                    && containsAny(core, "关闭");
+            case CHARGE_PORT -> containsAny(core, "充电口");
+            default -> false;
+        };
+    }
+
+    private static String normalizePromptCore(String rawTitle) {
+        String text = rawTitle == null ? "" : rawTitle.trim();
+        while (!text.isEmpty()) {
+            char last = text.charAt(text.length() - 1);
+            if (last == '？' || last == '?' || last == '！' || last == '!'
+                    || last == '。' || last == '吗' || last == '么' || last == '呢') {
+                text = text.substring(0, text.length() - 1).trim();
+            } else {
+                break;
+            }
+        }
+        String[] prefixes = {
+            "是否确认要", "是否确定要", "请确认是否", "是否确认", "是否确定",
+            "请确认", "确认要", "确定要", "是否要", "确认", "确定", "是否"
+        };
+        for (String prefix : prefixes) {
+            if (text.startsWith(prefix)) {
+                text = text.substring(prefix.length()).trim();
+                break;
+            }
+        }
+        return text;
+    }
+
+    private static boolean containsAny(String text, String... keywords) {
+        if (text == null || text.isEmpty()) return false;
+        for (String kw : keywords) {
+            if (kw != null && !kw.isEmpty() && text.contains(kw)) return true;
+        }
         return false;
     }
 }
