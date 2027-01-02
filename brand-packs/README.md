@@ -39,7 +39,7 @@
 - [启辰 v1](venucia-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [哪吒汽车 v1](neta-v1.brandpack)
 - [奇瑞QQ v1](cheryqq-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [赛力斯蓝电 v1](landian-v1.brandpack)
+- [赛力斯蓝电 v2](landian-v2.brandpack)
 - [丰云行 v2](fengyunxing-v2.brandpack)
 - [一汽大众 v3](fawvw-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [北京越野 v1](baic-v1.brandpack)
@@ -322,11 +322,12 @@
 
 官方 App 1.0.13（1111261113，`com.chery.app.qq`，签名证书 SHA-256 `22e5ab74e3da9a92688585140936bae3509f820e4eb5c44259f3d2fef901a664`），采用奇瑞 LDK 桌面小组件方案（4×2 `WidgetProviderM` / 布局 `widget_layout_m`，兼容 4×4 `widget_layout_l`；2×2 `widget_layout_s` 无控车按钮请勿绑定）。v1 标记 `foregroundLaunch: true`（需跳官方 App · 手机解锁态配合语音/快捷磁贴可用），支持总续航、油电百分比与进度条、充电状态、告警、车型图及更新时间同步，以及车锁、空调、后备箱/尾门、前备箱、车窗与寻车六项车控；`ctl_lock_off` 为闭锁图标（点击解锁）、`ctl_lock_on` 为开锁图标（点击上锁）。APK 经梆梆加固（`libDexHelper.so`），真车控车点击是否直接触发前台跳转及图标实测哈希待车主在安全条件下验证。
 
-## 赛力斯蓝电 v1（`landian-v1.brandpack`）
+## 赛力斯蓝电 v2（`landian-v2.brandpack`）
 
 - 对应官方 APK：`赛力斯蓝电` `1.5.1`（`versionCode=66`，`intl.seres.app.blue_e`），证书 SHA-256：`3bf42f1c21fd3be2689f8cf130347062353792e94abb5225513dd2c6a4c6c118`。
 - 目标组件：`cn.seres.blue_e.vehicle.module.vehicle_widget.VehicleMediumWidgetProvider`（`vehicle_widget_medium` / `vehicle_widget_large`）。
 - 试装适配：APK 使用梆梆加固，静态无法解包确认 `PendingIntent` 行为，默认未标记 `foregroundLaunch`，待真机实测确认；支持空调、车锁、车窗、闪灯与闪灯鸣笛五项车控。
+- v2 车锁方向修正（FB-270101-UN88/UD2B）：官方图标按车辆当前状态命名，闭合挂锁 `lock_close` 表示已上锁（点击解锁，映射 `unlock`），开口挂锁 `lock_open` 表示已解锁（点击上锁，映射 `lock`）；v1 两者写反致锁态显示与官方相反、无感靠近/离开被反向锁态拦截，v2 已反转修正。
 
 ## 丰云行 v2（`fengyunxing-v2.brandpack`）
 
