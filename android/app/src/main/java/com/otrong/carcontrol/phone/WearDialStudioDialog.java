@@ -278,6 +278,8 @@ final class WearDialStudioDialog {
     private Switch energyBarsSwitch;
 
     private LinearLayout titleCard;
+    private LinearLayout rearScopeShortcutCard;
+    private TextView rearScopeShortcutSubtitleView;
     private Switch showTitleSwitch;
     private LinearLayout vehicleNameEditorRow;
     private EditText vehicleNameInput;
@@ -540,6 +542,12 @@ final class WearDialStudioDialog {
         ctrlLp.setMarginStart(ui.dp(6));
         row.addView(controlsSubTabButton, ctrlLp);
         return row;
+    }
+
+    private void jumpToRearScreenScopeFromShortcut() {
+        if (!rearScreenSupported) return;
+        activeSubTab = WearDialStudioModel.resolveTabOnRearShortcutJump(draftRearEnabled);
+        selectStudioScope(WearDialStudioModel.StudioScope.REAR_SCREEN);
     }
 
     private void selectStudioScope(WearDialStudioModel.StudioScope nextScope) {
@@ -1496,6 +1504,31 @@ final class WearDialStudioDialog {
         vehicleNameEditorRow.addView(resetVehicleNameButton, resetNameLp);
         ui.add(titleCard, vehicleNameEditorRow, 8);
         ui.add(container, titleCard, 8);
+
+        // 7B. Compact single-row cross-scope shortcut under [手机座舱 / 穿戴表盘 -> 按键与车名] for Xiaomi 17/18 Pro
+        rearScopeShortcutCard = settingCard();
+        LinearLayout rearJumpRow = ui.row();
+        rearJumpRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout rearJumpLabels = ui.column();
+        ui.add(rearJumpLabels, ui.text("妙享 / 百变背屏开关与快捷按键", 13, PhoneUiKit.INK, true), 0);
+        rearScopeShortcutSubtitleView = ui.text(
+                WearDialStudioModel.formatRearScopeShortcutSubtitle(draftRearEnabled),
+                11,
+                PhoneUiKit.MUTED,
+                false);
+        rearScopeShortcutSubtitleView.setSingleLine(true);
+        rearScopeShortcutSubtitleView.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(rearJumpLabels, rearScopeShortcutSubtitleView, 2);
+        rearJumpRow.addView(rearJumpLabels, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView rearJumpPill = ui.actionCapsule("去设置 ›", this::jumpToRearScreenScopeFromShortcut);
+        LinearLayout.LayoutParams rearJumpPillLp = new LinearLayout.LayoutParams(-2, -2);
+        rearJumpPillLp.setMarginStart(ui.dp(8));
+        rearJumpRow.addView(rearJumpPill, rearJumpPillLp);
+        ui.add(rearScopeShortcutCard, rearJumpRow, 0);
+        rearScopeShortcutCard.setClickable(true);
+        rearScopeShortcutCard.setFocusable(true);
+        rearScopeShortcutCard.setOnClickListener(v -> jumpToRearScreenScopeFromShortcut());
+        ui.add(container, rearScopeShortcutCard, 8);
 
         TextView showcaseLink = ui.text(SocialFollowHub.DIAL_SHOWCASE_LINK_TEXT, 12, PhoneUiKit.MINT, false);
         showcaseLink.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2517,6 +2550,11 @@ final class WearDialStudioDialog {
             applyCardVisibility(heroMetricCard, WearDialStudioModel.StudioCardKind.HERO_METRIC);
             applyCardVisibility(controlSlotsCard, WearDialStudioModel.StudioCardKind.CONTROL_SLOTS);
             applyCardVisibility(titleCard, WearDialStudioModel.StudioCardKind.VEHICLE_TITLE);
+            applyCardVisibility(rearScopeShortcutCard, WearDialStudioModel.StudioCardKind.REAR_SCOPE_SHORTCUT);
+            if (rearScopeShortcutSubtitleView != null) {
+                rearScopeShortcutSubtitleView.setText(
+                        WearDialStudioModel.formatRearScopeShortcutSubtitle(draftRearEnabled));
+            }
 
             if (phoneRearPreviewToggleSwitch != null) {
                 phoneRearPreviewToggleSwitch.setChecked(draftRearPreviewPage);

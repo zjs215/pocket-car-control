@@ -249,7 +249,8 @@ final class WearDialStudioModel {
         CAR_IMAGE,
         HERO_METRIC,
         CONTROL_SLOTS,
-        VEHICLE_TITLE
+        VEHICLE_TITLE,
+        REAR_SCOPE_SHORTCUT
     }
 
     enum SlotScreenGroup {
@@ -326,16 +327,27 @@ final class WearDialStudioModel {
                 case WEAR_PRESET_TYPOGRAPHY, WEAR_CIRCULAR_RING, WEAR_SPACE_LAYOUT ->
                         safeScope == StudioScope.WEARABLE_DIAL;
                 case CAR_IMAGE, HERO_METRIC -> true;
-                case REAR_QUICK_SLOTS, CONTROL_SLOTS, VEHICLE_TITLE -> false;
+                case REAR_QUICK_SLOTS, CONTROL_SLOTS, VEHICLE_TITLE, REAR_SCOPE_SHORTCUT -> false;
             };
         }
         return switch (card) {
             case REAR_QUICK_SLOTS -> rearScreenSupported && safeScope == StudioScope.REAR_SCREEN;
             case CONTROL_SLOTS -> safeScope == StudioScope.PHONE_COCKPIT || safeScope == StudioScope.WEARABLE_DIAL;
             case VEHICLE_TITLE -> true;
+            case REAR_SCOPE_SHORTCUT -> rearScreenSupported && safeScope != StudioScope.REAR_SCREEN;
             case PHONE_SYNC_HINT, REAR_SCREEN_VISUAL, WEAR_PRESET_TYPOGRAPHY, WEAR_CIRCULAR_RING,
                     WEAR_SPACE_LAYOUT, CAR_IMAGE, HERO_METRIC -> false;
         };
+    }
+
+    static StudioTab resolveTabOnRearShortcutJump(boolean rearEnabled) {
+        return rearEnabled ? StudioTab.CONTROLS : StudioTab.VISUAL;
+    }
+
+    static String formatRearScopeShortcutSubtitle(boolean rearEnabled) {
+        return rearEnabled
+                ? "背屏车控已开启 · 切换至背屏栏调整槽位"
+                : "背屏车控未开启 · 点此切换至「妙享背屏」";
     }
 
     static String formatPhonePreviewBadge(int enabledSlotCount, boolean readOnly) {

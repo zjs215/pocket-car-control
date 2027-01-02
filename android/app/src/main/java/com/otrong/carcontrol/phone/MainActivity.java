@@ -143,6 +143,7 @@ public final class MainActivity extends Activity {
     private PhoneCockpitCard.StageView cockpitStage;
     private PhoneCockpitCard cockpitCard;
     private XiaomiRearStagePageView xiaomiRearStagePage;
+    private PhoneUiKit.HealthStatusBanner rearDiscoveryBanner;
     private boolean viewingOfficialCardPage;
     private boolean viewingXiaomiRearCardPage;
     private boolean lastAutoRevealOfficial;
@@ -524,6 +525,15 @@ public final class MainActivity extends Activity {
             }
             @Override public String officialNoticesSubtitle() { return currentOfficialNoticesSubtitle(); }
             @Override public void openOfficialNotices() { showOfficialNoticesSheet(); }
+            @Override public boolean isRearScreenSupported() {
+                return app.xiaomiRearCard() != null && app.xiaomiRearCard().isRearScreenSupported();
+            }
+            @Override public String rearScreenSettingsSubtitle() {
+                return app.xiaomiRearCard() == null ? "" : app.xiaomiRearCard().settingsSummarySubtitle();
+            }
+            @Override public void openRearScreenSettings() {
+                openRearScreenConfigurationFromEntry();
+            }
         });
         appUpdater = new AppUpdateController(this, dialogs,
                 getSharedPreferences(AppUpdater.PREFS_NAME, MODE_PRIVATE),
@@ -1366,6 +1376,10 @@ public final class MainActivity extends Activity {
                 this::toast,
                 () -> wearableSection.openWearDialStudio(this::updateScreen, WearDialStudioModel.EntrySource.REAR_CARD),
                 this::updateScreen);
+        rearDiscoveryBanner = buildRearDiscoveryBanner();
+        rearDiscoveryBanner.root.setVisibility(View.GONE);
+        add(screen, rearDiscoveryBanner.root, 8);
+
         cockpitStage = new PhoneCockpitCard.StageView(
                 this, ui, widgetContainer, cockpitCard, xiaomiRearStagePage, dp(app.brand.heightDp), this::selectCockpitStagePage);
         cockpitStage.setVisibility(View.GONE);
@@ -2714,6 +2728,7 @@ public final class MainActivity extends Activity {
                 canConfigureCard,
                 hasMarkableLynk,
                 needsCockpitSlotSetup));
+        updateRearDiscoveryBanner(card != null && !autoRevealOfficial, showRearCard);
         showWidget(card, targetStagePage, rearStageAvailable);
         boolean showReadOnlySummary = card != null && app.brand.readOnly() && !showCockpit;
         readOnlyStatus.setVisibility(showReadOnlySummary ? View.VISIBLE : View.GONE);
@@ -4945,12 +4960,98 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private PhoneUiKit.HealthStatusBanner buildRearDiscoveryBanner() {
+        PhoneUiKit.HealthStatusBanner banner = ui.healthStatusBanner(
+                PhoneUiKit.StatusTone.READY,
+                XiaomiRearScreenModel.formatRearDiscoveryBannerSummary(true),
+                XiaomiRearScreenModel.formatRearDiscoveryBannerAction(true),
+                this::openRearScreenConfigurationFromEntry);
+        TextView closeBtn = text("×", 15, MUTED, true);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setMinWidth(dp(26));
+        closeBtn.setMinimumWidth(dp(26));
+        closeBtn.setMinHeight(dp(26));
+        closeBtn.setMinimumHeight(dp(26));
+        closeBtn.setContentDescription("关闭背屏引导提示");
+        closeBtn.setOnClickListener(v -> {
+            if (app.xiaomiRearCard() != null) {
+                app.xiaomiRearCard().dismissDiscoveryBanner();
+            }
+            banner.root.setVisibility(View.GONE);
+        });
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        closeLp.setMarginStart(dp(4));
+        banner.root.addView(closeBtn, closeLp);
+        return banner;
+    }
+
+    private void updateRearDiscoveryBanner(boolean canSwipeToStageThirdPage, boolean showingRearCard) {
+        if (rearDiscoveryBanner == null) return;
+        boolean visible = app.xiaomiRearCard() != null
+                && app.xiaomiRearCard().shouldShowDiscoveryBanner(showingRearCard);
+        if (!visible) {
+            rearDiscoveryBanner.root.setVisibility(View.GONE);
+            return;
+        }
+        rearDiscoveryBanner.update(
+                PhoneUiKit.StatusTone.READY,
+                XiaomiRearScreenModel.formatRearDiscoveryBannerSummary(canSwipeToStageThirdPage),
+                XiaomiRearScreenModel.formatRearDiscoveryBannerAction(canSwipeToStageThirdPage),
+                this::openRearScreenConfigurationFromEntry);
+        rearDiscoveryBanner.root.setVisibility(View.VISIBLE);
+    }
+
+    private void openRearScreenConfigurationFromEntry() {
+        if (app.xiaomiRearCard() == null || !app.xiaomiRearCard().isRearScreenSupported()) {
+            return;
+        }
+        if (settingsOpen) {
+            setSettingsOpen(false);
+        }
+        app.xiaomiRearCard().ensurePreviewPageEnabled();
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
+        boolean showsSetup = card != null && app.widgets.showsSetup(card);
+        boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
+        boolean hasOfficialConfirm = app.actions.phoneConfirmationCard() != null;
+        boolean blockedByOfficialAutoReveal = card != null
+                && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
+                        true, needsConfig, showsSetup, showsUnavailable, hasOfficialConfirm);
+        if (card != null && !blockedByOfficialAutoReveal) {
+            if (!PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay)) {
+                PhoneCockpitCard.setNativeCockpitPreferred(homeDisplay, true);
+                if (settingsController != null) settingsController.updateSettingsSummary();
+            }
+            if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                selectHomeTab(HomeLayoutMode.Tab.COCKPIT, false);
+            }
+            viewingOfficialCardPage = false;
+            viewingXiaomiRearCardPage = true;
+            updateScreen();
+            if (cockpitStage != null) {
+                cockpitStage.selectStagePageFromUser(PhoneCockpitCard.StagePage.XIAOMI_REAR_CARD);
+            }
+            if (homeScroll != null) {
+                homeScroll.post(() -> homeScroll.smoothScrollTo(0, 0));
+            }
+            if (xiaomiRearStagePage != null) {
+                xiaomiRearStagePage.postDelayed(xiaomiRearStagePage::pulseMasterSwitchHighlight, 180L);
+            }
+            return;
+        }
+        wearableSection.openWearDialStudio(() -> {
+            updateScreen();
+            if (settingsController != null) settingsController.updateSettingsSummary();
+        }, WearDialStudioModel.EntrySource.REAR_CARD);
+    }
+
     private void showWidget(
             GalaxyWidgets.Card card,
             PhoneCockpitCard.StagePage targetPage,
             boolean rearStageAvailable) {
         int targetHeight = dp(app.brand.heightDp);
-        cockpitStage.updateStageState(card != null, targetHeight, targetPage, rearStageAvailable);
+        boolean rearFeatureActive = app.xiaomiRearCard() != null && app.xiaomiRearCard().isEnabled();
+        cockpitStage.updateStageState(card != null, targetHeight, targetPage, rearStageAvailable, rearFeatureActive);
         boolean onOfficialCard = targetPage == PhoneCockpitCard.StagePage.OFFICIAL_CARD;
         lynkSample.setVisibility(card != null && onOfficialCard && app.brand == BrandConfig.LYNKCO
                 ? View.VISIBLE : View.GONE);

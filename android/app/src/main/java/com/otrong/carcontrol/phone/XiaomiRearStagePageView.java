@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -62,6 +63,9 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final TextView hardwareBadgeView;
     private final RearDecoMockupView mockupView;
     private final TextView masterSubtitleView;
+    private final LinearLayout masterRowView;
+    private final GradientDrawable masterRowHighlightDrawable = new GradientDrawable();
+    private ValueAnimator masterHighlightAnimator;
     private final Switch masterSwitch;
     private final Switch allowLockedSwitch;
     private final Switch doubleTapSwitch;
@@ -161,7 +165,11 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
         // 3. Master Switch Row
         LinearLayout masterRow = ui.row();
+        this.masterRowView = masterRow;
         masterRow.setGravity(Gravity.CENTER_VERTICAL);
+        masterRowHighlightDrawable.setCornerRadius(ui.dp(14));
+        masterRowHighlightDrawable.setColor(Color.TRANSPARENT);
+        masterRow.setBackground(masterRowHighlightDrawable);
         LinearLayout masterLabels = ui.column();
         masterLabels.addView(ui.text("小米背屏车控", 14, PhoneUiKit.INK, true));
         masterSubtitleView = ui.text("添加至系统背屏「我的应用」卡片列表，主屏不常驻通知，联动息屏显示", 11, PhoneUiKit.MUTED, false);
@@ -1037,6 +1045,35 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    void pulseMasterSwitchHighlight() {
+        if (masterRowView == null) return;
+        if (masterHighlightAnimator != null) {
+            masterHighlightAnimator.cancel();
+        }
+        int padH = ui.dp(8);
+        int padV = ui.dp(6);
+        masterRowView.setPadding(padH, padV, padH, padV);
+        int mint = PhoneUiKit.foreground(PhoneUiKit.MINT, activePalette);
+        ValueAnimator anim = ValueAnimator.ofFloat(1f, 0f);
+        anim.setDuration(1200L);
+        anim.addUpdateListener(a -> {
+            float f = (Float) a.getAnimatedValue();
+            int fillAlpha = Math.round(44f * f);
+            int strokeAlpha = Math.round(170f * f);
+            int fillColor = (fillAlpha << 24) | (mint & 0x00FFFFFF);
+            int strokeColor = (strokeAlpha << 24) | (mint & 0x00FFFFFF);
+            masterRowHighlightDrawable.setColor(fillColor);
+            masterRowHighlightDrawable.setStroke(Math.max(1, ui.dp(1)), strokeColor);
+            if (f <= 0.01f) {
+                masterRowView.setPadding(0, 0, 0, 0);
+                masterRowHighlightDrawable.setColor(Color.TRANSPARENT);
+                masterRowHighlightDrawable.setStroke(0, Color.TRANSPARENT);
+            }
+        });
+        masterHighlightAnimator = anim;
+        anim.start();
     }
 
     private static final class RearDecoMockupView extends View {

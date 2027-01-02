@@ -48,6 +48,11 @@ final class XiaomiRearScreenModel {
     static final String KEY_LENS_RING_OFFSET = "rear.card.lensRingOffset";
     static final String KEY_SLOTS_PREFIX = "rear.card.slots.";
     static final String KEY_SETUP_GUIDE_SHOWN = "rear.guide.shownOnce";
+    static final String KEY_DISCOVERY_BANNER_DISMISSED = "rear.discovery.bannerDismissed";
+
+    static final String STAGE_LABEL_NATIVE_COCKPIT = "原生座舱";
+    static final String STAGE_LABEL_OFFICIAL_CARD = "官方卡片";
+    static final String STAGE_LABEL_XIAOMI_REAR = "妙享背屏";
 
     static final String SUBSCREEN_CENTER_PACKAGE = "com.xiaomi.subscreencenter";
     static final String SETTING_SUBSCREEN_NOTIFICATION_ENABLE = "sub_screen_notification_enable";
@@ -819,7 +824,65 @@ final class XiaomiRearScreenModel {
     }
 
     static void saveEnabled(SharedPreferences prefs, boolean enabled) {
-        if (prefs != null) prefs.edit().putBoolean(KEY_ENABLED, enabled).apply();
+        if (prefs != null) {
+            SharedPreferences.Editor editor = prefs.edit().putBoolean(KEY_ENABLED, enabled);
+            if (enabled) {
+                editor.putBoolean(KEY_DISCOVERY_BANNER_DISMISSED, true);
+            }
+            editor.apply();
+        }
+    }
+
+    static boolean isRearDiscoveryBannerDismissed(SharedPreferences prefs) {
+        return prefs != null && prefs.getBoolean(KEY_DISCOVERY_BANNER_DISMISSED, false);
+    }
+
+    static void dismissRearDiscoveryBanner(SharedPreferences prefs) {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_DISCOVERY_BANNER_DISMISSED, true).apply();
+        }
+    }
+
+    static boolean shouldShowRearDiscoveryBanner(
+            boolean isSupportedRearScreenDevice,
+            boolean rearCardEnabled,
+            boolean bannerDismissed,
+            boolean currentlyViewingRearStagePage) {
+        if (!isSupportedRearScreenDevice) {
+            return false;
+        }
+        return !rearCardEnabled && !bannerDismissed && !currentlyViewingRearStagePage;
+    }
+
+    static String formatRearDiscoveryBannerSummary(boolean canSwipeToStageThirdPage) {
+        return canSwipeToStageThirdPage
+                ? "检测到妙享/百变背屏 · 左滑卡片或点此一键开启"
+                : "检测到妙享/百变背屏 · 点此定制背屏车控";
+    }
+
+    static String formatRearDiscoveryBannerAction(boolean canSwipeToStageThirdPage) {
+        return canSwipeToStageThirdPage ? "去开启 ›" : "去设置 ›";
+    }
+
+    static String formatSettingsRearScreenSubtitle(
+            boolean enabled,
+            XiaomiRearEnhancementPolicy.CarrierMode carrierMode,
+            boolean systemCardRegistered) {
+        if (!enabled) {
+            return "未开启 · 支持系统应用卡、双摄能量环与后摄刷脸";
+        }
+        XiaomiRearEnhancementPolicy.CarrierMode safeMode = carrierMode == null
+                ? XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD
+                : carrierMode;
+        if (safeMode.usesDirectRearOverlay()) {
+            return "已开启 · 无通知直显模式";
+        }
+        if (safeMode.requiresOngoingNotification()) {
+            return "已开启 · 原生常驻通知卡模式";
+        }
+        return systemCardRegistered
+                ? "已开启 · 系统应用卡（已注册✓）"
+                : "已开启 · 系统应用卡（待添加至背屏）";
     }
 
     static void savePreviewPageEnabled(SharedPreferences prefs, boolean previewEnabled) {

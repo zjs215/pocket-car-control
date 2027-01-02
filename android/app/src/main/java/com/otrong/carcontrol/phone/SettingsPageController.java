@@ -44,6 +44,7 @@ final class SettingsPageController {
     static final String RECENT_TASKS_CARD_TITLE = "从最近任务中隐藏";
     static final String RECENT_TASKS_LOCK_PILL_LABEL = "锁定教程";
     static final String FEEDBACK_HUB_ROW_TITLE = FeedbackDialog.HUB_DIALOG_TITLE;
+    static final String REAR_SCREEN_SETTINGS_ROW_TITLE = "小米妙享 / 百变背屏";
 
     static List<LauncherIcons.Option> phoneLauncherIconOptions() {
         return LauncherIcons.phoneOptions(
@@ -86,6 +87,9 @@ final class SettingsPageController {
         void checkForUpdates();
         String officialNoticesSubtitle();
         void openOfficialNotices();
+        boolean isRearScreenSupported();
+        String rearScreenSettingsSubtitle();
+        void openRearScreenSettings();
     }
 
     private final Activity activity;
@@ -110,6 +114,7 @@ final class SettingsPageController {
     private TextView phoneThemeSetting;
     private TextView launcherIconSetting;
     private Switch nativeCockpitSwitch;
+    private TextView rearScreenSetting;
     private Switch phoneGlassSwitch;
     private Button threeTabModeBtn;
     private Button classicModeBtn;
@@ -325,6 +330,13 @@ final class SettingsPageController {
         LinearLayout homeDisplayGroup = ui.addSettingsGroup(fields, "首页功能展示", 12);
         ui.add(homeDisplayGroup, buildHomeLayoutModeSetting(), 8);
         ui.add(homeDisplayGroup, buildNativeCockpitDisplaySetting(), 8);
+        if (host.isRearScreenSupported()) {
+            rearScreenSetting = ui.addSettingsRow(
+                    homeDisplayGroup,
+                    REAR_SCREEN_SETTINGS_ROW_TITLE,
+                    host.rearScreenSettingsSubtitle(),
+                    host::openRearScreenSettings);
+        }
         ui.add(homeDisplayGroup, buildLedgerDisplaySetting(), 8);
         ui.addSettingsRow(homeDisplayGroup, "虚拟演示座驾", "免绑车体验高清座舱、模拟车况与控车反馈",
                 () -> DemoCockpitController.showPreviewDialog(activity, app, dialogs, ui, null));
@@ -619,6 +631,9 @@ final class SettingsPageController {
 
     void updateSettingsSummary() {
         refreshLayoutModeButtons();
+        if (rearScreenSetting != null) {
+            rearScreenSetting.setText(host.rearScreenSettingsSubtitle());
+        }
         if (phoneGlassSwitch != null) {
             phoneGlassSwitch.setChecked(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
         }
