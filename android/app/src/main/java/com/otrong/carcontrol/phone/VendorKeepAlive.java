@@ -10,6 +10,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -480,6 +481,16 @@ final class VendorKeepAlive {
             activity.startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             openApplicationDetails(activity, toast);
+        }
+    }
+
+    static boolean isPackageDisabled(PackageManager pm, String targetPackage) {
+        if (pm == null || targetPackage == null || targetPackage.trim().isEmpty()) return false;
+        try {
+            ApplicationInfo info = pm.getApplicationInfo(targetPackage.trim(), 0);
+            return info != null && !info.enabled;
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            return false;
         }
     }
 
