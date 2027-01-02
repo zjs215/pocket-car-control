@@ -247,11 +247,35 @@ final class ForegroundLaunchPolicy {
      * BYD, Arcfox, Changan UNI, Deepal, and Geely Galaxy) must never be induced to link-enable
      * foreground launch; instead they receive an explicit background silent direct-control notice.
      */
+    static boolean isShizukuVirtualRelayActive(ShizukuJump.PrereqSnapshot shizuku) {
+        return shizuku != null && shizuku.jumpSwitchEnabled() && shizuku.isReady();
+    }
+
+    static boolean shouldWarnMissingForegroundLaunchOnSave(BrandConfig brand,
+                                                           boolean jumpSwitchEnabled,
+                                                           boolean foregroundLaunchEnabled,
+                                                           boolean shizukuReady) {
+        if (shizukuReady && brand != null && !"TAILG".equals(brand.id)) {
+            return false;
+        }
+        return shouldWarnMissingForegroundLaunchOnSave(brand, jumpSwitchEnabled, foregroundLaunchEnabled);
+    }
+
     static boolean shouldPromptForegroundLinkageOnJumpEnable(BrandConfig brand,
                                                              boolean jumpSwitchChecked,
                                                              boolean foregroundSwitchChecked) {
         return shouldPromptForegroundLinkageOnJumpEnable(
                 brandRequiresForegroundJump(brand), jumpSwitchChecked, foregroundSwitchChecked);
+    }
+
+    static boolean shouldPromptForegroundLinkageOnJumpEnable(BrandConfig brand,
+                                                             boolean jumpSwitchChecked,
+                                                             boolean foregroundSwitchChecked,
+                                                             ShizukuJump.PrereqSnapshot shizuku) {
+        if (shizuku != null && shizuku.isReady() && brand != null && !"TAILG".equals(brand.id)) {
+            return false;
+        }
+        return shouldPromptForegroundLinkageOnJumpEnable(brand, jumpSwitchChecked, foregroundSwitchChecked);
     }
 
     static boolean shouldPromptForegroundLinkageOnJumpEnable(boolean brandRequiresForeground,
@@ -499,6 +523,33 @@ final class ForegroundLaunchPolicy {
         return "";
     }
 
+    static void applyShizukuRelaySheetState(boolean brandRequiresJump,
+                                            boolean foregroundSwitchChecked,
+                                            boolean harmonyNextContainer,
+                                            String appName,
+                                            ShizukuJump.PrereqSnapshot shizuku,
+                                            PhoneUiKit.CompactSwitchRow launchSwitchRow,
+                                            PhoneUiKit.HealthStatusBanner matrixRelayBanner) {
+        if (harmonyNextContainer || !brandRequiresJump || "台铃智能".equals(appName)) {
+            return;
+        }
+        if (!isShizukuVirtualRelayActive(shizuku)) {
+            return;
+        }
+        if (launchSwitchRow != null) {
+            launchSwitchRow.setSubtitle(foregroundSwitchChecked
+                    ? "Shizuku 在线优先走后台虚拟屏，掉线时允许退回主屏解锁接力"
+                    : "已由 Shizuku 后台虚拟屏无感接管（主屏跳转兜底已关闭）");
+        }
+        if (matrixRelayBanner != null) {
+            String bannerCopy = foregroundSwitchChecked
+                    ? "已启用 Shizuku 临时屏息屏直控（掉线时自动退回解锁接力兜底）"
+                    : "已启用 Shizuku 临时屏无感直控（仅后台虚拟屏执行，不跳主屏）";
+            matrixRelayBanner.update(PhoneUiKit.StatusTone.READY, bannerCopy, "", null);
+            matrixRelayBanner.root.setVisibility(android.view.View.VISIBLE);
+        }
+    }
+
     static String overlayPermissionPromptMessage(String appName) {
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
         return "要在米家语音或手环/手表控车时自动拉起「" + name + "」完成发包（免去手动点开官方 App），请授予口袋车控「显示在其他应用上层（悬浮窗）」权限。\n\n"
@@ -512,6 +563,9 @@ final class ForegroundLaunchPolicy {
     static String blockedHint(Readiness readiness, String appName, ShizukuJump.PrereqSnapshot shizuku) {
         if (readiness != Readiness.DISABLED) return "";
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
+        if (!"台铃智能".equals(name) && isShizukuVirtualRelayActive(shizuku)) {
+            return "";
+        }
         if (shizuku == null) {
             return "该操作会跳转" + name + "前台执行，请在「授权确认」开启「允许跳转官方 App 执行」"
                     + "（如需锁屏息屏跳转，请同时安装并启动 Shizuku 服务、完成 ADB 授权并开启「Shizuku 增强模式」）";
@@ -538,6 +592,9 @@ final class ForegroundLaunchPolicy {
     static String wearBlockedHint(Readiness readiness, String appName, ShizukuJump.PrereqSnapshot shizuku) {
         if (readiness != Readiness.DISABLED) return "";
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
+        if (!"台铃智能".equals(name) && isShizukuVirtualRelayActive(shizuku)) {
+            return "";
+        }
         if (shizuku == null) {
             return "未发送：需跳" + name + "执行，请在手机开启「允许跳转官方 App 执行」"
                     + "（锁屏跳转需同时安装/启动 Shizuku、完成授权并开启增强模式）";

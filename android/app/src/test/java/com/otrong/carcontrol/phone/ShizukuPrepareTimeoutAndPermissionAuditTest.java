@@ -316,7 +316,7 @@ public final class ShizukuPrepareTimeoutAndPermissionAuditTest {
         assertTrue(settingsCopy.contains("① 安装 Shizuku（Android 14+）：[已就绪]"));
         assertTrue(settingsCopy.contains("② 无线调试/ADB 启动服务：[已运行]"));
         assertTrue(settingsCopy.contains("③ 授权口袋车控：[已授权]"));
-        assertTrue(settingsCopy.contains("④ 开启双开关并保存：[已勾选]"));
+        assertTrue(settingsCopy.contains("④ 开启增强模式并保存：[已勾选]"));
         assertTrue(settingsCopy.contains("· 口袋车控：[待修复] 锁屏显示=已拒绝"));
         assertEquals(Arrays.asList("后台弹出界面=已拒绝", "电池未设为无限制"),
                 target.listIssues(JumpPermissionInspector.RomProfile.COLOROS));

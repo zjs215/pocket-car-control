@@ -218,7 +218,6 @@ final class TripAssist {
         return current()
                 && app.actions != null
                 && app.actions.jump.enabled()
-                && app.actions.confirmations.foregroundLaunchEnabled()
                 && ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand);
     }
 

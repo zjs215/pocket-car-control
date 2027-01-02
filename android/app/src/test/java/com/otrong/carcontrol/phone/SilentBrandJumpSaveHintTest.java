@@ -95,11 +95,18 @@ public final class SilentBrandJumpSaveHintTest {
         assertFalse(silentStatus.contains("跳转指令在派发前会被拦截"));
         assertFalse(silentStatus.contains("需同时勾选「允许跳转官方 App 执行」"));
 
-        // Foreground-required brand with jump=true & foreground=false MUST still report missing switch
-        String fgStatus = ShizukuJump.formatSettingsStatus(
+        // Foreground-required brand with jump=true & Shizuku READY runs directly via virtual display;
+        // only when Shizuku is offline and foreground fallback is off does it report missing prerequisite
+        String fgReadyStatus = ShizukuJump.formatSettingsStatus(
                 ready, false, true, true, "奇瑞汽车", "暂无记录");
-        assertTrue(fgStatus.contains("前置未满足：上方「允许跳转官方 App 执行」尚未开启"));
-        assertTrue(fgStatus.contains("需同时勾选「允许跳转官方 App 执行」"));
+        assertTrue(fgReadyStatus.contains("前置状态：全部满足"));
+        assertTrue(fgReadyStatus.contains("后台临时屏无感直控"));
+
+        ShizukuJump.PrereqSnapshot offline = ShizukuJump.PrereqSnapshot.evaluate(
+                37, false, false, true, "13.6.0", 1086L, false, false, -1, false, -1, true);
+        String fgOfflineStatus = ShizukuJump.formatSettingsStatus(
+                offline, false, true, true, "奇瑞汽车", "暂无记录");
+        assertTrue(fgOfflineStatus.contains("前置未满足：上方「允许跳转官方 App 执行」尚未开启"));
     }
 
     @Test

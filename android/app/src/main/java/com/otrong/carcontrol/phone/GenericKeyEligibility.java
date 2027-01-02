@@ -106,7 +106,7 @@ final class GenericKeyEligibility {
 
     static boolean hasShizukuRelaySwitchesConfigured(boolean userForegroundSwitchEnabled,
                                                      boolean shizukuJumpEnabled) {
-        return userForegroundSwitchEnabled && shizukuJumpEnabled;
+        return shizukuJumpEnabled;
     }
 
     static boolean isShizukuRelayLiveReady(boolean userForegroundSwitchEnabled,
@@ -173,8 +173,8 @@ final class GenericKeyEligibility {
         if (isShizukuRelayLiveReady(userForegroundSwitchEnabled, shizukuJumpEnabled, shizuku)) {
             return "";
         }
-        if (!userForegroundSwitchEnabled || !shizukuJumpEnabled) {
-            return "需同时开启「允许跳转官方 App 执行」与「Shizuku 增强模式」";
+        if (!shizukuJumpEnabled) {
+            return "需开启「Shizuku 增强模式」以启用后台虚拟屏无感解闭锁";
         }
         if (shizuku == null) {
             return "Shizuku 状态待核对 · 就绪后自动恢复无感解闭锁";
@@ -219,12 +219,8 @@ final class GenericKeyEligibility {
                     + appName + "」原生蓝牙钥匙。";
         }
         String statusPart;
-        if (!shizukuJumpEnabled && !userForegroundSwitchEnabled) {
-            statusPart = "待开启「Shizuku 增强模式」与「允许跳转官方 App 执行」（Shizuku：" + st.shortLabel() + "）";
-        } else if (!shizukuJumpEnabled) {
+        if (!shizukuJumpEnabled) {
             statusPart = "待开启「Shizuku 增强模式」（Shizuku：" + st.shortLabel() + "）";
-        } else if (!userForegroundSwitchEnabled) {
-            statusPart = "待开启「允许跳转官方 App 执行」（Shizuku：" + st.shortLabel() + "）";
         } else {
             String err = shizuku == null ? "Shizuku 未就绪" : shizuku.readinessError();
             statusPart = (err == null || err.trim().isEmpty()) ? ("Shizuku：" + st.shortLabel()) : err.trim();

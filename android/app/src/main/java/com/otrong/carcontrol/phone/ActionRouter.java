@@ -1489,7 +1489,7 @@ final class ActionRouter {
     private long lastRearObservedElapsedMs;
 
     void prewarmProximityJumpIfNeeded() {
-        if (app.brand == null || !jump.enabled() || !confirmations.foregroundLaunchEnabled()) {
+        if (app.brand == null || !jump.enabled()) {
             return;
         }
         if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(app.brand)) {
@@ -2806,8 +2806,14 @@ final class ActionRouter {
                     authorized, jumpDispatch, function, exclusive,
                     perActionOfficialConfirm, unnecessaryForegroundLaunch);
         }
+        boolean shizukuOnlyVirtualRelay = brandDeclaresForeground
+                && !foregroundLaunch
+                && !perActionOfficialConfirm
+                && !ForegroundLaunchPolicy.requiresTailgOfficialConfirm(app.brand.id, action)
+                && jump.enabled()
+                && jump.readiness() == null;
         boolean foregroundWakeAttempt = false;
-        if (execDecision.requiresForegroundGate()) {
+        if (execDecision.requiresForegroundGate() && !shizukuOnlyVirtualRelay) {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
                     foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {
@@ -2825,15 +2831,16 @@ final class ActionRouter {
         Dispatch dispatch = new Dispatch(target.cardId(), target.revision(), System.currentTimeMillis(), action,
                 target.slot(), target.key(), attempt, voice,
                 phoneLock, target.direction(), authorized.entry(),
-                foregroundLaunch || perActionOfficialConfirm, foregroundWakeAttempt,
+                foregroundLaunch || shizukuOnlyVirtualRelay || perActionOfficialConfirm, foregroundWakeAttempt,
                 preReading.motion(), app.activeVehicleId(), preReading.updatedAt());
-        boolean deferUntilUnlocked = execDecision.deferUntilUnlocked();
-        boolean quiet = TripPolicy.quiet(app.trip.enabled(TripPolicy.Feature.QUIET),
+        boolean deferUntilUnlocked = execDecision.deferUntilUnlocked() || shizukuOnlyVirtualRelay;
+        boolean forceQuietVirtualOnly = shizukuOnlyVirtualRelay && !jump.lockedOff();
+        boolean quiet = forceQuietVirtualOnly || TripPolicy.quiet(app.trip.enabled(TripPolicy.Feature.QUIET),
                 authorized.entry() == LegacyEntry.WEAR || authorized.entry() == LegacyEntry.MI_HOME,
                 app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked(),
                 deferUntilUnlocked, perActionOfficialConfirm,
-                jump.enabled() && confirmations.foregroundLaunchEnabled());
-        if (quiet || ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
+                jump.enabled());
+        if (quiet || shizukuOnlyVirtualRelay || ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
                 deferUntilUnlocked, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
             boolean twoWheel = app.brand.isTwoWheel();
             LockedActionQueue.RiskTier riskTier =
@@ -2841,7 +2848,6 @@ final class ActionRouter {
             String displayActionLabel = resolvedLockscreenActionLabel(action, target);
             LockedActionQueue.HighRiskMode userHighRiskMode = confirmations.highRiskLockscreenMode();
             boolean shizukuRearReady = jump.enabled()
-                    && confirmations.foregroundLaunchEnabled()
                     && jump.lockedOff()
                     && jump.readiness() == null;
             LockedActionQueue.HighRiskMode highRiskMode =
@@ -2871,13 +2877,16 @@ final class ActionRouter {
                     unnecessaryForegroundLaunch,
                     new QueuedObserveMeta(authorized.entry(), voice, phoneLock, function, exclusive));
             boolean trying = beginJump(slot, authorized, dispatch, launchIntent, quiet);
-            if (quiet && !trying) {
+            if ((quiet || shizukuOnlyVirtualRelay) && !trying) {
                 if (slot != null) {
                     lockedQueue.cancelIfMatches(slot.id());
                     clearQueuedObserveMeta(slot.id());
                     unregisterLockedQueueReceiverAndDismissNotice();
                 }
-                return new DispatchResult("blocked", "无打扰临时屏不可用或需要本人确认，未点按");
+                String blockReason = shizukuOnlyVirtualRelay && riskTier == LockedActionQueue.RiskTier.L3_HIGH_PHYSICAL
+                        ? ("高风险动作「" + displayActionLabel + "」默认需解锁确认（当前已关闭主屏跳转兜底，请亮屏操作或开启「允许跳转官方 App 执行」）")
+                        : "无打扰临时屏不可用或需要本人确认，未点按";
+                return new DispatchResult("blocked", blockReason);
             }
             if (!trying) {
                 showLockedFallback(slot, launchIntent, rearOriginForFallback);
@@ -3009,8 +3018,9 @@ final class ActionRouter {
                 ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
                 : app.widgets.lastClickTargetKind();
         if (!app.brand.requiresSecondTap(action, target == null ? null : target.direction())) {
+            boolean effectiveLaunchOnTargetDisplay = foregroundLaunch || relay != null;
             if (ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
-                    foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE, clickKind)) {
+                    effectiveLaunchOnTargetDisplay, clicked, relay == null && authorized.entry() == LegacyEntry.QUICK_TILE, clickKind)) {
                 supplement(relay, app.brand.packageName, externalCarApp(), action);
             }
             observeControl(dispatch, function, exclusive, true, relay);
@@ -3122,8 +3132,8 @@ final class ActionRouter {
             String appName) {
         String actionWord = direction == ControlDirection.LOCK ? "离开自动上锁" : "靠近自动解锁";
         String cleanApp = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
-        if (!foregroundSwitchEnabled || !shizukuJumpEnabled) {
-            return "未开启「允许跳转官方 App 执行」或「Shizuku 增强模式」，本次未执行" + actionWord;
+        if (!shizukuJumpEnabled) {
+            return "未开启「Shizuku 增强模式」，本次未执行" + actionWord;
         }
         if (shizuku == null) {
             return "Shizuku 状态未就绪，本次未通过临时屏执行「" + cleanApp + "」" + actionWord;
@@ -3330,7 +3340,7 @@ final class ActionRouter {
 
             ControlDirection lockDir = originalDispatch.phoneLockDirection();
             boolean relayOk = jump.owns(relay) && relay.canLaunch()
-                    && jump.enabled() && confirmations.foregroundLaunchEnabled()
+                    && jump.enabled()
                     && jump.readiness() == null;
             boolean stillAuth = app.brand != null
                     && expectedPkg.equals(app.brand.packageName)
@@ -3475,7 +3485,6 @@ final class ActionRouter {
                     && sourceReady(authorized) && app.widgets != null
                     && app.widgets.boundForJump(authorized.target().cardId())
                     && (authorized.confirmationSource() == null || authorized.confirmationSource().getAsBoolean())
-                    && confirmations.foregroundLaunchEnabled()
                     && (confirmations.highRiskLockscreenMode() == slot.highRiskMode()
                             || (slot.highRiskMode() == LockedActionQueue.HighRiskMode.AUTO_ON_UNLOCK
                                     && confirmations.highRiskLockscreenMode() != LockedActionQueue.HighRiskMode.UNLOCKED_ONLY))
@@ -3519,6 +3528,10 @@ final class ActionRouter {
             if (preparingJump != this) return;
             if (quiet) {
                 discard("无打扰执行已中止，未点按 · " + reason);
+                return;
+            }
+            if (!confirmations.foregroundLaunchEnabled()) {
+                discard("临时屏未完成且已关闭主屏跳转兜底，未发送 · " + reason);
                 return;
             }
             if (lockedQueue.peek(SystemClock.elapsedRealtime()) != slot || !stillAuthorized()) {
@@ -3633,7 +3646,7 @@ final class ActionRouter {
 
     private boolean beginJump(LockedActionQueue.QueuedContinuation slot, AuthorizedTarget target,
                               Dispatch dispatch, Intent launch, boolean quiet) {
-        if (!jump.enabled() || !confirmations.foregroundLaunchEnabled()
+        if (!jump.enabled()
                 || !LockedActionQueue.jumpEligible(slot) || !(quiet ? jump.quietReady() : jump.lockedOff())) return false;
         // Automatic proximity policies and their existing timing stay untouched.
         if (target.entry() == LegacyEntry.PROXIMITY || target.entry() == LegacyEntry.LYNK_PROXIMITY
@@ -3700,7 +3713,7 @@ final class ActionRouter {
                     || original.card() == null || app.widgets == null || !app.widgets.boundForJump(original.card().id)
                     || !app.evaluateActiveAntiCrossover().allowRemoteControl()
                     || !packageName.equals(app.brand.packageName)
-                    || jump.readiness() != null || !confirmations.foregroundLaunchEnabled()) return;
+                    || jump.readiness() != null || !jump.enabled()) return;
             try {
                 Intent launch = app.getPackageManager().getLaunchIntentForPackage(packageName);
                 if (launch == null || launch.getComponent() == null
