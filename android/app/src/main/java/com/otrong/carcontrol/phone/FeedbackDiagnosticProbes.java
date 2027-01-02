@@ -1757,7 +1757,12 @@ final class FeedbackDiagnosticProbes {
                 ShizukuDiagnosticDigest.fromSnapshot(
                         app.actions == null || app.actions.jump == null ? null : app.actions.jump.prereqSnapshot(),
                         app.actions == null || app.actions.jump == null ? "" : app.actions.jump.lastStageSummary()));
-        return formatActiveConfigDigestSection(digest);
+        String baseSection = formatActiveConfigDigestSection(digest);
+        if (b != null && b.controls != null) {
+            return baseSection + "前后台执行探测: "
+                    + app.learnedForegroundSnapshot().diagnosticSummary(b.controls.executionMode()) + "\n";
+        }
+        return baseSection;
     }
 
     static String collectBleKeyBlackboxSection(GarageApp app, long nowMs) {

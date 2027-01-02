@@ -98,6 +98,7 @@ public final class GarageApp extends Application {
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
     private CrashRecoveryStore crashRecovery;
+    LearnedExecutionStore learnedExecution;
     private volatile OfficialAppUpgradeDetector.UpgradeAlert activeOfficialUpgradeAlert;
     private Boolean lastObservedVehiclePlugged;
     GalaxyWashMode washMode;
@@ -154,6 +155,7 @@ public final class GarageApp extends Application {
             return;
         }
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
+        learnedExecution = LearnedExecutionStore.fromSharedPreferences(prefs);
         crashRecovery = new CrashRecoveryStore(this);
         crashRecovery.installGlobalHandler(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT,
                 () -> modules == null ? "" : modules.brand().id);
@@ -302,7 +304,114 @@ public final class GarageApp extends Application {
             String reported = OFFICIAL_STATUS_TIME.format(Instant.ofEpochMilli(push.officialAt()).atZone(ZoneId.systemDefault()));
             appendEvent(new UiEvent(push.receivedAt(), "收到" + brand.name + "官方车况推送", "车况更新时间 " + reported, false));
         });
+        host.setExecutionProbeListener(new GalaxyWidgets.ExecutionProbeListener() {
+            @Override
+            public void onStaticControlSlotsProbed(
+                    Map<CarAction, ForegroundLaunchPolicy.ClickTargetKind> probedSlots,
+                    boolean packageHasOnlyWidgetReceivers) {
+                if (generation != widgetGeneration) return;
+                onWidgetStaticSlotsProbed(probedSlots, packageHasOnlyWidgetReceivers);
+            }
+
+            @Override
+            public void onRuntimeControlClickTargetObserved(
+                    CarAction action,
+                    ForegroundLaunchPolicy.ClickTargetKind clickKind) {
+                if (generation != widgetGeneration) return;
+                onWidgetRuntimeClickTargetObserved(action, clickKind);
+            }
+        });
         return host;
+    }
+
+    long installedOfficialVersionCode() {
+        if (needsBrandSelection() || brand == null || brand.packageName == null || brand.packageName.isEmpty()) {
+            return 0L;
+        }
+        OfficialAppUpgradeDetector.AppVersion installed =
+                OfficialAppUpgradeDetector.queryInstalledVersion(this, brand.packageName);
+        if (installed != null && installed.versionCode() > 0L) {
+            return installed.versionCode();
+        }
+        return brand.pack == null ? 0L : brand.pack.officialVersion();
+    }
+
+    LearnedExecutionStore.BrandSnapshot learnedForegroundSnapshot() {
+        if (learnedExecution == null || needsBrandSelection() || brand == null) {
+            return LearnedExecutionStore.BrandSnapshot.EMPTY;
+        }
+        return learnedExecution.snapshot(brand, installedOfficialVersionCode());
+    }
+
+    private Set<CarAction> currentDeclaredControlActions() {
+        if (brand == null || brand.controls == null) {
+            return java.util.Collections.emptySet();
+        }
+        return brand.controls.actionLabels().keySet();
+    }
+
+    private void onWidgetStaticSlotsProbed(
+            Map<CarAction, ForegroundLaunchPolicy.ClickTargetKind> probedSlots,
+            boolean packageHasOnlyWidgetReceivers) {
+        if (learnedExecution == null || needsBrandSelection() || brand == null || brand.controls == null) {
+            return;
+        }
+        boolean updated = learnedExecution.recordStaticSlotProbe(
+                brand.id,
+                brand.packageName,
+                installedOfficialVersionCode(),
+                brand.controls.executionMode(),
+                currentDeclaredControlActions(),
+                probedSlots,
+                packageHasOnlyWidgetReceivers);
+        if (updated) {
+            if (genericKey != null) {
+                genericKey.recheckMonitoring();
+            }
+            changed();
+        }
+    }
+
+    private void onWidgetRuntimeClickTargetObserved(
+            CarAction action,
+            ForegroundLaunchPolicy.ClickTargetKind clickKind) {
+        if (learnedExecution == null || needsBrandSelection() || brand == null || brand.controls == null) {
+            return;
+        }
+        boolean updated = learnedExecution.recordObservedRuntimeClick(
+                brand.id,
+                brand.packageName,
+                installedOfficialVersionCode(),
+                brand.controls.executionMode(),
+                currentDeclaredControlActions(),
+                action,
+                clickKind);
+        if (updated) {
+            if (genericKey != null) {
+                genericKey.recheckMonitoring();
+            }
+            changed();
+        }
+    }
+
+    boolean recordHealthyBackgroundControlOutcome(CarAction action, boolean zeroFrameTimedOut) {
+        if (learnedExecution == null || needsBrandSelection() || brand == null || brand.controls == null) {
+            return false;
+        }
+        boolean updated = learnedExecution.recordHealthyBackgroundControlOutcome(
+                brand.id,
+                brand.packageName,
+                installedOfficialVersionCode(),
+                brand.controls.executionMode(),
+                action,
+                zeroFrameTimedOut);
+        if (updated) {
+            if (genericKey != null) {
+                genericKey.recheckMonitoring();
+            }
+            changed();
+        }
+        return updated;
     }
 
     private BrandPackStore brandPacks;

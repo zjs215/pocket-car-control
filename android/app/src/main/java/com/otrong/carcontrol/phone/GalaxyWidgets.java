@@ -219,6 +219,7 @@ class GalaxyWidgets implements BrandAdapter {
             return true;
         }
         private long controlIconsRevision = -1;
+        private long probedIntentRevision = -1L;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
         private final CarImage.Cache controlIconCache = new CarImage.Cache(32);
@@ -591,6 +592,24 @@ class GalaxyWidgets implements BrandAdapter {
         }
     }
 
+    interface ExecutionProbeListener {
+        void onStaticControlSlotsProbed(
+                Map<CarAction, ForegroundLaunchPolicy.ClickTargetKind> probedSlots,
+                boolean packageHasOnlyWidgetReceivers);
+
+        void onRuntimeControlClickTargetObserved(
+                CarAction action,
+                ForegroundLaunchPolicy.ClickTargetKind clickKind);
+    }
+
+    private ExecutionProbeListener executionProbeListener;
+    private CarAction activeClickingAction;
+    private Boolean cachedOnlyWidgetReceivers;
+
+    void setExecutionProbeListener(ExecutionProbeListener listener) {
+        this.executionProbeListener = listener;
+    }
+
     private boolean allowForegroundLaunchClick;
     private boolean suppressDirectActivityClick;
     private volatile boolean sawActivityIntentSender;
@@ -607,6 +626,14 @@ class GalaxyWidgets implements BrandAdapter {
         if (shouldRecordActivityRedirect(kind)) {
             sawActivityIntentSender = true;
             observedActivityRedirectInSession = true;
+        }
+        ExecutionProbeListener listener = executionProbeListener;
+        CarAction observedAction = activeClickingAction;
+        if (listener != null
+                && observedAction != null
+                && kind != null
+                && kind != ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN) {
+            listener.onRuntimeControlClickTargetObserved(observedAction, kind);
         }
     }
 
@@ -2063,6 +2090,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastSlotLabels = Map.of();
             return Collections.emptyMap();
         }
+        maybeRunStaticExecutionProbe(card, buttons, liveSlots);
 
         long nowElapsed = SystemClock.elapsedRealtime();
         boolean overlaySettling = config.controls != null && config.controls.confirmOverlay() != null
@@ -3317,7 +3345,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (current != null && current.ready() && authorized.equals(current.target())
                 && card.view.revision == authorized.revision()) {
             WidgetTree.Button button = findButton(buttons(card), authorized);
-            boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch);
+            boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch, action);
             if (clicked) {
                 long nowElapsed = SystemClock.elapsedRealtime();
                 card.markControlStateRenderWindow(
@@ -3332,7 +3360,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (allowLoadingFallback && action == CarAction.LOCK && current != null && "loading".equals(current.slotState())
                 && card.lastLockTarget != null && card.lastLockTarget.slot().equals(authorized.slot())) {
             View slotView = tree.slotClickTarget(card.view, authorized.slot());
-            boolean clicked = slotView != null && performWidgetClick(slotView, allowForegroundLaunch);
+            boolean clicked = slotView != null && performWidgetClick(slotView, allowForegroundLaunch, action);
             if (clicked) {
                 long nowElapsed = SystemClock.elapsedRealtime();
                 card.markControlStateRenderWindow(
@@ -3404,7 +3432,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         Target currentTarget = current.target();
         WidgetTree.Button button = findButton(buttons(card), currentTarget);
-        boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch);
+        boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch, action);
         if (!clicked) return SecondTapOutcome.ABORTED;
         long nowElapsed = SystemClock.elapsedRealtime();
         card.markControlStateRenderWindow(
@@ -3414,10 +3442,55 @@ class GalaxyWidgets implements BrandAdapter {
         return SecondTapOutcome.CLICKED_SECOND_TAP;
     }
 
+    private void maybeRunStaticExecutionProbe(
+            Card card,
+            List<WidgetTree.Button> scannedButtons,
+            Map<String, CarAction> resolvedSlots) {
+        ExecutionProbeListener listener = executionProbeListener;
+        if (listener == null
+                || card == null
+                || config.controls == null
+                || config.controls.executionMode() != ForegroundLaunchPolicy.ExecutionMode.AUTO
+                || resolvedSlots == null
+                || resolvedSlots.isEmpty()
+                || card.probedIntentRevision == card.view.revision) {
+            return;
+        }
+        card.probedIntentRevision = card.view.revision;
+        if (scannedButtons == null || scannedButtons.isEmpty()) {
+            return;
+        }
+        Map<CarAction, ForegroundLaunchPolicy.ClickTargetKind> probed = new LinkedHashMap<>();
+        for (WidgetTree.Button btn : scannedButtons) {
+            if (btn == null || btn.view() == null) continue;
+            CarAction mappedAction = resolvedSlots.get(btn.slot());
+            if (mappedAction == null) continue;
+            ForegroundLaunchPolicy.ClickTargetKind kind =
+                    WidgetPendingIntentProbe.inspectViewClickTarget(btn.view());
+            if (kind != ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN || !probed.containsKey(mappedAction)) {
+                probed.put(mappedAction, kind);
+            }
+        }
+        if (probed.isEmpty()) {
+            return;
+        }
+        if (cachedOnlyWidgetReceivers == null) {
+            cachedOnlyWidgetReceivers = WidgetPendingIntentProbe.inspectPackageHasOnlyWidgetReceivers(
+                    context, config.packageName, providerName);
+        }
+        listener.onStaticControlSlotsProbed(probed, Boolean.TRUE.equals(cachedOnlyWidgetReceivers));
+    }
+
     private boolean performWidgetClick(View targetView, boolean allowForegroundLaunch) {
+        return performWidgetClick(targetView, allowForegroundLaunch, null);
+    }
+
+    private boolean performWidgetClick(View targetView, boolean allowForegroundLaunch, CarAction action) {
         if (targetView == null) return false;
         boolean previous = allowForegroundLaunchClick;
+        CarAction previousAction = activeClickingAction;
         allowForegroundLaunchClick = allowForegroundLaunch;
+        activeClickingAction = action;
         sawActivityIntentSender = false;
         lastClickTargetKind = jumpCaller == null ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
                 : ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN;
@@ -3432,6 +3505,7 @@ class GalaxyWidgets implements BrandAdapter {
             return clicked;
         } finally {
             allowForegroundLaunchClick = previous;
+            activeClickingAction = previousAction;
         }
     }
 

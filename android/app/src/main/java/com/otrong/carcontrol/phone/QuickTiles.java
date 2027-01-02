@@ -805,7 +805,8 @@ final class QuickTiles {
                     app.brand,
                     effectiveAction,
                     lastTargetDirection,
-                    app.actions.confirmations.foregroundLaunchEnabled());
+                    app.actions.confirmations.foregroundLaunchEnabled(),
+                    app.learnedForegroundSnapshot());
             ForegroundLaunchPolicy.ClickTargetKind clickKind = app.widgets == null
                     ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
                     : app.widgets.lastClickTargetKind();

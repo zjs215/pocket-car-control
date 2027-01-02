@@ -246,7 +246,31 @@ final class LiAuto {
                    Map<CarAction, Set<ControlDirection>> foregroundLaunchDirections,
                    Set<CarAction> statelessTapActions,
                    ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm,
-                   boolean periodicRedrawNoise) {
+                   boolean periodicRedrawNoise,
+                   ForegroundLaunchPolicy.ExecutionMode executionMode,
+                   Set<CarAction> officialAppConfirmActions,
+                   Map<CarAction, Set<ControlDirection>> officialAppConfirmDirections) {
+        Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
+                String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
+                String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
+                Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                Map<String, WidgetIcons.Match> textMatches,
+                Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
+                boolean foregroundLaunch, Set<CarAction> foregroundLaunchActions,
+                Map<CarAction, Set<ControlDirection>> foregroundLaunchDirections,
+                Set<CarAction> statelessTapActions,
+                ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm,
+                boolean periodicRedrawNoise) {
+            this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
+                    settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
+                    textMatches, actionLabels, loading, minutePrecision, foregroundLaunch, foregroundLaunchActions,
+                    foregroundLaunchDirections, statelessTapActions, confirmOverlay, doubleTapConfirm,
+                    periodicRedrawNoise,
+                    foregroundLaunch
+                            ? ForegroundLaunchPolicy.ExecutionMode.FOREGROUND
+                            : ForegroundLaunchPolicy.ExecutionMode.AUTO,
+                    Set.of(), Map.of());
+        }
         Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                 String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                 String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
@@ -350,6 +374,17 @@ final class LiAuto {
             if (dirs == null || dirs.isEmpty()) return false;
             // Conservative fallback: when button direction is unknown on a direction-gated slot,
             // treat as requiring foreground rather than risking a silent misfire.
+            return direction == null || dirs.contains(direction);
+        }
+
+        boolean requiresOfficialAppManualConfirm(CarAction action, ControlDirection direction) {
+            if (action == null) return false;
+            if (officialAppConfirmActions != null && officialAppConfirmActions.contains(action)) {
+                return true;
+            }
+            if (officialAppConfirmDirections == null) return false;
+            Set<ControlDirection> dirs = officialAppConfirmDirections.get(action);
+            if (dirs == null || dirs.isEmpty()) return false;
             return direction == null || dirs.contains(direction);
         }
 
@@ -569,13 +604,42 @@ final class LiAuto {
             if (value.has("foregroundLaunch") && !(value.get("foregroundLaunch") instanceof Boolean)) {
                 throw new JSONException("无效的前台跳转配置");
             }
+            boolean hasExplicitFgBool = value.has("foregroundLaunch");
             boolean foregroundLaunch = value.optBoolean("foregroundLaunch", false);
+            ForegroundLaunchPolicy.ExecutionMode executionMode = foregroundLaunch
+                    ? ForegroundLaunchPolicy.ExecutionMode.FOREGROUND
+                    : ForegroundLaunchPolicy.ExecutionMode.AUTO;
+            if (value.has("executionMode") && !value.isNull("executionMode")) {
+                Object rawMode = value.get("executionMode");
+                if (!(rawMode instanceof String modeStr)) {
+                    throw new JSONException("无效的前台执行策略 executionMode");
+                }
+                ForegroundLaunchPolicy.ExecutionMode parsedMode =
+                        ForegroundLaunchPolicy.ExecutionMode.fromIdOrNull(modeStr.trim());
+                if (parsedMode == null || !modeStr.equals(modeStr.trim())) {
+                    throw new JSONException("无效的前台执行策略 executionMode");
+                }
+                if (hasExplicitFgBool && foregroundLaunch
+                        && parsedMode == ForegroundLaunchPolicy.ExecutionMode.BACKGROUND) {
+                    throw new JSONException("冲突的前台跳转配置");
+                }
+                if (hasExplicitFgBool && !foregroundLaunch
+                        && parsedMode == ForegroundLaunchPolicy.ExecutionMode.FOREGROUND) {
+                    throw new JSONException("冲突的前台跳转配置");
+                }
+                executionMode = parsedMode;
+                if (parsedMode == ForegroundLaunchPolicy.ExecutionMode.FOREGROUND) {
+                    foregroundLaunch = true;
+                }
+            }
             if (value.has("periodicRedrawNoise") && !(value.get("periodicRedrawNoise") instanceof Boolean)) {
                 throw new JSONException("无效的周期重绘配置 periodicRedrawNoise");
             }
             boolean periodicRedrawNoise = value.optBoolean("periodicRedrawNoise", false);
-            ParsedForegroundRules fgRules = parseForegroundLaunchRules(
-                    value, actionLabels.keySet(), vehicleType);
+            ParsedForegroundRules fgRules = parseActionDirectionRules(
+                    value, "foregroundLaunchActions", "前台跳转动作", actionLabels.keySet(), vehicleType);
+            ParsedForegroundRules officialConfirmRules = parseActionDirectionRules(
+                    value, "officialAppConfirmActions", "官方二次确认动作", actionLabels.keySet(), vehicleType);
             ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
                     ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet(), vehicleType)
                     : null;
@@ -593,37 +657,40 @@ final class LiAuto {
                     value.has("loading") ? resources(value, "loading") : List.of(), "minute".equals(timePrecision),
                     foregroundLaunch, fgRules.actions(), fgRules.directions(),
                     Collections.unmodifiableSet(statelessTapActions),
-                    confirmOverlay, doubleTapConfirm, periodicRedrawNoise);
+                    confirmOverlay, doubleTapConfirm, periodicRedrawNoise,
+                    executionMode, officialConfirmRules.actions(), officialConfirmRules.directions());
         }
 
         private record ParsedForegroundRules(
                 Set<CarAction> actions,
                 Map<CarAction, Set<ControlDirection>> directions) {}
 
-        private static ParsedForegroundRules parseForegroundLaunchRules(
+        private static ParsedForegroundRules parseActionDirectionRules(
                 JSONObject value,
+                String fieldKey,
+                String fieldLabel,
                 Set<CarAction> declaredActions,
                 VehicleType vehicleType) throws JSONException {
-            if (!value.has("foregroundLaunchActions") || value.isNull("foregroundLaunchActions")) {
+            if (!value.has(fieldKey) || value.isNull(fieldKey)) {
                 return new ParsedForegroundRules(Set.of(), Map.of());
             }
-            Object raw = value.get("foregroundLaunchActions");
+            Object raw = value.get(fieldKey);
             if (!(raw instanceof org.json.JSONArray arr)) {
-                throw new JSONException("无效的前台跳转动作配置");
+                throw new JSONException("无效的" + fieldLabel + "配置");
             }
             Set<CarAction> parsedActions = java.util.EnumSet.noneOf(CarAction.class);
             Map<CarAction, Set<ControlDirection>> parsedDirections = new LinkedHashMap<>();
             for (int i = 0; i < arr.length(); i++) {
                 Object item = arr.get(i);
                 if (!(item instanceof String rawSpec) || rawSpec.isBlank()) {
-                    throw new JSONException("无效的前台跳转动作配置");
+                    throw new JSONException("无效的" + fieldLabel + "配置");
                 }
                 String spec = rawSpec.trim();
                 int colon = spec.indexOf(':');
                 if (colon < 0) {
                     CarAction action = CarAction.fromBrandPackActionId(spec, vehicleType);
                     if (action == null || !declaredActions.contains(action)) {
-                        throw new JSONException("前台跳转动作未在 actions 中声明: " + rawSpec);
+                        throw new JSONException(fieldLabel + "未在 actions 中声明: " + rawSpec);
                     }
                     parsedActions.add(action);
                 } else {
@@ -631,14 +698,14 @@ final class LiAuto {
                     String dirPart = spec.substring(colon + 1).trim().toLowerCase(java.util.Locale.ROOT);
                     CarAction action = CarAction.fromBrandPackActionId(actionPart, vehicleType);
                     if (action == null || !declaredActions.contains(action)) {
-                        throw new JSONException("前台跳转动作未在 actions 中声明: " + rawSpec);
+                        throw new JSONException(fieldLabel + "未在 actions 中声明: " + rawSpec);
                     }
                     ControlDirection dir = ControlDirection.fromId(dirPart);
                     boolean validTwoWheelTrunk = vehicleType == VehicleType.TWO_WHEEL
                             && action == CarAction.TRUNK
                             && (dir == ControlDirection.OPEN || dir == ControlDirection.CLOSE);
                     if (dir == null || (!action.acceptsDirection(dir) && !validTwoWheelTrunk)) {
-                        throw new JSONException("前台跳转动作方向无效: " + rawSpec);
+                        throw new JSONException(fieldLabel + "方向无效: " + rawSpec);
                     }
                     parsedDirections.computeIfAbsent(action, k -> java.util.EnumSet.noneOf(ControlDirection.class))
                             .add(dir);

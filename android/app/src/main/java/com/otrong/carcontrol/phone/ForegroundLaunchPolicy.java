@@ -56,6 +56,40 @@ final class ForegroundLaunchPolicy {
     }
 
     /**
+     * Declarative foreground/background execution policy in {@code .brandpack} controls:
+     * <ul>
+     *   <li>{@link #AUTO}: Default when {@code executionMode} is omitted (and {@code foregroundLaunch}
+     *       is {@code false}) or explicitly {@code "auto"}. Enables zero-click {@code PendingIntent}
+     *       probing and first-click {@code WidgetClickContext} runtime learning.</li>
+     *   <li>{@link #BACKGROUND}: Explicit {@code "executionMode": "background"} opt-out locking pure
+     *       background broadcast semantics without runtime Activity promotion.</li>
+     *   <li>{@link #FOREGROUND}: Explicit {@code "foregroundLaunch": true} or
+     *       {@code "executionMode": "foreground"} static foreground requirement.</li>
+     * </ul>
+     */
+    enum ExecutionMode {
+        AUTO("auto"),
+        BACKGROUND("background"),
+        FOREGROUND("foreground");
+
+        final String id;
+
+        ExecutionMode(String id) {
+            this.id = id;
+        }
+
+        static ExecutionMode fromIdOrNull(String raw) {
+            if (raw == null) return null;
+            for (ExecutionMode mode : values()) {
+                if (mode.id.equals(raw)) {
+                    return mode;
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
      * Unified execution requirement for a {@code (brand, action, direction)} tuple shared across
      * authorization settings, wearables, voice, Quick Settings tiles, and Generic Bluetooth Key.
      *
@@ -95,43 +129,85 @@ final class ForegroundLaunchPolicy {
                 || requiresTailgOfficialConfirm(brandId, action);
     }
 
+    static boolean requiresOfficialAppManualConfirm(BrandConfig brand, CarAction action, ControlDirection direction) {
+        if (brand == null) return false;
+        if (requiresOfficialAppManualConfirm(brand.id, action, direction)) {
+            return true;
+        }
+        return brand.controls != null && brand.controls.requiresOfficialAppManualConfirm(action, direction);
+    }
+
     static ExecutionDecision resolveExecution(BrandConfig brand,
                                               CarAction action,
                                               ControlDirection direction,
                                               boolean userForegroundSwitchEnabled) {
+        return resolveExecution(brand, action, direction, userForegroundSwitchEnabled, null);
+    }
+
+    static ExecutionDecision resolveExecution(BrandConfig brand,
+                                              CarAction action,
+                                              ControlDirection direction,
+                                              boolean userForegroundSwitchEnabled,
+                                              LearnedExecutionStore.BrandSnapshot learned) {
         if (brand == null) {
             return new ExecutionDecision(false, false, false, false);
         }
-        boolean officialConfirm = requiresOfficialAppManualConfirm(brand.id, action, direction);
+        boolean officialConfirm = requiresOfficialAppManualConfirm(brand, action, direction);
         if (brand.controls == null) {
             return new ExecutionDecision(false, officialConfirm, false, false);
         }
-        boolean brandGlobal = brand.controls.foregroundLaunch();
-        boolean hasFineRules = brand.controls.hasActionLevelForegroundRules();
-        boolean declared = brand.controls.requiresForegroundForAction(action, direction);
-        boolean manualGlobalOverride = !brandGlobal && !hasFineRules && userForegroundSwitchEnabled;
-        boolean effectiveFg = (declared && userForegroundSwitchEnabled) || manualGlobalOverride;
+        boolean learnedGlobal = learned != null && learned.requiresGlobalForeground();
+        boolean learnedFine = learned != null && learned.hasActionSpecificLearnedRules();
+        boolean learnedForAction = learned != null && learned.requiresForegroundFor(action);
+        boolean suspectQueued = learned != null && learned.suspectQueuedBroadcast();
+
+        boolean brandGlobal = brand.controls.foregroundLaunch() || learnedGlobal;
+        boolean hasFineRules = brand.controls.hasActionLevelForegroundRules() || learnedFine;
+        boolean declared = brand.controls.requiresForegroundForAction(action, direction) || learnedForAction;
+        boolean manualGlobalOverride = !brandGlobal && !hasFineRules && !suspectQueued && userForegroundSwitchEnabled;
+        boolean effectiveFg = (declared && userForegroundSwitchEnabled)
+                || (suspectQueued && userForegroundSwitchEnabled)
+                || manualGlobalOverride;
         return new ExecutionDecision(declared, officialConfirm, effectiveFg, manualGlobalOverride);
     }
 
     static boolean brandRequiresForegroundJump(BrandConfig brand) {
+        return brandRequiresForegroundJump(brand, null);
+    }
+
+    static boolean brandRequiresForegroundJump(BrandConfig brand,
+                                               LearnedExecutionStore.BrandSnapshot learned) {
         return brand != null
                 && brand.controls != null
                 && (brand.controls.foregroundLaunch()
-                        || brand.controls.hasActionLevelForegroundRules());
+                        || brand.controls.hasActionLevelForegroundRules()
+                        || (learned != null && learned.requiresAnyForegroundJump()));
     }
 
     static boolean shouldWarnMissingForegroundLaunchOnSave(BrandConfig brand,
                                                            boolean jumpSwitchEnabled,
                                                            boolean foregroundLaunchEnabled) {
+        return shouldWarnMissingForegroundLaunchOnSave(brand, jumpSwitchEnabled, foregroundLaunchEnabled, null);
+    }
+
+    static boolean shouldWarnMissingForegroundLaunchOnSave(BrandConfig brand,
+                                                           boolean jumpSwitchEnabled,
+                                                           boolean foregroundLaunchEnabled,
+                                                           LearnedExecutionStore.BrandSnapshot learned) {
         return jumpSwitchEnabled
                 && !foregroundLaunchEnabled
-                && brandRequiresForegroundJump(brand);
+                && brandRequiresForegroundJump(brand, learned);
     }
 
     static boolean brandRequiresForegroundForLockOrUnlock(BrandConfig brand) {
+        return brandRequiresForegroundForLockOrUnlock(brand, null);
+    }
+
+    static boolean brandRequiresForegroundForLockOrUnlock(BrandConfig brand,
+                                                          LearnedExecutionStore.BrandSnapshot learned) {
         if (brand == null || brand.controls == null) return false;
         if (brand.controls.foregroundLaunch()) return true;
+        if (learned != null && learned.requiresForegroundForLockOrUnlock()) return true;
         return brand.controls.requiresForegroundForAction(CarAction.LOCK, ControlDirection.LOCK)
                 || brand.controls.requiresForegroundForAction(CarAction.LOCK, ControlDirection.UNLOCK)
                 || brand.controls.requiresForegroundForAction(CarAction.UNLOCK, ControlDirection.UNLOCK);
@@ -647,16 +723,60 @@ final class ForegroundLaunchPolicy {
                                      String appName,
                                      boolean forWearable,
                                      ShizukuJump.PrereqSnapshot shizuku) {
+        return prepareBlockedHint(
+                brand, action, direction, directionResolved, userForegroundSwitchEnabled,
+                appName, forWearable, shizuku, null);
+    }
+
+    static String prepareBlockedHint(BrandConfig brand,
+                                     CarAction action,
+                                     ControlDirection direction,
+                                     boolean directionResolved,
+                                     boolean userForegroundSwitchEnabled,
+                                     String appName,
+                                     boolean forWearable,
+                                     ShizukuJump.PrereqSnapshot shizuku,
+                                     LearnedExecutionStore.BrandSnapshot learned) {
         if (brand == null || brand.controls == null) return "";
-        boolean definitivelyDeclared = directionResolved || direction != null
+        boolean learnedRequires = learned != null && learned.requiresForegroundFor(action);
+        boolean definitivelyDeclared = learnedRequires || (directionResolved || direction != null
                 ? brand.controls.requiresForegroundForAction(action, direction)
-                : brand.controls.requiresForegroundForAction(action);
+                : brand.controls.requiresForegroundForAction(action));
         if (!definitivelyDeclared) return "";
-        ExecutionDecision decision = resolveExecution(brand, action, direction, userForegroundSwitchEnabled);
+        ExecutionDecision decision = resolveExecution(brand, action, direction, userForegroundSwitchEnabled, learned);
         if (!decision.requiresForegroundGate()) return "";
         Readiness readiness = checkReadiness(decision.effectiveForegroundLaunch(), true, false);
         if (!shouldBlock(readiness)) return "";
         return forWearable ? wearBlockedHint(readiness, appName, shizuku) : blockedHint(readiness, appName, shizuku);
+    }
+
+    static String autoLearnedForegroundBlockedNote(String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        return "已自动识别该操作需跳转" + name + "前台执行，请在「车控授权 → 授权确认」开启「允许跳转官方 App 执行」";
+    }
+
+    static String suspectQueuedBroadcastTimeoutHint(String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        return "若" + name + "小组件需唤醒主界面才处理指令，可在「车控授权 → 授权确认」开启「允许跳转官方 App 执行」自动接力";
+    }
+
+    static String compactSettingsSubtitle(boolean brandDeclaresForeground,
+                                          boolean autoLearnedForeground,
+                                          boolean suspectQueuedBroadcast,
+                                          boolean switchEnabled,
+                                          String appName) {
+        String name = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        if (autoLearnedForeground && !brandDeclaresForeground) {
+            return switchEnabled
+                    ? ("已自动识别需拉起" + name + "执行 · 配合穿戴解锁或 Shizuku 可免密接力")
+                    : ("已自动识别该组件需拉起" + name + "前台执行，请开启以支持控车接力");
+        }
+        if (suspectQueuedBroadcast && !brandDeclaresForeground) {
+            return switchEnabled
+                    ? ("已启用" + name + "前台唤醒接力 · 解决后台广播挂起无响应")
+                    : ("检测到后台广播连续无响应，可开启此项尝试拉起" + name + "接力执行");
+        }
+        return compactSettingsSubtitle(brandDeclaresForeground, switchEnabled, appName);
     }
 
     static String settingsHint(boolean brandDeclares, String appName) {
