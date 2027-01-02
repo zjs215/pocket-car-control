@@ -159,10 +159,22 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         String systemCardSummaryLine(
                 boolean systemCardRegistered,
                 XiaomiRearEnhancementPolicy.RearLockAuthMode lockAuthMode) {
+            XiaomiRearEnhancementPolicy.RearFaceAuthScene inferredScene =
+                    lockAuthMode == XiaomiRearEnhancementPolicy.RearLockAuthMode.DIRECT_NO_FACE
+                            ? XiaomiRearEnhancementPolicy.RearFaceAuthScene.OFF
+                            : XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY;
+            return systemCardSummaryLine(systemCardRegistered, inferredScene, lockAuthMode);
+        }
+
+        String systemCardSummaryLine(
+                boolean systemCardRegistered,
+                XiaomiRearEnhancementPolicy.RearFaceAuthScene faceAuthScene,
+                XiaomiRearEnhancementPolicy.RearLockAuthMode lockAuthMode) {
             StringBuilder sb = new StringBuilder();
             sb.append("系统应用卡 ").append(systemCardRegistered ? "已注册✓" : "待添加");
-            if (lockAuthMode != null) {
-                sb.append(" · 锁屏 ").append(lockAuthMode.label);
+            if (faceAuthScene != null || lockAuthMode != null) {
+                sb.append(" · ").append(XiaomiRearEnhancementPolicy.formatFaceAuthSummaryChip(
+                        faceAuthScene, lockAuthMode));
             }
             if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
                 sb.append(" · 背屏组件 ").append(subScreenCenterVersionShort).append("(偏旧)");
@@ -902,7 +914,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         } else if (env.subScreenCenterStatus() == XiaomiRearScreenModel.SubScreenCenterStatus.TRANSITIONAL) {
             compLine = "背屏组件：v" + env.subScreenCenterVersionShort() + "（可用；17 Pro 建议升至 1.0.261210+）";
         } else {
-            compLine = "背屏组件：v" + env.subScreenCenterVersionShort() + "（系统应用卡与后摄刷脸就绪 ✓）";
+            compLine = "背屏组件：v" + env.subScreenCenterVersionShort() + "（系统应用卡与背屏面部识别就绪 ✓）";
         }
         TextView compTv = ui.text(compLine, 12,
                 env.subScreenCenterStatus() == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED
@@ -956,7 +968,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
         String diagText = effMode.requiresOngoingNotification()
                 ? ("权限体检：" + env.summaryLine())
-                : ("运行体检：" + env.systemCardSummaryLine(systemCardRegistered, enhOpts.lockAuthMode()));
+                : ("运行体检：" + env.systemCardSummaryLine(systemCardRegistered, enhOpts.faceAuthScene(), enhOpts.lockAuthMode()));
         TextView permTv = ui.text(diagText, 11, PhoneUiKit.MUTED, false);
         LinearLayout.LayoutParams permLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -972,8 +984,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                         + "• 原生卡片（过渡保留）：原常驻通知栏投递方案，需开启「锁屏通知」渠道权限与系统「背屏通知」。\n"
                         + "• 无通知直显：由 Shizuku 驱动背屏独立宿主，支持点亮直显与底部灵动上滑条。");
         appendGuideStep(root, ui,
-                "2. 背屏后置摄像头人脸识别鉴权",
-                "开启「锁屏允许背屏直控」后，默认启用「高风险刷脸」：锁车、寻车、空调锁屏直控，解锁、尾门、车窗、启动自动调用背屏旁后置镜头人脸验证（亦可选「全部刷脸」或「免刷脸直控」）。可点下方「测试背屏刷脸」体验。");
+                "2. 背屏面部识别（关闭 / 仅锁屏 / 始终验证）",
+                "可按习惯设为「关闭」、「仅锁屏」或「始终验证」（主屏已解锁时控车亦需刷脸），并支持选择仅对解锁、尾门、车窗、启动等高风险动作验证，或对全部控车按键验证。可点下方「测试面部识别」体验。");
         appendGuideStep(root, ui,
                 "3. 按当前模式核对系统「妙享 / 百变背屏」通知开关",
                 XiaomiRearScreenModel.buildStep2SubScreenNotificationGuideBody(effMode));
@@ -992,7 +1004,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 });
         Button testFaceBtn = compactSheetButton(
                 ui,
-                "测试背屏刷脸",
+                "测试面部识别",
                 () -> ctrl.startFaceAuthSelfTest(safeToast));
         actionRow1.addView(installCardBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1.15f));
         LinearLayout.LayoutParams faceBtnLp = new LinearLayout.LayoutParams(0, ui.dp(34), 0.85f);
@@ -1077,7 +1089,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         scroll.addView(root);
 
         dialogs.builder()
-                .setTitle("小米背屏应用卡、后摄刷脸与排查引导")
+                .setTitle("小米背屏应用卡、面部识别与排查引导")
                 .setView(scroll)
                 .setNegativeButton("完成", null)
                 .show();

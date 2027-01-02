@@ -74,6 +74,8 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final Button wakePresentationButton;
     private final LinearLayout autoCollapseRow;
     private final Switch autoCollapseSwitch;
+    private final TextView faceAuthHintView;
+    private final PhoneUiKit.SegmentedTabBar faceAuthSceneTabBar;
     private final LinearLayout lockFaceAuthRow;
     private final Button lockAuthModeButton;
     private final Button testFaceAuthButton;
@@ -305,16 +307,16 @@ final class XiaomiRearStagePageView extends LinearLayout {
         autoCollapseLp.topMargin = ui.dp(5);
         addView(autoCollapseRow, autoCollapseLp);
 
-        // 4A. Lockscreen Direct Rear Control Switch Row + Rear-Camera Face Auth Bar
+        // 4A. Lockscreen Direct Rear Control Switch + Progressive Rear Face-Recognition Section
         LinearLayout lockDirectRow = ui.row();
         lockDirectRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView lockDirectLabel = ui.text("锁屏允许背屏直控（支持后置镜头刷脸鉴权）", 12, PhoneUiKit.INK, false);
+        TextView lockDirectLabel = ui.text("锁屏直接控车（免翻转解锁主屏）", 12, PhoneUiKit.INK, false);
         lockDirectLabel.setTextSize(12.5f);
         lockDirectLabel.setSingleLine(true);
         lockDirectLabel.setEllipsize(TextUtils.TruncateAt.END);
         lockDirectRow.addView(lockDirectLabel, new LayoutParams(0, -2, 1f));
 
-        allowLockedSwitch = ui.styledSwitch("锁屏允许背屏直控");
+        allowLockedSwitch = ui.styledSwitch("锁屏直接控车");
         allowLockedSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (syncingUi || lastApp == null || lastApp.xiaomiRearCard() == null) return;
             lastApp.xiaomiRearCard().setAllowWhileLocked(checked);
@@ -325,16 +327,59 @@ final class XiaomiRearStagePageView extends LinearLayout {
         lockDirectLp.topMargin = ui.dp(7);
         addView(lockDirectRow, lockDirectLp);
 
+        LinearLayout faceSectionHeader = ui.column();
+        TextView faceTitleTv = ui.text("背屏面部识别", 12, PhoneUiKit.INK, true);
+        faceTitleTv.setTextSize(12.5f);
+        faceSectionHeader.addView(faceTitleTv);
+        faceAuthHintView = ui.text("仅主屏锁定时验证 · 解锁/尾门/车窗/启动需验证", 11, PhoneUiKit.MUTED, false);
+        faceAuthHintView.setSingleLine(true);
+        faceAuthHintView.setEllipsize(TextUtils.TruncateAt.END);
+        LayoutParams faceHintLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        faceHintLp.topMargin = ui.dp(2);
+        faceSectionHeader.addView(faceAuthHintView, faceHintLp);
+        LayoutParams faceHeaderLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        faceHeaderLp.topMargin = ui.dp(8);
+        addView(faceSectionHeader, faceHeaderLp);
+
+        XiaomiRearEnhancementPolicy.RearFaceAuthScene[] sceneOptions =
+                XiaomiRearEnhancementPolicy.RearFaceAuthScene.values();
+        String[] sceneLabels = new String[sceneOptions.length];
+        for (int i = 0; i < sceneOptions.length; i++) {
+            sceneLabels[i] = sceneOptions[i].label;
+        }
+        faceAuthSceneTabBar = ui.segmentedTabBar(
+                sceneLabels,
+                XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY.ordinal(),
+                selectedIdx -> {
+                    if (syncingUi || lastApp == null || lastApp.xiaomiRearCard() == null) return;
+                    XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+                    XiaomiRearEnhancementPolicy.RearFaceAuthScene[] allScenes =
+                            XiaomiRearEnhancementPolicy.RearFaceAuthScene.values();
+                    if (selectedIdx < 0 || selectedIdx >= allScenes.length) return;
+                    XiaomiRearEnhancementPolicy.RearFaceAuthScene picked = allScenes[selectedIdx];
+                    ctrl.setFaceAuthScene(picked);
+                    this.onConfigMutated.run();
+                    if (picked == XiaomiRearEnhancementPolicy.RearFaceAuthScene.LOCKED_ONLY
+                            && !ctrl.currentConfig().allowWhileLocked()) {
+                        this.toast.accept("仅锁屏验证需同时开启上方「锁屏直接控车」后生效");
+                    } else {
+                        this.toast.accept(picked.subtitle);
+                    }
+                });
+        LayoutParams sceneBarLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        sceneBarLp.topMargin = ui.dp(5);
+        addView(faceAuthSceneTabBar.root, sceneBarLp);
+
         lockFaceAuthRow = ui.row();
         lockFaceAuthRow.setGravity(Gravity.CENTER_VERTICAL);
-        lockAuthModeButton = ui.button("锁屏鉴权 · 高风险刷脸", () -> {
+        lockAuthModeButton = ui.button("范围 · 仅高风险动作", () -> {
             if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
             XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
             XiaomiRearEnhancementPolicy.RearLockAuthMode next =
-                    ctrl.currentEnhancementOptions().lockAuthMode().next();
+                    ctrl.currentEnhancementOptions().lockAuthMode().nextActiveScope();
             ctrl.setLockAuthMode(next);
             this.onConfigMutated.run();
-            this.toast.accept("锁屏背屏鉴权：" + next.subtitle);
+            this.toast.accept(next.subtitle);
         });
         lockAuthModeButton.setTextSize(11.1f);
         lockAuthModeButton.setSingleLine(true);
@@ -344,7 +389,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         lockAuthModeButton.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2));
         lockFaceAuthRow.addView(lockAuthModeButton, new LayoutParams(0, ui.dp(30), 1.25f));
 
-        testFaceAuthButton = ui.button("测试背屏刷脸", () -> {
+        testFaceAuthButton = ui.button("测试面部识别", () -> {
             if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
             lastApp.xiaomiRearCard().startFaceAuthSelfTest(this.toast);
         });
@@ -699,14 +744,17 @@ final class XiaomiRearStagePageView extends LinearLayout {
             buttonBgSwitch.setChecked(cfg.showButtonBackground());
             buttonLabelSwitch.setChecked(enhOpts.showButtonLabels());
             autoCollapseSwitch.setChecked(enhOpts.autoCollapseAfterVerified());
+            faceAuthSceneTabBar.select(enhOpts.faceAuthScene().ordinal(), false);
         } finally {
             syncingUi = false;
         }
         masterSubtitleView.setText(enhOpts.carrierMode().subtitle);
         carrierModeButton.setText("模式 · " + enhOpts.carrierMode().label);
         confirmModeButton.setText("防误触 · " + enhOpts.confirmMode().label);
-        lockAuthModeButton.setText("锁屏鉴权 · " + enhOpts.lockAuthMode().label);
-        lockFaceAuthRow.setVisibility(cfg.allowWhileLocked() ? View.VISIBLE : View.GONE);
+        faceAuthHintView.setText(XiaomiRearEnhancementPolicy.formatFaceAuthStatusHint(
+                enhOpts.faceAuthScene(), enhOpts.lockAuthMode(), cfg.allowWhileLocked()));
+        lockAuthModeButton.setText("范围 · " + enhOpts.lockAuthMode().normalizedActiveScope().label);
+        lockFaceAuthRow.setVisibility(enhOpts.faceAuthScene().isEnabled() ? View.VISIBLE : View.GONE);
 
         boolean showWakeBtn = enhOpts.carrierMode().usesDirectRearOverlay();
         boolean showSystemCardBtn = enhOpts.carrierMode().usesSystemAppCard();
@@ -772,7 +820,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 issueBannerView.setVisibility(View.VISIBLE);
                 envSummaryView.setText(systemCardRegistered
                         ? ("自动回退系统应用卡通道："
-                                + env.systemCardSummaryLine(true, enhOpts.lockAuthMode()))
+                                + env.systemCardSummaryLine(true, enhOpts.faceAuthScene(), enhOpts.lockAuthMode()))
                         : ("自动回退保底中（原生卡片）：" + env.summaryLine()));
             } else {
                 issueBannerView.setVisibility(View.GONE);
@@ -782,7 +830,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 envSummaryView.setText("无通知直显体检："
                         + (hostParked ? "副屏栈已预驻留 ✓" : "Shizuku 副屏宿主 ✓")
                         + " · 呼出 " + enhOpts.wakePresentation().label
-                        + " · 锁屏 " + enhOpts.lockAuthMode().label
+                        + " · " + XiaomiRearEnhancementPolicy.formatFaceAuthSummaryChip(enhOpts.faceAuthScene(), enhOpts.lockAuthMode())
                         + autoText
                         + " · 省电 " + (env.batteryUnrestricted() ? "无限制✓" : "待设无限制"));
             }
@@ -806,7 +854,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
                 issueBannerView.setVisibility(View.GONE);
             }
             envSummaryView.setText("运行体检："
-                    + env.systemCardSummaryLine(systemCardRegistered, enhOpts.lockAuthMode()));
+                    + env.systemCardSummaryLine(systemCardRegistered, enhOpts.faceAuthScene(), enhOpts.lockAuthMode()));
         }
         boolean needsNotifFix = enhOpts.carrierMode().requiresOngoingNotification()
                 && (!env.notificationsAllowed() || !env.channelReady() || Boolean.FALSE.equals(env.focusAllowed()));

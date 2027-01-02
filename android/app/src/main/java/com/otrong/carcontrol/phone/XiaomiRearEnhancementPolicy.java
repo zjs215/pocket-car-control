@@ -30,6 +30,7 @@ final class XiaomiRearEnhancementPolicy {
 
     static final String KEY_CARRIER_MODE = "rear.card.carrierMode";
     static final String KEY_CONFIRM_MODE = "rear.card.confirmMode";
+    static final String KEY_FACE_AUTH_SCENE = "rear.card.faceAuthScene";
     static final String KEY_LOCK_AUTH_MODE = "rear.card.lockAuthMode";
     static final String KEY_WAKE_PRESENTATION = "rear.card.wakePresentation";
     static final String KEY_SHOW_BUTTON_LABELS = "rear.card.showButtonLabels";
@@ -102,22 +103,86 @@ final class XiaomiRearEnhancementPolicy {
     }
 
     /**
-     * Rear-screen lockscreen biometric verification tier powered by Xiaomi {@code trustservice}
+     * User-selectable trigger condition for rear-screen face recognition:
+     * disabled vs. lockscreen-only vs. always (both unlocked and locked main screen).
+     */
+    enum RearFaceAuthScene {
+        OFF(
+                "off",
+                "关闭",
+                "不启用背屏面部识别，按点击防误触规则控车"),
+        LOCKED_ONLY(
+                "locked_only",
+                "仅锁屏",
+                "仅主屏锁定时需面部验证，主屏已解锁时直接控车"),
+        ALWAYS(
+                "always",
+                "始终验证",
+                "无论主屏是否解锁，背屏控车前均需面部验证");
+
+        final String id;
+        final String label;
+        final String subtitle;
+
+        RearFaceAuthScene(String id, String label, String subtitle) {
+            this.id = id;
+            this.label = label;
+            this.subtitle = subtitle;
+        }
+
+        boolean isEnabled() {
+            return this != OFF;
+        }
+
+        static RearFaceAuthScene fromId(String raw) {
+            if (raw != null && !raw.trim().isEmpty()) {
+                String trimmed = raw.trim();
+                if ("all".equalsIgnoreCase(trimmed)) {
+                    return ALWAYS;
+                }
+                if ("disabled".equalsIgnoreCase(trimmed) || "none".equalsIgnoreCase(trimmed)) {
+                    return OFF;
+                }
+                if ("lock_only".equalsIgnoreCase(trimmed)) {
+                    return LOCKED_ONLY;
+                }
+                for (RearFaceAuthScene scene : values()) {
+                    if (scene.id.equalsIgnoreCase(trimmed)) {
+                        return scene;
+                    }
+                }
+            }
+            return LOCKED_ONLY;
+        }
+
+        RearFaceAuthScene next() {
+            RearFaceAuthScene[] all = values();
+            return all[(ordinal() + 1) % all.length];
+        }
+    }
+
+    /**
+     * Rear-screen biometric action-scope tier powered by Xiaomi {@code trustservice}
      * rear-camera face authentication.
      */
     enum RearLockAuthMode {
         HIGH_RISK_FACE(
                 "high_risk_face",
-                "高风险刷脸",
-                "锁屏下锁车/寻车/空调直控，解锁/尾门/车窗/启动调用背屏旁后摄人脸识别"),
+                "仅高风险动作",
+                "解锁、尾门、车窗、启动需面部验证；锁车、寻车、空调直控"),
         ALL_ACTIONS_FACE(
                 "all_face",
-                "全部刷脸",
-                "锁屏下所有车控动作均调用背屏旁后置镜头人脸验证通过后执行"),
+                "全部控车动作",
+                "背屏所有车控按键点击后均需面部验证通过才执行"),
         DIRECT_NO_FACE(
                 "direct_no_face",
-                "免刷脸直控",
-                "锁屏下按双击/单击防误触规则直控，不调用背屏人脸识别");
+                "关闭",
+                "不启用背屏面部识别，按点击防误触规则控车");
+
+        private static final RearLockAuthMode[] ACTIVE_ACTION_SCOPES = {
+                HIGH_RISK_FACE,
+                ALL_ACTIONS_FACE
+        };
 
         final String id;
         final String label;
@@ -127,6 +192,18 @@ final class XiaomiRearEnhancementPolicy {
             this.id = id;
             this.label = label;
             this.subtitle = subtitle;
+        }
+
+        static RearLockAuthMode[] activeActionScopes() {
+            return ACTIVE_ACTION_SCOPES.clone();
+        }
+
+        RearLockAuthMode normalizedActiveScope() {
+            return this == ALL_ACTIONS_FACE ? ALL_ACTIONS_FACE : HIGH_RISK_FACE;
+        }
+
+        RearLockAuthMode nextActiveScope() {
+            return normalizedActiveScope() == HIGH_RISK_FACE ? ALL_ACTIONS_FACE : HIGH_RISK_FACE;
         }
 
         static RearLockAuthMode fromId(String raw) {
@@ -260,12 +337,36 @@ final class XiaomiRearEnhancementPolicy {
     record EnhancementOptions(
             CarrierMode carrierMode,
             ConfirmMode confirmMode,
+            RearFaceAuthScene faceAuthScene,
             RearLockAuthMode lockAuthMode,
             WakePresentation wakePresentation,
             boolean showButtonLabels,
             boolean autoHealDismissed,
             boolean quietShadeNotice,
             boolean autoCollapseAfterVerified) {
+
+        EnhancementOptions(
+                CarrierMode carrierMode,
+                ConfirmMode confirmMode,
+                RearLockAuthMode lockAuthMode,
+                WakePresentation wakePresentation,
+                boolean showButtonLabels,
+                boolean autoHealDismissed,
+                boolean quietShadeNotice,
+                boolean autoCollapseAfterVerified) {
+            this(
+                    carrierMode,
+                    confirmMode,
+                    lockAuthMode == RearLockAuthMode.DIRECT_NO_FACE
+                            ? RearFaceAuthScene.OFF
+                            : RearFaceAuthScene.LOCKED_ONLY,
+                    lockAuthMode,
+                    wakePresentation,
+                    showButtonLabels,
+                    autoHealDismissed,
+                    quietShadeNotice,
+                    autoCollapseAfterVerified);
+        }
 
         EnhancementOptions(
                 CarrierMode carrierMode,
@@ -278,6 +379,7 @@ final class XiaomiRearEnhancementPolicy {
             this(
                     carrierMode,
                     confirmMode,
+                    RearFaceAuthScene.LOCKED_ONLY,
                     RearLockAuthMode.HIGH_RISK_FACE,
                     wakePresentation,
                     showButtonLabels,
@@ -296,6 +398,7 @@ final class XiaomiRearEnhancementPolicy {
             this(
                     carrierMode,
                     confirmMode,
+                    RearFaceAuthScene.LOCKED_ONLY,
                     RearLockAuthMode.HIGH_RISK_FACE,
                     wakePresentation,
                     showButtonLabels,
@@ -313,6 +416,7 @@ final class XiaomiRearEnhancementPolicy {
             this(
                     carrierMode,
                     confirmMode,
+                    RearFaceAuthScene.LOCKED_ONLY,
                     RearLockAuthMode.HIGH_RISK_FACE,
                     WakePresentation.EXPANDED,
                     showButtonLabels,
@@ -324,6 +428,7 @@ final class XiaomiRearEnhancementPolicy {
         static final EnhancementOptions DEFAULT = new EnhancementOptions(
                 CarrierMode.SYSTEM_APP_CARD,
                 ConfirmMode.ALL_DOUBLE_TAP,
+                RearFaceAuthScene.LOCKED_ONLY,
                 RearLockAuthMode.HIGH_RISK_FACE,
                 WakePresentation.EXPANDED,
                 false,
@@ -334,6 +439,7 @@ final class XiaomiRearEnhancementPolicy {
         boolean isAtDefault() {
             return carrierMode == CarrierMode.SYSTEM_APP_CARD
                     && confirmMode == ConfirmMode.ALL_DOUBLE_TAP
+                    && faceAuthScene == RearFaceAuthScene.LOCKED_ONLY
                     && lockAuthMode == RearLockAuthMode.HIGH_RISK_FACE
                     && wakePresentation == WakePresentation.EXPANDED
                     && !showButtonLabels
@@ -355,6 +461,18 @@ final class XiaomiRearEnhancementPolicy {
                 : (legacyDoubleTap ? ConfirmMode.ALL_DOUBLE_TAP : ConfirmMode.SINGLE_TAP);
         RearLockAuthMode lockAuth = RearLockAuthMode.fromId(
                 prefs.getString(KEY_LOCK_AUTH_MODE, RearLockAuthMode.HIGH_RISK_FACE.id));
+        RearFaceAuthScene faceScene;
+        if (prefs.contains(KEY_FACE_AUTH_SCENE)) {
+            faceScene = RearFaceAuthScene.fromId(
+                    prefs.getString(KEY_FACE_AUTH_SCENE, RearFaceAuthScene.LOCKED_ONLY.id));
+            if (faceScene != RearFaceAuthScene.OFF && lockAuth == RearLockAuthMode.DIRECT_NO_FACE) {
+                lockAuth = RearLockAuthMode.HIGH_RISK_FACE;
+            }
+        } else {
+            faceScene = lockAuth == RearLockAuthMode.DIRECT_NO_FACE
+                    ? RearFaceAuthScene.OFF
+                    : RearFaceAuthScene.LOCKED_ONLY;
+        }
         WakePresentation wakePresentation = WakePresentation.fromId(
                 prefs.getString(KEY_WAKE_PRESENTATION, WakePresentation.EXPANDED.id));
         boolean showLabels = prefs.getBoolean(KEY_SHOW_BUTTON_LABELS, false);
@@ -362,7 +480,7 @@ final class XiaomiRearEnhancementPolicy {
         boolean quietShade = prefs.getBoolean(KEY_QUIET_SHADE_NOTICE, false);
         boolean autoCollapse = prefs.getBoolean(KEY_AUTO_COLLAPSE_AFTER_VERIFIED, false);
         return new EnhancementOptions(
-                carrier, confirm, lockAuth, wakePresentation, showLabels, autoHeal, quietShade, autoCollapse);
+                carrier, confirm, faceScene, lockAuth, wakePresentation, showLabels, autoHeal, quietShade, autoCollapse);
     }
 
     static void saveCarrierMode(SharedPreferences prefs, CarrierMode mode) {
@@ -380,9 +498,33 @@ final class XiaomiRearEnhancementPolicy {
         }
     }
 
+    static void saveFaceAuthScene(SharedPreferences prefs, RearFaceAuthScene scene) {
+        if (prefs != null && scene != null) {
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY_FACE_AUTH_SCENE, scene.id);
+            if (scene != RearFaceAuthScene.OFF) {
+                RearLockAuthMode currentMode = RearLockAuthMode.fromId(
+                        prefs.getString(KEY_LOCK_AUTH_MODE, RearLockAuthMode.HIGH_RISK_FACE.id));
+                if (currentMode == RearLockAuthMode.DIRECT_NO_FACE) {
+                    editor.putString(KEY_LOCK_AUTH_MODE, RearLockAuthMode.HIGH_RISK_FACE.id);
+                }
+            }
+            editor.apply();
+        }
+    }
+
     static void saveLockAuthMode(SharedPreferences prefs, RearLockAuthMode mode) {
         if (prefs != null && mode != null) {
-            prefs.edit().putString(KEY_LOCK_AUTH_MODE, mode.id).apply();
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY_LOCK_AUTH_MODE, mode.id);
+            if (mode == RearLockAuthMode.DIRECT_NO_FACE) {
+                editor.putString(KEY_FACE_AUTH_SCENE, RearFaceAuthScene.OFF.id);
+            } else if (prefs.contains(KEY_FACE_AUTH_SCENE)) {
+                RearFaceAuthScene existing = RearFaceAuthScene.fromId(
+                        prefs.getString(KEY_FACE_AUTH_SCENE, RearFaceAuthScene.LOCKED_ONLY.id));
+                if (existing == RearFaceAuthScene.OFF) {
+                    editor.putString(KEY_FACE_AUTH_SCENE, RearFaceAuthScene.LOCKED_ONLY.id);
+                }
+            }
+            editor.apply();
         }
     }
 
@@ -417,21 +559,31 @@ final class XiaomiRearEnhancementPolicy {
     }
 
     /**
-     * Evaluates whether a rear-screen control action requires rear-camera face authentication while
-     * the device is locked and {@code allowWhileLocked} is enabled.
+     * Evaluates whether a rear-screen control action requires rear-camera face authentication under
+     * the configured {@link RearFaceAuthScene} ({@code OFF}, {@code LOCKED_ONLY}, or {@code ALWAYS})
+     * and action scope ({@link RearLockAuthMode}).
      */
-    static boolean requiresFaceAuthWhileLocked(
+    static boolean requiresRearFaceAuth(
             boolean deviceLocked,
             boolean allowWhileLocked,
+            RearFaceAuthScene faceAuthScene,
             RearLockAuthMode lockAuthMode,
             BrandConfig brand,
             CarAction action,
             ControlDirection direction) {
-        if (!deviceLocked || !allowWhileLocked || action == null) {
+        if (action == null) {
             return false;
         }
+        RearFaceAuthScene safeScene = faceAuthScene == null ? RearFaceAuthScene.LOCKED_ONLY : faceAuthScene;
         RearLockAuthMode safeMode = lockAuthMode == null ? RearLockAuthMode.HIGH_RISK_FACE : lockAuthMode;
-        if (safeMode == RearLockAuthMode.DIRECT_NO_FACE) {
+        if (safeScene == RearFaceAuthScene.OFF || safeMode == RearLockAuthMode.DIRECT_NO_FACE) {
+            return false;
+        }
+        if (deviceLocked) {
+            if (!allowWhileLocked) {
+                return false;
+            }
+        } else if (safeScene != RearFaceAuthScene.ALWAYS) {
             return false;
         }
         if (safeMode == RearLockAuthMode.ALL_ACTIONS_FACE) {
@@ -442,6 +594,77 @@ final class XiaomiRearEnhancementPolicy {
         }
         LockedActionQueue.RiskTier tier = LockedActionQueue.classifyRisk(brand, action, direction);
         return tier != LockedActionQueue.RiskTier.L1_LOW;
+    }
+
+    /**
+     * Preserved lockscreen-scoped helper delegating to {@link #requiresRearFaceAuth} with
+     * {@link RearFaceAuthScene#LOCKED_ONLY}.
+     */
+    static boolean requiresFaceAuthWhileLocked(
+            boolean deviceLocked,
+            boolean allowWhileLocked,
+            RearLockAuthMode lockAuthMode,
+            BrandConfig brand,
+            CarAction action,
+            ControlDirection direction) {
+        return requiresRearFaceAuth(
+                deviceLocked,
+                allowWhileLocked,
+                RearFaceAuthScene.LOCKED_ONLY,
+                lockAuthMode,
+                brand,
+                action,
+                direction);
+    }
+
+    /**
+     * Formats a single-line progressive-disclosure status conclusion for the rear face-recognition
+     * setting row.
+     */
+    static String formatFaceAuthStatusHint(
+            RearFaceAuthScene scene,
+            RearLockAuthMode actionMode,
+            boolean allowWhileLocked) {
+        RearFaceAuthScene safeScene = scene == null ? RearFaceAuthScene.LOCKED_ONLY : scene;
+        if (safeScene == RearFaceAuthScene.OFF) {
+            return "已关闭 · 按点击防误触规则直接控车";
+        }
+        RearLockAuthMode activeScope = (actionMode == null ? RearLockAuthMode.HIGH_RISK_FACE : actionMode)
+                .normalizedActiveScope();
+        String scopeDesc = activeScope == RearLockAuthMode.ALL_ACTIONS_FACE
+                ? "所有控车按键均需验证"
+                : "解锁/尾门/车窗/启动需验证";
+        if (safeScene == RearFaceAuthScene.LOCKED_ONLY) {
+            if (!allowWhileLocked) {
+                return "需开启「锁屏直接控车」后生效 · 主屏解锁免验证";
+            }
+            return "仅主屏锁定时验证 · " + scopeDesc;
+        }
+        if (!allowWhileLocked) {
+            return "主屏解锁控车需验证（开启锁屏控车后锁屏亦生效）";
+        }
+        return "主屏解锁与锁屏均生效 · " + scopeDesc;
+    }
+
+    /**
+     * Formats a compact health-summary badge for rear face recognition.
+     */
+    static String formatFaceAuthSummaryChip(
+            RearFaceAuthScene scene,
+            RearLockAuthMode actionMode) {
+        RearFaceAuthScene safeScene = scene == null
+                ? (actionMode == RearLockAuthMode.DIRECT_NO_FACE
+                        ? RearFaceAuthScene.OFF
+                        : RearFaceAuthScene.LOCKED_ONLY)
+                : scene;
+        if (safeScene == RearFaceAuthScene.OFF || actionMode == RearLockAuthMode.DIRECT_NO_FACE) {
+            return "面部识别 关闭";
+        }
+        RearLockAuthMode activeScope = (actionMode == null ? RearLockAuthMode.HIGH_RISK_FACE : actionMode)
+                .normalizedActiveScope();
+        String scopeTag = activeScope == RearLockAuthMode.ALL_ACTIONS_FACE ? "全部" : "高风险";
+        String sceneTag = safeScene == RearFaceAuthScene.ALWAYS ? "始终" : "仅锁屏";
+        return "面部识别 " + sceneTag + "(" + scopeTag + ")";
     }
 
     static boolean shouldScheduleAutoCollapseAfterVerified(
