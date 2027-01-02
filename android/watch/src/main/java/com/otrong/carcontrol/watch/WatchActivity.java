@@ -141,6 +141,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private Set<String> tapActions = Set.of();
     private JSONObject lynkControlLabels;
     private JSONObject controlStates;
+    private final Map<String, Long> slotLoadingSinceMs = new LinkedHashMap<>();
+    private final Set<String> autoRefreshedLoadingActions = new java.util.HashSet<>();
     private JSONObject dialConfig;
     private JSONObject blockedControls = new JSONObject();
     private List<String> features;
@@ -1112,6 +1114,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             recordEvent("recv", request, "execute_ack:" + reply.optString("status"));
             clearPending();
             clearConfirmationState();
+            slotLoadingSinceMs.clear();
+            autoRefreshedLoadingActions.clear();
             available.clear();
             controlPending = true;
             controlNotice = "";
@@ -1230,8 +1234,32 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         boolean partialUpdate = controlPending && !firstReply && replyMapped.size() < mapped.size()
                 && mapped.containsAll(replyMapped);
         if (!partialUpdate) mapped = replyMapped;
+        if (sameBrandVidChanged || firstReply) {
+            slotLoadingSinceMs.clear();
+            autoRefreshedLoadingActions.clear();
+        }
         lynkControlLabels = reply.optJSONObject("controlLabels");
-        controlStates = reply.optJSONObject("controlStates");
+        JSONObject rawControlStates = reply.optJSONObject("controlStates");
+        long statusNowElapsed = SystemClock.elapsedRealtime();
+        controlStates = WatchProtocol.normalizeStalledLoadingStates(
+                rawControlStates,
+                lynkControlLabels,
+                mapped,
+                controlPending || phoneConfirmation,
+                slotLoadingSinceMs,
+                statusNowElapsed,
+                WatchProtocol.STALLED_SLOT_LOADING_TIMEOUT_MS);
+        boolean autoRefreshStalledSlot = "status".equals(request.type())
+                && "live".equals(mode)
+                && supportsRequest("refresh")
+                && WatchProtocol.shouldAutoRefreshStalledLoading(
+                        rawControlStates,
+                        mapped,
+                        controlPending || phoneConfirmation,
+                        slotLoadingSinceMs,
+                        autoRefreshedLoadingActions,
+                        statusNowElapsed,
+                        WatchProtocol.AUTO_REFRESH_STALLED_LOADING_MS);
 
         switchStateCheck = reply.optBoolean("switchStateCheck", true);
         JSONObject reportedDirections = reply.optJSONObject("controlDirections");
@@ -1396,6 +1424,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 || WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(request.type())
                 || WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE.equals(request.type());
         if (statusReply && !controlPending && confirmTitle.isEmpty()) {
+            if (autoRefreshStalledSlot && !isBusy() && switchingVehicleId.isEmpty()) {
+                sendRequest("refresh", null, null, null);
+                return;
+            }
             var report = themeController.themeSyncReport();
             if (features != null && features.contains(WearThemeSync.FEATURE)
                     && report.phase() != WearThemeSync.Phase.SYNCING && !report.equals(previousThemeReport)) {

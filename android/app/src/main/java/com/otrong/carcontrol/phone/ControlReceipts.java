@@ -35,6 +35,15 @@ final class ControlReceipts {
             if (stage == Stage.WAITING || stage == Stage.SUBMITTED) stage = result;
         }
 
+        void upgradeAfterFollowUpRefresh(Stage refreshedStage) {
+            if ((stage == Stage.UPDATED || stage == Stage.TIMEOUT)
+                    && (refreshedStage == Stage.VERIFIED
+                            || refreshedStage == Stage.REFRESHED
+                            || refreshedStage == Stage.FAILURE)) {
+                stage = refreshedStage;
+            }
+        }
+
         String line() {
             String clock = new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(time));
             return clock + " · " + label + " · " + stage.text;

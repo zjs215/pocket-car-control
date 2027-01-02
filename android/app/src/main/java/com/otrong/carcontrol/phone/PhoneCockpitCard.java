@@ -1049,7 +1049,7 @@ final class PhoneCockpitCard extends LinearLayout {
         return List.copyOf(bars);
     }
 
-    private static List<TileModel> compileTiles(
+    static List<TileModel> compileTiles(
             BrandConfig brand,
             WearDialConfig.BrandProfile profile,
             Map<CarAction, BrandAdapter.Control> controls,

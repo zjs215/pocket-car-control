@@ -8,6 +8,7 @@
 export const PROTOCOL_VERSION = 1
 export const MIN_PHONE_APP = '0.1.14'
 export const PHONE_CONFIRM_POLL_MS = 2500
+export const STALLED_SLOT_LOADING_MS = 15000
 export const REQUEST_TIMEOUT_MS = 9500
 export const HOLD_STEP_MS = 140
 export const HOLD_STEPS = 5
@@ -628,7 +629,39 @@ export function createWearGarageSession(options) {
   let blockedReasons = {}
   let controlDirections = {}
   let controlStates = {}
+  let slotLoadingSince = {}
   let lynkLabels = {}
+
+  function hasActiveLoadingSlot() {
+    for (let i = 0; i < mappedActions.length; i++) {
+      if (controlStates[mappedActions[i]] === 'loading') return true
+    }
+    return false
+  }
+
+  function normalizeStalledControlStates(rawStates, mapped, activePending) {
+    const source = (rawStates && typeof rawStates === 'object') ? rawStates : {}
+    const nextSince = {}
+    const now = clock()
+    let rewritten = null
+    for (let i = 0; i < mapped.length; i++) {
+      const action = mapped[i]
+      if (source[action] !== 'loading') continue
+      if (activePending) {
+        nextSince[action] = now
+        continue
+      }
+      const started = typeof slotLoadingSince[action] === 'number' ? slotLoadingSince[action] : now
+      nextSince[action] = started
+      if (now >= started && (now - started) >= STALLED_SLOT_LOADING_MS) {
+        if (!rewritten) rewritten = Object.assign({}, source)
+        const isLabeledLynk = action.indexOf('lynk_') === 0 && !!lynkLabels[action]
+        rewritten[action] = isLabeledLynk ? 'state_unknown' : 'unknown'
+      }
+    }
+    slotLoadingSince = nextSince
+    return rewritten || source
+  }
   let lockState = ''
   let hasExplicitLockState = false
   let phoneConfirmation = false
@@ -936,7 +969,10 @@ export function createWearGarageSession(options) {
       const dir = controlDirections[action] || ''
       const label = formatControlLabel(action, dir, lynkLabels)
       const state = controlStates[action] || ''
-      const isAvailable = online && !controlPending && !switchingVehicleId && availableActions.indexOf(action) !== -1
+      const blocksByState = state === 'loading' || state === 'unknown' ||
+        (action.indexOf('lynk_') === 0 && (state === 'state_unknown' || !lynkLabels[action]))
+      const isAvailable = online && !controlPending && !switchingVehicleId &&
+        !blocksByState && availableActions.indexOf(action) !== -1
       const isLoading = state === 'loading' || (view.executing && view.confirmAction === action)
       const blocked = blockedReasons[action] || ''
       let hint = ''
@@ -1091,7 +1127,8 @@ export function createWearGarageSession(options) {
     if (!visible || !isTransportOnline() || !handshakeDone || compatibilityError) return
     const wait = typeof delayMs === 'number'
       ? delayMs
-      : (phoneConfirmation ? PHONE_CONFIRM_POLL_MS : statusPollMs)
+      : (phoneConfirmation ? PHONE_CONFIRM_POLL_MS
+        : ((controlPending || hasActiveLoadingSlot()) ? postExecuteSyncMs : statusPollMs))
     pollTimer = schedule(function () {
       pollTimer = null
       if (!visible || !isTransportOnline() || !handshakeDone || pendingReq || view.confirmVisible || view.vehiclePickerOpen) {
@@ -1273,8 +1310,9 @@ export function createWearGarageSession(options) {
     if (msg.controlDirections || typeof msg.lockState === 'string' || hasStateSnapshot) {
       controlDirections = resolveControlDirections(msg.controlDirections, lockState, tapActions)
     }
-    if (msg.controlStates && typeof msg.controlStates === 'object') controlStates = msg.controlStates
-    else if (hasStateSnapshot) controlStates = {}
+    let rawStates = controlStates
+    if (msg.controlStates && typeof msg.controlStates === 'object') rawStates = msg.controlStates
+    else if (hasStateSnapshot) rawStates = {}
     if (typeof msg.controlNotice === 'string') controlNotice = msg.controlNotice
     else if (hasStateSnapshot) controlNotice = ''
     if (typeof msg.phoneConfirmation === 'boolean') phoneConfirmation = msg.phoneConfirmation
@@ -1285,7 +1323,7 @@ export function createWearGarageSession(options) {
       for (let i = 0; i < mappedActions.length; i++) {
         const key = mappedActions[i]
         const isLynkSlot = key.indexOf('lynk_') === 0
-        if (isLynkSlot && (brand !== 'LYNKCO' || controlStates[key] === 'unknown')) continue
+        if (isLynkSlot && (brand !== 'LYNKCO' || rawStates[key] === 'unknown')) continue
         const rawLabel = msg.controlLabels[key]
         if (typeof rawLabel === 'string') {
           const trimmed = rawLabel.trim()
@@ -1294,6 +1332,13 @@ export function createWearGarageSession(options) {
           }
         }
       }
+    }
+    if (msg.controlStates || hasStateSnapshot) {
+      controlStates = normalizeStalledControlStates(
+        rawStates,
+        mappedActions,
+        controlPending || phoneConfirmation
+      )
     }
     if (hasStateSnapshot && waitingUnlockCancelToken && features.indexOf('cancel_ack') !== -1) {
       const remMs = typeof msg.lockedQueueRemainingMs === 'number' ? msg.lockedQueueRemainingMs : 0
@@ -1389,6 +1434,7 @@ export function createWearGarageSession(options) {
 
   function sendExecuteToken(actionId, token) {
     lastExecuteToken = token || ''
+    slotLoadingSince = {}
     view.executing = true
     rebuildSlots()
     emit()
@@ -1440,6 +1486,7 @@ export function createWearGarageSession(options) {
       }
 
       if (brandChanged || vehicleChanged) {
+        slotLoadingSince = {}
         discardParking()
         clearHold()
         autoExecuteAction = ''
@@ -1739,6 +1786,7 @@ export function createWearGarageSession(options) {
   function resetHandshakeAndTransientState() {
     statusMisses = 0
     helloRetryCount = 0
+    slotLoadingSince = {}
     recentHelloIds.length = 0
     clearHelloRetryTimer()
     const hadPendingCancel = !!pendingCancelReqId

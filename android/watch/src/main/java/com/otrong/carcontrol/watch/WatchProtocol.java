@@ -939,6 +939,99 @@ final class WatchProtocol {
         return states == null ? "" : states.optString(action);
     }
 
+    static final long STALLED_SLOT_LOADING_TIMEOUT_MS = 15_000L;
+    static final long AUTO_REFRESH_STALLED_LOADING_MS = 6_500L;
+
+    static JSONObject normalizeStalledLoadingStates(
+            JSONObject rawStates,
+            JSONObject lynkLabels,
+            List<String> mapped,
+            boolean activeDispatchOrConfirm,
+            Map<String, Long> loadingSinceByAction,
+            long nowElapsedMs,
+            long timeoutMs) {
+        if (loadingSinceByAction == null) return rawStates;
+        if (rawStates == null || mapped == null || mapped.isEmpty()) {
+            loadingSinceByAction.clear();
+            return rawStates;
+        }
+        java.util.Iterator<String> tracked = loadingSinceByAction.keySet().iterator();
+        while (tracked.hasNext()) {
+            String key = tracked.next();
+            if (!mapped.contains(key) || !"loading".equals(rawStates.optString(key))) {
+                tracked.remove();
+            }
+        }
+        JSONObject rewritten = null;
+        try {
+            for (int i = 0; i < mapped.size(); i++) {
+                String action = mapped.get(i);
+                if (!"loading".equals(rawStates.optString(action))) continue;
+                if (activeDispatchOrConfirm) {
+                    loadingSinceByAction.put(action, nowElapsedMs);
+                    continue;
+                }
+                Long started = loadingSinceByAction.get(action);
+                if (started == null) {
+                    loadingSinceByAction.put(action, nowElapsedMs);
+                    continue;
+                }
+                if (timeoutMs > 0L && nowElapsedMs >= started && (nowElapsedMs - started) >= timeoutMs) {
+                    if (rewritten == null) {
+                        rewritten = new JSONObject(rawStates.toString());
+                    }
+                    boolean verifiedLynk = action.startsWith("lynk_")
+                            && !LYNK_UNVERIFIED.equals(lynkControlLabel(lynkLabels, null, action));
+                    rewritten.put(action, verifiedLynk ? "state_unknown" : "unknown");
+                }
+            }
+        } catch (JSONException ignored) {
+            return rawStates;
+        }
+        return rewritten != null ? rewritten : rawStates;
+    }
+
+    static boolean shouldAutoRefreshStalledLoading(
+            JSONObject rawStates,
+            List<String> mapped,
+            boolean activeDispatchOrConfirm,
+            Map<String, Long> loadingSinceByAction,
+            Set<String> autoRefreshedActions,
+            long nowElapsedMs,
+            long autoRefreshAfterMs) {
+        if (rawStates == null || mapped == null || mapped.isEmpty()) {
+            if (autoRefreshedActions != null) autoRefreshedActions.clear();
+            return false;
+        }
+        if (autoRefreshedActions != null) {
+            java.util.Iterator<String> done = autoRefreshedActions.iterator();
+            while (done.hasNext()) {
+                String key = done.next();
+                if (!mapped.contains(key) || !"loading".equals(rawStates.optString(key))) {
+                    done.remove();
+                }
+            }
+        }
+        if (activeDispatchOrConfirm || loadingSinceByAction == null || autoRefreshedActions == null) {
+            return false;
+        }
+        boolean trigger = false;
+        for (int i = 0; i < mapped.size(); i++) {
+            String action = mapped.get(i);
+            if (!"loading".equals(rawStates.optString(action)) || autoRefreshedActions.contains(action)) {
+                continue;
+            }
+            Long started = loadingSinceByAction.get(action);
+            if (started != null && autoRefreshAfterMs > 0L
+                    && nowElapsedMs >= started
+                    && (nowElapsedMs - started) >= autoRefreshAfterMs) {
+                autoRefreshedActions.add(action);
+                trigger = true;
+            }
+        }
+        return trigger;
+    }
+
     static String controlHint(JSONObject states, String action) {
         boolean lynk = action.startsWith("lynk_");
         return switch (controlState(states, action)) {

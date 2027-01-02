@@ -147,6 +147,45 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean wasConfirming;
         private long overlaySettleUntilElapsed;
         private final Map<String, SlotSettle> slotDispatchSettle = new LinkedHashMap<>();
+        private final Map<String, Long> slotLoadingStartedElapsed = new LinkedHashMap<>();
+        private final Set<String> forceExpiredLoadingSlots = new HashSet<>();
+
+        void resetSlotLoadingWindow(String slot, long nowElapsed) {
+            if (slot == null || slot.isEmpty()) return;
+            forceExpiredLoadingSlots.remove(slot);
+            if (nowElapsed > 0L) {
+                slotLoadingStartedElapsed.put(slot, nowElapsed);
+            } else {
+                slotLoadingStartedElapsed.remove(slot);
+            }
+        }
+
+        void clearSlotLoadingTracking(String slot) {
+            if (slot == null || slot.isEmpty()) return;
+            slotLoadingStartedElapsed.remove(slot);
+            forceExpiredLoadingSlots.remove(slot);
+        }
+
+        void clearAllSlotLoadingTracking() {
+            slotLoadingStartedElapsed.clear();
+            forceExpiredLoadingSlots.clear();
+        }
+
+        void forceExpireSlotLoading(String slot) {
+            if (slot == null || slot.isEmpty()) return;
+            forceExpiredLoadingSlots.add(slot);
+        }
+
+        boolean observeAndCheckSlotLoadingStalled(String slot, long nowElapsed, long timeoutMs) {
+            if (slot == null || slot.isEmpty()) return false;
+            boolean forced = forceExpiredLoadingSlots.contains(slot);
+            Long started = slotLoadingStartedElapsed.get(slot);
+            if (started == null) {
+                started = nowElapsed;
+                slotLoadingStartedElapsed.put(slot, started);
+            }
+            return isContinuousLoadingTimedOut(started, nowElapsed, timeoutMs, forced);
+        }
 
         void markSlotDispatchSettling(String slot, long baseRevision, long untilElapsed) {
             if (slot == null || slot.isEmpty()) return;
@@ -1112,6 +1151,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastDroppedDuplicateLockSlots = Collections.emptySet();
             card.overlaySettleUntilElapsed = 0L;
             card.slotDispatchSettle.clear();
+            card.clearAllSlotLoadingTracking();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
         }
@@ -1576,6 +1616,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastMapped = Map.of();
             card.lastDroppedDuplicateLockSlots = Collections.emptySet();
             card.overlaySettleUntilElapsed = 0L;
+            card.clearAllSlotLoadingTracking();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
             if (refresh != null && refresh.card == card
@@ -2127,32 +2168,50 @@ class GalaxyWidgets implements BrandAdapter {
             Control control;
             if (action != null) {
                 card.observeLiveSlot(slot, card.view.revision);
+                card.clearSlotLoadingTracking(slot);
                 control = live.get(action);
             } else if (config.externalControl()) {
                 action = card.lastMapped.get(slot);
                 if (action != null) {
+                    boolean rawSlotLoading = tree.slotLoading(card.view, slot);
+                    boolean settling = overlaySettling || card.isSlotDispatchSettling(slot, nowElapsed);
+                    boolean slotNoClick = tree.slotVisibleWithoutClickTarget(card.view, slot);
                     if (live.containsKey(action)
-                            || !shouldPreserveExternalSlotAsLoading(
-                                    tree.slotLoading(card.view, slot),
-                                    overlaySettling || card.isSlotDispatchSettling(slot, nowElapsed),
-                                    tree.slotVisibleWithoutClickTarget(card.view, slot))) {
+                            || !shouldPreserveExternalSlotAsLoading(rawSlotLoading, settling, slotNoClick)) {
+                        if (!rawSlotLoading && !slotNoClick) {
+                            card.clearSlotLoadingTracking(slot);
+                        }
                         continue;
                     }
+                    boolean stalled = !settling && card.observeAndCheckSlotLoadingStalled(
+                            slot, nowElapsed, STALLED_SLOT_LOADING_TIMEOUT_MS);
                     String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
-                    control = new Control(null, "加载中", "loading", preservedLabel, null, false, slot);
+                    control = stalled
+                            ? new Control(null, STALLED_SLOT_LOADING_REASON, "unknown", preservedLabel, null, false, slot)
+                            : new Control(null, "加载中", "loading", preservedLabel, null, false, slot);
                 } else {
                     control = coldLoadingControls.get(slot);
                     if (control == null) continue;
                     action = extractColdLoadingAction(config, coldLoadingMatches.get(slot), live, mapped);
                     if (action == null) continue;
+                    if (card.observeAndCheckSlotLoadingStalled(slot, nowElapsed, STALLED_SLOT_LOADING_TIMEOUT_MS)) {
+                        control = new Control(null, STALLED_SLOT_LOADING_REASON, "unknown",
+                                control.slotLabel(), control.displayDirection(), false, slot);
+                    }
                 }
             } else {
                 action = card.lastMapped.get(slot);
                 if (action == null || live.containsKey(action) || !tree.slotVisible(card.view, slot)) continue;
                 String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
-                control = tree.slotLoading(card.view, slot)
-                        ? new Control(null, "加载中", "loading", preservedLabel, null, false, slot)
-                        : new Control(null, "状态未知，请在官方 App 核对", "unknown", preservedLabel, null, false, slot);
+                boolean rawSlotLoading = tree.slotLoading(card.view, slot);
+                if (!rawSlotLoading) {
+                    card.clearSlotLoadingTracking(slot);
+                    control = new Control(null, "状态未知，请在官方 App 核对", "unknown", preservedLabel, null, false, slot);
+                } else if (card.observeAndCheckSlotLoadingStalled(slot, nowElapsed, STALLED_SLOT_LOADING_TIMEOUT_MS)) {
+                    control = new Control(null, STALLED_SLOT_LOADING_REASON, "unknown", preservedLabel, null, false, slot);
+                } else {
+                    control = new Control(null, "加载中", "loading", preservedLabel, null, false, slot);
+                }
             }
             if (duplicateOwnerActions.contains(action)) continue;
             mapped.put(slot, action);
@@ -2470,6 +2529,7 @@ class GalaxyWidgets implements BrandAdapter {
         Map<String, CarAction> mapped = new LinkedHashMap<>();
         boolean paused = tree.loading(card.view) || tree.confirmationVisible(card.view);
         boolean marksChanged = false;
+        long nowElapsed = SystemClock.elapsedRealtime();
         for (WidgetTree.LynkSlotScan scan : scans) {
             String slot = scan.slot();
             LynkWidgets.SlotHistory history = update
@@ -2500,10 +2560,21 @@ class GalaxyWidgets implements BrandAdapter {
             if (state == LynkWidgets.SlotState.READY && scan.evidence().conflict()) state = LynkWidgets.SlotState.UNKNOWN;
             if (state != LynkWidgets.SlotState.READY) {
                 boolean unknown = state == LynkWidgets.SlotState.UNKNOWN;
+                String label = history == null ? "" : history.label;
+                boolean stalledSlotLoading = !paused
+                        && state == LynkWidgets.SlotState.LOADING
+                        && update
+                        && card.observeAndCheckSlotLoadingStalled(
+                                slot, nowElapsed, STALLED_SLOT_LOADING_TIMEOUT_MS);
+                if (stalledSlotLoading) {
+                    String wireState = !label.isEmpty() ? LynkWidgets.STATE_UNKNOWN : "unknown";
+                    result.put(action, new Control(null, STALLED_SLOT_LOADING_REASON, wireState, label));
+                    continue;
+                }
                 String reason = unknown ? "状态未知，请在领克 App 核对"
                         : state == LynkWidgets.SlotState.LOADING ? "加载中" : WAITING_FOR_WIDGET.blockedReason();
-                String label = history == null ? "" : history.label;
                 if (unknown) {
+                    if (update) card.clearSlotLoadingTracking(slot);
                     // A partial scan can establish a category, but only current, visible evidence is shown.
                     label = switch (scan.result()) {
                         case NO_DRAWABLE, NO_CURRENT_DRAWABLE, NO_CLICK_TARGET, MULTIPLE_CLICK_TARGETS, RENDER_FAILED ->
@@ -2515,6 +2586,9 @@ class GalaxyWidgets implements BrandAdapter {
                 String wireState = unknown && !label.isEmpty() ? LynkWidgets.STATE_UNKNOWN : state.wireValue;
                 result.put(action, new Control(null, reason, wireState, label));
                 continue;
+            }
+            if (update) {
+                card.clearSlotLoadingTracking(slot);
             }
             String category = mark == null ? "" : mark.category();
             ControlDirection markedDirection = mark == null ? null : ControlDirection.fromId(mark.direction());
@@ -3348,6 +3422,7 @@ class GalaxyWidgets implements BrandAdapter {
             boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch, action);
             if (clicked) {
                 long nowElapsed = SystemClock.elapsedRealtime();
+                card.resetSlotLoadingWindow(authorized.slot(), nowElapsed);
                 card.markControlStateRenderWindow(
                         nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
                 if (config.externalControl()) {
@@ -3363,6 +3438,7 @@ class GalaxyWidgets implements BrandAdapter {
             boolean clicked = slotView != null && performWidgetClick(slotView, allowForegroundLaunch, action);
             if (clicked) {
                 long nowElapsed = SystemClock.elapsedRealtime();
+                card.resetSlotLoadingWindow(authorized.slot(), nowElapsed);
                 card.markControlStateRenderWindow(
                         nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
                 if (config.externalControl()) {
@@ -3435,6 +3511,7 @@ class GalaxyWidgets implements BrandAdapter {
         boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch, action);
         if (!clicked) return SecondTapOutcome.ABORTED;
         long nowElapsed = SystemClock.elapsedRealtime();
+        card.resetSlotLoadingWindow(currentTarget.slot(), nowElapsed);
         card.markControlStateRenderWindow(
                 nowElapsed + CONTROL_STATE_RENDER_WINDOW_MS, officialCardVehicleName());
         card.markSlotDispatchSettling(currentTarget.slot(), card.view.revision,
@@ -4232,6 +4309,32 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     static final long OVERLAY_SETTLE_WINDOW_MS = 10_000L;
+    static final long STALLED_SLOT_LOADING_TIMEOUT_MS = 15_000L;
+    static final String STALLED_SLOT_LOADING_REASON = "状态待确认，请刷新车况";
+
+    static boolean isContinuousLoadingTimedOut(long loadingStartedElapsedMs,
+                                               long nowElapsedMs,
+                                               long timeoutMs,
+                                               boolean forceExpired) {
+        if (forceExpired) return true;
+        if (loadingStartedElapsedMs <= 0L || timeoutMs <= 0L) return false;
+        return nowElapsedMs >= loadingStartedElapsedMs
+                && (nowElapsedMs - loadingStartedElapsedMs) >= timeoutMs;
+    }
+
+    boolean expireStalledSlotLoadingIfStillLoading(int cardId, String slot) {
+        Card card = primary();
+        if (card == null || card.id != cardId || slot == null || slot.isEmpty()) return false;
+        if (!hasNormalLayout(card) || tree.confirmationVisible(card.view)) return false;
+        boolean stillLoading = tree.slotLoading(card.view, slot)
+                || (config.externalControl() && tree.slotVisibleWithoutClickTarget(card.view, slot));
+        if (!stillLoading) {
+            card.clearSlotLoadingTracking(slot);
+            return false;
+        }
+        card.forceExpireSlotLoading(slot);
+        return true;
+    }
 
     static boolean shouldPreserveExternalSlotAsLoading(boolean slotLoading,
                                                        boolean overlaySettling,
