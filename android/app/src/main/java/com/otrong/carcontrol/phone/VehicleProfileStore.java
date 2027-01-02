@@ -149,7 +149,8 @@ final class VehicleProfileStore {
             new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT),
             new PrefKey(GenericKeyAutomation.KEY_PROBE_SENSITIVITY, KeyType.STRING),
             new PrefKey(GenericKeyAutomation.KEY_MONITORING, KeyType.BOOLEAN),
-            new PrefKey(GenericKeyAutomation.KEY_RESUME_ON_ARM, KeyType.BOOLEAN));
+            new PrefKey(GenericKeyAutomation.KEY_RESUME_ON_ARM, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK, KeyType.BOOLEAN));
 
     record MigrationResult(boolean ranMigration, int migratedCount, String activeVehicleId) {}
 
@@ -1266,6 +1267,7 @@ final class VehicleProfileStore {
                 brandKeys.remove(GenericKeyAutomation.KEY_WIDGET_ID);
                 brandKeys.remove(GenericKeyAutomation.KEY_MONITORING);
                 brandKeys.remove(GenericKeyAutomation.KEY_RESUME_ON_ARM);
+                brandKeys.remove(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK);
             }
             return envelope.toString();
         } catch (JSONException corrupt) {
@@ -1344,7 +1346,8 @@ final class VehicleProfileStore {
             editor.remove("lynkKeyMonitoringEnabled")
                     .remove(LynkKeyAutomation.RESUME_ON_ARM)
                     .remove(GenericKeyAutomation.KEY_MONITORING)
-                    .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM);
+                    .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM)
+                    .remove(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK);
             if (!restoreArmedState) {
                 boolean archivedGalaxyMon = savedBrandKeys != null
                         && savedBrandKeys.optBoolean("galaxyProximity.monitoring", false);
@@ -1359,7 +1362,8 @@ final class VehicleProfileStore {
             editor.remove("galaxyProximity.monitoring")
                     .remove(GalaxyProximity.RESUME_ON_ARM)
                     .remove(GenericKeyAutomation.KEY_MONITORING)
-                    .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM);
+                    .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM)
+                    .remove(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK);
             if (!restoreArmedState) {
                 boolean archivedLynkMon = savedBrandKeys != null
                         && savedBrandKeys.optBoolean("lynkKeyMonitoringEnabled", false);
@@ -1375,8 +1379,10 @@ final class VehicleProfileStore {
                     .remove(LynkKeyAutomation.RESUME_ON_ARM);
             if (!restoreArmedState) {
                 boolean archivedGenericMon = savedBrandKeys != null
-                        && savedBrandKeys.optBoolean(GenericKeyAutomation.KEY_MONITORING, false);
-                editor.remove(GenericKeyAutomation.KEY_MONITORING);
+                        && (savedBrandKeys.optBoolean(GenericKeyAutomation.KEY_MONITORING, false)
+                                || savedBrandKeys.optBoolean(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK, false));
+                editor.remove(GenericKeyAutomation.KEY_MONITORING)
+                        .remove(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK);
                 if (archivedGenericMon) {
                     editor.putBoolean(GenericKeyAutomation.KEY_RESUME_ON_ARM, true);
                 }

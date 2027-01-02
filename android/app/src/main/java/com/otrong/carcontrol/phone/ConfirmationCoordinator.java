@@ -240,6 +240,9 @@ final class ConfirmationCoordinator {
         prefs.edit().putBoolean(key, enabled).apply();
         wearable.clear();
         clearMiHome();
+        if (app != null && app.genericKey != null) {
+            app.genericKey.onForegroundLaunchPolicyChanged();
+        }
         return true;
     }
 

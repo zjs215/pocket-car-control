@@ -461,8 +461,11 @@ public final class GenericKeyService extends Service {
             app.genericKey.revokeWidget();
             return;
         }
-        if (card == GenericKeyAutomation.CardState.UNAUTHORIZED
-                || card == GenericKeyAutomation.CardState.FOREGROUND_BLOCKED) {
+        if (card == GenericKeyAutomation.CardState.FOREGROUND_BLOCKED) {
+            app.genericKey.pauseForForegroundBlocked();
+            return;
+        }
+        if (card == GenericKeyAutomation.CardState.UNAUTHORIZED) {
             app.genericKey.pauseForUnauthorized();
             return;
         }

@@ -57,6 +57,7 @@ final class AppConfigBackup {
             LynkKeyAutomation.RESUME_ON_ARM,
             GenericKeyAutomation.KEY_MONITORING,
             GenericKeyAutomation.KEY_RESUME_ON_ARM,
+            GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK,
             "galaxyWash.until",
             "cards",
             "geelyCards",
@@ -332,6 +333,7 @@ final class AppConfigBackup {
                 .remove(LynkKeyAutomation.RESUME_ON_ARM)
                 .remove(GenericKeyAutomation.KEY_MONITORING)
                 .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM)
+                .remove(GenericKeyAutomation.KEY_RESUME_ON_FOREGROUND_UNBLOCK)
                 .remove("galaxyWash.until")
                 .putBoolean("miHomeVoiceEnabled", false)
                 .putBoolean("galaxyProximity.monitoring", false);
