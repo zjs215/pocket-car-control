@@ -92,6 +92,22 @@ public final class WearAutoModeResolverTest {
         assertFalse(cardSummary.contains("未开放第三方车控应用"));
         assertEquals("自动识别 · 华为运动手表（GT / FIT）（点击可手动锁定）",
                 WearableCardModel.modeButtonLabel(gt7Paired, gt7Paired.effectiveTarget()));
+        assertTrue(WearDeviceMode.HUAWEI.choiceLabel.contains("WATCH 5"));
+
+        WearAutoModeResolver.Resolution watch5Paired = WearAutoModeResolver.evaluate(
+                new WearAutoModeResolver.Input(
+                        WearAutoModeResolver.SelectionPolicy.AUTO_DETECT,
+                        WearDeviceMode.AUTO,
+                        null,
+                        Collections.<ModuleRegistry.Wear>emptySet(),
+                        false, false, false, null, Long.MAX_VALUE, null, "",
+                        false, "", false, "", "", false,
+                        Collections.singletonList(peer("C1:11:22:33:44:55", "HUAWEI WATCH 5-A3F", true, true)),
+                        false, false, false, false, true, false, ""));
+        assertEquals(WearDeviceMode.HUAWEI, watch5Paired.effectiveTarget());
+        assertEquals(WearAutoModeResolver.ConfidenceLevel.L3_BLUETOOTH_HARDWARE, watch5Paired.confidenceLevel());
+        assertEquals("HUAWEI WATCH 5-A3F", watch5Paired.matchedDeviceLabel());
+        assertNull(watch5Paired.unsupportedOnlyPeer());
 
         // L1 live Wear Engine session & L4 third-party ROM Huawei Health fallback (while Huawei/Honor ROM preinstall stays standby)
         WearAutoModeResolver.Resolution liveHuawei = WearAutoModeResolver.evaluate(

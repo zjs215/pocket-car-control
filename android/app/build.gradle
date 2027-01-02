@@ -27,6 +27,12 @@ def huaweiWatchCertSha256 = providers.gradleProperty('huaweiWatchCertSha256')
 if (!huaweiWatchCertSha256.isEmpty() && !(huaweiWatchCertSha256 ==~ /[0-9A-F]{64}/)) {
     throw new GradleException('Invalid huaweiWatchCertSha256: expected 64-character hex SHA-256 fingerprint.')
 }
+def huaweiStageAppIdentifier = providers.gradleProperty('huaweiStageAppIdentifier')
+        .orElse(huaweiProps.getProperty('stageAppIdentifier', ''))
+        .get().trim()
+if (!huaweiStageAppIdentifier.isEmpty() && !(huaweiStageAppIdentifier ==~ /[1-9][0-9]{6,23}/)) {
+    throw new GradleException('Invalid huaweiStageAppIdentifier: expected 7-24 digit numeric AGC appIdentifier.')
+}
 // Bind the Lite peer ID to the pinned leaf P-256 signing certificate (supports -PhuaweiWatchCertFile,
 // .local/huawei-wear.properties watchCertFile, or automatic .local/huawei-watch.cer in CI releases).
 def huaweiPeerId = providers.gradleProperty('huaweiLitePeerId')
@@ -79,9 +85,16 @@ if (resolvedCertFile != null) {
 if (!huaweiPeerId.isEmpty() && huaweiPeerId.length() > 127) {
     throw new GradleException('Lite peer ID exceeds 127 characters')
 }
-def huaweiRemoteAppInfo = huaweiWatchCertSha256.isEmpty()
+def huaweiRemoteEntries = []
+if (!huaweiWatchCertSha256.isEmpty()) {
+    huaweiRemoteEntries.add("${huaweiWatchPkg}#${huaweiWatchCertSha256}")
+}
+if (!huaweiStageAppIdentifier.isEmpty()) {
+    huaweiRemoteEntries.add("${huaweiWatchPkg}#${huaweiStageAppIdentifier}")
+}
+def huaweiRemoteAppInfo = huaweiRemoteEntries.isEmpty()
         ? huaweiWatchPkg
-        : "${huaweiWatchPkg}#${huaweiWatchCertSha256}"
+        : huaweiRemoteEntries.join(',')
 
 def themeCatalog = providers.gradleProperty('themePreviewPort').map { port ->
     if (!(port ==~ /[1-9][0-9]{0,4}/) || port.toInteger() > 65535) throw new GradleException('Invalid themePreviewPort')
@@ -108,6 +121,7 @@ android {
         buildConfigField 'String', 'HUAWEI_WATCH_PACKAGE', '"' + huaweiWatchPkg + '"'
         buildConfigField 'String', 'HUAWEI_WATCH_CERT_SHA256', '"' + huaweiWatchCertSha256 + '"'
         buildConfigField 'String', 'HUAWEI_LITE_PEER_ID', '"' + huaweiPeerId + '"'
+        buildConfigField 'String', 'HUAWEI_STAGE_APP_IDENTIFIER', '"' + huaweiStageAppIdentifier + '"'
         manifestPlaceholders = [
                 huaweiAppId            : huaweiAppId,
                 huaweiRemoteAppInfoList: huaweiRemoteAppInfo

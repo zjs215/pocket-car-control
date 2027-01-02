@@ -331,8 +331,8 @@ enum WearableProfile {
         }
         if (EMBEDDED_HUAWEI_NEXT_UNSUPPORTED.matcher(normalized).matches()) {
             return new UnsupportedInfo(
-                    "搭载纯血鸿蒙 HarmonyOS NEXT（5.0+ 单框架），已移除安卓兼容层，无法侧载手表 APK（纯血鸿蒙手机亦暂无法安装安卓版口袋车控）。",
-                    "华为穿戴仅支持 WATCH 3 / 4 数字系列（HarmonyOS 2–4 双框架，配安卓或未升 NEXT 的鸿蒙 2–4 手机）。"
+                    "搭载纯血鸿蒙 HarmonyOS NEXT（5.0+ 单框架 Stage 模型），已移除安卓兼容层，不支持通过本助手无线 ADB 侧载手表 APK。",
+                    "本助手无线 ADB 直装 APK 仅适用华为 WATCH 3 / 4 数字系列（HarmonyOS 2–4 双框架）；华为 WATCH 5 / 6+ 请安装 Stage 表端 .hap（hdc install 或手表应用市场）并配合手机端「口袋车控」与华为运动健康连接。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_HUAWEI_LITE_UNSUPPORTED.matcher(normalized).matches()) {

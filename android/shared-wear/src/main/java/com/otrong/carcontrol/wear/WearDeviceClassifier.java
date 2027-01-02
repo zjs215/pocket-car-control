@@ -24,6 +24,7 @@ public final class WearDeviceClassifier {
         VIVO_BLUEOS("blueos", "蓝河手表（vivo / iQOO）"),
         HUAMI_ZEPP("zepp", "华米手表（Amazfit / Zepp）"),
         HUAWEI_LITE("huawei_lite", "华为运动手表（GT / FIT）"),
+        HUAWEI_STAGE("huawei_stage", "华为智能手表（WATCH 5+ 纯血鸿蒙）"),
         UNSUPPORTED_REDMI_WATCH_4("unsupported_rw4", "REDMI Watch 4（官方未开放跨端通信节点）"),
         UNSUPPORTED_XIAOMI_RTOS("unsupported_xiaomi_rtos", "小米/红米封闭系统机型"),
         UNSUPPORTED_OTHER_RTOS("unsupported_other_rtos", "非开放第三方应用的轻智能穿戴"),
@@ -43,7 +44,8 @@ public final class WearDeviceClassifier {
                     || this == ANDROID_WATCH_APK
                     || this == VIVO_BLUEOS
                     || this == HUAMI_ZEPP
-                    || this == HUAWEI_LITE;
+                    || this == HUAWEI_LITE
+                    || this == HUAWEI_STAGE;
         }
 
         public boolean isInstallerSupported() {
@@ -167,6 +169,8 @@ public final class WearDeviceClassifier {
             "(?:^|[^a-z0-9])oww265(?![0-9a-z])");
     private static final Pattern REDMI_WATCH_4_HW_CODE = Pattern.compile(
             "(?:^|[^a-z0-9])m231[45]w1(?![0-9a-z])");
+    private static final Pattern HUAWEI_WATCH_STAGE_HW_CODE = Pattern.compile(
+            "(?:^|[^a-z0-9])(?:soc|rts)-(?:al|lx)[0-9a-z]+(?![a-z0-9])");
     private static final Pattern HUAWEI_WATCH_3_4_HW_CODE = Pattern.compile(
             "(?:^|[^a-z0-9])(?:(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+|mds-al[0-9a-z]+|wds-al00)(?![a-z0-9])");
     private static final Pattern OPPO_SQUARE_WATCH_HW_CODE = Pattern.compile(
@@ -234,6 +238,9 @@ public final class WearDeviceClassifier {
             ".*(?:vivo|iqoo)(?:watch|手表).*");
     private static final Pattern ZEPP_WATCH_PATTERN = Pattern.compile(
             ".*(?:amazfit|zepp|华米).*");
+    private static final Pattern HUAWEI_WATCH_STAGE_PATTERN = Pattern.compile(
+            ".*(?:(?:huawei|华为)(?:watch|手表)(?:(?:[5-9]|1[0-9])(?:pro)?(?![0-9])|十周年款?)"
+                    + "|(?:(?:huawei|华为)(?:watch|手表)?|(?:^|[^a-z0-9])watch)(?:ultimate|非凡大师)(?:2|二代)(?![0-9])).*");
     private static final Pattern HUAWEI_LITE_SQUARE_PATTERN = Pattern.compile(
             ".*(?:(?:huawei|华为)(?:watch|手表)?fit|(?:^|[^a-z0-9])watchfit)(?:[2-9]|1[0-9])(?![0-9]).*");
     private static final Pattern HUAWEI_LITE_ROUND_PATTERN = Pattern.compile(
@@ -255,7 +262,6 @@ public final class WearDeviceClassifier {
 
     private static final Pattern UNSUPPORTED_OTHER_RTOS_PATTERN = Pattern.compile(
             ".*(?:(?:huawei|华为)(?:watch|手表)?(?:gt[0-9]*|fit[0-9]*|ultimate|d[12]?(?![0-9a-z]))"
-                    + "|(?:huawei|华为)(?:watch|手表)(?:[5-9]|1[0-9])(?![0-9])"
                     + "|(?:huawei|华为)(?:smart)?(?:band|手环)"
                     + "|(?:^|[^a-z0-9])watchgt[0-9]*(?:pro|runner|cyber)?(?![0-9])"
                     + "|(?:honor|荣耀)(?:watch|手表|band|手环)"
@@ -382,6 +388,14 @@ public final class WearDeviceClassifier {
                     "", false, false, "华米 Amazfit 手表");
         }
 
+        if (HUAWEI_WATCH_STAGE_PATTERN.matcher(normalized).matches()) {
+            String stageLabel = (normalized.contains("ultimate") || normalized.contains("非凡大师"))
+                    ? "华为 WATCH Ultimate 2"
+                    : "华为 WATCH 5";
+            return new Classification(
+                    Ecosystem.HUAWEI_STAGE, ScreenFormFactor.ROUND, VelaGeneration.NONE,
+                    "", false, false, stageLabel);
+        }
         if (HUAWEI_LITE_SQUARE_PATTERN.matcher(normalized).matches()) {
             return new Classification(
                     Ecosystem.HUAWEI_LITE, ScreenFormFactor.SQUARE, VelaGeneration.NONE,
@@ -517,6 +531,11 @@ public final class WearDeviceClassifier {
         }
         if (XIAOMI_WATCH_5_HW_CODE.matcher(lower).find()) {
             return androidWatch(ScreenFormFactor.ROUND, "WATCH_5", true, "小米 Watch 5");
+        }
+        if (HUAWEI_WATCH_STAGE_HW_CODE.matcher(lower).find()) {
+            return new Classification(
+                    Ecosystem.HUAWEI_STAGE, ScreenFormFactor.ROUND, VelaGeneration.NONE,
+                    "", false, false, "华为 WATCH 5");
         }
         if (HUAWEI_WATCH_3_4_HW_CODE.matcher(lower).find()) {
             return androidWatch(ScreenFormFactor.ROUND, "HUAWEI_WATCH_3_4", false, "华为 WATCH 3 / 4");

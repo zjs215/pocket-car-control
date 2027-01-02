@@ -256,5 +256,24 @@ public class InstallerAutoDetectTest {
                 InstallerAutoDetector.describeEcosystemLookupHint("HUAWEI WATCH GT 7", true);
         assertNotNull(huaweiLookup);
         assertEquals(InstallerAutoDetector.TriageKind.HUAWEI_LITE_USE_HEALTH_HAP, huaweiLookup.kind());
+
+        InstallerAutoDetector.Resolution huaweiWatch5Res = InstallerAutoDetector.evaluate(
+                InstallerAutoDetector.PermissionState.GRANTED,
+                Collections.singletonList(new InstallerAutoDetector.RawBondedPeer(
+                        "B5:22:33:44:55:66", "HUAWEI WATCH 5-A3F", true,
+                        WearDeviceClassifier.BT_MAJOR_WEARABLE, 0x0704, null)),
+                true);
+        assertEquals(InstallerAutoDetector.ResolutionKind.TRIAGE_ONLY, huaweiWatch5Res.kind());
+        assertNotNull(huaweiWatch5Res.triageNotice());
+        assertEquals(InstallerAutoDetector.TriageKind.HUAWEI_STAGE_USE_HDC_HAP,
+                huaweiWatch5Res.triageNotice().kind());
+        assertTrue(huaweiWatch5Res.triageNotice().body().contains("Stage"));
+        assertTrue(huaweiWatch5Res.triageNotice().body().contains("hdc install"));
+        assertEquals("打开口袋车控", huaweiWatch5Res.triageNotice().actionLabel());
+
+        InstallerAutoDetector.TriageNotice huaweiStageLookup =
+                InstallerAutoDetector.describeEcosystemLookupHint("RTS-AL00", true);
+        assertNotNull(huaweiStageLookup);
+        assertEquals(InstallerAutoDetector.TriageKind.HUAWEI_STAGE_USE_HDC_HAP, huaweiStageLookup.kind());
     }
 }

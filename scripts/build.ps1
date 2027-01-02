@@ -77,6 +77,12 @@ if (Test-Path -LiteralPath (Join-Path $huaweiWatchDir 'package.json')) {
     if ($LASTEXITCODE -ne 0) { throw 'Huawei Lite Wearable validation or unit tests failed.' }
 }
 
+$huaweiStageWatchDir = Join-Path $project 'huawei\watch'
+if (Test-Path -LiteralPath (Join-Path $huaweiStageWatchDir 'oh-package.json5')) {
+    & node (Join-Path $PSScriptRoot 'build-huawei-watch-stage.mjs') --validate-only
+    if ($LASTEXITCODE -ne 0) { throw 'Huawei Stage Wearable validation or unit tests failed.' }
+}
+
 $manifest = Get-Content -LiteralPath (Join-Path $project 'band\src\manifest.json') -Raw | ConvertFrom-Json
 $liteVersion = Get-Content -LiteralPath (Join-Path $bandDir 'lite-version.json') -Raw | ConvertFrom-Json
 $artifacts = Join-Path $project ('artifacts\v' + $manifest.versionName)

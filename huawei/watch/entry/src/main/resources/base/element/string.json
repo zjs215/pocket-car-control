@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "腕上车控华为智能手表端（HarmonyOS NEXT Stage）"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "腕上车控主座舱"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "腕上车控"
+    },
+    {
+      "name": "PocketCarFormAbility_desc",
+      "value": "腕上车控车况速览与一键进舱卡片"
+    },
+    {
+      "name": "PocketCarFormAbility_label",
+      "value": "腕上车控卡片"
+    }
+  ]
+}

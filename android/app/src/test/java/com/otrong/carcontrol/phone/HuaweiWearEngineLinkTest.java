@@ -158,7 +158,7 @@ public final class HuaweiWearEngineLinkTest {
         SharedPreferences prefs = mapBackedPrefs(store);
         FakeSdkGateway sdk = new FakeSdkGateway();
         sdk.permissionGranted = true;
-        sdk.devices = List.of(new HuaweiWearEngineLink.DeviceInfo("sample", "GT", "GT", true, true));
+        sdk.devices = Collections.singletonList(new HuaweiWearEngineLink.DeviceInfo("sample", "GT", "GT", true, true));
         List<String> received = new ArrayList<>();
         List<Runnable> timers = new ArrayList<>();
         HuaweiWearEngineLink link = new HuaweiWearEngineLink(null, prefs, Runnable::run,
@@ -237,7 +237,7 @@ public final class HuaweiWearEngineLinkTest {
 
         // Multi-chunk inbound from watch
         String watchHello = "{\"id\":\"h1\",\"type\":\"hello\",\"bandApp\":\"0.1.0\",\"protocol\":2,\"note\":\""
-                + "腕上车控".repeat(260) + "\"}";
+                + repeatText("腕上车控", 260) + "\"}";
         List<byte[]> watchFrames = HuaweiFrameCodec.encodeOutbound(watchHello, "w_1");
         assertTrue(watchFrames.size() >= 2);
         for (byte[] frame : watchFrames) {
@@ -249,7 +249,7 @@ public final class HuaweiWearEngineLinkTest {
 
         // Multi-chunk outbound from phone
         String largeReply = "{\"id\":\"r1\",\"type\":\"reply\",\"status\":\"ready\",\"payload\":\""
-                + "车况数据".repeat(260) + "\"}";
+                + repeatText("车况数据", 260) + "\"}";
         AtomicReference<String> sendError = new AtomicReference<>("");
         link.send("huawei:gt6-uuid-01", largeReply, sendError::set);
         assertEquals("", sendError.get());
@@ -288,6 +288,56 @@ public final class HuaweiWearEngineLinkTest {
         link.close();
         assertTrue(sdk.released);
         assertEquals(Collections.singletonList("huawei:gt6-uuid-01"), disconnectedNodes);
+    }
+
+    private static String repeatText(String unit, int count) {
+        StringBuilder sb = new StringBuilder(unit.length() * count);
+        for (int i = 0; i < count; i++) {
+            sb.append(unit);
+        }
+        return sb.toString();
+    }
+
+    @Test
+    public void stageWatch5SelectsAppIdentifierAndPersistsDeviceModel() throws Exception {
+        String stageAppId = "6918705744784779150";
+        Map<String, String> backing = new HashMap<String, String>();
+        backing.put(HuaweiWearConfig.PREF_WATCH_APP_IDENTIFIER, stageAppId);
+        backing.put(HuaweiWearConfig.PREF_WATCH_CERT_SHA256, TEST_WATCH_CERT);
+        SharedPreferences prefs = mapBackedPrefs(backing);
+
+        FakeSdkGateway sdk = new FakeSdkGateway();
+        sdk.permissionGranted = true;
+        sdk.devices = Collections.singletonList(new HuaweiWearEngineLink.DeviceInfo(
+                "w5-uuid-01", "HUAWEI WATCH 5-A3F", "RTS-AL00", true, true));
+
+        List<String> diagLogs = new ArrayList<String>();
+        HuaweiWearEngineLink link = new HuaweiWearEngineLink(
+                null,
+                prefs,
+                Runnable::run,
+                (task, delay) -> {},
+                task -> {},
+                (node, data) -> {},
+                node -> {},
+                () -> {},
+                (title, detail, warn) -> diagLogs.add(title + ":" + detail),
+                sdk,
+                () -> 20_000L,
+                tempFolder.newFolder("huawei_stage_files"));
+
+        link.connect();
+        assertTrue(link.isConnected());
+        assertEquals(stageAppId, sdk.registeredIdentity);
+        assertEquals("RTS-AL00", backing.get(HuaweiWearConfig.PREF_LAST_DEVICE_MODEL));
+        assertTrue(diagLogs.toString().contains("AppID · 监听注册成功"));
+
+        List<String> probeOut = new ArrayList<String>();
+        link.probePhoneToWatch(probeOut::add);
+        assertEquals(stageAppId, sdk.sentIdentity);
+        assertEquals(1, probeOut.size());
+        assertTrue(probeOut.get(0).contains("手机发送成功"));
+        link.close();
     }
 
     @Test

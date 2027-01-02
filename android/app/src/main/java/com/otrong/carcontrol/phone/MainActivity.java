@@ -3670,6 +3670,8 @@ public final class MainActivity extends Activity {
             wearPlatforms.add("vela");
             wearPlatforms.add("vivo");
             wearPlatforms.add("zepp");
+            wearPlatforms.add("huawei_lite");
+            wearPlatforms.add("huawei_stage");
         }
         return new OfficialNoticeCenter.Audience(
                 BuildConfig.VERSION_CODE, boundBrands, officialVersions, wearPlatforms);

@@ -12,7 +12,9 @@ import java.util.function.Consumer;
 
 /**
  * Four-point environment readiness inspector and jump helper for Huawei Wear Engine on both
- * third-party Android ROMs (Xiaomi HyperOS, ColorOS, OriginOS, MagicOS) and Huawei HarmonyOS 2–4.
+ * third-party Android ROMs (Xiaomi HyperOS, ColorOS, OriginOS, MagicOS) and Huawei HarmonyOS 2–4,
+ * covering both Lite Wearable (WATCH GT 3–7 / FIT 2–4 / Ultimate) and HarmonyOS NEXT Stage
+ * smartwatches (WATCH 5 / 6+ / Ultimate 2).
  */
 final class HuaweiWearEnvironment {
 
@@ -45,7 +47,7 @@ final class HuaweiWearEnvironment {
         }
 
         String checklistReport(boolean deviceManagerAuthorized, String liveLinkStatus) {
-            StringBuilder out = new StringBuilder(360);
+            StringBuilder out = new StringBuilder(380);
             out.append("1. 华为运动健康：")
                     .append(healthInstalled
                             ? ("✓ 已安装（v" + (healthVersion.isEmpty() ? "未知" : healthVersion) + "）"
@@ -69,7 +71,7 @@ final class HuaweiWearEnvironment {
             out.append("4. Wear Engine 授权与对端凭据：")
                     .append(deviceManagerAuthorized ? "✓ 已授权设备通信" : "待点击授权设备通信")
                     .append(" · 表端凭据 ")
-                    .append(watchCertConfigured ? ("✓ " + watchCertShort) : "待配置（填入表端 .cer 证书或公钥/SHA-256）");
+                    .append(watchCertConfigured ? ("✓ " + watchCertShort) : "待配置（填入 WATCH 5 appIdentifier/.p7b 或 GT/FIT .cer/SHA-256）");
             if (liveLinkStatus != null && !liveLinkStatus.isBlank()) {
                 out.append("\n\n当前链路状态：").append(liveLinkStatus.trim());
             }
@@ -78,15 +80,16 @@ final class HuaweiWearEnvironment {
     }
 
     static final String HUAWEI_WATCH_INSTALL_GUIDE =
-            "适用机型：华为 WATCH GT 3 / 4 / 5 / 6 / 7 / Pro、WATCH FIT 2 / 3 / 4、WATCH Ultimate（轻鸿蒙 Lite Wearable）。\n"
+            "适用机型：\n"
+                    + "• 纯血鸿蒙 Stage 智能表：华为 WATCH 5 / 6+、WATCH Ultimate 2（HarmonyOS 5.1+ Stage .hap）；\n"
+                    + "• 轻鸿蒙运动表：华为 WATCH GT 3 / 4 / 5 / 6 / 7 / Pro、WATCH FIT 2 / 3 / 4、WATCH Ultimate（Lite .hap）。\n"
                     + "（注：华为 WATCH 3 / 4 数字系列标准模式请切换至「安卓手表 APK」模式，用安装助手无线直装，无需 UDID。）\n\n"
-                    + "【轻鸿蒙内测提醒】表端 .hap 安装包当前处于限量内测阶段：因华为轻鸿蒙侧载限制，未上架应用市场前需先登记手表 UDID 获取所属分组调测包（未登记设备直接安装会提示签名验证失败 / 错误码 31）；手机端直接使用正式版「口袋车控」APK 即可，无需 UDID。\n\n"
                     + "1. 手机端环境准备（非华为安卓手机必看）：\n"
                     + "   • 安装官方最新版「华为运动健康」与「HMS Core」，登录华为账号并保持手表蓝牙已连接；\n"
                     + "   • 在手机系统权限中为「华为运动健康」开启「后台弹出界面 + 自启动 + 省电无限制」（否则运动健康授权框无法弹出）。\n\n"
                     + "2. 安装手表端「腕上车控」（.hap）：\n"
-                    + "   • 限量内测期：将包含您手表 UDID 授权的分组 .hap 放入手机 /sdcard/haps/，在运动健康「我的 → 设置 → 设备能力开放 → 应用调测助手」开启设备管理权限后，通过华为「应用调测助手」一键安装；\n"
-                    + "   • 邀请测试 / 正式上架后：直接在「华为运动健康 → 设备 → 应用市场」一键安装。\n\n"
+                    + "   • WATCH 5 / Ultimate 2（Stage .hap）：在手表开启无线调试后电脑执行 hdc install 刷入已签名的 Stage .hap（若为个人调试签名，请在手机「配置表端对端凭据」粘贴 .p7b 或 bm dump 输出的 appIdentifier 数字串）；上架华为应用市场后可直接在手表应用市场安装；\n"
+                    + "   • WATCH GT 3–7 / FIT 2–4（轻鸿蒙 .hap）：内测期将包含手表 UDID 授权的分组 .hap 放入手机 /sdcard/haps/，通过运动健康「应用调测助手」安装；上架后在「运动健康 → 设备 → 应用市场」一键安装。\n\n"
                     + "3. 授权并连接：\n"
                     + "   • 在口袋车控点击「授权华为穿戴通信」勾选设备基础信息权限，抬腕打开手表「腕上车控」即可秒连同步车况与车图。";
 
@@ -95,9 +98,11 @@ final class HuaweiWearEnvironment {
     static Snapshot inspect(Context context, SharedPreferences prefs) {
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         boolean huaweiRom = rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI;
-        String peerId = HuaweiWearConfig.peerIdentity(prefs);
+        String lastName = prefs == null ? "" : prefs.getString(HuaweiWearConfig.PREF_LAST_DEVICE_NAME, "");
+        String lastModel = prefs == null ? "" : prefs.getString(HuaweiWearConfig.PREF_LAST_DEVICE_MODEL, "");
+        String peerId = HuaweiWearConfig.peerIdentityForDevice(prefs, lastName, lastModel);
         boolean watchCertConfigured = !peerId.isEmpty();
-        String watchCertShort = HuaweiWearConfig.describeConfiguredWatchIdentity(prefs);
+        String watchCertShort = HuaweiWearConfig.describeConfiguredWatchIdentity(prefs, lastName, lastModel);
         if (context == null) {
             return new Snapshot(false, "", false, false, "", huaweiRom, rom, watchCertConfigured, watchCertShort);
         }

@@ -155,6 +155,64 @@ public final class HuaweiWearConfigTest {
         assertArrayEquals(rawPng, CarImage.decodePackagedBytes(packaged));
     }
 
+    @Test
+    public void parsesStageAppIdentifierFromRawDigitsBmDumpAndP7bAndSelectsByDeviceEcosystem() {
+        String sampleAppId = "6918705744784779150";
+        HuaweiWearConfig.CertMaterial fromDigits =
+                HuaweiWearConfig.parseWatchCertMaterial(sampleAppId, "com.otrong.carcontrol.huawei");
+        assertNotNull(fromDigits);
+        assertEquals(sampleAppId, fromDigits.appIdentifier);
+        assertEquals("", fromDigits.sha256);
+        assertEquals("", fromDigits.litePeerId);
+
+        String bmDumpLine = "    \"appIdentifier\": \"6918705744784779150\",";
+        HuaweiWearConfig.CertMaterial fromDump =
+                HuaweiWearConfig.parseWatchCertMaterial(bmDumpLine, "com.otrong.carcontrol.huawei");
+        assertNotNull(fromDump);
+        assertEquals(sampleAppId, fromDump.appIdentifier);
+
+        byte[] cmsLikeBytes = ("CMS_HEADER\0{\"version-code\":2,\"bundle-info\":{"
+                + "\"developer-id\":\"1001\",\"app-identifier\":\"" + sampleAppId + "\","
+                + "\"bundle-name\":\"com.otrong.carcontrol.huawei\"}}\0CMS_SIG")
+                .getBytes(StandardCharsets.UTF_8);
+        String p7bBase64 = "-----BEGIN PKCS7-----\n"
+                + Base64.getEncoder().encodeToString(cmsLikeBytes)
+                + "\n-----END PKCS7-----";
+        HuaweiWearConfig.CertMaterial fromP7b =
+                HuaweiWearConfig.parseWatchCertMaterial(p7bBase64, "com.otrong.carcontrol.huawei");
+        assertNotNull(fromP7b);
+        assertEquals(sampleAppId, fromP7b.appIdentifier);
+
+        Map<String, String> store = new HashMap<String, String>();
+        SharedPreferences prefs = mapBackedPrefs(store);
+        byte[] fakePoint = new byte[65];
+        fakePoint[0] = 0x04;
+        for (int i = 1; i < 65; i++) fakePoint[i] = (byte) i;
+        String litePeer = "com.otrong.carcontrol.huawei_" + Base64.getEncoder().encodeToString(fakePoint);
+        String customSha = repeatChar('B', 64);
+        store.put(HuaweiWearConfig.PREF_LITE_PEER_ID, litePeer);
+        store.put(HuaweiWearConfig.PREF_WATCH_CERT_SHA256, customSha);
+
+        // Without Stage appIdentifier configured: GT 6 uses Lite P-256 public key, whereas WATCH 5 avoids Lite public key and uses SHA-256
+        assertEquals(litePeer, HuaweiWearConfig.peerIdentityForDevice(prefs, "HUAWEI WATCH GT 6", "GT6-B19"));
+        assertEquals(customSha, HuaweiWearConfig.peerIdentityForDevice(prefs, "HUAWEI WATCH 5-A3F", "RTS-AL00"));
+
+        // With Stage appIdentifier configured alongside Lite credentials: GT 6 still gets Lite public key while WATCH 5 gets Stage appIdentifier
+        store.put(HuaweiWearConfig.PREF_WATCH_APP_IDENTIFIER, sampleAppId);
+        store.put(HuaweiWearConfig.PREF_PEER_MODE, "lite");
+        assertEquals(litePeer, HuaweiWearConfig.peerIdentityForDevice(prefs, "HUAWEI WATCH GT 6", "GT6-B19"));
+        assertEquals(sampleAppId, HuaweiWearConfig.peerIdentityForDevice(prefs, "HUAWEI WATCH 5-A3F", "RTS-AL00"));
+        assertEquals("AppID · 6918…9150",
+                HuaweiWearConfig.describeConfiguredWatchIdentity(prefs, "HUAWEI WATCH 5-A3F", "RTS-AL00"));
+
+        // Saving Stage appIdentifier directly via dialog helper sets AppID mode cleanly
+        Map<String, String> dialogStore = new HashMap<String, String>();
+        SharedPreferences dialogPrefs = mapBackedPrefs(dialogStore);
+        assertTrue(HuaweiWearConfig.saveWatchCertFingerprintOverride(dialogPrefs, p7bBase64));
+        assertTrue(HuaweiWearConfig.isUsingAppIdentifier(dialogPrefs));
+        assertEquals(sampleAppId, HuaweiWearConfig.peerIdentity(dialogPrefs));
+        assertEquals("AppID", HuaweiWearConfig.peerIdentityModeLabel(sampleAppId, "com.otrong.carcontrol.huawei"));
+    }
     private static void copyCoord32(BigInteger coord, byte[] dest, int offset) {
         byte[] raw = coord.toByteArray();
         int n = Math.min(raw.length, 32);

@@ -104,7 +104,8 @@ final class OfficialNoticeCenter {
             "vela",
             "vivo",
             "zepp",
-            "huawei_lite");
+            "huawei_lite",
+            "huawei_stage");
 
     static {
         try {

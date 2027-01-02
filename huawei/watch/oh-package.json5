@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "pocket-car-control-huawei-watch",
+  "version": "0.1.0",
+  "description": "口袋车控华为智能手表客户端（HUAWEI WATCH 5 / 6+ / Ultimate 2 · HarmonyOS NEXT Stage Wearable）",
+  "dependencies": {},
+  "devDependencies": {}
+}
