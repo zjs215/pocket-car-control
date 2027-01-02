@@ -18,6 +18,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '../../..')
 const projectDir = path.join(repoRoot, 'huawei/watch')
 
+function createCrossPlatformNodeStub(sandbox, baseName, jsSource) {
+  const mjsPath = path.join(sandbox, `${baseName}.mjs`)
+  fs.writeFileSync(mjsPath, `#!/usr/bin/env node\n${jsSource}`, { mode: 0o755 })
+  if (process.platform === 'win32') {
+    const cmdPath = path.join(sandbox, `${baseName}.cmd`)
+    fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${mjsPath}" %*\r\n`, 'utf8')
+    return cmdPath
+  }
+  return mjsPath
+}
+
 const certPem = '-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n'
 const makeStageProfileJson = (ids, appId = '6918705744784779150', devCert = 'YWJj') =>
   JSON.stringify({
@@ -74,11 +85,10 @@ test('executeStagePipeline drives 1-step Stage ZIP signing (-compatibleVersion 1
     const fakeJar = path.join(sandbox, 'hap-sign-tool.jar')
     fs.writeFileSync(fakeJar, Buffer.from('mock-jar'))
 
-    const fakeJava = path.join(sandbox, 'mock-java.mjs')
-    fs.writeFileSync(
-      fakeJava,
-      `#!/usr/bin/env node
-import fs from 'node:fs';
+    const fakeJava = createCrossPlatformNodeStub(
+      sandbox,
+      'mock-java',
+      `import fs from 'node:fs';
 const args = process.argv.slice(2);
 const logs = JSON.parse(fs.readFileSync(${JSON.stringify(logPath)}, 'utf8'));
 const cmd = args[2];
@@ -93,8 +103,7 @@ if (cmd === 'sign-app') {
   fs.writeFileSync(args[args.indexOf('-outCertChain') + 1], ${JSON.stringify(certPem)});
   fs.copyFileSync(${JSON.stringify(path.join(signDir, 'stage.p7b'))}, args[args.indexOf('-outProfile') + 1]);
 }
-`,
-      { mode: 0o755 }
+`
     )
 
     executeStagePipeline(
