@@ -35,9 +35,11 @@ import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Guided 3-step car-side Bluetooth Key setup wizard for everyday car owners:
@@ -52,6 +54,7 @@ final class KeySetupWizardDialog {
     private static final long SCAN_DURATION_MS = 12_000L;
     private static final long UI_REFRESH_THROTTLE_MS = 650L;
     private static final int DEFAULT_VISIBLE_LIMIT = 8;
+    static final int WEAK_UNNAMED_NOISE_DBM = -80;
 
     interface CompletionHandler {
         /**
@@ -119,10 +122,12 @@ final class KeySetupWizardDialog {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final GenericKeyBroadcastParser.StickyNameCache nameCache = new GenericKeyBroadcastParser.StickyNameCache();
     private final Map<String, WizardCandidate> candidatesByMac = new LinkedHashMap<>();
+    private final Set<String> seededBondedAddresses = new HashSet<>();
 
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
     private ScanCallback extendedScanCallback;
+    private Runnable activeStopTimeout;
     private boolean scanning;
     private boolean showAllCandidates;
     private long lastRefreshAtMs;
@@ -650,7 +655,8 @@ final class KeySetupWizardDialog {
 
     @SuppressLint("MissingPermission")
     private void seedConnectedAndBondedCandidates() {
-        CarKeyConnections gattSnapshot = CarKeyConnections.read(activity);
+        seededBondedAddresses.clear();
+        CarKeyConnections gattSnapshot = CarKeyConnections.readFresh(activity);
         for (GalaxyKeyPeer peer : gattSnapshot.peers()) {
             if (!peer.lowEnergy()) continue;
             String addr = GenericKeyProfile.normalizeMac(peer.address());
@@ -677,6 +683,9 @@ final class KeySetupWizardDialog {
             if (bonded == null) return;
             for (BluetoothDevice dev : bonded) {
                 if (dev == null) continue;
+                String addr = GenericKeyProfile.normalizeMac(dev.getAddress());
+                if (addr.isEmpty()) continue;
+                seededBondedAddresses.add(addr);
                 int type = dev.getType();
                 BluetoothClass btClass = dev.getBluetoothClass();
                 int majorClass = btClass == null ? -1 : btClass.getMajorDeviceClass();
@@ -684,8 +693,6 @@ final class KeySetupWizardDialog {
                 if (!KeySetupAdvisor.shouldIncludeBondedKeyCandidate(expectedBrand, type, majorClass, name)) {
                     continue;
                 }
-                String addr = GenericKeyProfile.normalizeMac(dev.getAddress());
-                if (addr.isEmpty()) continue;
                 if (!name.isEmpty()) nameCache.resolve(addr, name, null, null);
                 WizardCandidate prev = candidatesByMac.get(addr);
                 boolean activeLink = (prev != null && prev.connectedGatt())
@@ -759,13 +766,17 @@ final class KeySetupWizardDialog {
             startExtendedScan(btAdapter, scanner, renderList);
             rescanBtn.setText("正在搜车…");
             scanHint.setText("正在搜索附近爱车信号（点一下列表中的爱车即可进入下一步）");
-            main.postDelayed(() -> {
-                if (!scanning) return;
-                stopLiveScan();
-                rescanBtn.setText("重新搜车 (12秒)");
-                scanHint.setText("本轮搜索完成，点击列表中的爱车即可进入下一步");
-                renderList.run();
-            }, SCAN_DURATION_MS);
+            Runnable timeoutTask = new Runnable() {
+                @Override public void run() {
+                    if (activeStopTimeout != this || !scanning) return;
+                    stopLiveScan();
+                    rescanBtn.setText("重新搜车 (12秒)");
+                    scanHint.setText("本轮搜索完成，点击列表中的爱车即可进入下一步");
+                    renderList.run();
+                }
+            };
+            this.activeStopTimeout = timeoutTask;
+            main.postDelayed(timeoutTask, SCAN_DURATION_MS);
         } catch (RuntimeException unavailable) {
             stopLiveScan();
             scanHint.setText("蓝牙搜索暂无法启动，请从已连设备中选择或点底部手动填写");
@@ -779,20 +790,22 @@ final class KeySetupWizardDialog {
             return;
         }
         String addr;
-        boolean bondedDevice = false;
         try {
             addr = GenericKeyProfile.normalizeMac(result.getDevice().getAddress());
-            bondedDevice = result.getDevice().getBondState() == BluetoothDevice.BOND_BONDED;
         } catch (SecurityException denied) {
             return;
         }
         if (addr.isEmpty()) return;
-        GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(result, nameCache);
         WizardCandidate prev = candidatesByMac.get(addr);
-        boolean isBonded = bondedDevice || (prev != null && prev.bonded());
+        boolean isBonded = seededBondedAddresses.contains(addr) || (prev != null && prev.bonded());
         boolean isConnected = prev != null && prev.connectedGatt();
+        int rssi = result.getRssi();
+        boolean allowSystemName = GenericKeyBroadcastParser.shouldAllowWizardSystemNameLookup(
+                isConnected, isBonded, rssi, WEAK_UNNAMED_NOISE_DBM);
+        GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(
+                result, nameCache, allowSystemName);
         String mergedName = !parsed.name().isEmpty() ? parsed.name() : (prev == null ? "" : prev.name());
-        if (mergedName.isEmpty() && !isConnected && !isBonded && result.getRssi() < -80) {
+        if (mergedName.isEmpty() && !isConnected && !isBonded && rssi < WEAK_UNNAMED_NOISE_DBM) {
             return;
         }
         String mergedUuid = !parsed.firstServiceUuid().isEmpty()
@@ -860,7 +873,9 @@ final class KeySetupWizardDialog {
                 for (BluetoothDevice dev : bonded) {
                     if (dev == null) continue;
                     String addr = GenericKeyProfile.normalizeMac(dev.getAddress());
-                    if (addr.isEmpty() || candidatesByMac.containsKey(addr)) continue;
+                    if (addr.isEmpty()) continue;
+                    seededBondedAddresses.add(addr);
+                    if (candidatesByMac.containsKey(addr)) continue;
                     String name = GenericKeyBroadcastParser.cleanDecodedName(dev.getName());
                     if (!name.isEmpty()) nameCache.resolve(addr, name, null, null);
                     boolean activeLink = BleCarTransport.isLowEnergyDeviceConnected(manager, dev);
@@ -878,6 +893,10 @@ final class KeySetupWizardDialog {
 
     @SuppressLint("MissingPermission")
     private void stopLiveScan() {
+        if (activeStopTimeout != null) {
+            main.removeCallbacks(activeStopTimeout);
+            activeStopTimeout = null;
+        }
         scanning = false;
         ScanCallback cb = activeScanCallback;
         ScanCallback extCb = extendedScanCallback;

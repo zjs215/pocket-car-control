@@ -56,7 +56,45 @@ public final class GenericKeyService extends Service {
     private Instant scheduledWake;
     private GenericKeyBroadcast broadcast;
     private GalaxyConnectedRssi connectedRssi;
+    static final long BONDED_PROBE_TARGET_CACHE_TTL_MS = 2_500L;
     private String connectedRssiAddress = "";
+    private GenericKeyProfile cachedBondedProbeProfile;
+    private String cachedBondedProbeTarget = "";
+    private long cachedBondedProbeAtMs = -1L;
+
+    static boolean shouldRefreshBondedProbeTarget(
+            GenericKeyProfile cachedProfile,
+            GenericKeyProfile currentProfile,
+            long cachedAtElapsedMs,
+            long nowElapsedMs) {
+        if (currentProfile == null || !currentProfile.isValid()) return false;
+        if (cachedProfile == null || !cachedProfile.equals(currentProfile) || cachedAtElapsedMs <= 0L) {
+            return true;
+        }
+        return nowElapsedMs < cachedAtElapsedMs
+                || (nowElapsedMs - cachedAtElapsedMs) >= BONDED_PROBE_TARGET_CACHE_TTL_MS;
+    }
+
+    private void invalidateBondedProbeTargetCache() {
+        cachedBondedProbeProfile = null;
+        cachedBondedProbeTarget = "";
+        cachedBondedProbeAtMs = -1L;
+    }
+
+    private String resolveCachedBondedProbeTarget(
+            BluetoothAdapter btAdapter, GenericKeyProfile currentProfile, long nowElapsedMs) {
+        if (currentProfile == null || !currentProfile.isValid() || btAdapter == null || !btAdapter.isEnabled()) {
+            invalidateBondedProbeTargetCache();
+            return "";
+        }
+        if (shouldRefreshBondedProbeTarget(
+                cachedBondedProbeProfile, currentProfile, cachedBondedProbeAtMs, nowElapsedMs)) {
+            cachedBondedProbeTarget = GenericKeyProbePolicy.resolveBondedTargetAddress(btAdapter, currentProfile);
+            cachedBondedProbeProfile = currentProfile;
+            cachedBondedProbeAtMs = nowElapsedMs;
+        }
+        return cachedBondedProbeTarget;
+    }
     private String observedAclAddress = "";
     private String activeSampleSource = SOURCE_BLE_SCAN;
 
@@ -96,6 +134,8 @@ public final class GenericKeyService extends Service {
     private final BroadcastReceiver btStateChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
+            CarKeyConnections.invalidateCache();
+            invalidateBondedProbeTargetCache();
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
             if (state == BluetoothAdapter.STATE_ON) {
                 if (broadcast != null) broadcast.resetStaleRestarts();
@@ -807,7 +847,7 @@ public final class GenericKeyService extends Service {
                             && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR));
             boolean settledNear = !transactionBusy && engine.unlockConsumedForVisit()
                     && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR;
-            String bondedTarget = GenericKeyProbePolicy.resolveBondedTargetAddress(btAdapter, app.genericKey.profile());
+            String bondedTarget = resolveCachedBondedProbeTarget(btAdapter, app.genericKey.profile(), now);
             GenericKeyProbePolicy.Decision decision = probePolicy.evaluate(
                     now,
                     runtime.arbiter.home(),

@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -63,8 +64,55 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
         };
     }
 
-    @SuppressLint("MissingPermission")
+    static final long SNAPSHOT_CACHE_TTL_MS = 350L;
+
+    private record CachedSnapshot(CarKeyConnections snapshot, long readAtElapsedMs) {}
+
+    private static final class SnapshotCacheHolder {
+        static volatile CachedSnapshot last;
+    }
+
+    private static long safeElapsedRealtime() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (Throwable unitTestEnv) {
+            return 0L;
+        }
+    }
+
+    static boolean shouldReuseCachedSnapshot(CarKeyConnections cached, long cachedAtElapsedMs, long nowElapsedMs) {
+        return cached != null
+                && cachedAtElapsedMs > 0L
+                && nowElapsedMs >= cachedAtElapsedMs
+                && (nowElapsedMs - cachedAtElapsedMs) < SNAPSHOT_CACHE_TTL_MS;
+    }
+
+    static void invalidateCache() {
+        SnapshotCacheHolder.last = null;
+    }
+
     static CarKeyConnections read(Context context) {
+        CachedSnapshot cached = SnapshotCacheHolder.last;
+        long now = safeElapsedRealtime();
+        if (cached != null && shouldReuseCachedSnapshot(cached.snapshot(), cached.readAtElapsedMs(), now)) {
+            return cached.snapshot();
+        }
+        return readFresh(context);
+    }
+
+    static CarKeyConnections readFresh(Context context) {
+        CarKeyConnections fresh = readUncached(context);
+        long now = safeElapsedRealtime();
+        if (now > 0L) {
+            SnapshotCacheHolder.last = new CachedSnapshot(fresh, now);
+        } else {
+            SnapshotCacheHolder.last = null;
+        }
+        return fresh;
+    }
+
+    @SuppressLint("MissingPermission")
+    private static CarKeyConnections readUncached(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return new CarKeyConnections(State.UNAVAILABLE);
         if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             return new CarKeyConnections(State.PERMISSION_REQUIRED);
@@ -85,8 +133,11 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
                 // Some phones only expose GATT client connections.
             }
             List<GalaxyKeyPeer> gattPeers = new ArrayList<>();
+            Set<String> gattAddresses = new LinkedHashSet<>();
             for (BluetoothDevice device : devices) {
                 if (device != null && BluetoothAdapter.checkBluetoothAddress(device.getAddress())) {
+                    String norm = GenericKeyProfile.normalizeMac(device.getAddress());
+                    if (!norm.isEmpty()) gattAddresses.add(norm);
                     gattPeers.add(new GalaxyKeyPeer(device.getAddress(), device.getName(),
                             isGattCompatibleType(device.getType())));
                 }
@@ -99,13 +150,17 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
                         if (bondedDev == null || !BluetoothAdapter.checkBluetoothAddress(bondedDev.getAddress())) {
                             continue;
                         }
+                        String normBonded = GenericKeyProfile.normalizeMac(bondedDev.getAddress());
+                        if (!normBonded.isEmpty() && gattAddresses.contains(normBonded)) {
+                            continue;
+                        }
                         int type = bondedDev.getType();
                         BluetoothClass btClass = bondedDev.getBluetoothClass();
                         int major = btClass == null ? BluetoothClass.Device.Major.UNCATEGORIZED : btClass.getMajorDeviceClass();
                         if (!isEligibleBondedOsHeldLePeer(bondedDev.getBondState(), type, major)) {
                             continue;
                         }
-                        if (BleCarTransport.isLowEnergyDeviceConnected(manager, bondedDev)) {
+                        if (BleCarTransport.isOsHeldBondedLeConnected(manager, bondedDev, type, major)) {
                             bondedOsHeldPeers.add(new GalaxyKeyPeer(bondedDev.getAddress(), bondedDev.getName(), true));
                         }
                     }

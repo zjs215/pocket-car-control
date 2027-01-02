@@ -30,9 +30,38 @@ final class BleCarTransport implements CarTransport {
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private ScanCallback scanCallback;
+    static final long CONNECTION_CACHE_TTL_MS = 350L;
     private BroadcastReceiver aclReceiver;
     private boolean aclConnected;
+    private volatile String cachedConnAddress = "";
+    private volatile long cachedConnAtElapsedMs = -1L;
+    private volatile boolean cachedConnState;
     private final VehicleBeaconVerifier scanTimestamps = new VehicleBeaconVerifier();
+
+    private static long safeElapsedRealtime() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (Throwable unitTestEnv) {
+            return 0L;
+        }
+    }
+
+    static boolean shouldReuseConnectionCheck(
+            String cachedAddress, long cachedAtElapsedMs, String queryAddress, long nowElapsedMs) {
+        return cachedAddress != null
+                && !cachedAddress.isEmpty()
+                && queryAddress != null
+                && cachedAddress.equalsIgnoreCase(queryAddress)
+                && cachedAtElapsedMs > 0L
+                && nowElapsedMs >= cachedAtElapsedMs
+                && (nowElapsedMs - cachedAtElapsedMs) < CONNECTION_CACHE_TTL_MS;
+    }
+
+    void invalidateConnectionCache() {
+        cachedConnAddress = "";
+        cachedConnAtElapsedMs = -1L;
+        cachedConnState = false;
+    }
 
     @Override public boolean supported() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
@@ -62,13 +91,23 @@ final class BleCarTransport implements CarTransport {
     @SuppressLint("MissingPermission")
     @Override public boolean isConnected(Context context, String address) {
         if (!BluetoothAdapter.checkBluetoothAddress(address)) return false;
+        long now = safeElapsedRealtime();
+        if (shouldReuseConnectionCheck(cachedConnAddress, cachedConnAtElapsedMs, address, now)) {
+            return cachedConnState;
+        }
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         if (manager == null) return false;
         try {
             BluetoothAdapter current = manager.getAdapter();
             if (current == null || !current.isEnabled()) return false;
             BluetoothDevice device = current.getRemoteDevice(address);
-            return isLowEnergyDeviceConnected(manager, device);
+            boolean connected = isLowEnergyDeviceConnected(manager, device);
+            if (now > 0L) {
+                cachedConnAddress = address;
+                cachedConnAtElapsedMs = now;
+                cachedConnState = connected;
+            }
+            return connected;
         } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
             return false;
         }
@@ -121,6 +160,30 @@ final class BleCarTransport implements CarTransport {
                 && majorDeviceClass != BluetoothClass.Device.Major.IMAGING
                 && majorDeviceClass != BluetoothClass.Device.Major.TOY
                 && majorDeviceClass != BluetoothClass.Device.Major.HEALTH;
+    }
+
+    /**
+     * Fast path for {@link CarKeyConnections} after {@code getConnectedDevices(GATT/GATT_SERVER)}
+     * has already been enumerated: avoids repeating two {@code getConnectedDevices} list copies for
+     * every bonded LE/HID device on the phone.
+     */
+    @SuppressLint("MissingPermission")
+    static boolean isOsHeldBondedLeConnected(
+            BluetoothManager manager, BluetoothDevice device, int preReadType, int preReadMajorClass) {
+        if (device == null) return false;
+        if (manager != null) {
+            try {
+                if (manager.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED
+                        || manager.getConnectionState(device, BluetoothProfile.GATT_SERVER) == BluetoothProfile.STATE_CONNECTED) {
+                    return true;
+                }
+            } catch (SecurityException | IllegalArgumentException | IllegalStateException ignored) {
+            }
+        }
+        if (isEligibleForLowEnergyAclFallback(preReadType, preReadMajorClass)) {
+            return GenericKeyCarAudioMonitor.isReflectiveAclConnected(device);
+        }
+        return false;
     }
 
     @SuppressLint("MissingPermission")
@@ -309,9 +372,13 @@ final class BleCarTransport implements CarTransport {
                 if (device == null || !address.equalsIgnoreCase(device.getAddress())) return;
                 String action = intent.getAction();
                 if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                    invalidateConnectionCache();
+                    CarKeyConnections.invalidateCache();
                     aclConnected = true;
                     onConnection.accept(true);
                 } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+                    invalidateConnectionCache();
+                    CarKeyConnections.invalidateCache();
                     aclConnected = false;
                     onConnection.accept(false);
                 }
@@ -337,6 +404,7 @@ final class BleCarTransport implements CarTransport {
             aclReceiver = null;
         }
         stopScanning();
+        invalidateConnectionCache();
         aclConnected = false;
         scanTimestamps.clear();
     }

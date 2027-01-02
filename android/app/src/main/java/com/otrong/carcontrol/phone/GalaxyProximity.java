@@ -344,8 +344,16 @@ final class GalaxyProximity {
     }
 
     /** Records the live peer the owner reviewed together with the authorized vehicle card. */
+    void invalidateConnectionCache() {
+        CarKeyConnections.invalidateCache();
+        if (transport instanceof BleCarTransport ble) {
+            ble.invalidateConnectionCache();
+        }
+    }
+
     String confirmAddress(Binding reviewed, GalaxyKeyPeer reviewedPeer) {
         if (!app.phoneVisible() || !canUpdateAddress(reviewed, reviewedPeer)) return "车辆档案已变化，请重新核对";
+        invalidateConnectionCache();
         CarKeyConnections snapshot = connections.get();
         CarKeyConnections.Candidate live = snapshot.candidate(GalaxyKeyPeer.Names.GALAXY);
         if (live.peer() == null) return live.state().detail;
@@ -745,6 +753,7 @@ final class GalaxyProximity {
         String signature = app.widgets.galaxyKeyCardSignature();
         if (card == null || signature.isEmpty()) return "请刷新能显示车辆图的银河官方卡片";
         if (card.id != reviewedCardId || !signature.equals(reviewedSignature)) return "车辆卡片已变化，请重新核对绑定";
+        invalidateConnectionCache();
         CarKeyConnections.Candidate candidate = findKeyCandidate();
         if (candidate.peer() == null) return candidate.state().detail;
         String address = candidate.peer().address();

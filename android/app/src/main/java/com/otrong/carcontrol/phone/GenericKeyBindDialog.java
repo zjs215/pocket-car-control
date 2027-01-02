@@ -39,6 +39,8 @@ import com.otrong.carcontrol.handheld.HandheldMotion;
 import com.otrong.carcontrol.handheld.SquircleDrawable;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -103,7 +105,9 @@ final class GenericKeyBindDialog {
     private final BrandConfig expectedBrand;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final GenericKeyBroadcastParser.StickyNameCache nameCache = new GenericKeyBroadcastParser.StickyNameCache();
+    static final int WEAK_UNNAMED_NOISE_DBM = -82;
     private final Map<String, DiscoveredKeyCandidate> candidatesByMac = new LinkedHashMap<>();
+    private final Set<String> seededBondedAddresses = new HashSet<>();
 
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
@@ -118,7 +122,7 @@ final class GenericKeyBindDialog {
     private String selectedCarAudioAddress = "";
     private String selectedCarAudioName = "";
 
-    private final Runnable stopScanTimeout = this::stopLiveScan;
+    private Runnable activeStopTimeout;
 
     GenericKeyBindDialog(Activity activity, GarageApp app, ThemeDialogs dialogs, Runnable onBound) {
         this(activity, app, dialogs, onBound, genericAdapter(app));
@@ -585,7 +589,8 @@ final class GenericKeyBindDialog {
     @SuppressLint("MissingPermission")
     private void seedConnectedAndBondedCandidates() {
         long now = System.currentTimeMillis();
-        CarKeyConnections gattSnapshot = CarKeyConnections.read(activity);
+        seededBondedAddresses.clear();
+        CarKeyConnections gattSnapshot = CarKeyConnections.readFresh(activity);
         for (GalaxyKeyPeer peer : gattSnapshot.peers()) {
             if (!peer.lowEnergy()) continue;
             String addr = GenericKeyProfile.normalizeMac(peer.address());
@@ -613,6 +618,9 @@ final class GenericKeyBindDialog {
             if (bonded == null) return;
             for (BluetoothDevice dev : bonded) {
                 if (dev == null) continue;
+                String addr = GenericKeyProfile.normalizeMac(dev.getAddress());
+                if (addr.isEmpty()) continue;
+                seededBondedAddresses.add(addr);
                 int type = dev.getType();
                 BluetoothClass btClass = dev.getBluetoothClass();
                 int majorClass = btClass == null ? -1 : btClass.getMajorDeviceClass();
@@ -620,8 +628,6 @@ final class GenericKeyBindDialog {
                 if (!KeySetupAdvisor.shouldIncludeBondedKeyCandidate(expectedBrand, type, majorClass, name)) {
                     continue;
                 }
-                String addr = GenericKeyProfile.normalizeMac(dev.getAddress());
-                if (addr.isEmpty()) continue;
                 if (!name.isEmpty()) nameCache.resolve(addr, name, null, null);
                 DiscoveredKeyCandidate prev = candidatesByMac.get(addr);
                 boolean activeLink = (prev != null && prev.connectedGatt())
@@ -678,21 +684,23 @@ final class GenericKeyBindDialog {
                     return;
                 }
                 String addr;
-                boolean bondedDevice = false;
                 try {
                     addr = GenericKeyProfile.normalizeMac(result.getDevice().getAddress());
-                    bondedDevice = result.getDevice().getBondState() == BluetoothDevice.BOND_BONDED;
                 } catch (SecurityException denied) {
                     return;
                 }
                 if (addr.isEmpty()) return;
-                GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(result, nameCache);
                 DiscoveredKeyCandidate prev = candidatesByMac.get(addr);
-                boolean isBonded = bondedDevice || (prev != null && prev.bonded());
+                boolean isBonded = seededBondedAddresses.contains(addr) || (prev != null && prev.bonded());
                 boolean isConnected = prev != null && prev.connectedGatt();
+                int rssi = result.getRssi();
+                boolean allowSystemName = GenericKeyBroadcastParser.shouldAllowWizardSystemNameLookup(
+                        isConnected, isBonded, rssi, WEAK_UNNAMED_NOISE_DBM);
+                GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(
+                        result, nameCache, allowSystemName);
                 String mergedName = !parsed.name().isEmpty() ? parsed.name() : (prev == null ? "" : prev.name());
                 // Skip unnamed far background noise (-82 dBm or weaker) unless already connected/bonded.
-                if (mergedName.isEmpty() && !isConnected && !isBonded && result.getRssi() < -82) {
+                if (mergedName.isEmpty() && !isConnected && !isBonded && rssi < WEAK_UNNAMED_NOISE_DBM) {
                     return;
                 }
                 String mergedUuid = !parsed.firstServiceUuid().isEmpty()
@@ -745,14 +753,18 @@ final class GenericKeyBindDialog {
             }
             rescanButton.setText("正在扫描…");
             scanStatus.setText("正在实时扫描附近蓝牙广播（12秒后自动停止，按信号从强到弱排序）");
-            main.postDelayed(() -> {
-                if (!scanning) return;
-                stopLiveScan();
-                rescanButton.setText("重新扫描 (12秒)");
-                scanStatus.setText("本轮扫描已完成，点击设备即可填入规则");
-                renderCandidates.run();
-                updatePreview.run();
-            }, SCAN_DURATION_MS);
+            Runnable timeoutTask = new Runnable() {
+                @Override public void run() {
+                    if (activeStopTimeout != this || !scanning) return;
+                    stopLiveScan();
+                    rescanButton.setText("重新扫描 (12秒)");
+                    scanStatus.setText("本轮扫描已完成，点击设备即可填入规则");
+                    renderCandidates.run();
+                    updatePreview.run();
+                }
+            };
+            this.activeStopTimeout = timeoutTask;
+            main.postDelayed(timeoutTask, SCAN_DURATION_MS);
         } catch (RuntimeException unavailable) {
             stopLiveScan();
             scanStatus.setText("蓝牙扫描启动失败，可直接从已连接列表选择或手动输入");
@@ -761,7 +773,10 @@ final class GenericKeyBindDialog {
 
     @SuppressLint("MissingPermission")
     private void stopLiveScan() {
-        main.removeCallbacks(stopScanTimeout);
+        if (activeStopTimeout != null) {
+            main.removeCallbacks(activeStopTimeout);
+            activeStopTimeout = null;
+        }
         scanning = false;
         ScanCallback cb = activeScanCallback;
         BluetoothLeScanner scanner = activeScanner;

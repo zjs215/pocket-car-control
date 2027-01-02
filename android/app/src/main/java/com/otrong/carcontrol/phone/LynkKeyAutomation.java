@@ -582,7 +582,7 @@ final class LynkKeyAutomation {
     boolean bind(String previous, GalaxyKeyPeer peer, ReviewedWidget reviewed, boolean keepSettings, Run reviewedRun) {
         if (app.brand != BrandConfig.LYNKCO || run != reviewedRun || !app.phoneVisible() || reviewed == null
                 || !previous.equals(address()) || !Objects.equals(reviewed, topCard())) return false;
-        var snapshot = CarKeyConnections.read(app);
+        var snapshot = CarKeyConnections.readFresh(app);
         if (!peer.equals(candidate(snapshot).peer())) return false;
         if (keepSettings && (!matchesWidget() || !matchesReviewedName(peer) || !previous.equals(peer.address())
                 && (snapshot.includes(previous) || transport.isConnected(app, previous)))) return false;
