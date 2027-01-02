@@ -19,7 +19,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Regression suite for FB-270102-82NN (Deepal 1.10.8 local BLE lock flip + departure readback gap):
+ * Strict Java 8 regression suite for FB-270102-82NN (Deepal 1.10.8 local BLE lock flip + departure readback gap,
+ * pure JUnit4, zero Java 9+ APIs):
  * 1. Local BLE lock/unlock flips the widget lock icon in real time without advancing the official
  *    cloud timestamp; even when the unchanged cloud timestamp is >90s old, host-observed live lock
  *    flips remain confirmed for 45s from receipt while cold-start replays, idle redraws, and
@@ -27,6 +28,8 @@ import static org.junit.Assert.assertTrue;
  * 2. A departure LOCK proposal in Visit.LEFT waiting on official widget lock readback survives a
  *    brief BLE sample gap (sampleAgeMs < gap <= gapRetainMs) and sparse far-field packets instead
  *    of resetting to Visit.WAITING and aborting with "本轮距离条件未能再次确认，此前在等待官方锁态".
+ * 3. Deepal v4 lock polarity remains strictly unchanged (locked=icon_widget_car_lock,
+ *    unlocked=icon_widget_car_lock_open).
  */
 public final class Feedback82nnLocalBleFlipAndLeftGapTest {
     private static final String BOUND = "AA:BB:CC:DD:EE:82";
@@ -196,12 +199,24 @@ public final class Feedback82nnLocalBleFlipAndLeftGapTest {
     }
 
     @Test
-    public void sourceGuardsPreserveStopListeningBaselineResetAndDeferredElapsedTracking() throws IOException {
-        String widgetsSrc = readJavaSource("GalaxyWidgets.java");
+    public void sourceGuardsPreserveStopListeningResetDeferredElapsedAndDeepalV4Polarity() throws IOException {
+        String widgetsSrc = readRepoFile(new String[]{
+                "src/main/java/com/otrong/carcontrol/phone/GalaxyWidgets.java",
+                "android/app/src/main/java/com/otrong/carcontrol/phone/GalaxyWidgets.java"
+        });
         assertTrue("stopListening must clear lockReadingSignature so cached replays cannot fake live flips",
                 widgetsSrc.contains("card.lockReadingSignature = \"\";\n            }\n            host.stopListening();"));
         assertTrue("Deferred dirty readings must preserve arrival elapsedRealtime",
                 widgetsSrc.contains("dirtyReceivedElapsed"));
+
+        String deepalPack = readRepoFile(new String[]{
+                "../../brand-packs/deepal.json",
+                "brand-packs/deepal.json"
+        });
+        assertTrue("deepal-v4 locked icon polarity must remain untouched",
+                deepalPack.contains("\"locked\": [\n        \"icon_widget_car_lock\""));
+        assertTrue("deepal-v4 unlocked icon polarity must remain untouched",
+                deepalPack.contains("\"unlocked\": [\n        \"icon_widget_car_lock_open\""));
     }
 
     private static void recordSample(CarProximityEngine engine, int rssi, long at) {
@@ -216,19 +231,16 @@ public final class Feedback82nnLocalBleFlipAndLeftGapTest {
         }
     }
 
-    private static String readJavaSource(String fileName) throws IOException {
-        File[] candidates = new File[]{
-                new File("src/main/java/com/otrong/carcontrol/phone/" + fileName),
-                new File("android/app/src/main/java/com/otrong/carcontrol/phone/" + fileName)
-        };
+    private static String readRepoFile(String[] candidatePaths) throws IOException {
         File target = null;
-        for (int i = 0; i < candidates.length; i++) {
-            if (candidates[i].isFile()) {
-                target = candidates[i];
+        for (int i = 0; i < candidatePaths.length; i++) {
+            File f = new File(candidatePaths[i]);
+            if (f.isFile()) {
+                target = f;
                 break;
             }
         }
-        assertNotNull("Missing source file: " + fileName, target);
+        assertNotNull("Missing repository file: " + candidatePaths[0], target);
         FileInputStream in = new FileInputStream(target);
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -237,7 +249,7 @@ public final class Feedback82nnLocalBleFlipAndLeftGapTest {
             while ((n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);
             }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8).replace("\r\n", "\n");
         } finally {
             in.close();
         }
