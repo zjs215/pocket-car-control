@@ -51,6 +51,38 @@ def assert_valid_maml_dom(root: ET.Element) -> None:
                     "use `strIsEmpty(@...)` instead."
                 )
 
+    formula_vars = set()
+    mutated_vars = set()
+    for elem in root.iter():
+        if elem.tag == "Var" and "expression" in elem.attrib and elem.attrib.get("const") != "true":
+            vname = elem.attrib.get("name", "").strip()
+            if vname:
+                formula_vars.add(vname)
+        elif elem.tag == "VariableCommand":
+            vname = elem.attrib.get("name", "").strip()
+            if vname:
+                mutated_vars.add(vname)
+        elif elem.tag == "BinderCommand" and elem.attrib.get("name") == "actionProvider":
+            if "delay" in elem.attrib:
+                raise ValueError(
+                    "Illegal `delay` on `<BinderCommand name=\"actionProvider\">`; "
+                    "must execute synchronously so @actionQuery is not cleared before query start."
+                )
+        elif elem.tag == "ContentProviderBinder" and "uriExp" in elem.attrib:
+            uri_exp = elem.attrib["uriExp"]
+            if "#" in uri_exp:
+                raise ValueError(
+                    f"Illegal numeric `#var` inside ContentProviderBinder uriExp=\"{uri_exp}\"; "
+                    "MAML BinaryExpression.evaluateStr() returns null for NumberVariableExpression."
+                )
+
+    clobbered = sorted(formula_vars & mutated_vars)
+    if clobbered:
+        raise ValueError(
+            f"Mutable VariableCommand target(s) {clobbered} must NOT be declared as non-const formula "
+            "<Var expression=.../>, which resets them on every doTick() frame."
+        )
+
 
 def build_manifest_xml() -> str:
     slot_blocks = []
@@ -82,11 +114,10 @@ def build_manifest_xml() -> str:
             <Button x="{x_expr}" y="#dockY" w="#slotW" h="#slotH" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <VariableCommand name="actionQuery" expression="'?op=slot&amp;slot={i}'" type="string"/>
+                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
-                        <VariableCommand name="actionOp" expression="'slot'" type="string"/>
-                        <VariableCommand name="actionSlot" expression="{i}"/>
-                        <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -109,12 +140,6 @@ def build_manifest_xml() -> str:
         <ControlPoint frameRate="60" time="360"/>
         <ControlPoint frameRate="0" time="400"/>
     </FramerateController>
-
-    <Var name="inAod" expression="0" const="false"/>
-    <Var name="manualEnvStep" expression="0" const="false"/>
-    <Var name="actionOp" expression="'noop'" type="string"/>
-    <Var name="actionSlot" expression="-1"/>
-    <Var name="actionSeq" expression="0"/>
 
     <Var name="sw" expression="ifelse(#view_width }} 0, #view_width, ifelse(#screen_width }} 0, #screen_width, 912))" const="false"/>
     <Var name="sh" expression="ifelse(#view_height }} 0, #view_height, ifelse(#screen_height }} 0, #screen_height, 596))" const="false"/>
@@ -157,7 +182,9 @@ def build_manifest_xml() -> str:
 
     <ExternalCommands>
         <Trigger action="init,resume,exitAod">
-            <VariableCommand name="inAod" expression="0"/>
+            <VariableCommand name="inAod" expression="0" type="number"/>
+            <VariableCommand name="manualEnvStep" expression="0" type="number"/>
+            <VariableCommand name="actionQuery" expression="''" type="string"/>
             <AnimationCommand target="framerateAni" command="play"/>
             <BinderCommand name="stateProvider" command="refresh"/>
             <BinderCommand name="visualProvider" command="refresh"/>
@@ -167,12 +194,12 @@ def build_manifest_xml() -> str:
             <BinderCommand name="miuiWeatherProvider" command="refresh"/>
             <ExternCommand command="__requestUpdate"/>
         </Trigger>
-        <Trigger action="enterAod">
-            <VariableCommand name="inAod" expression="1"/>
+        <Trigger action="enterAod,pause">
+            <VariableCommand name="inAod" expression="1" type="number"/>
             <MultiCommand condition="#faceState == 1">
-                <VariableCommand name="actionOp" expression="'aod_enter'" type="string"/>
-                <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                <BinderCommand name="actionProvider" command="refresh" delay="1"/>
+                <VariableCommand name="actionQuery" expression="'?op=' + 'aod_enter'" type="string"/>
+                <BinderCommand name="actionProvider" command="refresh"/>
+                <VariableCommand name="actionQuery" expression="''" type="string"/>
             </MultiCommand>
             <ExternCommand command="__requestUpdate"/>
         </Trigger>
@@ -291,7 +318,7 @@ def build_manifest_xml() -> str:
 
         <ContentProviderBinder
             name="actionProvider"
-            uriExp="'content://com.otrong.carcontrol.phone.rearscreen/action?op=' + @actionOp + '&amp;slot=' + #actionSlot + '&amp;seq=' + #actionSeq"
+            uriExp="'content://com.otrong.carcontrol.phone.rearscreen/action' + @actionQuery"
             columns="ack"
             queryAtStart="false">
             <Variable name="lastActionAck" type="int" column="ack" row="0"/>
@@ -338,11 +365,10 @@ def build_manifest_xml() -> str:
             visibility="#multiSwitch == 1" alignChildren="false">
             <Triggers>
                 <Trigger action="up">
+                    <VariableCommand name="actionQuery" expression="'?op=switch_vehicle'" type="string"/>
+                    <BinderCommand name="actionProvider" command="refresh"/>
+                    <VariableCommand name="actionQuery" expression="''" type="string"/>
                     <AnimationCommand target="framerateAni" command="play"/>
-                    <VariableCommand name="actionOp" expression="'switch_vehicle'" type="string"/>
-                    <VariableCommand name="actionSlot" expression="-1"/>
-                    <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                    <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                 </Trigger>
             </Triggers>
         </Button>
@@ -388,7 +414,7 @@ def build_manifest_xml() -> str:
             <Triggers>
                 <Trigger action="up">
                     <AnimationCommand target="framerateAni" command="play"/>
-                    <VariableCommand name="manualEnvStep" expression="#manualEnvStep + 1"/>
+                    <VariableCommand name="manualEnvStep" expression="#manualEnvStep + 1" type="number"/>
                     <ExternCommand command="__requestUpdate"/>
                 </Trigger>
             </Triggers>
@@ -402,11 +428,10 @@ def build_manifest_xml() -> str:
             <Button x="#sw - 86" y="104" w="68" h="58" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <VariableCommand name="actionQuery" expression="'?op=refresh'" type="string"/>
+                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
-                        <VariableCommand name="actionOp" expression="'refresh'" type="string"/>
-                        <VariableCommand name="actionSlot" expression="-1"/>
-                        <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -468,10 +493,10 @@ def build_manifest_xml() -> str:
             <Button x="#panelX + (#panelW * 0.5) - 118" y="#sh - 146" w="236" h="98" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <VariableCommand name="actionQuery" expression="'?op=face_cancel'" type="string"/>
+                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
-                        <VariableCommand name="actionOp" expression="'face_cancel'" type="string"/>
-                        <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -486,10 +511,10 @@ def build_manifest_xml() -> str:
             <Button x="#panelX + (#panelW * 0.5) - 224" y="#sh - 146" w="216" h="98" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <VariableCommand name="actionQuery" expression="'?op=face_cancel'" type="string"/>
+                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
-                        <VariableCommand name="actionOp" expression="'face_cancel'" type="string"/>
-                        <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>
@@ -501,10 +526,10 @@ def build_manifest_xml() -> str:
             <Button x="#panelX + (#panelW * 0.5) + 8" y="#sh - 146" w="216" h="98" alignChildren="false">
                 <Triggers>
                     <Trigger action="up">
+                        <VariableCommand name="actionQuery" expression="'?op=face_retry'" type="string"/>
+                        <BinderCommand name="actionProvider" command="refresh"/>
+                        <VariableCommand name="actionQuery" expression="''" type="string"/>
                         <AnimationCommand target="framerateAni" command="play"/>
-                        <VariableCommand name="actionOp" expression="'face_retry'" type="string"/>
-                        <VariableCommand name="actionSeq" expression="#actionSeq + 1"/>
-                        <BinderCommand name="actionProvider" command="refresh" delay="1"/>
                     </Trigger>
                 </Triggers>
             </Button>

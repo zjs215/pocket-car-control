@@ -1493,6 +1493,19 @@ final class ActionRouter {
     private String lastRearObservedVehicleId = "";
     private String lastRearObservedLabel = "";
     private long lastRearObservedElapsedMs;
+    private long phoneWidgetRecordedSeq;
+
+    void recordRearScreenDiagnosticHistory(String actionId, String state, String note) {
+        String safeAct = (actionId == null || actionId.trim().isEmpty()) ? "unknown" : actionId.trim();
+        String safeState = (state == null || state.trim().isEmpty()) ? "blocked" : state.trim();
+        ledger.recordHistoryOnly(System.currentTimeMillis(), "REAR_CARD", safeAct, safeState, note);
+    }
+
+    void clearRearObservationTracking(CarAction action) {
+        if (action == null || lastRearObservedAction == action) {
+            lastRearObservedAction = null;
+        }
+    }
 
     void prewarmProximityJumpIfNeeded() {
         if (app.brand == null || !jump.enabled()) {
@@ -1526,8 +1539,23 @@ final class ActionRouter {
                 ? (action == null ? "车控" : action.label)
                 : displayLabel.trim();
         this.lastRearObservedElapsedMs = SystemClock.elapsedRealtime();
+        final long seqBefore = this.phoneWidgetRecordedSeq;
+        GalaxyWidgets.RefreshResult trackedResult = (state, note) -> {
+            if (!"dispatched".equals(state)) {
+                clearRearObservationTracking(action);
+            }
+            if (this.phoneWidgetRecordedSeq == seqBefore) {
+                recordRearScreenDiagnosticHistory(
+                        action == null ? "unknown" : action.id,
+                        state,
+                        note);
+            }
+            if (result != null) {
+                result.accept(state, note);
+            }
+        };
         try {
-            confirmPhoneCockpitOnPhone(brand, action, selected, screenReady, result);
+            confirmPhoneCockpitOnPhone(brand, action, selected, screenReady, trackedResult);
         } finally {
             this.rearTriggerScopeActive = false;
             this.rearTriggerAllowWhileLocked = false;
@@ -2693,6 +2721,9 @@ final class ActionRouter {
 
     private void recordAuthorizedDispatch(AuthorizedTarget authorized, DispatchResult result) {
         if (result == null) return;
+        if (authorized != null && authorized.entry() == LegacyEntry.PHONE_WIDGET) {
+            this.phoneWidgetRecordedSeq++;
+        }
         String entryName = (authorized == null || authorized.entry() == null)
                 ? "UNKNOWN" : authorized.entry().name();
         String actionId = (authorized == null || authorized.action() == null)
@@ -3046,6 +3077,9 @@ final class ActionRouter {
                 && clickKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY
                 && app.brand.controls != null
                 && app.brand.controls.executionMode() == ForegroundLaunchPolicy.ExecutionMode.AUTO;
+        if (firstClickAutoLearnedActivity && !app.phoneVisible()) {
+            clearRearObservationTracking(action);
+        }
         String note = (perActionOfficialConfirm && clickKind != ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN)
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
                 : foregroundLaunch

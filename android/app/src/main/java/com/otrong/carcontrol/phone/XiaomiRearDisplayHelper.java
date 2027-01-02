@@ -952,6 +952,10 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                     : activeInShade ? "已驻留通知栏 ✓（亦推荐体验上方零通知「系统应用卡」）"
                     : "等待绑定车辆小组件或开启通知权限");
             stateHealthy = activeInShade && !shadeDismissed;
+        } else if (systemCardRegistered && ctrl.needsSystemAppCardTemplateRefresh()) {
+            cardStateLine = "系统应用卡：检测到旧版卡片缓存，请点下方「"
+                    + ctrl.systemAppCardButtonLabel() + "」覆盖更新";
+            stateHealthy = false;
         } else {
             cardStateLine = "系统应用卡："
                     + (systemCardRegistered ? "已注册 ✓（主屏零常驻通知，锁屏反扣滑动即可使用）"

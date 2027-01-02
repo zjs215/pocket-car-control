@@ -11,6 +11,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -91,6 +92,7 @@ final class XiaomiRearFaceAuthCoordinator {
 
     private final Context appContext;
     private final Runnable onStateChanged;
+    private final BiConsumer<String, String> auditLogger;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger sessionSeq = new AtomicInteger(1);
     private final BiometricPassGate passGate = new BiometricPassGate();
@@ -120,7 +122,7 @@ final class XiaomiRearFaceAuthCoordinator {
         if (!waitingServiceConnectForAuth) return;
         waitingServiceConnectForAuth = false;
         int failedSession = activeSessionId;
-        activeSessionId = 0;
+        if (failedSession == 0) return;
         handleAuthFinishedOnMain(
                 failedSession,
                 XiaomiRearTrustFaceService.OUTCOME_SERVICE_UNAVAILABLE,
@@ -147,7 +149,6 @@ final class XiaomiRearFaceAuthCoordinator {
             mainHandler.removeCallbacks(bindWatchdogRunnable);
             if (activeSessionId != 0) {
                 int lost = activeSessionId;
-                activeSessionId = 0;
                 handleAuthFinishedOnMain(
                         lost,
                         XiaomiRearTrustFaceService.OUTCOME_SERVICE_UNAVAILABLE,
@@ -179,8 +180,23 @@ final class XiaomiRearFaceAuthCoordinator {
     };
 
     XiaomiRearFaceAuthCoordinator(Context appContext, Runnable onStateChanged) {
+        this(appContext, onStateChanged, null);
+    }
+
+    XiaomiRearFaceAuthCoordinator(
+            Context appContext,
+            Runnable onStateChanged,
+            BiConsumer<String, String> auditLogger) {
         this.appContext = appContext.getApplicationContext();
         this.onStateChanged = onStateChanged == null ? () -> {} : onStateChanged;
+        this.auditLogger = auditLogger == null ? (stage, detail) -> {} : auditLogger;
+    }
+
+    static boolean shouldAcceptSessionCallback(int activeSessionId, int callbackSessionId) {
+        if (activeSessionId == 0) {
+            return false;
+        }
+        return callbackSessionId == 0 || callbackSessionId == activeSessionId;
     }
 
     FaceUiSnapshot currentUiSnapshot() {
@@ -210,6 +226,7 @@ final class XiaomiRearFaceAuthCoordinator {
         this.pendingVehicleScope = vehicleScope == null ? "" : vehicleScope;
         this.pendingAuthorizedAction = onAuthorized;
         this.pendingSelfTestToast = null;
+        this.auditLogger.accept("face_start", "slot#" + slotIndex);
 
         startNewAuthSession();
     }
@@ -245,12 +262,17 @@ final class XiaomiRearFaceAuthCoordinator {
         mainHandler.removeCallbacks(dismissPanelRunnable);
         waitingServiceConnectForAuth = false;
         cancelRemoteOnlyIfActive();
+        boolean hadSlotPending = this.pendingAuthorizedAction != null;
+        int cancelledSlot = this.pendingSlotIndex;
         if (clearPendingAction) {
             pendingSlotIndex = -1;
             pendingActionLabel = "";
             pendingVehicleScope = "";
             pendingAuthorizedAction = null;
             pendingSelfTestToast = null;
+        }
+        if (hadSlotPending && clearPendingAction) {
+            this.auditLogger.accept("face_cancelled", "slot#" + cancelledSlot);
         }
         updateUi(FaceUiSnapshot.IDLE);
         scheduleIdleUnbind();
@@ -282,7 +304,6 @@ final class XiaomiRearFaceAuthCoordinator {
                 mainHandler.postDelayed(bindWatchdogRunnable, LOCAL_BIND_WATCHDOG_MS);
             } else {
                 waitingServiceConnectForAuth = false;
-                activeSessionId = 0;
                 handleAuthFinishedOnMain(
                         nextId,
                         XiaomiRearTrustFaceService.OUTCOME_SERVICE_UNAVAILABLE,
@@ -291,7 +312,6 @@ final class XiaomiRearFaceAuthCoordinator {
             }
         } catch (RuntimeException e) {
             waitingServiceConnectForAuth = false;
-            activeSessionId = 0;
             handleAuthFinishedOnMain(
                     nextId,
                     XiaomiRearTrustFaceService.OUTCOME_SERVICE_UNAVAILABLE,
@@ -334,7 +354,7 @@ final class XiaomiRearFaceAuthCoordinator {
     }
 
     private void handleAuthFinishedOnMain(int sessionId, int outcomeCode, int vendorCode, String message) {
-        if (sessionId != 0 && activeSessionId != 0 && sessionId != activeSessionId) {
+        if (!shouldAcceptSessionCallback(activeSessionId, sessionId)) {
             return;
         }
         activeSessionId = 0;
@@ -347,6 +367,7 @@ final class XiaomiRearFaceAuthCoordinator {
             String scope = this.pendingVehicleScope;
             Runnable authorizedRun = this.pendingAuthorizedAction;
             String actLabel = this.pendingActionLabel;
+            int passedSlot = this.pendingSlotIndex;
 
             this.pendingAuthorizedAction = null;
             this.pendingSelfTestToast = null;
@@ -366,6 +387,7 @@ final class XiaomiRearFaceAuthCoordinator {
             if (selfTestToast != null) {
                 selfTestToast.accept("✓ 背屏面部识别验证通过！");
             } else if (authorizedRun != null) {
+                this.auditLogger.accept("face_passed", "slot#" + passedSlot);
                 authorizedRun.run();
             }
             return;
@@ -410,6 +432,11 @@ final class XiaomiRearFaceAuthCoordinator {
             this.pendingSlotIndex = -1;
         }
 
+        if (selfTestToast == null) {
+            this.auditLogger.accept(
+                    "face_failed",
+                    "code=" + outcomeCode + ",vendor=" + vendorCode + "," + errTitle);
+        }
         updateUi(new FaceUiSnapshot(errState, errTitle, errHint, canRetry));
         mainHandler.postDelayed(dismissPanelRunnable, TERMINAL_PANEL_DISMISS_MS);
         scheduleIdleUnbind();

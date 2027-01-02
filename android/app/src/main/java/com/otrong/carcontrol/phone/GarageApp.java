@@ -2976,6 +2976,7 @@ public final class GarageApp extends Application {
             if (prefs.contains(ARMED_BRAND) || prefs.contains(ARMED_PACK_VERSION) || prefs.contains(ARMED_PACK_SHA256)) {
                 clearSavedAuthorization();
             }
+            updateWidgetListening();
             return;
         }
         boolean sameBrand = brand.id.equals(saved.brandId());

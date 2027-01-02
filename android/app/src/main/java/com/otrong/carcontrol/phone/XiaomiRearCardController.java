@@ -278,7 +278,7 @@ final class XiaomiRearCardController {
                     || effectiveCarrierMode().requiresOngoingNotification())) {
                 syncNow(true);
             }
-        });
+        }, this::recordFaceAuthAudit);
         this.weatherRepository = new XiaomiRearWeatherRepository(app, this.rearPrefs, main, () -> {
             app.changed();
         });
@@ -408,6 +408,10 @@ final class XiaomiRearCardController {
         return XiaomiRearAppCardInstaller.hasRegisteredSystemCard(rearPrefs);
     }
 
+    boolean needsSystemAppCardTemplateRefresh() {
+        return XiaomiRearAppCardInstaller.needsSystemCardTemplateRefresh(rearPrefs);
+    }
+
     String systemAppCardButtonLabel() {
         return XiaomiRearAppCardInstaller.formatInstallButtonLabel(rearPrefs);
     }
@@ -417,6 +421,7 @@ final class XiaomiRearCardController {
             XiaomiRearScreenModel.saveEnabled(rearPrefs, true);
             displayHelper.startListening();
             registerUnlockReceiverIfNeeded();
+            app.updateWidgetListening();
         }
         if (currentEnhancementOptions().carrierMode()
                 != XiaomiRearEnhancementPolicy.CarrierMode.SYSTEM_APP_CARD) {
@@ -562,6 +567,7 @@ final class XiaomiRearCardController {
             }
             displayHelper.startListening();
             registerUnlockReceiverIfNeeded();
+            app.updateWidgetListening();
             lastPostedKey = null;
             notificationPosted = false;
             invalidatePublishedSnapshots();
@@ -1044,6 +1050,7 @@ final class XiaomiRearCardController {
             }
             displayHelper.startListening();
             registerUnlockReceiverIfNeeded();
+            app.updateWidgetListening();
             if (safeCarrier.usesDirectRearOverlay() && XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
                 XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(app);
                 withdrawNotificationOnly();
@@ -1110,6 +1117,7 @@ final class XiaomiRearCardController {
             faceAuthCoordinator.cancelActiveAuth(true);
             return;
         }
+        recordRearTapIngress("SYSTEM_APP_CARD", op, slotIndex);
         if ("face_cancel".equals(op)) {
             cancelRearFaceAuth();
             return;
@@ -1123,6 +1131,9 @@ final class XiaomiRearCardController {
             XiaomiRearScreenModel.saveEnabled(rearPrefs, true);
             displayHelper.startListening();
             registerUnlockReceiverIfNeeded();
+            app.updateWidgetListening();
+        } else if (!isEnabled()) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "背屏功能未开启或当前机型不支持", true);
         }
         if (!isEnabled()) return;
         switch (op) {
@@ -1150,7 +1161,11 @@ final class XiaomiRearCardController {
             app.changed();
             return;
         }
-        if (!isEnabled()) return;
+        recordRearTapIngress("NATIVE_CARD", action, -1);
+        if (!isEnabled()) {
+            recordRearTapIntercept("native_broadcast", "blocked", "背屏开关已关闭，忽略原生通知卡点击", true);
+            return;
+        }
         if (XiaomiRearActionReceiver.ACTION_REFRESH.equals(action)) {
             triggerRearRefresh();
             return;
@@ -1275,7 +1290,40 @@ final class XiaomiRearCardController {
         }
     }
 
+    private void recordRearTapIngress(String surface, String rawOp, int slotIndex) {
+        String cleanOp = rawOp == null ? "" : rawOp;
+        int lastDot = cleanOp.lastIndexOf('.');
+        if (lastDot >= 0 && lastDot + 1 < cleanOp.length()) {
+            cleanOp = cleanOp.substring(lastDot + 1);
+        }
+        String slotPart = slotIndex >= 0 ? ("#slot" + slotIndex) : "";
+        android.util.Log.i("XiaomiRearCard", "tap_in surface=" + surface + " op=" + cleanOp + slotPart);
+    }
+
+    private void recordRearTapIntercept(String actionKey, String state, String reason, boolean warning) {
+        String modeId = effectiveCarrierMode().id;
+        String detail = "[" + modeId + "] " + (reason == null ? "" : reason);
+        if (app.actions != null) {
+            app.actions.recordRearScreenDiagnosticHistory(actionKey, state, detail);
+        }
+        app.appendEvent("背屏点击拦截", actionKey + " · " + detail, warning);
+    }
+
+    private void recordFaceAuthAudit(String stage, String detail) {
+        String modeId = effectiveCarrierMode().id;
+        String cleanDetail = "[" + modeId + "] " + (detail == null ? "" : detail);
+        if ("face_failed".equals(stage) || "face_cancelled".equals(stage)) {
+            if (app.actions != null) {
+                app.actions.recordRearScreenDiagnosticHistory(stage, "blocked", cleanDetail);
+            }
+            app.appendEvent("背屏刷脸拦截", stage + " · " + cleanDetail, "face_failed".equals(stage));
+        } else if ("face_passed".equals(stage)) {
+            app.appendEvent("背屏刷脸通过", cleanDetail, false);
+        }
+    }
+
     private void triggerRearRefresh() {
+        app.updateWidgetListening();
         doubleTapGate.clear();
         twinConfirmGate.clear();
         inlinePickerGate.clear();
@@ -1284,10 +1332,12 @@ final class XiaomiRearCardController {
         main.removeCallbacks(clearTwinConfirmRunnable);
         main.removeCallbacks(clearInlinePickerRunnable);
         if (app.widgets == null || app.widgets.primary() == null) {
+            recordRearTapIntercept("refresh", "blocked", "未绑定官方小组件", true);
             showTransientFeedback("请先在主屏绑定官方小组件");
             return;
         }
         if (app.brand != null && app.brand.readOnly()) {
+            recordRearTapIntercept("refresh", "blocked", "只读车况卡片不支持主动刷新", false);
             showTransientFeedback("当前品牌为只读车况卡片");
             return;
         }
@@ -1318,6 +1368,10 @@ final class XiaomiRearCardController {
     }
 
     private void triggerRearSlot(int slotIndex) {
+        app.updateWidgetListening();
+        if (effectiveCarrierMode().usesDirectRearOverlay()) {
+            recordRearTapIngress("WINDOW_OVERLAY", "slot", slotIndex);
+        }
         long entryElapsed = SystemClock.elapsedRealtime();
         if (!effectiveCarrierMode().usesDirectRearOverlay()) {
             List<XiaomiRearScreenModel.NativePickerSlot> pickerSlots =
@@ -1364,14 +1418,17 @@ final class XiaomiRearCardController {
         }
         if (XiaomiRearScreenModel.isWithinPostSwitchControlGuard(
                 lastRearVehicleSwitchElapsedMs, entryElapsed)) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "切车保护窗口内拦截", false);
             showTransientFeedback("座驾刚切换 · 请核对按键再点");
             return;
         }
         if (app.widgets == null || app.widgets.primary() == null || app.brand == null || app.brand.readOnly()) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "未绑定可控车辆小组件", true);
             showTransientFeedback("当前未绑定可控车辆小组件");
             return;
         }
         if (!app.isArmed()) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "未开启允许车控授权", true);
             showTransientFeedback("请翻转主屏开启「允许车控」");
             return;
         }
@@ -1380,6 +1437,7 @@ final class XiaomiRearCardController {
             if (antiCrossover.verdict() == VehicleIdentityAnchor.VerdictKind.REQUIRE_SWITCH_CONFIRMATION) {
                 XiaomiRearScreenModel.Config lockCfg = currentConfig();
                 if (isDeviceCurrentlyLocked() && !lockCfg.allowWhileLocked()) {
+                    recordRearTapIntercept("slot#" + slotIndex, "blocked", "锁屏保护: 同品牌切车确认需开启锁屏直控", true);
                     showStageFeedback(
                             XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK,
                             "锁屏保护·请开启锁屏直控或翻转确认");
@@ -1391,18 +1449,20 @@ final class XiaomiRearCardController {
                     main.removeCallbacks(clearTwinConfirmRunnable);
                     main.postDelayed(clearTwinConfirmRunnable, XiaomiRearScreenModel.DOUBLE_TAP_WINDOW_MS + 60L);
                     String appName = app.brand.appName == null ? "官方App" : app.brand.appName;
+                    recordRearTapIntercept("slot#" + slotIndex, "confirm_wait", "同品牌切车首击待二次确认", false);
                     showTransientFeedback("确认" + appName + "已切至本车？再点一次确认");
                     return;
                 }
                 main.removeCallbacks(clearTwinConfirmRunnable);
                 app.confirmTwinSwitchForActiveVehicle();
                 String activeTitle = WearVehicleSwitchProtocol.truncateWireName(app.vehicleName());
-                app.appendEvent("背屏确认同品牌切车", "已在背屏确认官方 App 切换至「" + app.vehicleName() + "」", false);
+                app.appendEvent("背屏确认同品牌切车", "已在背屏确认官方 App 切换至当前座驾", false);
                 showStageFeedback(
                         XiaomiRearEnhancementPolicy.ExecutionStage.VERIFIED,
                         "✓ 已确认「" + activeTitle + "」，请点击控车");
                 return;
             }
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "异车防串车保护拦截", true);
             showTransientFeedback("异车防串车保护中 · 请在官方App切回本车");
             return;
         }
@@ -1411,6 +1471,7 @@ final class XiaomiRearCardController {
         XiaomiRearEnhancementPolicy.EnhancementOptions enhOpts = currentEnhancementOptions();
         boolean deviceLocked = isDeviceCurrentlyLocked();
         if (deviceLocked && !cfg.allowWhileLocked()) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "锁屏保护: 未开启锁屏直接控车", true);
             showStageFeedback(
                     XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK,
                     "锁屏保护 · 请开启「锁屏直接控车」");
@@ -1419,11 +1480,15 @@ final class XiaomiRearCardController {
 
         List<PhoneCockpitCard.TileModel> slots = this.lastResolvedSlots;
         if (slotIndex < 0 || slotIndex >= slots.size()) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "槽位未映射车控功能", false);
             showTransientFeedback("该槽位暂未映射车控功能");
             return;
         }
         PhoneCockpitCard.TileModel tile = slots.get(slotIndex);
-        if (tile == null || tile.slotAction() == null) return;
+        if (tile == null || tile.slotAction() == null) {
+            recordRearTapIntercept("slot#" + slotIndex, "blocked", "槽位动作为空", false);
+            return;
+        }
 
         Map<CarAction, BrandAdapter.Control> live = app.widgets.resolve();
         BrandAdapter.Control selected = live.get(tile.slotAction());
@@ -1435,6 +1500,7 @@ final class XiaomiRearCardController {
                     || (tile.blockedReason() != null && tile.blockedReason().contains("开关状态确认"));
             String reason = ControlPolicy.resolveRearBlockedFeedback(
                     tile.blockedReason(), dirUnknown, stateCheck);
+            recordRearTapIntercept(tile.slotAction().id, "blocked", "槽位暂不可用: " + reason, true);
             showTransientFeedback(reason);
             return;
         }
@@ -1472,6 +1538,7 @@ final class XiaomiRearCardController {
                 tile.slotAction(), scope, requireDoubleTap, nowElapsed);
         if (tapOutcome == XiaomiRearScreenModel.TapOutcome.ARMED_WAIT_SECOND_TAP) {
             app.actions.prewarmJumpForRearTap(tile.slotAction(), targetDir);
+            recordRearTapIntercept(tile.slotAction().id, "confirm_wait", "防误触首击已就绪，等待二次确认点击", false);
             main.removeCallbacks(clearDoubleTapRunnable);
             main.postDelayed(clearDoubleTapRunnable, XiaomiRearScreenModel.DOUBLE_TAP_WINDOW_MS + 60L);
             syncNow(true);
@@ -1494,18 +1561,32 @@ final class XiaomiRearCardController {
             boolean explicitlyConfirmedByDoubleTapOrFace) {
         String rawLiVehicle = (brand.externalControl() && brand.ownerButtons == null) ? app.widgets.liVehicle() : "";
         boolean fgSwitch = app.actions.confirmations.foregroundLaunchEnabled();
+        LearnedExecutionStore.BrandSnapshot learnedFg = app.learnedForegroundSnapshot();
         ForegroundLaunchPolicy.ExecutionDecision execDec =
-                ForegroundLaunchPolicy.resolveExecution(brand, tile.slotAction(), targetDir, fgSwitch);
-        showStageFeedback(
-                execDec.declaredForeground()
-                        ? XiaomiRearEnhancementPolicy.ExecutionStage.RELAYING
-                        : XiaomiRearEnhancementPolicy.ExecutionStage.SENDING,
-                XiaomiRearEnhancementPolicy.formatCompactObservationOutcome(
-                        execDec.declaredForeground() && deviceLocked
-                                ? XiaomiRearEnhancementPolicy.ExecutionStage.RELAYING
-                                : XiaomiRearEnhancementPolicy.ExecutionStage.SENDING,
-                        tile.label(),
-                        ""));
+                ForegroundLaunchPolicy.resolveExecution(brand, tile.slotAction(), targetDir, fgSwitch, learnedFg);
+        String appLabel = (brand.appName == null || brand.appName.isEmpty()) ? brand.name : brand.appName;
+        String preFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
+                brand,
+                tile.slotAction(),
+                targetDir,
+                selected != null && selected.target() != null,
+                fgSwitch,
+                appLabel,
+                false,
+                app.actions.jump.prereqSnapshot(),
+                learnedFg);
+        if (preFgBlock.isEmpty()) {
+            showStageFeedback(
+                    execDec.declaredForeground()
+                            ? XiaomiRearEnhancementPolicy.ExecutionStage.RELAYING
+                            : XiaomiRearEnhancementPolicy.ExecutionStage.SENDING,
+                    XiaomiRearEnhancementPolicy.formatCompactObservationOutcome(
+                            execDec.declaredForeground() && deviceLocked
+                                    ? XiaomiRearEnhancementPolicy.ExecutionStage.RELAYING
+                                    : XiaomiRearEnhancementPolicy.ExecutionStage.SENDING,
+                            tile.label(),
+                            ""));
+        }
         app.actions.confirmRearCockpitOnPhone(
                 brand,
                 tile.slotAction(),
@@ -1520,6 +1601,16 @@ final class XiaomiRearCardController {
                                 || rawLiVehicle.equals(app.widgets.liVehicle())),
                 (state, note) -> {
                     ShizukuJump.PrereqSnapshot snap = app.actions.jump.prereqSnapshot();
+                    boolean autoLearnedFgBlocked = !fgSwitch
+                            && XiaomiRearEnhancementPolicy.isAutoLearnedForegroundPromptNote(note);
+                    if (autoLearnedFgBlocked) {
+                        app.actions.clearRearObservationTracking(tile.slotAction());
+                        app.appendEvent(
+                                "背屏控车需开启跳转",
+                                "[" + effectiveCarrierMode().id + "] " + tile.slotAction().id
+                                        + " · 请在主屏开启「允许跳转官方 App 执行」",
+                                true);
+                    }
                     String msg = XiaomiRearEnhancementPolicy.formatCompactRearDispatchResult(
                             state,
                             note,
@@ -1528,18 +1619,12 @@ final class XiaomiRearCardController {
                             execDec.officialAppConfirm(),
                             fgSwitch,
                             snap);
-                    XiaomiRearEnhancementPolicy.ExecutionStage nextStage;
-                    if ("dispatched".equals(state)) {
-                        nextStage = execDec.officialAppConfirm()
-                                ? XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK
-                                : XiaomiRearEnhancementPolicy.ExecutionStage.HANDED_OFF;
-                    } else if ("waiting_unlock".equals(state)) {
-                        nextStage = (note != null && note.contains("正在尝试锁屏跳转"))
-                                ? XiaomiRearEnhancementPolicy.ExecutionStage.RELAYING
-                                : XiaomiRearEnhancementPolicy.ExecutionStage.NEED_FLIP_UNLOCK;
-                    } else {
-                        nextStage = XiaomiRearEnhancementPolicy.ExecutionStage.FAILED;
-                    }
+                    XiaomiRearEnhancementPolicy.ExecutionStage nextStage =
+                            XiaomiRearEnhancementPolicy.classifyRearDispatchStage(
+                                    state,
+                                    note,
+                                    execDec.officialAppConfirm(),
+                                    fgSwitch);
                     showStageFeedback(nextStage, msg);
                     app.changed();
                 });
@@ -1698,6 +1783,9 @@ final class XiaomiRearCardController {
             PhoneCockpitCard.Model preCompiledModel) {
         if (!isEnabled()) {
             return XiaomiRearContentProvider.MamlSnapshot.emptyFallback();
+        }
+        if (preResolvedControls == null) {
+            app.updateWidgetListening();
         }
         Map<CarAction, BrandAdapter.Control> liveControls = preResolvedControls != null
                 ? preResolvedControls
@@ -2427,7 +2515,9 @@ final class XiaomiRearCardController {
     }
 
     private PendingIntent broadcastPendingIntent(String action, int offset) {
-        Intent intent = new Intent(app, XiaomiRearActionReceiver.class).setAction(action);
+        Intent intent = new Intent(app, XiaomiRearActionReceiver.class)
+                .setAction(action)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         return PendingIntent.getBroadcast(
                 app,
                 NOTIFICATION_ID + offset,
