@@ -100,8 +100,8 @@ android {
         applicationId 'com.otrong.carcontrol.phone'
         minSdk 28
         targetSdk 35
-        versionCode 278
-        versionName '1.1.14'
+        versionCode 279
+        versionName '1.1.15'
         buildConfigField 'String', 'THEME_CATALOG_URL', '"https://otrong.com/themes/catalog.json"'
         buildConfigField 'String', 'BRAND_CATALOG_URL', '"https://otrong.com/brands/catalog.json"'
         buildConfigField 'String', 'HUAWEI_APP_ID', '"' + huaweiAppId + '"'
