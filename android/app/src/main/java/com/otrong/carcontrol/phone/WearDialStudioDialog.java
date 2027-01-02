@@ -191,6 +191,12 @@ final class WearDialStudioDialog {
     private XiaomiRearScreenModel.LensRingMode draftRearLensRingMode = XiaomiRearScreenModel.LensRingMode.AUTO;
     private XiaomiRearScreenModel.LensRingScale draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
     private XiaomiRearScreenModel.LensRingOffset draftRearLensRingOffset = XiaomiRearScreenModel.LensRingOffset.CENTER;
+    private final List<Button> rearEnvModeButtons = new ArrayList<>(3);
+    private LinearLayout rearEnvLunarRow;
+    private Switch rearEnvLunarSwitch;
+    private XiaomiRearEnvironmentModel.RearEnvInfoMode draftRearEnvMode =
+            XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER;
+    private boolean draftRearShowLunar = false;
     private LinearLayout wearableBezelRow;
     private final List<Button> wearableBezelButtons = new ArrayList<>(4);
     private MiniDialPreviewView previewView;
@@ -337,6 +343,9 @@ final class WearDialStudioDialog {
             this.draftRearLensRingScale = rearCfg.lensRingScale();
             this.draftRearLensRingOffset = rearCfg.lensRingOffset();
             this.draftRearSlots.addAll(rearCfg.preferredSlotOptions());
+            XiaomiRearEnvironmentModel.EnvironmentOptions rearEnvOpts = rearCtrl.currentEnvironmentOptions();
+            this.draftRearEnvMode = rearEnvOpts.mode();
+            this.draftRearShowLunar = rearEnvOpts.showLunar();
         }
         this.draftCarMode = profile.carMode();
         if (this.draftCarMode == WearDialConfig.CarMode.CUSTOM && !hasSavedCustomImage()) {
@@ -682,6 +691,34 @@ final class WearDialStudioDialog {
             rearBgButtons.add(pill);
         }
         ui.add(rearScreenCard, rearBgRow, 6);
+
+        ui.add(rearScreenCard, ui.text("背屏日期与天气（左下角 · 零定位弹窗）", 12, PhoneUiKit.MUTED, false), 8);
+        LinearLayout rearEnvModeRow = ui.row();
+        XiaomiRearEnvironmentModel.RearEnvInfoMode[] rearEnvModes =
+                XiaomiRearEnvironmentModel.RearEnvInfoMode.values();
+        for (int i = 0; i < rearEnvModes.length; i++) {
+            XiaomiRearEnvironmentModel.RearEnvInfoMode em = rearEnvModes[i];
+            Button pill = compactPillButton(em.label, () -> {
+                draftRearEnvMode = em;
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            rearEnvModeRow.addView(pill, lp);
+            rearEnvModeButtons.add(pill);
+        }
+        ui.add(rearScreenCard, rearEnvModeRow, 6);
+
+        rearEnvLunarSwitch = ui.styledSwitch("显示农历");
+        rearEnvLunarRow = buildInlineSwitchRow(
+                "同时显示农历",
+                "在背屏日期星期后补充农历月日（如 腊月廿四）",
+                rearEnvLunarSwitch,
+                checked -> {
+                    draftRearShowLunar = checked;
+                    refreshUiState();
+                });
+        ui.add(rearScreenCard, rearEnvLunarRow, 6);
 
         ui.add(rearScreenCard, ui.text("背屏运行形态（可自由切换）", 12, PhoneUiKit.MUTED, false), 8);
         LinearLayout rearCarrierRow = ui.row();
@@ -1797,6 +1834,8 @@ final class WearDialStudioDialog {
             draftRearLensRingScale = XiaomiRearScreenModel.LensRingScale.STANDARD;
             draftRearLensRingOffset = XiaomiRearScreenModel.LensRingOffset.CENTER;
             draftRearSlots.clear();
+            draftRearEnvMode = XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER;
+            draftRearShowLunar = false;
         }
         rebuildFormFactorPresetButtons();
         rebuildSlotRows();
@@ -1850,6 +1889,7 @@ final class WearDialStudioDialog {
         }
         XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
         if (rearScreenSupported && rearCtrl != null) {
+            rearCtrl.saveEnvironmentSettings(draftRearEnvMode, draftRearShowLunar);
             if (draftRearEnabled && draftRearCarrierMode.usesDirectRearOverlay()) {
                 if (XiaomiRearOverlayController.isShizukuReadyForRearHost()) {
                     XiaomiRearOverlayController.tryAutoGrantOwnOverlayOpsViaShizuku(activity);
@@ -2322,6 +2362,8 @@ final class WearDialStudioDialog {
                 && draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.AUTO
                 && draftRearLensRingScale == XiaomiRearScreenModel.LensRingScale.STANDARD
                 && draftRearLensRingOffset == XiaomiRearScreenModel.LensRingOffset.CENTER
+                && draftRearEnvMode == XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER
+                && !draftRearShowLunar
                 && draftRearSlots.isEmpty());
         boolean atDefault = WearDialStudioModel.isDraftAtDefault(
                 draftScale,
@@ -2519,6 +2561,17 @@ final class WearDialStudioDialog {
             if (rearLensFineTuneBox != null) {
                 rearLensFineTuneBox.setVisibility(
                         draftRearLensRingMode == XiaomiRearScreenModel.LensRingMode.OFF ? View.GONE : View.VISIBLE);
+            }
+            XiaomiRearEnvironmentModel.RearEnvInfoMode[] envModes =
+                    XiaomiRearEnvironmentModel.RearEnvInfoMode.values();
+            for (int i = 0; i < rearEnvModeButtons.size() && i < envModes.length; i++) {
+                rearEnvModeButtons.get(i).setActivated(envModes[i] == draftRearEnvMode);
+            }
+            if (rearEnvLunarSwitch != null) {
+                rearEnvLunarSwitch.setChecked(draftRearShowLunar);
+            }
+            if (rearEnvLunarRow != null) {
+                rearEnvLunarRow.setVisibility(draftRearEnvMode.isEnabled() ? View.VISIBLE : View.GONE);
             }
             if (isRearScope && !rearSlotButtons.isEmpty()) {
                 List<PhoneCockpitCard.TileModel> resolvedRearSlots = resolveDraftRearDisplaySlots();
@@ -3628,22 +3681,32 @@ final class WearDialStudioDialog {
                         textPaint);
             }
 
+            XiaomiRearCardController previewEnvCtrl = app.xiaomiRearCard();
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec previewEnvSpec = previewEnvCtrl == null
+                    ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN
+                    : previewEnvCtrl.previewEnvironmentDisplaySpec(
+                            draftRearEnvMode, draftRearShowLunar, previewEnvCtrl.compileCurrentCockpitModel());
+
             // Enlarged right-anchored vehicle showcase (or "+ 车图" hotspot when car image OFF)
             float stageTop = safeTop + (draftShowTitle ? 36f * d : 25f * d);
             float stageBottom = btnTop - 3f * d;
+            float carLeftEdge = -1f;
             if (showCar && carBmp != null) {
-                float maxCarW = (safeRight - safeLeft) * 0.72f;
+                float maxCarW = (safeRight - safeLeft)
+                        * XiaomiRearEnvironmentRenderer.recommendedMaxCarWidthRatio(previewEnvSpec);
                 float maxCarH = Math.max(26f * d, stageBottom - stageTop);
                 float fit = Math.min(maxCarW / carBmp.getWidth(), maxCarH / carBmp.getHeight());
                 float cw = carBmp.getWidth() * fit;
                 float ch = carBmp.getHeight() * fit;
-                rect.set(safeRight - cw, stageBottom - ch, safeRight, stageBottom);
+                carLeftEdge = safeRight - cw;
+                rect.set(carLeftEdge, stageBottom - ch, safeRight, stageBottom);
                 bitmapPaint.setAlpha(255);
                 canvas.drawBitmap(carBmp, null, rect, bitmapPaint);
                 registerHotspot(safeRight - maxCarW, stageTop, safeRight, stageBottom,
                         WearDialStudioModel.HotspotTarget.CAR_IMAGE);
             } else if (!showCar) {
-                rect.set(safeRight - 42f * d, stageBottom - 16f * d, safeRight, stageBottom - 2f * d);
+                carLeftEdge = safeRight - 42f * d;
+                rect.set(carLeftEdge, stageBottom - 16f * d, safeRight, stageBottom - 2f * d);
                 paint.setColor(0x24FFFFFF);
                 canvas.drawRoundRect(rect, 7f * d, 7f * d, paint);
                 textPaint.setColor(0xB8FFFFFF);
@@ -3653,6 +3716,14 @@ final class WearDialStudioDialog {
                 canvas.drawText("+ 车图", rect.centerX(), rect.centerY() + 2.4f * d, textPaint);
                 registerHotspot(rect.left - 4f * d, rect.top - 4f * d, rect.right + 4f * d, rect.bottom + 4f * d,
                         WearDialStudioModel.HotspotTarget.CAR_IMAGE);
+            }
+            if (previewEnvSpec != null && previewEnvSpec.visible()) {
+                float envAvailW = carLeftEdge > safeLeft
+                        ? Math.max(48f * d, carLeftEdge - safeLeft - 4.0f * d)
+                        : Math.max(58f * d, (safeRight - safeLeft) * 0.65f);
+                XiaomiRearEnvironmentRenderer.drawEnvironmentBadge(
+                        canvas, paint, textPaint, rect, previewEnvSpec,
+                        safeLeft, stageBottom, envAvailW, d);
             }
 
             // Top telemetry stack + inline circular refresh chip next to status timestamp

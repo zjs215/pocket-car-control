@@ -22,6 +22,7 @@ CRITICAL XIAOMI MAML EXPRESSION GRAMMAR RULES:
 """
 
 import io
+import math
 import os
 import xml.etree.ElementTree as ET
 import zipfile
@@ -129,7 +130,24 @@ def build_manifest_xml() -> str:
     <Var name="slotH" expression="#dockH" const="false"/>
     <Var name="anyConfirmWait" expression="#slot0State == 2 || #slot1State == 2 || #slot2State == 2 || #slot3State == 2" const="false"/>
     <Var name="subColorSafe" type="string" expression="ifelse(strIsEmpty(@subtitleColor), '#C8FFFFFF', @subtitleColor)" const="false"/>
-    <Var name="carFitScale" expression="ifelse(#carImg.bmp_width }} 0 ** #carImg.bmp_height }} 0, min(1.65, min((#panelW * 0.74) / #carImg.bmp_width, max(120, #dockY - 166) / #carImg.bmp_height)), 1)" const="false"/>
+
+    <!-- Environment (Date / Weekday / Lunar / Live Weather) Variables -->
+    <Var name="miuiFallbackWeather" type="string" expression="ifelse(#hasMiuiWeather }} 0 ** ifelse(strIsEmpty(@miuiWeatherTemp), 0, 1), ifelse(strIsEmpty(@miuiWeatherDesc), @miuiWeatherTemp, @miuiWeatherDesc + ' ' + @miuiWeatherTemp), '')" const="false"/>
+    <Var name="miuiFallbackCat" expression="ifelse(#hasMiuiWeather }} 0, ifelse(#miuiWeatherType == 0, 1, ifelse(#miuiWeatherType == 1 || #miuiWeatherType == 2, 2, ifelse((#miuiWeatherType }}= 4 ** #miuiWeatherType {{= 11) || #miuiWeatherType == 22, 3, ifelse((#miuiWeatherType }}= 12 ** #miuiWeatherType {{= 17) || #miuiWeatherType == 25, 4, 5)))), 0)" const="false"/>
+    <Var name="effEnvWeather" type="string" expression="ifelse(strIsEmpty(@envWeatherText), @miuiFallbackWeather, @envWeatherText)" const="false"/>
+    <Var name="effEnvCat" expression="ifelse(#envWeatherCat }} 0, #envWeatherCat, ifelse(strIsEmpty(@effEnvWeather), 0, #miuiFallbackCat))" const="false"/>
+    <Var name="showEnvPill" expression="#envMode }} 0 ** ifelse(strIsEmpty(@envDateText), 0, 1)" const="false"/>
+    <Var name="showEnvTwoLine" expression="#showEnvPill == 1 ** #envMode == 2 ** ifelse(strIsEmpty(@effEnvWeather), 0, 1)" const="false"/>
+    <Var name="envWeatherColorSafe" type="string" expression="ifelse(strIsEmpty(@envWeatherColor), '#F2FFFFFF', @envWeatherColor)" const="false"/>
+    <Var name="envPillW" expression="ifelse(#hasCar == 1, max(192, int(#panelW * 0.37)), max(230, int(#panelW * 0.62)))" const="false"/>
+    <Var name="envPillH" expression="ifelse(#showEnvTwoLine == 1, 92, 54)" const="false"/>
+    <Var name="envPillY" expression="#dockY - 14 - #envPillH" const="false"/>
+
+    <!-- Car Showcase Stage Scaling (shifts cleanly right when left-side environment pill is visible) -->
+    <Var name="carMaxWRatio" expression="ifelse(#showEnvPill == 1, 0.58, 0.74)" const="false"/>
+    <Var name="carFitScale" expression="ifelse(#carImg.bmp_width }} 0 ** #carImg.bmp_height }} 0, min(1.65, min((#panelW * #carMaxWRatio) / #carImg.bmp_width, max(120, #dockY - 166) / #carImg.bmp_height)), 1)" const="false"/>
+    <Var name="carDrawnW" expression="ifelse(#carImg.bmp_width }} 0, #carImg.bmp_width * #carFitScale, #panelW * #carMaxWRatio)" const="false"/>
+    <Var name="carCenterX" expression="ifelse(#showEnvPill == 1, (#sw - 18) - (#carDrawnW * 0.5), #panelX + (#panelW * 0.52))" const="false"/>
     <Var name="aodCarScale" expression="ifelse(#aodCarImg.bmp_width }} 0 ** #aodCarImg.bmp_height }} 0, min(1.55, min((#panelW * 0.66) / #aodCarImg.bmp_width, 196 / #aodCarImg.bmp_height)), 1)" const="false"/>
 
     <ExternalCommands>
@@ -140,6 +158,7 @@ def build_manifest_xml() -> str:
             <BinderCommand name="visualProvider" command="refresh"/>
             <BinderCommand name="iconsProvider" command="refresh"/>
             <BinderCommand name="faceProvider" command="refresh"/>
+            <BinderCommand name="miuiWeatherProvider" command="refresh"/>
             <ExternCommand command="__requestUpdate"/>
         </Trigger>
         <Trigger action="enterAod">
@@ -157,12 +176,13 @@ def build_manifest_xml() -> str:
         <ContentProviderBinder
             name="stateProvider"
             uri="content://com.otrong.carcontrol.phone.rearscreen/state"
-            columns="title,aod_title,hero,subtitle,subtitle_color,multi_switch,armed,busy,show_btn_bg,slot0_visible,slot1_visible,slot2_visible,slot3_visible,slot0_state,slot1_state,slot2_state,slot3_state"
+            columns="title,aod_title,hero,subtitle,aod_subtitle,subtitle_color,multi_switch,armed,busy,show_btn_bg,slot0_visible,slot1_visible,slot2_visible,slot3_visible,slot0_state,slot1_state,slot2_state,slot3_state,env_mode,env_date,env_weather,env_weather_cat,env_weather_color"
             countName="hasState">
             <Variable name="carTitle" type="string" column="title" row="0"/>
             <Variable name="aodTitle" type="string" column="aod_title" row="0"/>
             <Variable name="heroText" type="string" column="hero" row="0"/>
             <Variable name="subtitleText" type="string" column="subtitle" row="0"/>
+            <Variable name="aodSubtitleText" type="string" column="aod_subtitle" row="0"/>
             <Variable name="subtitleColor" type="string" column="subtitle_color" row="0"/>
             <Variable name="multiSwitch" type="int" column="multi_switch" row="0"/>
             <Variable name="isArmed" type="int" column="armed" row="0"/>
@@ -176,6 +196,25 @@ def build_manifest_xml() -> str:
             <Variable name="slot1State" type="int" column="slot1_state" row="0"/>
             <Variable name="slot2State" type="int" column="slot2_state" row="0"/>
             <Variable name="slot3State" type="int" column="slot3_state" row="0"/>
+            <Variable name="envMode" type="int" column="env_mode" row="0"/>
+            <Variable name="envDateText" type="string" column="env_date" row="0"/>
+            <Variable name="envWeatherText" type="string" column="env_weather" row="0"/>
+            <Variable name="envWeatherCat" type="int" column="env_weather_cat" row="0"/>
+            <Variable name="envWeatherColor" type="string" column="env_weather_color" row="0"/>
+            <Trigger>
+                <AnimationCommand target="framerateAni" command="play"/>
+                <ExternCommand command="__requestUpdate"/>
+            </Trigger>
+        </ContentProviderBinder>
+
+        <ContentProviderBinder
+            name="miuiWeatherProvider"
+            uri="content://weather/actualWeatherData/1"
+            columns="description,temperature,weather_type"
+            countName="hasMiuiWeather">
+            <Variable name="miuiWeatherDesc" type="string" column="description" row="0"/>
+            <Variable name="miuiWeatherTemp" type="string" column="temperature" row="0"/>
+            <Variable name="miuiWeatherType" type="int" column="weather_type" row="0"/>
             <Trigger>
                 <AnimationCommand target="framerateAni" command="play"/>
                 <ExternCommand command="__requestUpdate"/>
@@ -252,6 +291,8 @@ def build_manifest_xml() -> str:
                     condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'icons')"/>
                 <BinderCommand name="faceProvider" command="refresh"
                     condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'face')"/>
+                <BinderCommand name="miuiWeatherProvider" command="refresh"
+                    condition="strIsEmpty(@refreshTarget) || eqs(@refreshTarget, 'all') || eqs(@refreshTarget, 'state')"/>
                 <ExternCommand command="__requestUpdate"/>
             </Trigger>
         </BroadcastBinder>
@@ -314,9 +355,43 @@ def build_manifest_xml() -> str:
             </Button>
         </Group>
 
+        <!-- Lower-Left Frosted Date / Weekday / Lunar / Live Weather Capsule -->
+        <Group visibility="#showEnvPill == 1">
+            <Rectangle x="#dockX" y="#envPillY" w="#envPillW" h="#envPillH" cornerRadius="26"
+                fillColor="#24FFFFFF"/>
+            <!-- Single-line Date + Weekday (+ Lunar) -->
+            <Text x="#dockX + 16" y="#envPillY + (#envPillH * 0.5)" alignV="center"
+                w="max(96, #envPillW - 32)" ellipsis="true" size="22" color="#E8FFFFFF"
+                bold="true" multiLine="false" visibility="#showEnvTwoLine == 0"
+                textExp="@envDateText"/>
+
+            <!-- Two-line Date + Weather Capsule -->
+            <Group visibility="#showEnvTwoLine == 1">
+                <Text x="#dockX + 16" y="#envPillY + 27" alignV="center"
+                    w="max(96, #envPillW - 32)" ellipsis="true" size="21" color="#D6FFFFFF"
+                    multiLine="false" textExp="@envDateText"/>
+
+                <Image x="#dockX + 27" y="#envPillY + 65" align="center" alignV="center"
+                    w="24" h="24" src="assets/ic_weather_clear.png" visibility="#effEnvCat == 1"/>
+                <Image x="#dockX + 27" y="#envPillY + 65" align="center" alignV="center"
+                    w="24" h="24" src="assets/ic_weather_cloudy.png" visibility="#effEnvCat == 2"/>
+                <Image x="#dockX + 27" y="#envPillY + 65" align="center" alignV="center"
+                    w="24" h="24" src="assets/ic_weather_rain.png" visibility="#effEnvCat == 3"/>
+                <Image x="#dockX + 27" y="#envPillY + 65" align="center" alignV="center"
+                    w="24" h="24" src="assets/ic_weather_snow.png" visibility="#effEnvCat == 4"/>
+                <Image x="#dockX + 27" y="#envPillY + 65" align="center" alignV="center"
+                    w="24" h="24" src="assets/ic_weather_haze.png" visibility="#effEnvCat == 5"/>
+
+                <Text x="#dockX + ifelse(#effEnvCat }} 0, 46, 16)" y="#envPillY + 65" alignV="center"
+                    w="max(80, #envPillW - ifelse(#effEnvCat }} 0, 60, 32))" ellipsis="true"
+                    size="23" color="@envWeatherColorSafe" bold="true" multiLine="false"
+                    textExp="@effEnvWeather"/>
+            </Group>
+        </Group>
+
         <!-- Aspect-Ratio-Preserving Vehicle Showcase Stage -->
-        <Image name="carImg" x="#panelX + (#panelW * 0.52)" y="#dockY - 12" align="center" alignV="bottom"
-            w="ifelse(#carImg.bmp_width }} 0, #carImg.bmp_width * #carFitScale, #panelW * 0.68)"
+        <Image name="carImg" x="#carCenterX" y="#dockY - 12" align="center" alignV="bottom"
+            w="#carDrawnW"
             h="ifelse(#carImg.bmp_height }} 0, #carImg.bmp_height * #carFitScale, 180)"
             srcType="BitmapVar" src="carBmp" visibility="#hasCar == 1"/>
 {slots_xml}
@@ -336,7 +411,7 @@ def build_manifest_xml() -> str:
             textExp="ifelse(strIsEmpty(@heroText), '--', @heroText)"/>
         <Text x="#panelX + (#panelW * 0.5)" y="#sh - 80" align="center" w="max(160, #panelW - 40)" ellipsis="true"
             size="23" color="#88FFFFFF" multiLine="false"
-            textExp="ifelse(strIsEmpty(@subtitleText), '', @subtitleText)"/>
+            textExp="ifelse(strIsEmpty(@aodSubtitleText), ifelse(strIsEmpty(@subtitleText), '', @subtitleText), @aodSubtitleText)"/>
     </Group>
 
     <!-- 4. Rear-Camera Face Recognition Modal Layer -->
@@ -448,6 +523,53 @@ def make_refresh_icon() -> bytes:
     return save_png_bytes(img)
 
 
+def make_weather_icon(kind: str) -> bytes:
+    s = 96
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    cx, cy = 48, 48
+    if kind == "clear":
+        c = (251, 191, 36, 255)
+        d.ellipse([cx - 18, cy - 18, cx + 18, cy + 18], fill=c)
+        for i in range(8):
+            rad = (math.pi * 0.25) * i
+            x0 = cx + math.cos(rad) * 26
+            y0 = cy + math.sin(rad) * 26
+            x1 = cx + math.cos(rad) * 37
+            y1 = cy + math.sin(rad) * 37
+            d.line([(x0, y0), (x1, y1)], fill=c, width=7)
+    elif kind == "cloudy":
+        c = (203, 213, 225, 255)
+        d.ellipse([16, 38, 48, 70], fill=c)
+        d.ellipse([32, 24, 70, 62], fill=c)
+        d.ellipse([54, 40, 82, 68], fill=c)
+        d.rectangle([30, 46, 68, 69], fill=c)
+    elif kind == "rain":
+        c_cloud = (148, 197, 255, 255)
+        c_drop = (96, 165, 250, 255)
+        d.ellipse([16, 24, 46, 54], fill=c_cloud)
+        d.ellipse([30, 12, 66, 48], fill=c_cloud)
+        d.ellipse([50, 26, 78, 54], fill=c_cloud)
+        d.rectangle([28, 32, 66, 53], fill=c_cloud)
+        d.line([(36, 62), (28, 82)], fill=c_drop, width=7)
+        d.line([(60, 62), (52, 82)], fill=c_drop, width=7)
+    elif kind == "snow":
+        c = (103, 232, 249, 255)
+        for i in range(3):
+            rad = (math.pi / 3.0) * i
+            dx = math.cos(rad) * 32
+            dy = math.sin(rad) * 32
+            d.line([(cx - dx, cy - dy), (cx + dx, cy + dy)], fill=c, width=7)
+        d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=c)
+    else:
+        c = (252, 211, 77, 255)
+        d.rounded_rectangle([14, 24, 78, 32], radius=4, fill=c)
+        d.rounded_rectangle([10, 44, 86, 52], radius=4, fill=c)
+        d.rounded_rectangle([20, 64, 82, 72], radius=4, fill=c)
+    img = img.resize((48, 48), Image.Resampling.LANCZOS)
+    return save_png_bytes(img)
+
+
 def make_face_icon(color_rgba, symbol: str) -> bytes:
     s = 192
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
@@ -519,20 +641,27 @@ def make_preview_png(dark: bool) -> bytes:
     d.rounded_rectangle([px, 76, px + 310, 118], radius=14, fill=ink)
     d.rounded_rectangle([px, 136, px + 210, 156], radius=10, fill=(45, 212, 191))
 
-    car_cx = px + 310
-    car_y = 356
+    # Lower-left date + weather frosted capsule preview
+    env_fill = (28, 40, 58) if dark else (216, 228, 244)
+    d.rounded_rectangle([px, 354, px + 204, 442], radius=24, fill=env_fill)
+    d.rounded_rectangle([px + 18, 372, px + 148, 388], radius=8, fill=muted)
+    d.ellipse([px + 18, 402, px + 40, 424], fill=(251, 191, 36))
+    d.rounded_rectangle([px + 50, 405, px + 164, 422], radius=8, fill=ink)
+
+    car_cx = px + 412
+    car_y = 368
     car_body = (226, 236, 248) if dark else (48, 76, 122)
     car_glass = (54, 82, 124) if dark else (176, 200, 232)
     d.polygon([
-        (car_cx - 145, car_y - 34),
-        (car_cx - 78, car_y - 88),
-        (car_cx + 68, car_y - 88),
-        (car_cx + 152, car_y - 34),
+        (car_cx - 120, car_y - 30),
+        (car_cx - 64, car_y - 78),
+        (car_cx + 58, car_y - 78),
+        (car_cx + 128, car_y - 30),
     ], fill=car_glass)
-    d.rounded_rectangle([car_cx - 196, car_y - 42, car_cx + 196, car_y + 18], radius=26, fill=car_body)
-    for wx in (car_cx - 118, car_cx + 118):
-        d.ellipse([wx - 34, car_y - 12, wx + 34, car_y + 56], fill=(18, 24, 34))
-        d.ellipse([wx - 18, car_y + 4, wx + 18, car_y + 40], fill=(89, 156, 255))
+    d.rounded_rectangle([car_cx - 166, car_y - 38, car_cx + 166, car_y + 16], radius=24, fill=car_body)
+    for wx in (car_cx - 98, car_cx + 98):
+        d.ellipse([wx - 28, car_y - 10, wx + 28, car_y + 46], fill=(18, 24, 34))
+        d.ellipse([wx - 15, car_y + 3, wx + 15, car_y + 33], fill=(89, 156, 255))
 
     pill_w = 144
     pill_h = 96
@@ -570,6 +699,11 @@ def build_maml_zip() -> bytes:
         ("manifest.xml", build_manifest_xml().encode("utf-8")),
         ("strings/strings.xml", build_strings_xml().encode("utf-8")),
         ("assets/ic_refresh.png", make_refresh_icon()),
+        ("assets/ic_weather_clear.png", make_weather_icon("clear")),
+        ("assets/ic_weather_cloudy.png", make_weather_icon("cloudy")),
+        ("assets/ic_weather_rain.png", make_weather_icon("rain")),
+        ("assets/ic_weather_snow.png", make_weather_icon("snow")),
+        ("assets/ic_weather_haze.png", make_weather_icon("haze")),
         ("assets/ic_face_scan.png", make_face_icon((89, 156, 255, 255), "scan")),
         ("assets/ic_face_ok.png", make_face_icon((45, 212, 191, 255), "ok")),
         ("assets/ic_face_err.png", make_face_icon((245, 158, 11, 255), "err")),

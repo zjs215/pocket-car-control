@@ -351,6 +351,52 @@
                 </FrameLayout>
             </LinearLayout>
 
+            <!-- Lower-left frosted date/weekday/lunar & live weather capsule -->
+            <LinearLayout
+                android:id="@+id/xiaomi_rear_env_box"
+                android:layout_width="90dp"
+                android:layout_height="wrap_content"
+                android:layout_above="@id/xiaomi_rear_button_row"
+                android:layout_alignParentStart="true"
+                android:layout_marginBottom="4dp"
+                android:background="@drawable/bg_xiaomi_rear_pill"
+                android:clipToOutline="true"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:paddingStart="6dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="3dp"
+                android:visibility="gone">
+
+                <android.widget.TextView
+                    android:id="@+id/xiaomi_rear_env_date"
+                    android:layout_width="match_parent"
+                    android:layout_height="13dp"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="start|center_vertical"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#E0FFFFFF"
+                    android:textSize="9sp" />
+
+                <android.widget.TextView
+                    android:id="@+id/xiaomi_rear_env_weather"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
+                    android:fontVariationSettings="'wght' 600"
+                    android:gravity="start|center_vertical"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="9.5sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
             <!-- Enlarged vehicle showcase anchored above 4-icon dock & below top-right clock pill -->
             <android.widget.ImageView
                 android:id="@+id/xiaomi_rear_car_image"

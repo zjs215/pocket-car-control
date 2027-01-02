@@ -119,6 +119,7 @@ final class XiaomiRearCardController {
     private final SharedPreferences rearPrefs;
     private final XiaomiRearDisplayHelper displayHelper;
     private final XiaomiRearFaceAuthCoordinator faceAuthCoordinator;
+    private final XiaomiRearWeatherRepository weatherRepository;
     private final XiaomiRearScreenModel.DoubleTapGate doubleTapGate = new XiaomiRearScreenModel.DoubleTapGate();
     private final XiaomiRearScreenModel.InlineVehiclePickerGate inlinePickerGate =
             new XiaomiRearScreenModel.InlineVehiclePickerGate();
@@ -189,6 +190,13 @@ final class XiaomiRearCardController {
                         directOverlayController.onRearDisplayTurnedOff();
                     }
                 }
+            } else if (Intent.ACTION_DATE_CHANGED.equals(act)
+                    || Intent.ACTION_TIME_CHANGED.equals(act)
+                    || Intent.ACTION_TIMEZONE_CHANGED.equals(act)) {
+                if (isEnabled()) {
+                    syncNow(false);
+                }
+                app.changed();
             }
         }
     };
@@ -259,6 +267,12 @@ final class XiaomiRearCardController {
                 syncNow(true);
             }
         });
+        this.weatherRepository = new XiaomiRearWeatherRepository(app, this.rearPrefs, main, () -> {
+            if (isEnabled()) {
+                syncNow(false);
+            }
+            app.changed();
+        });
         this.displayHelper = new XiaomiRearDisplayHelper(app, main, () -> {
             boolean nowInteractive = displayHelper().isRearDisplayInteractive();
             if (!nowInteractive) {
@@ -273,6 +287,9 @@ final class XiaomiRearCardController {
             boolean metricsChanged = !lastObservedDisplayMetricsSignature.isEmpty()
                     && !metricsSig.equals(lastObservedDisplayMetricsSignature);
             lastObservedDisplayMetricsSignature = metricsSig;
+            if (nowInteractive) {
+                weatherRepository.triggerImmediateRefreshIfEnabled();
+            }
             if (metricsChanged || nowInteractive) {
                 syncNow(metricsChanged);
             }
@@ -580,6 +597,57 @@ final class XiaomiRearCardController {
         app.changed();
     }
 
+    XiaomiRearEnvironmentModel.EnvironmentOptions currentEnvironmentOptions() {
+        return XiaomiRearEnvironmentModel.loadOptions(rearPrefs);
+    }
+
+    XiaomiRearEnvironmentModel.EnvironmentDisplaySpec currentEnvironmentDisplaySpec(
+            PhoneCockpitCard.Model cockpitModel) {
+        return weatherRepository.currentDisplaySpec(currentEnvironmentOptions(), cockpitModel);
+    }
+
+    XiaomiRearEnvironmentModel.EnvironmentDisplaySpec previewEnvironmentDisplaySpec(
+            XiaomiRearEnvironmentModel.RearEnvInfoMode draftMode,
+            boolean draftShowLunar,
+            PhoneCockpitCard.Model cockpitModel) {
+        return weatherRepository.currentDisplaySpec(
+                new XiaomiRearEnvironmentModel.EnvironmentOptions(draftMode, draftShowLunar),
+                cockpitModel);
+    }
+
+    void setEnvInfoMode(XiaomiRearEnvironmentModel.RearEnvInfoMode mode) {
+        XiaomiRearEnvironmentModel.RearEnvInfoMode safe = mode == null
+                ? XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER : mode;
+        XiaomiRearEnvironmentModel.saveEnvInfoMode(rearPrefs, safe);
+        if (safe.includesWeather()) {
+            weatherRepository.triggerImmediateRefreshIfEnabled();
+        }
+        lastPushedMamlKey = null;
+        lastPostedKey = null;
+        syncNow(true);
+        app.changed();
+    }
+
+    void setEnvShowLunar(boolean showLunar) {
+        XiaomiRearEnvironmentModel.saveShowLunar(rearPrefs, showLunar);
+        lastPushedMamlKey = null;
+        lastPostedKey = null;
+        syncNow(true);
+        app.changed();
+    }
+
+    void saveEnvironmentSettings(
+            XiaomiRearEnvironmentModel.RearEnvInfoMode mode,
+            boolean showLunar) {
+        XiaomiRearEnvironmentModel.RearEnvInfoMode safe = mode == null
+                ? XiaomiRearEnvironmentModel.RearEnvInfoMode.DATE_WEATHER : mode;
+        XiaomiRearEnvironmentModel.saveEnvInfoMode(rearPrefs, safe);
+        XiaomiRearEnvironmentModel.saveShowLunar(rearPrefs, showLunar);
+        if (safe.includesWeather()) {
+            weatherRepository.triggerImmediateRefreshIfEnabled();
+        }
+    }
+
     XiaomiRearEnhancementPolicy.EnhancementOptions currentEnhancementOptions() {
         return XiaomiRearEnhancementPolicy.loadOptions(rearPrefs);
     }
@@ -637,6 +705,9 @@ final class XiaomiRearCardController {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_USER_PRESENT);
             filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_DATE_CHANGED);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 app.registerReceiver(unlockAndScreenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
@@ -1485,6 +1556,10 @@ final class XiaomiRearCardController {
         int subtitleArgb = XiaomiRearEnhancementPolicy.subtitleColorForStage(
                 activeFeedbackStage, pendingConfirm != null || twinPending || pickerActive);
         String subtitleHex = String.format(Locale.US, "#%08X", subtitleArgb);
+        XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec = currentEnvironmentDisplaySpec(model);
+        String baseAodSub = XiaomiRearScreenModel.formatRearSubtitle(model, rawReading, "", "");
+        String aodSubtitleLine = XiaomiRearEnvironmentModel.composeAodSubtitleWithEnvironment(envSpec, baseAodSub);
+        String envWeatherColorHex = String.format(Locale.US, "#%08X", envSpec.weatherTextColorArgb());
         boolean modelArmed = model.armed() && !model.readOnly();
 
         Bitmap carThumb = model.showCarStage() ? resolveScaledSoftwareCarThumbnail(model.carMode()) : null;
@@ -1588,6 +1663,7 @@ final class XiaomiRearCardController {
                 aodBaseTitle.isEmpty() ? "口袋车控" : aodBaseTitle,
                 heroLine,
                 subtitleLine,
+                aodSubtitleLine,
                 subtitleHex,
                 multiSwitchable,
                 modelArmed,
@@ -1595,6 +1671,11 @@ final class XiaomiRearCardController {
                 cfg.showButtonBackground(),
                 slotVisible,
                 slotState,
+                envSpec.mode().wireCode,
+                envSpec.dateLine(),
+                envSpec.weatherLine(),
+                envSpec.weatherCategory().wireCode,
+                envWeatherColorHex,
                 cachedMamlBgPng,
                 cachedMamlRingsPng,
                 cachedMamlAodRingsPng,
@@ -1732,9 +1813,11 @@ final class XiaomiRearCardController {
 
         XiaomiRearScreenModel.RearPhysicalLayoutSpec layoutSpec = displayHelper.resolveRearPhysicalLayout();
         this.lastObservedDisplayMetricsSignature = displayHelper.displayMetricsSignature();
+        XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec = currentEnvironmentDisplaySpec(model);
 
         StringBuilder slotSig = new StringBuilder();
         slotSig.append("btnBg=").append(cfg.showButtonBackground()).append('|');
+        slotSig.append("env=").append(envSpec.signature()).append('|');
         slotSig.append("layout=").append(this.lastObservedDisplayMetricsSignature).append('|');
         slotSig.append("fleet=").append(switchableVehicles.size()).append('|');
         slotSig.append("picker=").append(inlinePickerGate.signature(scope, syncElapsed)).append('|');
@@ -1860,11 +1943,13 @@ final class XiaomiRearCardController {
                     screenOnTitle, heroLine, subtitleLine, carThumb, bgBitmap, lensRingsScreenOn,
                     slots, activePickerSlots, renderedSlotIcons, modelArmed, cfg.showButtonBackground(),
                     pendingConfirm, highlightSubtitle, multiSwitchable,
+                    envSpec,
                     layoutSpec,
                     openApp, piSlot0, piSlot1, piSlot2, piSlot3, piRefresh, piSwitchVehicle);
-            String aodSubtitle = (pickerActive || faceModalVisible)
+            String baseAodSubtitle = (pickerActive || faceModalVisible || !transientFeedback.isEmpty())
                     ? XiaomiRearScreenModel.formatRearSubtitle(model, rawReading, "", "")
                     : subtitleLine;
+            String aodSubtitle = XiaomiRearEnvironmentModel.composeAodSubtitleWithEnvironment(envSpec, baseAodSubtitle);
             RemoteViews rvAod = buildAodRemoteViews(
                     aodBaseTitle, heroLine, aodSubtitle, carThumb, lensRingsAod, layoutSpec);
 
@@ -1994,7 +2079,8 @@ final class XiaomiRearCardController {
                 lensGeo,
                 ringsSpec,
                 switchableVehicles,
-                faceAuthCoordinator.currentUiSnapshot());
+                faceAuthCoordinator.currentUiSnapshot(),
+                currentEnvironmentDisplaySpec(model));
     }
 
     private void withdrawNotificationOnly() {
@@ -2043,6 +2129,7 @@ final class XiaomiRearCardController {
             CarAction pendingConfirm,
             boolean highlightSubtitle,
             boolean multiVehicleSwitchable,
+            XiaomiRearEnvironmentModel.EnvironmentDisplaySpec envSpec,
             XiaomiRearScreenModel.RearPhysicalLayoutSpec layoutSpec,
             PendingIntent openApp,
             PendingIntent piSlot0,
@@ -2098,8 +2185,28 @@ final class XiaomiRearCardController {
                 XiaomiRearScreenModel.recommendRearSubtitleTextSizePx(subtitleLine, safeSpec));
         rv.setTextColor(R.id.xiaomi_rear_subtitle, highlightSubtitle ? 0xFFFFD166 : 0xB8FFFFFF);
 
+        XiaomiRearEnvironmentModel.EnvironmentDisplaySpec safeEnv =
+                envSpec == null ? XiaomiRearEnvironmentModel.EnvironmentDisplaySpec.HIDDEN : envSpec;
+        if (safeEnv.visible() && !safeEnv.dateLine().isEmpty()) {
+            rv.setViewVisibility(R.id.xiaomi_rear_env_box, View.VISIBLE);
+            rv.setTextViewText(R.id.xiaomi_rear_env_date, safeEnv.dateLine());
+            float datePx = Math.max(17f, Math.round(8.6f * safeSpec.pxPerRefDp() * 2f) * 0.5f);
+            rv.setTextViewTextSize(R.id.xiaomi_rear_env_date, TypedValue.COMPLEX_UNIT_PX, datePx);
+            if (safeEnv.hasWeatherLine()) {
+                rv.setViewVisibility(R.id.xiaomi_rear_env_weather, View.VISIBLE);
+                rv.setTextViewText(R.id.xiaomi_rear_env_weather, safeEnv.remoteViewsWeatherLine());
+                rv.setTextColor(R.id.xiaomi_rear_env_weather, safeEnv.weatherTextColorArgb());
+                float wxPx = Math.max(18f, Math.round(9.1f * safeSpec.pxPerRefDp() * 2f) * 0.5f);
+                rv.setTextViewTextSize(R.id.xiaomi_rear_env_weather, TypedValue.COMPLEX_UNIT_PX, wxPx);
+            } else {
+                rv.setViewVisibility(R.id.xiaomi_rear_env_weather, View.GONE);
+            }
+        } else {
+            rv.setViewVisibility(R.id.xiaomi_rear_env_box, View.GONE);
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            applyScreenOnPhysicalLayoutApi31(rv, safeSpec);
+            applyScreenOnPhysicalLayoutApi31(rv, safeSpec, safeEnv.visible(), carThumb != null);
         }
 
         if (bgBitmap != null) {
@@ -2146,7 +2253,9 @@ final class XiaomiRearCardController {
 
     private static void applyScreenOnPhysicalLayoutApi31(
             RemoteViews rv,
-            XiaomiRearScreenModel.RearPhysicalLayoutSpec spec) {
+            XiaomiRearScreenModel.RearPhysicalLayoutSpec spec,
+            boolean envVisible,
+            boolean hasCar) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
         int px = TypedValue.COMPLEX_UNIT_PX;
 
@@ -2168,9 +2277,26 @@ final class XiaomiRearCardController {
         rv.setViewLayoutWidth(R.id.xiaomi_rear_refresh_icon, spec.refreshIconSidePx(), px);
         rv.setViewLayoutHeight(R.id.xiaomi_rear_refresh_icon, spec.refreshIconSidePx(), px);
 
-        rv.setViewLayoutWidth(R.id.xiaomi_rear_car_image, spec.carWidthPx(), px);
+        int effectiveCarWidthPx = envVisible
+                ? Math.min(spec.carWidthPx(), Math.round(spec.innerWidthPx() * 0.58f))
+                : spec.carWidthPx();
+        rv.setViewLayoutWidth(R.id.xiaomi_rear_car_image, effectiveCarWidthPx, px);
         rv.setViewLayoutHeight(R.id.xiaomi_rear_car_image, spec.carHeightPx(), px);
         rv.setViewLayoutMargin(R.id.xiaomi_rear_car_image, RemoteViews.MARGIN_BOTTOM, spec.carMarginBottomPx(), px);
+
+        if (envVisible) {
+            int envBoxW = hasCar
+                    ? Math.max(Math.round(72f * spec.pxPerRefDp()), spec.innerWidthPx() - effectiveCarWidthPx - Math.round(5f * spec.pxPerRefDp()))
+                    : Math.round(spec.innerWidthPx() * 0.62f);
+            int envPadH = Math.max(6, Math.round(6.0f * spec.pxPerRefDp()));
+            int envPadV = Math.max(4, Math.round(3.2f * spec.pxPerRefDp()));
+            rv.setViewLayoutWidth(R.id.xiaomi_rear_env_box, envBoxW, px);
+            rv.setViewPadding(R.id.xiaomi_rear_env_box, envPadH, envPadV, envPadH, envPadV);
+            rv.setViewLayoutMargin(R.id.xiaomi_rear_env_box, RemoteViews.MARGIN_BOTTOM, spec.carMarginBottomPx(), px);
+            rv.setViewOutlinePreferredRadius(R.id.xiaomi_rear_env_box, Math.round(10f * spec.pxPerRefDp()), px);
+            rv.setViewLayoutHeight(R.id.xiaomi_rear_env_date, Math.max(20, Math.round(13f * spec.pxPerRefDp())), px);
+            rv.setViewLayoutHeight(R.id.xiaomi_rear_env_weather, Math.max(22, Math.round(14f * spec.pxPerRefDp())), px);
+        }
 
         rv.setViewLayoutHeight(R.id.xiaomi_rear_button_row, spec.buttonRowHeightPx(), px);
         float pillRadiusPx = spec.slotCornerRadiusPx();
