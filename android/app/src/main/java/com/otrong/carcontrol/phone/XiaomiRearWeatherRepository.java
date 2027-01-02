@@ -13,8 +13,11 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Handler;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +27,10 @@ import java.util.GregorianCalendar;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import rikka.shizuku.Shizuku;
 
 /**
  * Zero-permission-popup weather &amp; ICU Chinese lunar calendar repository for Xiaomi 17 Pro /
@@ -32,26 +38,39 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>Data acquisition tiers:
  * <ol>
- *   <li><b>Tier 1 (Zero-network local provider)</b>: Queries Xiaomi's official system weather
- *       provider ({@code content://weather/actualWeatherData/1} exposed by {@code com.miui.weather2});</li>
- *   <li><b>Tier 2 (Zero-popup passive fallback)</b>: When Xiaomi Weather has no active city row and
- *       the user has already granted coarse/fine location to Pocket Car Control, reads passive
- *       {@link LocationManager#getLastKnownLocation(String)} (never spinning up GPS hardware and
- *       never prompting for runtime permissions), rounds coordinates to 2 decimal places (~1.1 km
- *       district granularity, never persisted), and refreshes current weather from Open-Meteo on a
- *       45-minute TTL;</li>
- *   <li><b>Tier 3 (Graceful offline cache)</b>: Retains the last valid snapshot up to 6 hours or
- *       falls back cleanly to single-line date + weekday display.</li>
+ *   <li><b>Tier 1A (Zero-network local provider)</b>: Queries Xiaomi's system weather providers
+ *       ({@code content://weather/weather} and {@code content://weather/actualWeatherData/1}
+ *       exposed by {@code com.miui.weather2});</li>
+ *   <li><b>Tier 1B (Shizuku privileged local provider bridge)</b>: When third-party app UID access
+ *       is restricted by HyperOS provider permissions and Shizuku is already authorized, reads
+ *       Xiaomi's local weather cursor via bounded Shizuku {@code content query} with zero network
+ *       and zero location permission;</li>
+ *   <li><b>Tier 2 (Zero-popup passive location + dual-CDN HTTPS fallback)</b>: When Xiaomi Weather
+ *       has no active city row and the user has granted coarse/fine location, reads passive
+ *       {@link LocationManager#getLastKnownLocation(String)} across {@code fused}, {@code passive},
+ *       and {@code network} providers (never spinning up GPS listeners and never calling runtime
+ *       permission prompts), rounds coordinates to 2 decimal places (~1.1 km district granularity,
+ *       never persisted), and fetches current weather from MET Norway (Fastly global CDN) and
+ *       Open-Meteo in fallback sequence;</li>
+ *   <li><b>Tier 3 (Graceful offline cache)</b>: Retains the last valid snapshot up to 6 hours.</li>
  * </ol>
  */
 final class XiaomiRearWeatherRepository {
 
-    private static final int HTTP_CONNECT_TIMEOUT_MS = 3_500;
-    private static final int HTTP_READ_TIMEOUT_MS = 3_500;
-    private static final int MAX_JSON_RESPONSE_BYTES = 16 * 1024;
+    private static final int HTTP_CONNECT_TIMEOUT_MS = 5_500;
+    private static final int HTTP_READ_TIMEOUT_MS = 5_500;
+    private static final int MAX_JSON_RESPONSE_BYTES = 32 * 1024;
     private static final long MIUI_PROVIDER_MIN_PROBE_INTERVAL_MS = 60_000L;
+    private static final long SHIZUKU_PROVIDER_RETRY_INTERVAL_MS = 180_000L;
+    private static final long SHIZUKU_QUERY_TIMEOUT_MS = 2_400L;
+    private static final String FUSED_LOCATION_PROVIDER = "fused";
     private static final String HTTP_USER_AGENT =
-            "PocketCarControl/1.1 (Android; XiaomiRearCockpit)";
+            "PocketCarControl/1.1 (Android; XiaomiRearCockpit; +https://otrong.com)";
+
+    private static final String[] MIUI_WEATHER_URIS = {
+            XiaomiRearEnvironmentModel.MIUI_WEATHER_TABLE_URI,
+            XiaomiRearEnvironmentModel.MIUI_WEATHER_CONTENT_URI
+    };
 
     private final Context appContext;
     private final SharedPreferences rearPrefs;
@@ -67,6 +86,7 @@ final class XiaomiRearWeatherRepository {
 
     private volatile XiaomiRearEnvironmentModel.WeatherSnapshot cachedWeather;
     private volatile long lastMiuiProbeEpochMs;
+    private volatile long lastShizukuProbeEpochMs;
     private volatile long lastHttpAttemptEpochMs;
 
     private LocalDate cachedLunarGregorianDate;
@@ -108,6 +128,27 @@ final class XiaomiRearWeatherRepository {
                 cachedWeather,
                 nowMs,
                 cockpitModel);
+    }
+
+    XiaomiRearEnvironmentModel.WeatherHealthDiagnosis currentHealthDiagnosis(
+            XiaomiRearEnvironmentModel.RearEnvInfoMode mode) {
+        return XiaomiRearEnvironmentModel.diagnoseWeatherSync(
+                mode,
+                cachedWeather,
+                System.currentTimeMillis(),
+                hasCoarseOrFineLocationPermission(),
+                isShizukuReady());
+    }
+
+    boolean hasCoarseOrFineLocationPermission() {
+        try {
+            return appContext.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            == PackageManager.PERMISSION_GRANTED
+                    || appContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                            == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     void triggerImmediateRefreshIfEnabled() {
@@ -168,10 +209,28 @@ final class XiaomiRearWeatherRepository {
             try {
                 long ts = System.currentTimeMillis();
                 lastMiuiProbeEpochMs = ts;
+
+                // Tier 1A: Direct ContentResolver query against MIUI/HyperOS system weather tables
                 XiaomiRearEnvironmentModel.WeatherSnapshot miuiSnap = queryMiuiSystemWeatherProvider(ts);
                 if (miuiSnap != null && miuiSnap.isValid()) {
                     applyUpdatedSnapshot(miuiSnap);
                     return;
+                }
+
+                // Tier 1B: When HyperOS signature-restricts direct provider queries, bridge via
+                // already-authorized Shizuku shell with zero location permission & zero network.
+                if (isShizukuReady()
+                        && (forceProbe
+                                || lastShizukuProbeEpochMs == 0L
+                                || (ts - lastShizukuProbeEpochMs) >= SHIZUKU_PROVIDER_RETRY_INTERVAL_MS
+                                || !fresh)) {
+                    lastShizukuProbeEpochMs = ts;
+                    XiaomiRearEnvironmentModel.WeatherSnapshot shizukuSnap =
+                            queryMiuiWeatherViaShizukuShell(System.currentTimeMillis());
+                    if (shizukuSnap != null && shizukuSnap.isValid()) {
+                        applyUpdatedSnapshot(shizukuSnap);
+                        return;
+                    }
                 }
 
                 XiaomiRearEnvironmentModel.WeatherSnapshot latest = this.cachedWeather;
@@ -187,6 +246,16 @@ final class XiaomiRearWeatherRepository {
                     return;
                 }
                 lastHttpAttemptEpochMs = ts;
+
+                // Tier 2A: MET Norway Locationforecast 2.0 (Fastly global CDN, strong domestic reachability)
+                XiaomiRearEnvironmentModel.WeatherSnapshot metNoSnap =
+                        fetchMetNoSnapshot(latLon[0], latLon[1], System.currentTimeMillis());
+                if (metNoSnap != null && metNoSnap.isValid()) {
+                    applyUpdatedSnapshot(metNoSnap);
+                    return;
+                }
+
+                // Tier 2B: Open-Meteo current forecast backup
                 XiaomiRearEnvironmentModel.WeatherSnapshot meteoSnap =
                         fetchOpenMeteoSnapshot(latLon[0], latLon[1], System.currentTimeMillis());
                 if (meteoSnap != null && meteoSnap.isValid()) {
@@ -208,24 +277,115 @@ final class XiaomiRearWeatherRepository {
     }
 
     private XiaomiRearEnvironmentModel.WeatherSnapshot queryMiuiSystemWeatherProvider(long nowMs) {
+        ContentResolver resolver;
         try {
-            ContentResolver resolver = appContext.getContentResolver();
-            if (resolver == null) return null;
-            Uri uri = Uri.parse(XiaomiRearEnvironmentModel.MIUI_WEATHER_CONTENT_URI);
-            try (Cursor cursor = resolver.query(uri, null, null, null, null)) {
-                if (cursor == null || !cursor.moveToFirst()) {
-                    return null;
-                }
-                String desc = readCursorString(cursor, "description");
-                String temp = readCursorString(cursor, "temperature");
-                String city = readCursorString(cursor, "city_name");
-                int weatherType = readCursorInt(cursor, "weather_type", -1);
-                return XiaomiRearEnvironmentModel.parseMiuiWeatherRow(
-                        desc, temp, weatherType, city, nowMs);
-            }
+            resolver = appContext.getContentResolver();
         } catch (Throwable ignored) {
             return null;
         }
+        if (resolver == null) return null;
+        for (String uriStr : MIUI_WEATHER_URIS) {
+            try (Cursor cursor = resolver.query(Uri.parse(uriStr), null, null, null, null)) {
+                if (cursor == null || !cursor.moveToFirst()) {
+                    continue;
+                }
+                do {
+                    String desc = firstNonEmptyColumn(cursor, "description", "weather_desc", "weather");
+                    String temp = firstNonEmptyColumn(cursor, "temperature", "temp", "current_temp");
+                    String city = firstNonEmptyColumn(cursor, "city_name", "city");
+                    int weatherType = readCursorInt(cursor, "weather_type", -1);
+                    XiaomiRearEnvironmentModel.WeatherSnapshot snap =
+                            XiaomiRearEnvironmentModel.parseMiuiWeatherRow(
+                                    desc, temp, weatherType, city, nowMs);
+                    if (snap != null && snap.isValid()) {
+                        return snap;
+                    }
+                } while (cursor.moveToNext());
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static boolean isShizukuReady() {
+        try {
+            return Shizuku.pingBinder()
+                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static XiaomiRearEnvironmentModel.WeatherSnapshot queryMiuiWeatherViaShizukuShell(long nowMs) {
+        for (String uriStr : MIUI_WEATHER_URIS) {
+            String out = execShizukuContentQuery(uriStr);
+            XiaomiRearEnvironmentModel.WeatherSnapshot parsed =
+                    XiaomiRearEnvironmentModel.parseShizukuContentQueryOutput(out, nowMs);
+            if (parsed != null && parsed.isValid()) {
+                return parsed;
+            }
+        }
+        return null;
+    }
+
+    private static String execShizukuContentQuery(String uriStr) {
+        java.lang.Process proc = null;
+        try {
+            Method newProc = Shizuku.class.getDeclaredMethod(
+                    "newProcess", String[].class, String[].class, String.class);
+            newProc.setAccessible(true);
+            String[] cmd = new String[]{"content", "query", "--uri", uriStr};
+            Object raw = newProc.invoke(null, cmd, null, null);
+            if (!(raw instanceof java.lang.Process)) {
+                return "";
+            }
+            proc = (java.lang.Process) raw;
+            try {
+                proc.getOutputStream().close();
+            } catch (Throwable ignored) {
+            }
+            String stdout = readBoundedChars(proc.getInputStream(), 2048);
+            boolean finished = proc.waitFor(SHIZUKU_QUERY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (!finished) {
+                proc.destroyForcibly();
+                return "";
+            }
+            return proc.exitValue() == 0 ? stdout : "";
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (proc != null) {
+                try {
+                    proc.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static String readBoundedChars(InputStream stream, int maxChars) {
+        if (stream == null || maxChars <= 0) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            char[] buf = new char[256];
+            int n;
+            while ((n = reader.read(buf)) != -1) {
+                int remain = maxChars - sb.length();
+                if (remain <= 0) break;
+                sb.append(buf, 0, Math.min(n, remain));
+            }
+        } catch (Throwable ignored) {
+        }
+        return sb.toString();
+    }
+
+    private static String firstNonEmptyColumn(Cursor cursor, String... columnNames) {
+        for (String col : columnNames) {
+            String val = readCursorString(cursor, col);
+            if (!val.isEmpty()) return val;
+        }
+        return "";
     }
 
     private static String readCursorString(Cursor cursor, String columnName) {
@@ -269,8 +429,17 @@ final class XiaomiRearWeatherRepository {
 
             Location best = null;
             String[] providers = hasFine
-                    ? new String[]{LocationManager.PASSIVE_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER}
-                    : new String[]{LocationManager.PASSIVE_PROVIDER, LocationManager.NETWORK_PROVIDER};
+                    ? new String[]{
+                            FUSED_LOCATION_PROVIDER,
+                            LocationManager.PASSIVE_PROVIDER,
+                            LocationManager.NETWORK_PROVIDER,
+                            LocationManager.GPS_PROVIDER
+                    }
+                    : new String[]{
+                            FUSED_LOCATION_PROVIDER,
+                            LocationManager.PASSIVE_PROVIDER,
+                            LocationManager.NETWORK_PROVIDER
+                    };
             for (String provider : providers) {
                 try {
                     Location candidate = lm.getLastKnownLocation(provider);
@@ -297,18 +466,37 @@ final class XiaomiRearWeatherRepository {
         }
     }
 
+    private static XiaomiRearEnvironmentModel.WeatherSnapshot fetchMetNoSnapshot(
+            double roundedLat,
+            double roundedLon,
+            long nowMs) {
+        String urlStr = String.format(
+                Locale.US,
+                "%s?lat=%.2f&lon=%.2f",
+                XiaomiRearEnvironmentModel.MET_NO_FORECAST_ENDPOINT,
+                roundedLat,
+                roundedLon);
+        String json = executeBoundedJsonGet(urlStr);
+        return json == null ? null : XiaomiRearEnvironmentModel.parseMetNoCompactJson(json, nowMs);
+    }
+
     private static XiaomiRearEnvironmentModel.WeatherSnapshot fetchOpenMeteoSnapshot(
             double roundedLat,
             double roundedLon,
             long nowMs) {
+        String urlStr = String.format(
+                Locale.US,
+                "%s?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code&timezone=auto",
+                XiaomiRearEnvironmentModel.OPEN_METEO_FORECAST_ENDPOINT,
+                roundedLat,
+                roundedLon);
+        String json = executeBoundedJsonGet(urlStr);
+        return json == null ? null : XiaomiRearEnvironmentModel.parseOpenMeteoCurrentJson(json, nowMs);
+    }
+
+    private static String executeBoundedJsonGet(String urlStr) {
         HttpURLConnection conn = null;
         try {
-            String urlStr = String.format(
-                    Locale.US,
-                    "%s?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code&timezone=auto",
-                    XiaomiRearEnvironmentModel.OPEN_METEO_FORECAST_ENDPOINT,
-                    roundedLat,
-                    roundedLon);
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
@@ -321,7 +509,7 @@ final class XiaomiRearWeatherRepository {
                 return null;
             }
             try (InputStream in = conn.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
+                ByteArrayOutputStream out = new ByteArrayOutputStream(2048);
                 byte[] buf = new byte[1024];
                 int total = 0;
                 int n;
@@ -332,8 +520,7 @@ final class XiaomiRearWeatherRepository {
                     }
                     out.write(buf, 0, n);
                 }
-                String json = new String(out.toByteArray(), StandardCharsets.UTF_8);
-                return XiaomiRearEnvironmentModel.parseOpenMeteoCurrentJson(json, nowMs);
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
             }
         } catch (Throwable ignored) {
             return null;
